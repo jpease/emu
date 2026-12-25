@@ -263,7 +263,7 @@ func (d *Driver) makeVerifyInputs(ctx context.Context, job importer.VerifyJob) (
 func verifyLFSPointers(ctx context.Context, job importer.VerifyJob) []repo.LFSPointer {
 	lfs, err := repo.LFSTreePointers(ctx, job.Repo, job.Commit)
 	if err != nil {
-		sys.Info("note: cannot read the Git LFS pointers of %s: %v; its LFS files are pointer text in the verify run", job.Commit, err)
+		sys.Note("cannot read the Git LFS pointers of %s: %v; its LFS files are pointer text in the verify run", job.Commit, err)
 		return nil
 	}
 	return lfs
@@ -369,7 +369,7 @@ func (s *session) engineImages() []string {
 	defer cancel()
 	var out strings.Builder
 	if err := s.g.ssh(ctx, s.p.admin, dockerImagesCommand, cmdIO{stdout: &out, stderr: io.Discard}); err != nil {
-		sys.Info("note: cannot list the images the verify run's Docker engine pulled: %v", err)
+		sys.Note("cannot list the images the verify run's Docker engine pulled: %v", err)
 		return nil
 	}
 	return pulledImages(out.String(), known)

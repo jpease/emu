@@ -189,7 +189,7 @@ func lockGitDir(c *config.Config, root repo.Path, wait bool) (*GitDirLock, error
 func TryLockGitDir(c *config.Config, root repo.Path) (*GitDirLock, error) {
 	l, err := lockGitDir(c, root, false)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return nil, sys.RefuseNoTry(fmt.Sprintf("an import or a landing into %s is running; run emu land again once it has finished", root))
+		return nil, sys.Refuse(fmt.Sprintf("an import or a landing into %s is running; wait for it to finish", root), "emu land "+sys.ShellQuote(root.String()))
 	}
 	return l, err
 }

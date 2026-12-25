@@ -306,10 +306,16 @@ func (s *Server) note(rec callRecord, err error) {
 }
 
 // logf prints one timestamped, sanitized line on the server's log.
-func (s *Server) logf(format string, a ...any) {
+func (s *Server) logf(format string, a ...any) { s.logTry(nil, format, a...) }
+
+// logTry is logf with a try line under the message for each command the owner can follow it up with.
+func (s *Server) logTry(commands []string, format string, a ...any) {
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
 	_, _ = fmt.Fprintf(s.log, "%s %s\n", time.Now().UTC().Format(time.RFC3339), sys.SanitizeLine(fmt.Sprintf(format, a...)))
+	for _, c := range commands {
+		_, _ = fmt.Fprintln(s.log, sys.TryLine(sys.SanitizeLine(c)))
+	}
 }
 
 // clip cuts s to at most n bytes on a rune boundary.

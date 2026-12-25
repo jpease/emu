@@ -5,11 +5,11 @@
 set -u
 
 fail=0
-miss() { printf 'MISSING  %s: %s\n         get it: %s\n' "$1" "$2" "$3" >&2; fail=1; }
-warn() { printf 'warning  %s: %s\n         %s\n' "$1" "$2" "$3" >&2; }
+miss() { printf 'preflight: error: %s: %s\n  get it: %s\n' "$1" "$2" "$3" >&2; fail=1; }
+warn() { printf 'preflight: warning: %s: %s\n  %s\n' "$1" "$2" "$3" >&2; }
 
 if [ "$(uname -s)" != Darwin ]; then
-  echo "just install is macOS-only (it loads a LaunchAgent and builds the Swift tools)." >&2
+  echo "preflight: error: just install is macOS-only (it loads a LaunchAgent and builds the Swift tools)." >&2
   exit 1
 fi
 
@@ -34,6 +34,6 @@ case ":$PATH:" in
 esac
 
 if [ "$fail" -ne 0 ]; then
-  echo "preflight failed: install what is MISSING above, then run just install again." >&2
+  printf 'preflight: error: install what is missing above, then run this again\n  try: just install\n' >&2
   exit 1
 fi

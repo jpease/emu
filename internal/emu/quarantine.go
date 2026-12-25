@@ -116,7 +116,7 @@ func stopRepo(c *config.Config, slug repopkg.Slug) error {
 // stopContainers stops slug's session containers still running.
 func stopContainers(slug repopkg.Slug) error {
 	if err := docker.NeedDocker(context.Background()); err != nil {
-		sys.Info("cannot look for container sessions (%v); a container session cannot be running without Docker", err)
+		sys.Note("cannot look for container sessions (%v); a container session cannot be running without Docker", err)
 		return nil
 	}
 	stopped, err := dockerdriver.StopSessions(slug)
@@ -186,7 +186,7 @@ func stopHolder(c *config.Config, slug repopkg.Slug, pid int) error {
 			return nil
 		}
 	}
-	return sys.Errorf("emu (pid %d) still holds workspace %s after %s; stop it with: kill %d", pid, slug, holderWait, pid)
+	return sys.Errorf("emu (pid %d) still holds workspace %s after %s\n%s", pid, slug, holderWait, sys.TryLine("kill "+strconv.Itoa(pid)))
 }
 
 // printQuarantined says what the quarantine holds, how to inspect the workspaces without running them, and how to
@@ -278,7 +278,7 @@ func LogLine(e workspace.SessionEvent) string {
 		}
 	}
 	if e.Error != "" {
-		add("error: " + sys.SanitizeLine(e.Error))
+		add("failed: " + sys.SanitizeLine(e.Error))
 	}
 	return strings.Join(slicesCompact(f), " ")
 }

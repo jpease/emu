@@ -218,7 +218,7 @@ func toolSet(tools []policy.VMTool) ([]policy.VMTool, error) {
 	if hasNPM {
 		return append(out, agentCLIs...), nil
 	}
-	sys.Info("note: vm_tools provides no npm (Node), so the golden gets no agent CLIs; its sessions can run only the shell tool")
+	sys.Note("vm_tools provides no npm (Node), so the golden gets no agent CLIs; its sessions can run only the shell tool")
 	return out, nil
 }
 
@@ -261,7 +261,7 @@ func builtinTools(tools []policy.VMTool) []policy.VMTool {
 	if ownBash == "" {
 		out = append(out, bashTool())
 	} else {
-		sys.Info("note: vm_tools %s provides bash, so the golden does not build GNU bash %s", ownBash, bashTool().Version)
+		sys.Note("vm_tools %s provides bash, so the golden does not build GNU bash %s", ownBash, bashTool().Version)
 	}
 	if !ownLFS {
 		out = append(out, gitLFS)

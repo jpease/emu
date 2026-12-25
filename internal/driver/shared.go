@@ -105,5 +105,5 @@ func RetryUntil(done <-chan struct{}, every time.Duration, f func() error) {
 // MemKilledMessage is what emu run prints, on every container backend, when the session was killed for exceeding
 // its memory cap mem; raise says how to give the next session more.
 func MemKilledMessage(mem sys.Mem, raise string) string {
-	return fmt.Sprintf("emu: the session was killed for exceeding its memory cap (--mem %s, which includes swap); raise it with %s", mem, raise)
+	return fmt.Sprintf("the session was killed for exceeding its memory cap (--mem %s, which includes swap); raise it with %s", mem, raise)
 }

@@ -644,10 +644,10 @@ func (s *Server) landRequest(a map[string]string, rec *callRecord) (any, error) 
 			"chooses: owner_step lands the commit in the checked-out branch; owner_step_push pushes it to a branch emu names on " +
 			"the owner's remote, where CI runs on it and the owner opens the pull request. Either shows emu's own confirmation, " +
 			"which states which it is, and acts only on the commits it showed."
-		s.logf("land requested: task %s branch %s at %s; the owner lands it with: %s, or pushes it with: %s", t.Name, b, st.Commit, step.Command, push.Command)
+		s.logTry([]string{step.Command, push.Command}, "land requested: task %s branch %s at %s; the owner lands it or pushes it", t.Name, b, st.Commit)
 		return doc, nil
 	}
-	s.logf("land requested: task %s branch %s at %s; the owner lands it with: %s", t.Name, b, st.Commit, step.Command)
+	s.logTry([]string{step.Command}, "land requested: task %s branch %s at %s; the owner lands it", t.Name, b, st.Commit)
 	return doc, nil
 }
 

@@ -95,7 +95,7 @@ func (m images) removeBundle(g, verb string) bool {
 		return false
 	}
 	if err := os.RemoveAll(b); err != nil {
-		sys.Info("could not delete %s: %v", b, err)
+		sys.Warn("could not delete %s: %v", b, err)
 		return false
 	}
 	_ = os.Remove(m.macosFile(g))
@@ -373,8 +373,8 @@ func goldenAge(golden string, now time.Time) int {
 func goldenWarnings(golden string, now time.Time, guest guestOS, host string) []string {
 	var w []string
 	if age := now.Sub(goldenTime(golden)); age > goldenMaxAge {
-		w = append(w, fmt.Sprintf("%s is %d days old (over %d); the guest's macOS never updates: make a new base with emu vm golden create, then emu vm golden provision",
-			golden, int(age/(24*time.Hour)), int(goldenMaxAge/(24*time.Hour))))
+		w = append(w, fmt.Sprintf("%s is %d days old (over %d); the guest's macOS never updates, so make a new base\n%s\n%s",
+			golden, int(age/(24*time.Hour)), int(goldenMaxAge/(24*time.Hour)), sys.TryLine("emu vm golden create"), sys.TryLine("emu vm golden provision")))
 	}
 	if guest.known() && host != "" && compareVersions(host, guest.version) > 0 {
 		w = append(w, fmt.Sprintf("the host runs macOS %s, newer than the guest's %s", host, guest.version))
@@ -389,7 +389,7 @@ const agentUser = "agent"
 func (k keys) readAdminUser() (string, error) {
 	b, err := os.ReadFile(k.adminUser())
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", sys.Errorf("%s is missing; run: emu vm golden create", k.adminUser())
+		return "", sys.Refuse(k.adminUser()+" is missing", "emu vm golden create")
 	}
 	if err != nil {
 		return "", err
@@ -428,7 +428,7 @@ func vmDirProblems(dir string, statfs func(string) (fsInfo, error)) []string {
 		problems = append(problems, fmt.Sprintf("vm_dir %s is owned by uid %d, not you; use a directory you own", dir, own.Uid))
 	}
 	if st.Mode().Perm()&0o077 != 0 {
-		problems = append(problems, fmt.Sprintf("vm_dir %s is %04o: other accounts could read or replace the golden image; run: chmod 700 %s", dir, st.Mode().Perm(), dir))
+		problems = append(problems, fmt.Sprintf("vm_dir %s is %04o: other accounts could read or replace the golden image\n%s", dir, st.Mode().Perm(), sys.TryLine("chmod 700 "+dir)))
 	}
 	fi, err := statfs(dir)
 	if err != nil {

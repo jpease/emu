@@ -153,18 +153,22 @@ var (
 
 // repoTarCommand tars the clone, after cleanCommand has removed its build output (the clone is deleted next).
 func (l layout) repoTarCommand() string {
-	return bashScript(nil, `set -e; cd "$1"; COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs -cf - repo`, l.work)
+	return bashScript(nil, `set -e; cd "$1"
+/usr/bin/find repo -type s -exec /bin/rm -f {} + 2>/dev/null || true
+COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs -cf - repo`, l.work)
 }
 
 // homeTarScript tars the agent's home minus ~/Library (design 4.4), the workspace, emu's own files and what root owns
 // at its top level: the policy siblings key's copies (#175), which are never kept in the store. Each argument is a
 // HOME-relative directory left out whole (the built-in list and the policy home_exclude, validated by
 // driver.ParseHomeExclude): bsdtar reads "^dir" as a pattern anchored at HOME that matches the directory and all below
-// it. Arguments, not script text, so a space in a name needs no quoting. The directory stays in the guest.
+// it. Arguments, not script text, so a space in a name needs no quoting. The directory stays in the guest. A socket
+// cannot be archived and tar says so for each, so they are removed first: the agent's processes have ended.
 const homeTarScript = `set -e -o pipefail
 cd "$HOME"
 ex=()
 for d in "$@"; do ex+=(--exclude "^$d"); done
+/usr/bin/find . \( -path ./Library -o -path ./work \) -prune -o -type s -exec /bin/rm -f {} + 2>/dev/null || true
 /usr/bin/find . -mindepth 1 -maxdepth 1 ! -name Library ! -name work ! -name .emu ! -user root -print0 |
   COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs --null -T - "${ex[@]}" -cf -`
 
@@ -174,6 +178,7 @@ const homeTarScriptGNU = `set -e -o pipefail
 cd "$HOME"
 ex=()
 for d in "$@"; do ex+=(--exclude "./$d"); done
+/usr/bin/find . -path ./work -prune -o -type s -exec /bin/rm -f {} + 2>/dev/null || true
 /usr/bin/find . -mindepth 1 -maxdepth 1 ! -name work ! -name .emu ! -user root -print0 |
   /usr/bin/tar --no-xattrs --null --anchored "${ex[@]}" -T - -cf -`
 
@@ -468,11 +473,12 @@ const pfLoadedTest = `[ "$(cat "$pfr" 2>/dev/null || true)" = loaded ] && [ "$(s
 // which must be root-owned, and the rules file it names, which must be root-owned and unwritable: no extra round trip
 // and no root command. A guest without the filter lets another guest on the bridge connect to it. It reports through
 // ok and no. The step only checks: the boot waited for the record (waitBooted) before anything else ran.
-const selfCheckPF = pfVars + `
+var selfCheckPF = pfVars + `
 if ` + pfLoadedTest + `; then
   ok "the guest's pf filter is loaded this boot: inbound only from the host"
 else
-  no "the guest's pf filter is not loaded at this boot (no root-owned $pfr), so another guest on the bridge may connect; the golden predates it or its daemon failed: run emu vm golden provision"
+  no "the guest's pf filter is not loaded at this boot (no root-owned $pfr), so another guest on the bridge may connect; the golden predates it or its daemon failed
+` + sys.TryLine("emu vm golden provision") + `"
 fi`
 
 // linuxFilterUnit and linuxFilterTable are the Linux guest's filter (D-392): the unit that loads it before the network,
@@ -486,7 +492,7 @@ const (
 // D-565), and as the second layer (D-401) root lists, over the admin's login, the guest's nftables table, whose input
 // and output chains must both drop by default. The unit loads it at boot and sshd requires it, so a guest that answers
 // has it unless something unloaded it since.
-const selfCheckNFT = linuxUplinks + `
+var selfCheckNFT = linuxUplinks + `
 u=$(uplinks "")
 if [ -z "$u" ]; then ok "the guest has no interface that leads out"
 else no "the guest has an interface that leads out, which no Linux VM of emu's may have: ${u//$'\n'/; }"; fi
@@ -494,7 +500,8 @@ if t=$(/usr/bin/sudo -n /usr/sbin/nft list table ` + linuxFilterTable + ` 2>/dev
   [ "$(printf '%s\n' "$t" | grep -c 'priority filter - 10; policy drop;')" = 2 ]; then
   ok "the guest's nftables filter is loaded: nothing in or out over a network device"
 else
-  no "the guest's nftables filter (table ` + linuxFilterTable + `) is not loaded with its drop policies, so the guest may reach the network or another guest; make a new golden: emu vm golden linux"
+  no "the guest's nftables filter (table ` + linuxFilterTable + `) is not loaded with its drop policies, so the guest may reach the network or another guest; it needs a new golden
+` + sys.TryLine("emu vm golden linux") + `"
 fi`
 
 // The states filterProbe prints.

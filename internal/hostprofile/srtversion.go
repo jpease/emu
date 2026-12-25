@@ -41,16 +41,22 @@ func ParseVersion(out string) (string, bool) {
 	return m[1] + "." + m[2] + "." + m[3] + m[4], true
 }
 
+// SRTUpdate is the command that SRTVersionProblem's sentence ends with, after SRTUpdateJoint.
+const (
+	SRTUpdate      = "npm install -g @anthropic-ai/sandbox-runtime@latest"
+	SRTUpdateJoint = "; update it with: "
+)
+
 // SRTVersionProblem judges the output (and error) of `srt --version`: "" when it names a version of at least MinSRT,
 // else a sentence saying what is wrong and how to fix it.
 func SRTVersionProblem(out string, err error) string {
-	fix := "update it with: npm install -g @anthropic-ai/sandbox-runtime@latest"
+	fix := SRTUpdateJoint + SRTUpdate
 	if err != nil {
-		return fmt.Sprintf("`srt --version` failed (%v), so emu cannot tell whether it is at least %s; %s", err, MinSRT, fix)
+		return fmt.Sprintf("`srt --version` failed (%v), so emu cannot tell whether it is at least %s%s", err, MinSRT, fix)
 	}
 	got, ok := parseVersion(out)
 	if !ok {
-		return fmt.Sprintf("`srt --version` printed %q, which names no version, so emu cannot tell whether it is at least %s; %s", strings.TrimSpace(out), MinSRT, fix)
+		return fmt.Sprintf("`srt --version` printed %q, which names no version, so emu cannot tell whether it is at least %s%s", strings.TrimSpace(out), MinSRT, fix)
 	}
 	min, _ := parseVersion(MinSRT)
 	for i := range got {
@@ -58,7 +64,7 @@ func SRTVersionProblem(out string, err error) string {
 			if got[i] > min[i] {
 				return ""
 			}
-			return fmt.Sprintf("srt %d.%d.%d is older than the %s emu's settings need (an older srt refuses them); %s", got[0], got[1], got[2], MinSRT, fix)
+			return fmt.Sprintf("srt %d.%d.%d is older than the %s emu's settings need (an older srt refuses them)%s", got[0], got[1], got[2], MinSRT, fix)
 		}
 	}
 	return ""

@@ -49,7 +49,7 @@ public final class ConsoleLog {
                 rest = rest.dropFirst(chunk.count)
             } catch {
                 broken = true
-                log("console: \(error); dropping the rest of the guest's console")
+                log("warning: console: \(error); dropping the rest of the guest's console")
             }
         }
     }
@@ -110,7 +110,7 @@ public final class BalloonControl {
             try set(target)
             log("balloon: target \(target >> 20) MiB of \(max >> 20) MiB")
         } catch {
-            log("balloon: \(error); target unchanged")
+            log("warning: balloon: \(error); target unchanged")
         }
     }
 }

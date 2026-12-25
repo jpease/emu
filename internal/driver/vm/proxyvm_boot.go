@@ -267,7 +267,7 @@ func (b *proxyBoot) stopVM(ctx context.Context, why string) {
 		return
 	}
 	if err := shutdown(ctx, b.g, b.admin, b.vm); err != nil {
-		sys.Info("the proxy VM's shutdown: %v", err)
+		sys.Warn("the proxy VM's shutdown: %v", err)
 	}
 }
 

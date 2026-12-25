@@ -150,7 +150,7 @@ func (r mcpRepo) audit(now time.Time, qc mcpstate.QueuedCall, class mcpgw.Class,
 	ev := mcpgw.Event{Event: "audit", Session: "host", Server: qc.Server, Method: "tools/call", Tool: qc.Tool,
 		Class: class, Outcome: outcome, ArgsSHA: sum, QueueID: qc.ID}
 	if _, err := a.Append(ev); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: could not write the MCP audit log: %v\n", err)
+		sys.Warn("could not write the MCP audit log: %v", err)
 	}
 }
 
@@ -193,7 +193,7 @@ func (o mcpQueueCommand) Exec(c *config.Config) error {
 		return sys.WriteJSON(os.Stdout, calls)
 	}
 	if len(calls) == 0 {
-		sys.Info("no queued MCP calls for %s", r.owner())
+		sys.Note("no queued MCP calls for %s", r.owner())
 		return nil
 	}
 	return writeMCPQueue(os.Stdout, calls, time.Now())
@@ -450,7 +450,7 @@ func (f *mcpFiler) file(ids []string, yes bool) error {
 		return err
 	}
 	if len(sel) == 0 {
-		sys.Info("no queued MCP calls to file for %s", f.repo.owner())
+		sys.Note("no queued MCP calls to file for %s", f.repo.owner())
 		return nil
 	}
 	if yes {
@@ -499,7 +499,7 @@ func (f *mcpFiler) stillQueued(ids []string) string {
 	if n == 0 {
 		return ""
 	}
-	return fmt.Sprintf("; %d of them still queued, list them with %s", n, f.repo.command("queue"))
+	return fmt.Sprintf("; %d of them still queued\n%s", n, sys.TryLine(f.repo.command("queue")))
 }
 
 // selectCalls picks the calls to file: the named ones, which must all be queued in this repo, or every queued call.
@@ -568,17 +568,17 @@ func (f *mcpFiler) fileOne(qc mcpstate.QueuedCall, yes bool, filed []mcpstate.Fi
 	_, _ = fmt.Fprintf(w, "arguments:\n%s\n", sys.Sanitize(qc.Args))
 	_, _ = fmt.Fprintf(w, "current definition (sha256 %s):\n%s\n", hash, sys.Sanitize(def))
 	if changed {
-		_, _ = fmt.Fprintf(w, "note: the session was shown another definition (sha256 %s)\n", orNone(qc.DefHash))
+		sys.Say(w, sys.NoteLine, "the session was shown another definition (sha256 %s)", orNone(qc.DefHash))
 	}
 	if prior >= 0 {
-		_, _ = fmt.Fprintf(w, "note: an identical call was already filed %s\n", filed[prior].Time.Format(time.RFC3339))
+		sys.Say(w, sys.NoteLine, "an identical call was already filed %s", filed[prior].Time.Format(time.RFC3339))
 	}
 	if !qc.Sent.IsZero() {
-		_, _ = fmt.Fprintf(w, "note: this call may already have run: a request for it was sent %s and no outcome was recorded "+
-			"(that emu mcp file was killed, or is still running)\n", qc.Sent.Format(time.RFC3339))
+		sys.Say(w, sys.NoteLine, "this call may already have run: a request for it was sent %s and no outcome was recorded "+
+			"(that emu mcp file was killed, or is still running)", qc.Sent.Format(time.RFC3339))
 	}
 	if qc.Error != "" {
-		_, _ = fmt.Fprintf(w, "note: the last attempt failed: %s\n", sys.Sanitize(qc.Error))
+		sys.Say(w, sys.NoteLine, "the last attempt failed: %s", sys.Sanitize(qc.Error))
 	}
 	if !yes {
 		run, err := f.con.Ask(fmt.Sprintf("Run %s on %s (%s)?", sys.SanitizeLine(qc.Tool), qc.Server, s.Gateway.URL))
@@ -678,8 +678,9 @@ func (f *mcpFiler) run(s policy.MCPServer, qc mcpstate.QueuedCall, class mcpgw.C
 	case err != nil:
 		return false, err
 	case cur.Status != qc.Status || !cur.Sent.Equal(qc.Sent):
-		return f.skip(qc, "it changed while you were asked (another emu mcp file declined or sent it); see "+
-			f.repo.command("show", qc.ID)+", then file it again")
+		filed, err := f.skip(qc, "it changed while you were asked (another emu mcp file declined or sent it); look at it, then file it again")
+		_, _ = fmt.Fprintln(f.out, sys.TryLine(f.repo.command("show", qc.ID)))
+		return filed, err
 	}
 	_, _ = fmt.Fprintf(f.out, "%-9s %s  %s on %s\n", "running", qc.ID, sys.SanitizeLine(qc.Tool), qc.Server)
 	var (

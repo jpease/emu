@@ -44,7 +44,7 @@ func (h helperConfirmer) ConfirmLanding(doc importer.Confirmation) (importer.Con
 	var out bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in), &out, os.Stderr
 	cmd.WaitDelay = 5 * time.Second
-	sys.Info("waiting for your confirmation in the emu-confirm window")
+	sys.Section(sys.Stderr(), "waiting for your confirmation in the emu-confirm window")
 	err = cmd.Run()
 	var exit *exec.ExitError
 	switch {
@@ -53,7 +53,7 @@ func (h helperConfirmer) ConfirmLanding(doc importer.Confirmation) (importer.Con
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
 		return importer.Confirmed{}, sys.RefuseNoTry("the landing was not confirmed; nothing landed")
 	case errors.Is(err, os.ErrNotExist):
-		return importer.Confirmed{}, sys.Errorf("emu-confirm beside emu: %v; nothing landed (build and link it with: just install)", err)
+		return importer.Confirmed{}, sys.Errorf("emu-confirm beside emu: %v; nothing landed\n%s", err, sys.TryLine("just install"))
 	case err != nil:
 		return importer.Confirmed{}, sys.Errorf("emu-confirm: %v; nothing landed", err)
 	}

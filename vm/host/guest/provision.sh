@@ -148,7 +148,7 @@ SETUP_VERSION_KEYS="DidSeeNewFeaturesProductVersion LastSeenCloudProductVersion 
 LastSeenGlassTintUpsellProductVersion LastSeenIntelligenceProductVersion LastSeenSiriProductVersion
 LastSeenSyncProductVersion"
 
-fail() { echo "provision: $*" >&2; exit 1; }
+fail() { echo "provision: error: $*" >&2; exit 1; }
 root() { [ "$(id -u)" -eq 0 ] || fail "$1 needs root"; }
 
 # write PATH MODE: stdin to PATH, root:wheel MODE, through a dotted temporary beside it (removed first, so a
@@ -340,7 +340,8 @@ admin_lock() {
       if [ "$(cat "$ADMIN_REPLACED" 2>/dev/null)" = "$1" ]; then
         echo "admin-lock: $1 holds the SecureToken; admin-setup.sh replaced its Setup Assistant password with one nobody keeps"
       else
-        echo "admin-lock: $1 holds the SecureToken, so its password cannot be reset without the old one, and admin-setup.sh did not replace it: it keeps the password set in Setup Assistant, and the golden checks fail. Make a new base image: delete vm_dir/base.bundle, then run emu vm golden create"
+        echo "admin-lock: warning: $1 holds the SecureToken, so its password cannot be reset without the old one, and admin-setup.sh did not replace it: it keeps the password set in Setup Assistant, and the golden checks fail. Make a new base image: delete vm_dir/base.bundle first
+  try: emu vm golden create"
         printf '%s\n' "$1" | write "$ADMIN_KEPT" 644
       fi
       ;;
@@ -856,7 +857,7 @@ session_id_read() {
     fail "this VM has no $SESSION_ID_TAG share"
   fi
   token=$(head -c 64 "$mnt/token" 2>/dev/null || true)
-  /sbin/umount "$mnt" || /sbin/umount -f "$mnt" || echo "provision: cannot unmount $mnt" >&2
+  /sbin/umount "$mnt" || /sbin/umount -f "$mnt" || echo "provision: warning: cannot unmount $mnt" >&2
   rmdir "$mnt" 2>/dev/null || true
   [[ "$token" =~ ^[0-9a-f]{64}$ ]] || fail "the $SESSION_ID_TAG share holds no session identity"
   session_host_key

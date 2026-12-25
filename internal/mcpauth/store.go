@@ -90,7 +90,7 @@ func Load(st SecretStore, name string) (Record, bool, error) {
 	}
 	var r Record
 	if err := decodeValue(v, &r); err != nil {
-		return Record{}, false, fmt.Errorf("the stored login of %s is unreadable: %w; run: emu mcp login %s", name, err, name)
+		return Record{}, false, fmt.Errorf("the stored login of %s is unreadable: %w\n%s", name, err, sys.TryLine("emu mcp login "+name))
 	}
 	return r, true, nil
 }

@@ -70,7 +70,7 @@ func Send(h Host, o SendOptions) error {
 		return err
 	}
 	if prev.Status.Resumable() && prev.Status.RetryAt.After(time.Now()) {
-		_, _ = fmt.Fprintf(h.Out, "note: the provider's limit the last session ended on lasts until %s; a session sent earlier may be refused again\n",
+		sys.Say(h.Out, sys.NoteLine, "the provider's limit the last session ended on lasts until %s; a session sent earlier may be refused again",
 			prev.Status.RetryAt.UTC().Format(time.RFC3339))
 	}
 	return nil
@@ -125,7 +125,8 @@ func beginResume(h Host, t workspace.Task, root repo.Path, digest string, surfac
 		moved = true
 	})
 	if err == nil && !moved {
-		err = sys.RefuseNoTry(fmt.Sprintf("task %s changed while the text was being sent; nothing sent: emu task status", t.Name))
+		err = sys.Refuse(fmt.Sprintf("task %s changed while the text was being sent; nothing sent", t.Name),
+			"emu task status "+t.Name.String()+" "+sys.ShellQuote(root.String()))
 	}
 	return t, prev, err
 }

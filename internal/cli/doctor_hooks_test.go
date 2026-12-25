@@ -158,7 +158,7 @@ func TestDoctorTaskUntrackedHookScriptNote(t *testing.T) {
 	var out bytes.Buffer
 	td := taskDoctorFor(t, root, "tool = \"claude\"\n")
 	td.hooks, td.hooksErr = readHostHooks(context.Background(), root)
-	if err := leadPreflight(&out, taskChecks(td)); err != nil || !strings.Contains(out.String(), "emu lead: note: commit hooks: the host runs .git/hooks/commit-msg") {
+	if err := leadPreflight(&out, taskChecks(td)); err != nil || !strings.Contains(out.String(), "note: commit hooks: the host runs .git/hooks/commit-msg") {
 		t.Errorf("emu lead's notes: %v\n%s", err, out.String())
 	}
 }

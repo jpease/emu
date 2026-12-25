@@ -119,7 +119,7 @@ func receiveLFS(ctx context.Context, src LFSSource, oids []string, store string,
 }
 
 // lfsImportAgain is the next step the report gives for objects that were not copied.
-const lfsImportAgain = "Run emu import again to copy them before you land the branch or remove the workspace."
+var lfsImportAgain = "Copy them before you land the branch or remove the workspace.\n" + sys.TryLine("emu import")
 
 // text is the report's Git LFS lines; "" when the imported commits name no new LFS object and nothing failed.
 func (r lfsImport) text() string {

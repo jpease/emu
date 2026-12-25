@@ -30,7 +30,7 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		err = rep.write(stdout)
 	}
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "tracereport:", err)
+		_, _ = fmt.Fprintln(stderr, "tracereport: error:", err)
 		return 1
 	}
 	for _, res := range rep.results {

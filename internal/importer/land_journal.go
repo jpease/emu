@@ -196,7 +196,7 @@ func (l lander) step(s LandStep, head string) (LandJournal, error) {
 func (l lander) failed(j LandJournal, repoArg string, err error) error {
 	if !gitWroteNothing(j, err) {
 		if rerr := rollBack(j); rerr != nil {
-			return errors.Join(err, sys.Errorf("the landing could not be put back (%v); emu land --abort%s tries again", rerr, repoSuffix(repoArg)))
+			return errors.Join(err, sys.Errorf("the landing could not be put back (%v); this tries again\n%s", rerr, sys.TryLine("emu land --abort"+repoSuffix(repoArg))))
 		}
 	}
 	return errors.Join(err, removeJournal(l.journal))
@@ -293,8 +293,9 @@ func checkStep(ref string, s LandStep, head, journal string, later bool) error {
 		return err
 	}
 	if curRef != ref || cur != head {
-		return sys.RefuseNoTry(fmt.Sprintf("the checked-out branch of %s changed after the confirmation (%s at %s, then %s at %s); nothing landed, run emu land again",
-			repo, strings.TrimPrefix(ref, "refs/heads/"), short12(head), strings.TrimPrefix(curRef, "refs/heads/"), short12(cur)))
+		return sys.Refuse(fmt.Sprintf("the checked-out branch of %s changed after the confirmation (%s at %s, then %s at %s); nothing landed",
+			repo, strings.TrimPrefix(ref, "refs/heads/"), short12(head), strings.TrimPrefix(curRef, "refs/heads/"), short12(cur)),
+			"emu land "+t.landArgs()+repoSuffix(t.RepoArg))
 	}
 	if exists(journal) {
 		return sys.Refuse("an interrupted landing into "+repo+" is not finished", "emu land --abort"+repoSuffix(t.RepoArg))
@@ -341,8 +342,8 @@ func seriesStopped(p LandPlan, i int) string {
 	if p.NewBranch && i == 0 {
 		newBranch = "--new-branch "
 	}
-	b += "To land the rest behind a new confirmation once the stop is dealt with: emu land " + newBranch + strings.Join(args, " ") +
-		repoSuffix(s.Target.RepoArg) + "\n"
+	b += "To land the rest behind a new confirmation once the stop is dealt with\n" +
+		sys.TryLine("emu land "+newBranch+strings.Join(args, " ")+repoSuffix(s.Target.RepoArg)) + "\n"
 	if i > 0 {
 		b += notPushed
 	}
@@ -696,7 +697,7 @@ func rollBack(j LandJournal) error {
 		return err
 	}
 	if st, err := reviewOutput(repo, "status", "--porcelain=v1", "-z", "--untracked-files=no", ignoreSubmodules); err != nil || len(st) > 0 {
-		return sys.Errorf("%s still differs from %s after the undo; see git -C %s status", repo, short12(j.Head), sys.ShellQuote(repo))
+		return sys.Errorf("%s still differs from %s after the undo\n%s", repo, short12(j.Head), sys.TryLine("git -C "+sys.ShellQuote(repo)+" status"))
 	}
 	return nil
 }

@@ -115,7 +115,7 @@ func saveReviewed(path, branch, sha string, now time.Time) {
 		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(os.Stderr, "warning: cannot record the reviewed commit: %v\n", err)
+		sys.Warn("cannot record the reviewed commit: %v", err)
 	}
 }
 

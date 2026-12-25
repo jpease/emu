@@ -3,7 +3,6 @@ package importer
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -323,7 +322,7 @@ func (c *pairCache[V]) write(answers map[string]V) {
 		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(os.Stderr, "warning: cannot keep %s: %v\n", c.what, err)
+		sys.Warn("cannot keep %s: %v", c.what, err)
 	}
 }
 

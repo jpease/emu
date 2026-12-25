@@ -71,7 +71,8 @@ func (f Filed) Save(path string) error {
 }
 
 // ErrNoConfirmation refuses filing without a way to confirm each draft.
-var ErrNoConfirmation = errors.New("emu outbox --file confirms every draft: run it in a terminal, or pass --yes after reading the drafts with emu outbox --show")
+var ErrNoConfirmation = errors.New("emu outbox --file confirms every draft: run it in a terminal, or pass --yes after reading the drafts\n" +
+	sys.TryLine("emu outbox --show"))
 
 // Filer carries out drafts in Repo with the host's gh.
 type Filer struct {
@@ -218,7 +219,7 @@ func (f Filer) labels(ctx context.Context) map[string]bool {
 		err = json.Unmarshal(raw, &ls)
 	}
 	if err != nil {
-		_, _ = fmt.Fprintf(f.Log, "emu: cannot list the labels of %s (%v); gh refuses an unknown label when filing\n", f.Repo, err)
+		sys.Say(f.Log, sys.WarnLine, "cannot list the labels of %s (%v); gh refuses an unknown label when filing", f.Repo, err)
 		return nil
 	}
 	known := make(map[string]bool, len(ls))
@@ -336,7 +337,7 @@ func (f Filer) send(ctx context.Context, d Draft, cur *Issue, filed Filed) (Outc
 		if ctx.Err() == nil && !d.closesWithComment() {
 			delete(filed, mark)
 			if serr := f.Save(filed); serr != nil {
-				_, _ = fmt.Fprintf(f.Log, "emu: could not clear the sending mark of %s (%v); the next --file will ask about it\n", d.File, serr)
+				sys.Say(f.Log, sys.WarnLine, "could not clear the sending mark of %s (%v); the next --file will ask about it", d.File, serr)
 			}
 		}
 		return Outcome{d.File, "not filed", err.Error()}, err
@@ -383,7 +384,7 @@ func (f Filer) resolveInterrupted(d Draft, filed Filed) (o Outcome, err error, s
 	}
 	did, look := d.MayHaveDone(f.Repo)
 	return Outcome{d.File, "held", fmt.Sprintf("an earlier send was interrupted (%s) and may have %s: "+
-		"check %s, then run emu outbox --file at a terminal to answer", since, did, look)}, nil, true
+		"check %s, then answer at a terminal\n%s", since, did, look, sys.TryLine("emu outbox --file"))}, nil, true
 }
 
 // Scan states of AssessScan.
@@ -417,14 +418,14 @@ func AssessScan(scan func(text string) ScanResult, d Draft) (state, why string) 
 func (f Filer) scan(d Draft) (Outcome, bool) {
 	state, why := AssessScan(f.Scan, d)
 	if state == ScanSkipped {
-		_, _ = fmt.Fprintf(f.Log, "%s: %s\n", d.File, why)
+		sys.Say(f.Log, sys.NoteLine, "%s: %s", d.File, why)
 		return Outcome{}, false
 	}
 	if why == "" {
 		return Outcome{}, false
 	}
 	if f.AcceptSecret[d.File] {
-		_, _ = fmt.Fprintf(f.Log, "%s: %s; sending anyway (--accept-secret)\n", d.File, why)
+		sys.Say(f.Log, sys.WarnLine, "%s: %s; sending anyway (--accept-secret)", d.File, why)
 		return Outcome{}, false
 	}
 	return Outcome{d.File, "refused", why}, true

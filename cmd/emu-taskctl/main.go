@@ -26,7 +26,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err := front.Relay(os.Stdin, os.Stdout, os.Args[1]); err != nil {
-		fmt.Fprintln(os.Stderr, "emu-taskctl:", err)
+		fmt.Fprintln(os.Stderr, "emu-taskctl: error:", err)
 		os.Exit(1)
 	}
 }

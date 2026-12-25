@@ -201,7 +201,7 @@ func TestParseCommandAdminUsage(t *testing.T) {
 	if ue, ok := err.(sys.UsageError); !ok || !ue.Help || ue.Usage != adminUsage {
 		t.Errorf("help all: %#v; want the full listing on stdout", err)
 	}
-	if !strings.HasPrefix(adminUsage, "emu: enclosing mechanism for untrusted agents.\n") {
+	if !strings.HasPrefix(adminUsage, "emu - enclosing mechanism for untrusted agents.\n") {
 		t.Errorf("overview does not open with the name: %q", adminUsage)
 	}
 	for _, l := range commandLines {

@@ -84,8 +84,8 @@ func pinDrift(root string, n imageext.Name, pins map[string]string) []string {
 			have = majorOf(built)
 		}
 		if have != want {
-			out = append(out, "note: "+n.Tag()+" was built with "+c.pin+"="+built+", but "+c.what+" has "+want+"; edit "+
-				"~/.config/emu/images/"+string(n)+"/pins, then: emu build "+string(n))
+			out = append(out, n.Tag()+" was built with "+c.pin+"="+built+", but "+c.what+" has "+want+"; edit "+
+				"~/.config/emu/images/"+string(n)+"/pins, then rebuild it\n"+sys.TryLine("emu build "+string(n)))
 		}
 	}
 	return out
@@ -100,6 +100,6 @@ func majorOf(v string) string {
 // warnPinDrift prints pinDrift's warnings for the session image n of the repo at root.
 func warnPinDrift(ctx context.Context, im imageext.Images, root string, n imageext.Name) {
 	for _, w := range pinDrift(root, n, im.BuiltPins(ctx, n)) {
-		sys.Info("%s", w)
+		sys.Note("%s", w)
 	}
 }

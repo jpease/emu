@@ -2,8 +2,6 @@ package emu
 
 import (
 	"context"
-	"fmt"
-	"os"
 	"slices"
 
 	"github.com/jpease/emu/internal/config"
@@ -12,6 +10,7 @@ import (
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/driver/vm"
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -26,7 +25,7 @@ func HomeRoutes(ctx context.Context, reg driver.Registry, root repopkg.Path, slu
 	for _, d := range reg.All() {
 		ws, _, err := d.Inventory(ctx, false)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "note: %v\n", err)
+			sys.Note("%v", err)
 			continue
 		}
 		if slices.ContainsFunc(ws, func(w workspace.Info) bool { return w.Slug == slug }) {

@@ -83,7 +83,7 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	timer := time.AfterFunc(p.deadline.until(time.Now()), func() {
 		notes.End(driver.EndDeadline)
 		if tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
-			_, _ = fmt.Fprintf(tty, "emu: timeout reached, stopping %s\n", cname)
+			sys.InterjectTo(tty, sys.StepLine, "timeout reached, stopping %s", cname)
 			_ = tty.Close()
 		}
 		// A short timeout can fire before docker has created the container, so keep trying until the session ends.
@@ -111,7 +111,7 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	gone = removeSessionContainer(endCtx, p.id)
 	if memKilled(rc, oom) {
 		notes.EndOOM(driver.MemCap{Size: o.MemOr(containerMem), Default: o.Mem == nil})
-		fmt.Fprintln(os.Stderr, memKilledMessage(o.MemOr(containerMem)))
+		sys.Say(os.Stderr, sys.ErrorLine, "%s", memKilledMessage(o.MemOr(containerMem)))
 	}
 	timer.Stop()
 	close(stop)
@@ -138,7 +138,7 @@ func removeSessionContainer(ctx context.Context, id SessionID) (gone bool) {
 
 // leftBehind is emu run's line for a session container it could not remove.
 func leftBehind(id SessionID) string {
-	return fmt.Sprintf("emu: cannot remove the session container %s; emu watch keeps its --timeout and --min-free, and removes it once Docker answers", id)
+	return fmt.Sprintf("cannot remove the session container %s; emu watch keeps its --timeout and --min-free, and removes it once Docker answers", id)
 }
 
 // idleStop ends a container session whose tool wrote nothing for --idle-timeout the way the deadline does: stop,
@@ -157,7 +157,7 @@ func (s idleStop) run(done <-chan struct{}) {
 	select {
 	case <-s.watch.Expired(s.after, done):
 		s.notes.End(driver.EndIdle)
-		_, _ = fmt.Fprintf(s.out, "emu: the tool %s; stopping %s\n", s.watch.Message(), s.name)
+		sys.InterjectTo(s.out, sys.StepLine, "the tool %s; stopping %s", s.watch.Message(), s.name)
 		stopAtDeadline(s.name, done, s.stop)
 	case <-done:
 	}
@@ -168,7 +168,7 @@ func (s idleStop) run(done <-chan struct{}) {
 func stopOnSignal(name string, stop func(string) error) func() {
 	return func() {
 		if err := stop(name); err != nil {
-			fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+			sys.Interject(sys.ErrorLine, "%v", err)
 		}
 	}
 }
@@ -205,7 +205,7 @@ func floorStatus(rc int, breached bool, w io.Writer) int {
 	if !breached || rc != 0 {
 		return rc
 	}
-	_, _ = fmt.Fprintf(w, "emu: the session finished before the kill landed, after Docker's disk went below --min-free; exiting %d\n", exitDiskFloor)
+	sys.Say(w, sys.ErrorLine, "the session finished before the kill landed, after Docker's disk went below --min-free; exiting %d", exitDiskFloor)
 	return exitDiskFloor
 }
 

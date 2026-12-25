@@ -229,7 +229,8 @@ func RunVerifyClient(job importer.VerifyJob, image, what string, limit time.Dura
 			if why == "" {
 				why = err.Error()
 			}
-			_, _ = fmt.Fprintf(out, "\nemu: git bundle of %s on the host failed: %s\n", job.Ref, why)
+			_, _ = io.WriteString(out, "\n") // the command's output may have ended mid-line
+			sys.Say(out, sys.ErrorLine, "git bundle of %s on the host failed: %s", job.Ref, why)
 		}
 	}
 	r := verifyOutcome(job, image, what, runErr, status.started(), timedOut.Load(), took, out)

@@ -58,7 +58,7 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 		return "", nil, err
 	}
 	if wide := ghctx.WideScopes(ctx, gh); len(wide) > 0 {
-		fmt.Fprintf(os.Stderr, "warning: the host's gh token carries the %s scope, wider than staging and filing issues need; use a fine-grained token limited to Issues (docs/reference/github-outbox.md)\n", strings.Join(wide, " and "))
+		sys.Warn("the host's gh token carries the %s scope, wider than staging and filing issues need; use a fine-grained token limited to Issues (docs/reference/github-outbox.md)", strings.Join(wide, " and "))
 	}
 	sys.Info("fetching GitHub context from %s with the host's gh", o.IssuesRepo)
 	files, strangers, err := ghctx.Fetch(ctx, gh, o.IssuesRepo, q,
@@ -70,7 +70,7 @@ func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOpti
 		if len(strangers) > 0 {
 			return "", nil, refuseStrangers(o, verify, strangers)
 		}
-		sys.Info("every issue and comment staged is by an owner, member or collaborator of the public issues_repo %s, so allow_public_tracker is not needed", o.IssuesRepo)
+		sys.Note("every issue and comment staged is by an owner, member or collaborator of the public issues_repo %s, so allow_public_tracker is not needed", o.IssuesRepo)
 	}
 	dir, err := c.MkTemp(config.TempGhctx, 0o755)
 	if err != nil {
@@ -177,7 +177,7 @@ func checkTracker(ctx context.Context, gh ghctx.Runner, o *driver.RunOptions, un
 		return "", nil
 	}
 	line := ghctx.ExposureLine(o.IssuesRepo, vis, string(o.Net), o.Task)
-	fmt.Fprintf(os.Stderr, "warning: %s\n", line)
+	sys.Warn("%s", line)
 	if (o.Yolo || unattended) && !o.AllowPublicTracker {
 		if issuesOnly {
 			return line, nil

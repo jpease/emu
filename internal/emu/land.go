@@ -125,7 +125,7 @@ func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importe
 		if landed.PRDraft, derr = importer.DraftPR(out, c.StateDir, plan, from); derr != nil {
 			landed.PRDraftError = fmt.Sprintf("the series landed, but its pull request draft %s was not written: %s",
 				importer.PRDraftPath(c.StateDir, strings.TrimPrefix(plan.Ref, "refs/heads/")), sys.SanitizeLine(derr.Error()))
-			_, _ = fmt.Fprintln(os.Stderr, "emu: warning: "+landed.PRDraftError)
+			sys.Warn("%s", landed.PRDraftError)
 		}
 	}
 	return &landed, err

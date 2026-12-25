@@ -165,7 +165,7 @@ func PullPublished(ctx context.Context, image, name, want, registry string) (pul
 	if err != nil || !ok {
 		return false, err
 	}
-	fmt.Printf("pulling %s for %s\n", p.Ref(), image)
+	sys.Say(os.Stdout, sys.StepLine, "pulling %s for %s", p.Ref(), image)
 	return true, pullBase(ctx, image, p, want)
 }
 
@@ -182,7 +182,7 @@ var runDocker = func(ctx context.Context, w io.Writer, args ...string) error {
 func pullBase(ctx context.Context, image string, p Published, want string) error {
 	ref := p.Ref()
 	if err := runDocker(ctx, os.Stdout, "pull", ref); err != nil {
-		return sys.Refuse(fmt.Sprintf("pulling %s failed: %v (a private package needs `docker login %s` first)", ref, err, registryHost(p.Repo)), "emu build base --local")
+		return sys.Refuse(fmt.Sprintf("pulling %s failed: %v (a private package needs a login first)\n%s", ref, err, sys.TryLine("docker login "+registryHost(p.Repo))), "emu build base --local")
 	}
 	var out bytes.Buffer
 	if err := runDocker(ctx, &out, "image", "inspect", "--format", "{{json .Config.Labels}}", ref); err != nil {

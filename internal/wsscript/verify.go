@@ -38,11 +38,11 @@ const VerifySessionScript = `#!/bin/bash -p
 set -u -o pipefail
 unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 say() { echo "emu-verify: $*" >&2; }
-nostart() { say "could not start the verify command: $*"; exit 125; }
+nostart() { say "error: could not start the verify command: $*"; exit 125; }
 differs="advisory only: this is not emu import's verify run, which alone decides; here the session's network stays reachable (the proxy, the registry proxy and the key forwarder, whatever the environment says), while emu import runs verify with emu's registry proxy as its only network, so a pass here that needs anything else (GitHub, a git dependency, a download) fails at import"
 case $0 in */*) dir=${0%/*} ;; *) dir=. ;; esac
 if [ $# -ne 0 ]; then
-  say "takes no arguments: it runs the host policy's verify command, which nothing in the session can change"
+  say "error: takes no arguments: it runs the host policy's verify command, which nothing in the session can change"
   exit 2
 fi
 [ -f "$dir/verify-command" ] || nostart "no verify command beside $0"
@@ -103,7 +103,7 @@ if [ -f "$dir/verify-include" ]; then
   done <"$dir/verify-include"
 fi
 say "running the host policy's verify command on a clean clone of HEAD $head (uncommitted changes are not in it) with an empty HOME, stopped after ${limit}s: $cmd"
-say "$differs"
+say "note: $differs"
 set -m
 HOME=$home EMU_VERIFY=1 bash -c "$cmd" </dev/null &
 pid=$!
@@ -120,13 +120,13 @@ kill -- "-$watch" 2>/dev/null
 kill -KILL -- "-$pid" 2>/dev/null
 pid= watch=
 if [ -e "$stopped" ]; then
-  say "stopped at the time limit of ${limit}s on HEAD $head (exit 124; the command's own status was $rc); emu import's run stops it at the same limit"
+  say "error: stopped at the time limit of ${limit}s on HEAD $head (exit 124; the command's own status was $rc); emu import's run stops it at the same limit"
   rc=124
 elif [ "$rc" -eq 0 ]; then
   say "passed (exit 0) on HEAD $head"
 else
-  say "failed (exit $rc) on HEAD $head; a file the command needs that is not committed is not in the clone"
+  say "error: failed (exit $rc) on HEAD $head; a file the command needs that is not committed is not in the clone"
 fi
-say "$differs"
+say "note: $differs"
 exit "$rc"
 `

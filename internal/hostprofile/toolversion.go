@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/jpease/emu/internal/sys"
 )
 
 // TestedVersion is the newest version of a tool whose profile emu's docs record running end to end
@@ -81,8 +83,8 @@ func ToolVersionWarning(t Tool, out string) string {
 		if got[i] < want[i] {
 			return ""
 		}
-		return fmt.Sprintf("%s %d.%d.%d is newer than %s, the newest emu's docs record testing the profile with: a newer %s can add a tool, a setting or a file the profile does not cover, so run a short `emu lead %s` and check which tools it lists (docs/reference/host-agents.md)",
-			t, got[0], got[1], got[2], tested, t, strings.ToLower(t.String()))
+		return fmt.Sprintf("%s %d.%d.%d is newer than %s, the newest emu's docs record testing the profile with: a newer %s can add a tool, a setting or a file the profile does not cover, so run a short session and check which tools it lists (docs/reference/host-agents.md)\n%s",
+			t, got[0], got[1], got[2], tested, t, sys.TryLine("emu lead "+strings.ToLower(t.String())))
 	}
 	return ""
 }

@@ -94,13 +94,13 @@ func (p pfCtl) end(ctx context.Context, mine string) {
 	ctx = context.WithoutCancel(ctx)
 	release, err := p.lock()
 	if err != nil {
-		_, _ = fmt.Fprintf(sys.Stderr(), "emu: vm-pf: %v\n", err)
+		sys.Warn("vm-pf: %v", err)
 		return
 	}
 	defer release()
 	idle, err := othersIdle(p.c.HostStateDir, mine)
 	if err != nil {
-		_, _ = fmt.Fprintf(sys.Stderr(), "emu: vm-pf: %v\n", err)
+		sys.Warn("vm-pf: %v", err)
 		return
 	}
 	verb := "check"
@@ -110,10 +110,10 @@ func (p pfCtl) end(ctx context.Context, mine string) {
 	rc, out := p.run(ctx, verb)
 	switch {
 	case rc != 0:
-		_, _ = fmt.Fprintf(sys.Stderr(), "emu: sudo -n %s %s exited %d: %s\n", p.helper, verb, rc, strings.TrimSpace(out))
+		sys.Warn("sudo -n %s %s exited %d: %s", p.helper, verb, rc, strings.TrimSpace(out))
 	case verb == "down":
 		if err := unmarkPF(p.c.HostStateDir); err != nil {
-			_, _ = fmt.Fprintf(sys.Stderr(), "emu: vm-pf: %v\n", err)
+			sys.Warn("vm-pf: %v", err)
 		}
 	}
 }

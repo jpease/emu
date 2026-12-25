@@ -87,7 +87,7 @@ func TestCheckNotSetUpIsReportedNotFailed(t *testing.T) {
 	if r.Fails() != 0 {
 		t.Errorf("a tool with no profile fails: %v", findings(r, Claude, Warn))
 	}
-	wantFinding(t, r, Claude, Warn, "no profile: `emu host setup claude")
+	wantFinding(t, r, Claude, Warn, "\n  try: emu host setup claude")
 }
 
 // Each way a profile file can give back the shell, a write, the web or another MCP server is named for what it gives

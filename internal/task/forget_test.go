@@ -143,7 +143,7 @@ func TestForgetRefusesARunningTask(t *testing.T) {
 		map[string]string{"feat/74": running})
 
 	_, err := r.forget(ForgetOptions{Names: []repo.TaskName{taskName(t, "i72"), taskName(t, "i74")}})
-	if err == nil || !strings.Contains(err.Error(), "kept task i74: is running (try: emu task cancel i74 ") ||
+	if err == nil || !strings.Contains(err.Error(), "kept task i74: is running\n  try: emu task cancel i74 ") ||
 		!strings.Contains(err.Error(), "nothing was forgotten") {
 		t.Fatalf("forget of a running task = %v; want a refusal naming it", err)
 	}
@@ -168,7 +168,7 @@ func TestForgetKeepsRefsOfWorkNotLandedAndRefusesUnimportedWork(t *testing.T) {
 	r.b.work[i72.Slug] = workspace.WorkState{Commits: 1}
 
 	if _, err := r.forget(ForgetOptions{Names: []repo.TaskName{taskName(t, "i72")}}); err == nil ||
-		!strings.Contains(err.Error(), "kept task i72: holds unimported work: 1 commit (try: emu import --task i72 ") {
+		!strings.Contains(err.Error(), "kept task i72: holds unimported work: 1 commit\n  try: emu import --task i72 ") {
 		t.Errorf("forget of a task holding unimported work = %v; want emu rm's refusal", err)
 	}
 	if out, err := r.forget(ForgetOptions{Landed: true}); err != nil || !strings.Contains(out, "kept task i72: holds unimported work") || !r.hasTask(t, "i72") {
@@ -250,7 +250,7 @@ func TestForgetAfterABackendFailure(t *testing.T) {
 
 	_, err := r.forget(ForgetOptions{Landed: true})
 	if err == nil || !strings.Contains(err.Error(), "cannot remove task i72 (workspace "+i72.Slug.String()+"): the volume is busy; its imported refs were deleted") ||
-		!strings.Contains(err.Error(), "(try: emu task forget i72 ") {
+		!strings.Contains(err.Error(), "\n  try: emu task forget i72 ") {
 		t.Errorf("forget --landed with a failing backend = %v; want the failure named with the retry", err)
 	}
 	if !r.hasTask(t, "i72") || r.refs(t, i72) != "" {

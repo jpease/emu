@@ -97,7 +97,7 @@ func createVerifyNet(ctx context.Context, name string, s repo.Slug, d Deadline, 
 func fetchErrors(ctx context.Context, subnet netip.Prefix, since time.Time) int {
 	out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker("logs", "--since", since.UTC().Format(time.RFC3339Nano), proxy.GoProxyContainer()))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: cannot read the registry proxy's log, so the verify result does not tell a failed dependency fetch apart: %s\n",
+		sys.Warn("cannot read the registry proxy's log, so the verify result does not tell a failed dependency fetch apart: %s",
 			sys.SanitizeLine(strings.TrimSpace(string(out))))
 		return 0
 	}
@@ -148,7 +148,7 @@ func (d Driver) verifyMounts(ctx context.Context, job importer.VerifyJob, stage 
 	}
 	lfs, err := repo.LFSTreePointers(ctx, job.Repo, job.Commit)
 	if err != nil {
-		sys.Info("note: cannot read the Git LFS pointers of %s: %v; its LFS files are pointer text in the verify run", job.Commit, err)
+		sys.Note("cannot read the Git LFS pointers of %s: %v; its LFS files are pointer text in the verify run", job.Commit, err)
 		lfs = nil
 	}
 	if len(job.Include) > 0 || len(lfs) > 0 {

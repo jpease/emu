@@ -114,14 +114,14 @@ emu_buildout() {
   local id wt p w skip
   while IFS=$'\t' read -r id wt; do
     if [ -z "$wt" ] || [ ! -d "$wt" ]; then
-      echo "emu: worktree ${wt:-$id} is not in the workspace; its build output, if any, is not cleaned" >&2
+      echo "emu: note: worktree ${wt:-$id} is not in the workspace; its build output, if any, is not cleaned" >&2
       continue
     fi
     if ! (
       if [ "$id" != . ]; then export GIT_DIR="$4/.git/worktrees/$id" GIT_WORK_TREE="$wt"; fi
       cd "$wt" && git ls-files -o -i --exclude-from="$2" --directory -z
     ) > "$3"; then
-      echo "emu: cannot list the build output of worktree $wt; it is not cleaned" >&2
+      echo "emu: warning: cannot list the build output of worktree $wt; it is not cleaned" >&2
       continue
     fi
     while IFS= read -r -d '' p; do
@@ -131,7 +131,7 @@ emu_buildout() {
         case $w/ in "$p"/*) skip=1 ;; esac
       done < "$1"
       if [ -n "$skip" ]; then
-        echo "emu: $p holds a worktree; it is not cleaned" >&2
+        echo "emu: note: $p holds a worktree; it is not cleaned" >&2
       else
         printf '%s\0' "$p"
       fi

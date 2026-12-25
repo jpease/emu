@@ -47,7 +47,7 @@ func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repop
 		}
 		if complete {
 			if branch != nil {
-				sys.Info("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", branch, ws)
+				sys.Note("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", branch, ws)
 			}
 			return false, nil
 		}
@@ -100,7 +100,7 @@ func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, er
 // removed again on failure; a pre-existing one is left for the next attempt.
 func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, baseFrom string, create bool) (err error) {
 	if repopkg.HasUncommitted(ctx, repo) {
-		sys.Info("note: %s has uncommitted changes; only commits are cloned", repo)
+		sys.Note("%s has uncommitted changes; only commits are cloned", repo)
 	}
 	src, err := repopkg.ResolveSeedSource(ctx, repo, branch)
 	if err != nil {

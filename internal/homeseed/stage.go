@@ -3,6 +3,7 @@ package homeseed
 import (
 	"archive/tar"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -92,7 +93,7 @@ func (s Seed) WriteTar(w io.Writer) error {
 
 // drift is the error for a path that changed between Check and the copy.
 func drift(it item) error {
-	return sys.Errorf("%s: %s changed after it was checked; run emu run again", it.label, it.src)
+	return sys.Refuse(fmt.Sprintf("%s: %s changed after it was checked", it.label, it.src), "emu run")
 }
 
 func writeLink(tw *tar.Writer, it item) error {

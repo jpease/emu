@@ -2,13 +2,13 @@ package docker
 
 import (
 	"context"
-	"fmt"
 	"os"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/homewatch"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 	"github.com/jpease/emu/internal/wsscript"
 )
@@ -36,6 +36,6 @@ func watchHome(c *config.Config, ctx context.Context, slug repo.Slug) {
 		err = homewatch.Report(os.Stderr, workspace.HomeManifestPath(c, slug), string(workspace.KindContainer), homewatch.Parse(string(out)), seeded)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: HOME manifest: %v\n", err)
+		sys.Warn("HOME manifest: %v", err)
 	}
 }

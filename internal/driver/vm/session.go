@@ -213,7 +213,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 func (d *Driver) planImage(p *sessionPlan, o *driver.RunOptions) error {
 	if !d.plat.linux {
 		if o.Given["--shm"] {
-			sys.Info("note: --shm does not apply to a macOS VM (no /dev/shm to size); ignored")
+			sys.Note("--shm does not apply to a macOS VM (no /dev/shm to size); ignored")
 		}
 		return nil
 	}
@@ -222,7 +222,7 @@ func (d *Driver) planImage(p *sessionPlan, o *driver.RunOptions) error {
 		return err
 	}
 	if note != "" {
-		sys.Info("%s", note)
+		sys.Note("%s", note)
 	}
 	p.image, p.imageName, p.shm = id, o.Image, o.ShmOr(d.Defaults().Shm)
 	return nil
@@ -472,7 +472,7 @@ func (s *session) handleSignals() {
 			}
 		case sig == syscall.SIGINT && interrupts == 0:
 			interrupts++
-			fmt.Fprintln(os.Stderr, "emu: exporting the workspace; press ^C again to stop now and keep the clone for recovery")
+			sys.Info("exporting the workspace; press ^C again to stop now and keep the clone for recovery")
 		default:
 			s.cancel()
 		}
@@ -686,7 +686,7 @@ func (s *session) startDeadline() {
 	}
 	s.p.deadline = s.d.fx.clk.now().Add(s.p.timeout.Duration())
 	if e := s.p.loginExpires; !e.IsZero() && e.Before(s.p.deadline) {
-		fmt.Fprintf(os.Stderr, "warning: the shared login ends at %s, before the session's deadline (--timeout %s)\n",
+		sys.Warn("the shared login ends at %s, before the session's deadline (--timeout %s)",
 			e.Local().Format("2006-01-02 15:04 MST"), s.p.timeout)
 	}
 }
@@ -818,7 +818,7 @@ func (s *session) watchFloor() {
 			}
 			if n, low := w.Low(); low {
 				s.breached.Store(true)
-				fmt.Fprintf(os.Stderr, "\r\nemu: %s; stopping the VM without an export\r\n", w.Reason(n))
+				sys.Interject(sys.ErrorLine, "%s; stopping the VM without an export", w.Reason(n))
 				close(s.low)
 				s.cancel()
 				return
@@ -883,7 +883,7 @@ func (s *session) watchEgress() {
 			}
 			s.egressLost.Store(true)
 			lost = errEgressLost
-			fmt.Fprintf(os.Stderr, "\r\nemu: %s; the session was stopped\r\n", why)
+			sys.Interject(sys.ErrorLine, "%s; the session was stopped", why)
 			close(s.lost)
 			s.cancel()
 			return
@@ -918,7 +918,7 @@ func (s *session) endSlotHosts(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, slotHostsEndWait)
 	defer cancel()
 	if err := proxy.EndSlotHosts(ctx, s.d.c, s.slot.proxySlot(), s.d.reconfigure); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: the repo's hosts could not be dropped from VM slot %d (%v); the slot's next session or emu reap drops them\n",
+		sys.Warn("the repo's hosts could not be dropped from VM slot %d (%v); the slot's next session or emu reap drops them",
 			s.slot.proxySlot(), err)
 	}
 }
@@ -1087,7 +1087,7 @@ func (s *session) dockerIn(ctx context.Context) error {
 		return nil
 	}
 	if err := s.push.ssh(ctx, s.p.admin, dockerReadyCommand(s.p.image), cmdIO{}); err != nil {
-		return sys.Errorf("the guest's Docker did not start or lacks the session image %s: %v (run: emu vm golden linux)", s.p.image, err)
+		return sys.Errorf("the guest's Docker did not start or lacks the session image %s: %v\n%s", s.p.image, err, sys.TryLine("emu vm golden linux"))
 	}
 	return nil
 }
@@ -1226,7 +1226,7 @@ func (s *session) applySyncs(ctx context.Context) error {
 			if ps.reset != "" || statusOf(err) == 255 || ctx.Err() != nil {
 				return sys.Errorf("the queued sync %s failed in the guest: %v", filepath.Base(ps.bundle), err)
 			}
-			fmt.Fprintf(os.Stderr, "warning: the queued sync %s failed in the guest and was not applied: %v\n", ps.refspec, err)
+			sys.Warn("the queued sync %s failed in the guest and was not applied: %v", ps.refspec, err)
 			continue
 		}
 		sys.Info("applied the queued sync %s", ps.refspec)
@@ -1250,7 +1250,7 @@ func (s *session) seeded(ctx context.Context) (bool, error) {
 func (s *session) seed(ctx context.Context) error {
 	w := s.w
 	if !w.has(w.pending(seedBundle)) {
-		return sys.Errorf("the store holds no clone of %s and no seed; run emu run --fresh", s.p.slug)
+		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), "emu run --fresh")
 	}
 	info, err := w.readSeed()
 	if err != nil {
@@ -1311,7 +1311,7 @@ func (s *session) runTool(ctx context.Context) (int, error) {
 		if s.ctx.Err() != nil {
 			return 0, s.ctx.Err()
 		}
-		fmt.Fprintf(os.Stderr, "emu: cannot start ssh for the tool: %v\n", err)
+		sys.Say(sys.Stderr(), sys.ErrorLine, "cannot start ssh for the tool: %v", err)
 		s.endPhase()
 		return 127, nil
 	}
@@ -1328,12 +1328,12 @@ func (s *session) runTool(ctx context.Context) (int, error) {
 		case <-deadline:
 			deadline = nil
 			s.p.notes.End(driver.EndDeadline)
-			fmt.Fprintf(os.Stderr, "\r\nemu: timeout reached (--timeout %s); ending the session\r\n", s.p.timeout)
+			sys.Interject(sys.StepLine, "timeout reached (--timeout %s); ending the session", s.p.timeout)
 			s.endTool(t)
 		case <-silent:
 			silent = nil
 			s.p.notes.End(driver.EndIdle)
-			fmt.Fprintf(os.Stderr, "\r\nemu: the tool %s; ending the session\r\n", idle.Message())
+			sys.Interject(sys.StepLine, "the tool %s; ending the session", idle.Message())
 			s.endTool(t)
 		case <-low:
 			low = nil
@@ -1372,7 +1372,7 @@ func (s *session) noteVMExit() {
 	default:
 		s.p.notes.End(driver.EndVMExited)
 	}
-	fmt.Fprintf(os.Stderr, "\r\nemu: emu-vm exited (status %d) during the session; ending it\r\n", s.vm.rc())
+	sys.Interject(sys.ErrorLine, "emu-vm exited (status %d) during the session; ending it", s.vm.rc())
 }
 
 // endTool ends the tool's ssh, which hangs up the guest's terminal; SIGKILL follows when it lingers.
@@ -1409,7 +1409,7 @@ func (s *session) finish(ctx context.Context) bool {
 		s.ownership(ctx)
 	}
 	if err := sys.InSpan(ctx, "export", s.export); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: the export into %s failed: %v\n", s.w, err)
+		sys.Say(sys.Stderr(), sys.ErrorLine, "the export into %s failed: %v", s.w, err)
 		return false
 	}
 	return true
@@ -1442,11 +1442,11 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 		switch rc := s.vm.forceStop(); rc {
 		case 0, vmForced:
 		case vmDeadline:
-			fmt.Fprintln(os.Stderr, "emu: emu-vm stopped the VM at the deadline plus the export grace")
+			sys.Warn("emu-vm stopped the VM at the deadline plus the export grace")
 		case vmFloor:
-			fmt.Fprintln(os.Stderr, "emu: emu-vm stopped the VM below --min-free")
+			sys.Warn("emu-vm stopped the VM below --min-free")
 		default:
-			fmt.Fprintf(os.Stderr, "emu: emu-vm exited with status %d\n", rc)
+			sys.Warn("emu-vm exited with status %d", rc)
 		}
 	}
 	if s.sock != "" {
@@ -1462,7 +1462,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 		sys.Info("kept %s: emu import or the next emu run on this repo boots it and exports its workspace", s.clone)
 	default:
 		if err := s.d.fx.removeAll(s.clone); err != nil {
-			fmt.Fprintf(os.Stderr, "emu: cannot delete %s: %v\n", s.clone, err)
+			sys.Warn("cannot delete %s: %v", s.clone, err)
 		}
 	}
 	if s.hasSlot {
@@ -1494,7 +1494,7 @@ func floorStatus(rc int, breached bool, w io.Writer) int {
 	if !breached || rc != 0 {
 		return rc
 	}
-	_, _ = fmt.Fprintf(w, "emu: the session finished after vm_dir's volume went below --min-free; exiting %d\n", exitDiskFloor)
+	sys.Say(w, sys.WarnLine, "the session finished after vm_dir's volume went below --min-free; exiting %d", exitDiskFloor)
 	return exitDiskFloor
 }
 
@@ -1505,7 +1505,7 @@ func floorStatus(rc int, breached bool, w io.Writer) int {
 // and closed before this returns.
 func (s *session) export(ctx context.Context) error {
 	d := s.d
-	sys.Info("exporting the workspace into %s", s.w)
+	sys.Section(sys.Stderr(), "exporting the workspace into %s", s.w)
 	staging, err := s.w.staging()
 	if err != nil {
 		return err
@@ -1572,7 +1572,7 @@ func (s *session) warnHomeSize() {
 		return
 	}
 	if w := driver.HomeSizeWarning(s.p.slug, sys.Size(fi.Size()), s.p.maxHome); w != "" {
-		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+		sys.Warn("%s", w)
 	}
 }
 
@@ -1591,12 +1591,12 @@ func (s *session) warnBuildSize(ctx context.Context, g guest) {
 		var size sys.Size
 		if size, err = driver.ParseKiB(out); err == nil {
 			if w := driver.BuildSizeWarning(s.p.slug, size, s.p.maxBuild); w != "" {
-				fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+				sys.Warn("%s", w)
 			}
 			return
 		}
 	}
-	fmt.Fprintf(os.Stderr, "warning: cannot measure build output of %s: %v\n", s.p.slug, err)
+	sys.Warn("cannot measure build output of %s: %v", s.p.slug, err)
 }
 
 // exporter writes the export's files into staging, all of them within one budget.
@@ -1608,7 +1608,7 @@ type exporter struct {
 }
 
 func (e *exporter) over() error {
-	return sys.Errorf("the export exceeds %s, half the state volume's free space above %s; free space, then run emu import to recover the clone",
+	return sys.Errorf("the export exceeds %s, half the state volume's free space above %s; free space, then recover the clone\n"+sys.TryLine("emu import"),
 		e.limit, sys.DefaultMinFree)
 }
 
@@ -1617,7 +1617,7 @@ func (e *exporter) status(ctx context.Context, haves string) error {
 	s := e.s
 	out, err := e.g.capture(ctx, s.d.agent(), s.lay().statusCommand(s.p.patterns), strings.NewReader(haves), statusOutputLimit)
 	if errors.Is(err, errGuestOutputCap) {
-		return sys.Errorf("status probe: its output is over %s; the guest's shell printed more than the probe's report; run emu import to recover the clone",
+		return sys.Errorf("status probe: its output is over %s; the guest's shell printed more than the probe's report; the clone can be recovered\n"+sys.TryLine("emu import"),
 			sys.Size(statusOutputLimit))
 	}
 	if sys.Size(len(out)) > e.left {

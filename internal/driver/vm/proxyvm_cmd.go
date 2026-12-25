@@ -88,7 +88,7 @@ type ProxyStopCommand struct{}
 func (ProxyStopCommand) Exec(c *config.Config) error {
 	ran, err := StopProxyVM(c, false)
 	if err == nil && ran {
-		fmt.Println("proxy VM stopped")
+		sys.Say(os.Stdout, sys.StepLine, "proxy VM stopped")
 	} else if err == nil {
 		fmt.Println("proxy VM: not running")
 	}
@@ -125,7 +125,7 @@ func (d *Driver) reapProxyVM() error {
 	if !st.Ready {
 		return nil
 	}
-	sys.Info("the proxy VM's supervisor (pid %d) ended without stopping cleanly; clearing what it left", st.PID)
+	sys.Warn("the proxy VM's supervisor (pid %d) ended without stopping cleanly; clearing what it left", st.PID)
 	p.clearRun()
 	return nil
 }

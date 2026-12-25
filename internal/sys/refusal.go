@@ -18,13 +18,16 @@ func (r Refusal) Error() string {
 	if r.Try == "" {
 		return r.What
 	}
-	return r.What + "\n  try: " + r.Try
+	return r.What + "\n" + TryLine(r.Try)
 }
+
+// tryMark is what stands between a message and the command of its try line.
+const tryMark = "\n  try: "
 
 // RefusalOf is the refusal whose Error text is msg, for a refusal that crossed a boundary as a string; a text with no
 // try line is a RefuseNoTry's.
 func RefusalOf(msg string) Refusal {
-	what, try, _ := strings.Cut(msg, "\n  try: ")
+	what, try, _ := strings.Cut(msg, tryMark)
 	return Refusal{What: what, Try: try}
 }
 

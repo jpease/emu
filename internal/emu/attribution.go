@@ -1,10 +1,10 @@
 package emu
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -23,7 +23,7 @@ func claudeSettings(root string) (string, error) {
 	}
 	s, skipped, err := tool.ClaudeAttribution(tool.ClaudeSettingsFiles(dir, root))
 	for _, f := range skipped {
-		fmt.Fprintf(os.Stderr, "warning: %s is not valid claude settings; the session gets no commit-attribution keys from it\n", f)
+		sys.Warn("%s is not valid claude settings; the session gets no commit-attribution keys from it", f)
 	}
 	return s, err
 }

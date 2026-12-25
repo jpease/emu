@@ -147,7 +147,7 @@ func notRunRefusal(reason string) error {
 func recordManual(store string, r VerifyResult) {
 	prev, err := loadVerifyResults(store)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: cannot read the earlier verify results (%v); replacing them\n", err)
+		sys.Warn("cannot read the earlier verify results (%v); replacing them", err)
 		prev = map[string]VerifyResult{}
 	}
 	prev[r.Commit] = r
@@ -157,6 +157,6 @@ func recordManual(store string, r VerifyResult) {
 	}
 	slices.SortFunc(rs, func(a, b VerifyResult) int { return strings.Compare(a.Commit, b.Commit) })
 	if err := saveVerifyResults(store, rs); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: the verify result was not saved, so emu review will not show it: %v\n", err)
+		sys.Warn("the verify result was not saved, so emu review will not show it: %v", err)
 	}
 }

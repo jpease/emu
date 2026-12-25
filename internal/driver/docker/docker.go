@@ -145,7 +145,7 @@ func imageAssetsLabel(ctx context.Context, image string) (have string, ok bool) 
 func ensureImage(ctx context.Context, c *config.Config) error {
 	have, ok := imageAssetsLabel(ctx, c.Image)
 	if !ok {
-		return sys.Errorf("image %s not found; run: emu build refresh", c.Image)
+		return sys.Refuse(fmt.Sprintf("image %s not found", c.Image), "emu build refresh")
 	}
 	want, a, err := EffectiveImageAssets(c.HostStateDir)
 	if err != nil {

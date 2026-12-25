@@ -47,7 +47,7 @@ func runHookEnv(t *testing.T, name string, cmds map[string]string, env []string,
 func TestCommitHookScript(t *testing.T) {
 	cmds := map[string]string{"commit_hook": `echo "pre $# $0"; exit 4`, "commit_msg_hook": `echo "msg $1"`}
 	out, rc := runHook(t, "pre-commit", cmds)
-	if rc != 4 || !strings.HasPrefix(out, "pre 0 emu-pre-commit\n") || !strings.Contains(out, "emu: the repo's commit_hook (echo") {
+	if rc != 4 || !strings.HasPrefix(out, "pre 0 emu-pre-commit\n") || !strings.Contains(out, "emu: error: the repo's commit_hook (echo") {
 		t.Errorf("pre-commit: rc %d\n%s", rc, out)
 	}
 	if out, rc := runHook(t, "commit-msg", cmds, ".git/COMMIT_EDITMSG"); rc != 0 || out != "msg .git/COMMIT_EDITMSG\n" {

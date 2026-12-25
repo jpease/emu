@@ -39,8 +39,9 @@ func sourceBehindCheck(ctx context.Context, env doctorEnv) (doctorCheck, bool) {
 	if n == 1 {
 		noun = "commit"
 	}
-	return doctorCheck{Route: doctorReaper, Name: "source checkout", State: checkSkipped,
-		Detail: fmt.Sprintf("emu is %d %s behind %s; run just install there", n, noun, checkout)}, true
+	install := tryTail{joint: "; run ", command: "just install", after: " there"}
+	return doctorCheck{Route: doctorReaper, Name: "source checkout", State: checkSkipped, try: install,
+		Detail: fmt.Sprintf("emu is %d %s behind %s", n, noun, checkout) + install.joint + install.command + install.after}, true
 }
 
 // commitsBehind is how many commits the checkout's HEAD has that revision does not.

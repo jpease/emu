@@ -45,7 +45,7 @@ func loadEnv(c *config.Config) (*env, error) {
 		return nil, err
 	}
 	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
-		return nil, sys.Errorf("%s", strings.Join(problems, "; "))
+		return nil, sys.Errorf("%s", strings.Join(problems, "\n  "))
 	}
 	var o driver.RunOptions
 	p.Apply(&o, "", driver.Defaults{}) // the global keys only: "" matches no [repo] table
@@ -55,7 +55,7 @@ func loadEnv(c *config.Config) (*env, error) {
 	}
 	exe := filepath.Join(c.ExeDir, "emu-vm")
 	if problems := emuVMProblems(context.Background(), exe); len(problems) > 0 {
-		return nil, sys.Errorf("%s", strings.Join(problems, "; "))
+		return nil, sys.Errorf("%s", strings.Join(problems, "\n  "))
 	}
 	k := keys{dir: filepath.Join(c.ConfigDir, "vm")}
 	if strings.ContainsAny(k.dir, "\"\\\n") {
@@ -98,7 +98,7 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
 	defer release()
 	e.img.sweepScratch(pidAlive, lockHeld)
 	if exists(e.img.base()) {
-		return sys.Errorf("%s exists; run: emu vm golden provision (delete it first to make a new base image)", e.img.base())
+		return sys.Refuse(e.img.base()+" exists (delete it first to make a new base image)", "emu vm golden provision")
 	}
 	if err := e.ensureKey(ctx, e.keys.admin(), "emu-vm-admin"); err != nil {
 		return err
@@ -120,7 +120,7 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
 			return err
 		}
 		if manual = why != ""; manual {
-			sys.Info("the base image needs the manual Setup Assistant step: %s", why)
+			sys.Note("the base image needs the manual Setup Assistant step: %s", why)
 		}
 	}
 	if manual {
@@ -131,7 +131,7 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
 	if err != nil {
 		return err
 	}
-	sys.Info("base image ready: %s; next: emu vm golden provision", e.img.base())
+	sys.Info("base image ready: %s\n%s", e.img.base(), sys.TryLine("emu vm golden provision"))
 	return nil
 }
 
@@ -210,7 +210,7 @@ func (e *env) fetchIPSW(ctx context.Context, arg string) (string, error) {
 	return dst, os.WriteFile(done, nil, 0o644)
 }
 
-const setupSteps = `
+var setupSteps = `
 The base image is booting in a window. The one manual step (design 4.2, stage 1):
   1. Finish Setup Assistant: create the admin account; do not sign in with an Apple Account.
   2. System Settings > General > Sharing: turn on Remote Login.
@@ -218,7 +218,8 @@ The base image is booting in a window. The one manual step (design 4.2, stage 1)
        sudo mkdir -p /private/tmp/emu && sudo mount_virtiofs emu /private/tmp/emu && sudo /bin/bash /private/tmp/emu/admin-setup.sh
      It asks for the admin's password once more and replaces it with one nobody keeps; emu logs in by key from then on.
 emu waits for admin-setup.sh, pins the host key it reports, then shuts the VM down over ssh. If the VM stops first,
-run emu vm golden create again: it reuses the installed image.
+start again: the installed image is reused.
+` + sys.TryLine("emu vm golden create") + `
 
 `
 
@@ -315,7 +316,7 @@ func (e *env) fillSetupShare(share string) error {
 func (e *env) waitSetup(ctx context.Context, p *vmProc, share string) (string, error) {
 	for !exists(filepath.Join(share, "admin-user")) {
 		if p.exited() {
-			return "", sys.Errorf("emu-vm exited (status %d) before admin-setup.sh finished; run emu vm golden create again", p.rc())
+			return "", sys.Errorf("emu-vm exited (status %d) before admin-setup.sh finished\n%s", p.rc(), sys.TryLine("emu vm golden create"))
 		}
 		select {
 		case <-ctx.Done():
@@ -533,16 +534,16 @@ func (e *env) needFree(estimate sys.Size, what string) error {
 // provisionPreflight checks what provisioning needs from `golden create` and returns the guest admin's name.
 func (e *env) provisionPreflight(ctx context.Context) (string, error) {
 	if !exists(e.img.base()) {
-		return "", sys.Errorf("no base image at %s; run: emu vm golden create IPSW", e.img.base())
+		return "", sys.Refuse("no base image at "+e.img.base(), "emu vm golden create IPSW")
 	}
 	if held, err := lockHeld(e.img.base()); err != nil || held {
 		return "", sys.Errorf("%s is running or unreadable (%v); provisioning clones a stopped base", e.img.base(), err)
 	}
 	if !exists(e.keys.known()) || !exists(e.keys.admin()) {
-		return "", sys.Errorf("%s or %s is missing; run: emu vm golden create", e.keys.known(), e.keys.admin())
+		return "", sys.Refuse(fmt.Sprintf("%s or %s is missing", e.keys.known(), e.keys.admin()), "emu vm golden create")
 	}
 	if !exists(e.pfHelper) {
-		return "", sys.Errorf("%s is missing; the provisioning guest runs under the vm-pf rules (run: emu vm install)", e.pfHelper)
+		return "", sys.Refuse(e.pfHelper+" is missing; the provisioning guest runs under the vm-pf rules", "emu vm install")
 	}
 	if err := e.ensureKey(ctx, e.keys.agent(), "emu-vm-agent"); err != nil {
 		return "", err
@@ -688,7 +689,7 @@ func goldenChecks(ctx context.Context, c *config.Config) []string {
 	}
 	g := newest(gs)
 	if g == "" {
-		return []string{"no golden image in " + e.img.dir + " (run: emu vm golden create IPSW, then emu vm golden provision)"}
+		return []string{"no golden image in " + e.img.dir + "\n" + sys.TryLine("emu vm golden create IPSW") + "\n" + sys.TryLine("emu vm golden provision")}
 	}
 	var problems []string
 	for _, b := range []string{e.img.base(), e.img.golden(g)} {
@@ -702,7 +703,7 @@ func goldenChecks(ctx context.Context, c *config.Config) []string {
 	}
 	for _, f := range []string{e.keys.known(), e.keys.agent()} {
 		if !exists(f) {
-			problems = append(problems, f+" is missing (run: emu vm golden create)")
+			problems = append(problems, f+" is missing\n"+sys.TryLine("emu vm golden create"))
 		}
 	}
 	if err := checkSessionIDGolden(e.img.golden(g)); err != nil {
@@ -719,13 +720,13 @@ func goldenChecks(ctx context.Context, c *config.Config) []string {
 	now := e.fx.clk.now()
 	fmt.Printf("golden image %s: guest macOS %s, %d days old\n", g, gos, goldenAge(g, now))
 	for _, w := range goldenWarnings(g, now, gos, hostVer) {
-		fmt.Println("warning: " + w)
+		sys.Say(os.Stdout, sys.WarnLine, "%s", w)
 	}
 	sys.Info("booting a throwaway clone of %s for the in-guest checks", e.img.golden(g))
 	if err := e.bootCheck(ctx, e.img.golden(g), admin); err != nil {
 		return []string{fmt.Sprintf("%s: %v", g, err)}
 	}
-	fmt.Printf("golden image %s: OK\n", g)
+	fmt.Printf("golden image %s: %s\n", g, sys.Mark(os.Stdout, sys.StepLine, "OK"))
 	return nil
 }
 

@@ -36,8 +36,8 @@ func TestRunWatchSpawnFailure(t *testing.T) {
 		t.Fatal("want an error for a missing binary")
 	}
 	var b bytes.Buffer
-	b.WriteString(watchWarning(err) + "\n")
-	if strings.Count(b.String(), "\n") != 1 || !strings.Contains(b.String(), "warning") {
+	sys.Say(&b, sys.WarnLine, "%s", watchWarning(err))
+	if strings.Count(b.String(), "\n") != 1 || !strings.HasPrefix(b.String(), "warning: ") {
 		t.Errorf("warning = %q", b.String())
 	}
 }

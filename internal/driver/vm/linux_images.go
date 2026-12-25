@@ -223,11 +223,11 @@ func sessionExtensions(ctx context.Context, c *config.Config, st registry.Store,
 	for _, s := range names {
 		n, err := imageext.ParseName(s)
 		if err != nil {
-			sys.Info("not loading %s into the Linux golden: %v", s, err)
+			sys.Warn("not loading %s into the Linux golden: %v", s, err)
 			continue
 		}
 		if state := im.Check(ctx, c.ConfigDir, n, c.Image); state != imageext.Current && state != imageext.Edited {
-			sys.Info("not loading %s into the Linux golden: %s", n.Tag(), state.Short(n))
+			sys.Warn("not loading %s into the Linux golden: %s", n.Tag(), state.Short(n))
 			continue
 		}
 		ext, err := st.Local(n.Tag())
@@ -235,7 +235,7 @@ func sessionExtensions(ctx context.Context, c *config.Config, st registry.Store,
 			return nil, err
 		}
 		if ext.Labels[dockerdriver.LabelAssets] != base.Assets {
-			sys.Info("not loading %s into the Linux golden: built on an earlier base than the golden's (emu build refresh, then emu vm golden linux)", n.Tag())
+			sys.Warn("not loading %s into the Linux golden: built on an earlier base than the golden's\n%s\n%s", n.Tag(), sys.TryLine("emu build refresh"), sys.TryLine("emu vm golden linux"))
 			continue
 		}
 		out = append(out, goldenImage{Ref: n.Tag(), Host: ext.ID(), Local: n.Tag(), Ext: string(n),
@@ -373,7 +373,7 @@ func loadInto(ctx context.Context, gu guest, l login, ims []*goldenImage, st reg
 		default:
 			var err error
 			if got, err = st.Local(im.Local); err != nil {
-				return fmt.Errorf("the image cache holds no %s any more (run emu build, then emu vm golden linux): %w", im.Local, err)
+				return fmt.Errorf("the image cache holds no %s any more: %w\n"+sys.TryLine("emu build")+"\n"+sys.TryLine("emu vm golden linux"), im.Local, err)
 			}
 		}
 		if got.ID() != im.Host {
@@ -425,7 +425,7 @@ func (im *goldenImage) matches(labels map[string]string) error {
 	}
 	for _, k := range slices.Sorted(maps.Keys(want)) {
 		if labels[k] != want[k] {
-			return sys.Errorf("the golden's Docker holds %s with %s=%q, not the %q its record names; nothing was published (run emu vm golden linux again)",
+			return sys.Errorf("the golden's Docker holds %s with %s=%q, not the %q its record names; nothing was published\n"+sys.TryLine("emu vm golden linux"),
 				im.Ref, k, labels[k], want[k])
 		}
 	}

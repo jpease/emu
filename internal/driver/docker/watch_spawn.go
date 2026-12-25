@@ -29,7 +29,7 @@ func planWatchSpawn(exe, home string, pid int, start sys.ProcStart, p containerP
 // watchWarning is the one line printed when the watcher cannot start: the session still runs, with its deadline
 // and floor enforced by emu run alone.
 func watchWarning(err error) string {
-	return fmt.Sprintf("emu: warning: cannot start the session watcher (%v); the timeout and --min-free are enforced only while emu run lives", err)
+	return fmt.Sprintf("cannot start the session watcher (%v); the timeout and --min-free are enforced only while emu run lives", err)
 }
 
 // Span names of the watcher: its spawn, the time it backs the session, and its end at teardown.
@@ -49,7 +49,7 @@ func startWatcher(ctx context.Context, p containerPlan, o *driver.RunOptions, w 
 	child, err := spawnWatcher(p, o)
 	span.End(err)
 	if err != nil {
-		_, _ = fmt.Fprintln(w, watchWarning(err))
+		sys.Say(w, sys.WarnLine, "%s", watchWarning(err))
 		return func() {}
 	}
 	_, life := sys.StartSpan(context.Background(), spanWatcher, sys.WithKind(sys.KindChild))

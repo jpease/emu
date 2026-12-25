@@ -184,10 +184,10 @@ func extrasFor(p *policy.Policy, root string) proxy.Extras {
 func warnStaleProxy(w io.Writer, c *config.Config, running func() (string, bool)) {
 	msg, err := policy.StaleProxyWarning(c, running)
 	if err != nil {
-		msg = fmt.Sprintf("warning: cannot compare the running proxy with the current policy: %v", err)
+		msg = fmt.Sprintf("cannot compare the running proxy with the current policy: %v", err)
 	}
 	if msg != "" {
-		_, _ = fmt.Fprintln(w, msg)
+		sys.Say(w, sys.WarnLine, "%s", msg)
 	}
 }
 
@@ -257,14 +257,14 @@ func (o policyCheckCommand) report(w io.Writer, c *config.Config, p *policy.Poli
 		return err
 	}
 	for _, r := range rows {
-		verdict, tool := "denied", r.Tool
+		verdict, kind, tool := "denied", sys.WarnLine, r.Tool
 		if r.Allowed {
-			verdict = "allowed"
+			verdict, kind = "allowed", sys.StepLine
 		}
 		if tool == "" {
 			tool = "-"
 		}
-		_, _ = fmt.Fprintf(w, "%-4s %-6s %-8s %s\n", r.Profile, tool, verdict, r.Detail)
+		_, _ = fmt.Fprintf(w, "%-4s %-6s %s %s\n", r.Profile, tool, sys.Mark(w, kind, fmt.Sprintf("%-8s", verdict)), r.Detail)
 	}
 	return nil
 }
@@ -462,7 +462,7 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 		return err
 	}
 	if !ok {
-		_, _ = fmt.Fprintln(w, "not added")
+		sys.Say(w, sys.NoteLine, "not added")
 		return nil
 	}
 	if o.root != "" {
@@ -470,14 +470,14 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(w, "added %s to %s of [repo.%q] in %s\n", o.host, key, table, path)
-		_, _ = fmt.Fprintln(w, "no reload needed: each session of the repo gets it when it starts, and sessions already running keep the hosts they started with")
+		sys.Say(w, sys.StepLine, "added %s to %s of [repo.%q] in %s", o.host, key, table, path)
+		sys.Say(w, sys.NoteLine, "no reload needed: each session of the repo gets it when it starts, and sessions already running keep the hosts they started with")
 		return nil
 	}
 	if err := policy.AddAllowHost(c, key, o.host); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "added %s to %s in %s\n", o.host, key, path)
-	_, _ = fmt.Fprintln(w, "run 'emu reload' so the proxy serves it: new sessions get it at once, and sessions already running once the restart is done (their open connections are reset and the proxy is unreachable meanwhile)")
+	sys.Say(w, sys.StepLine, "added %s to %s in %s", o.host, key, path)
+	sys.Say(w, sys.NoteLine, "reload the proxy so it serves it: new sessions get it at once, and sessions already running once the restart is done (their open connections are reset and the proxy is unreachable meanwhile)\n%s", sys.TryLine("emu reload"))
 	return nil
 }

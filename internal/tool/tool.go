@@ -697,7 +697,7 @@ var plaintextWarned sync.Once
 // warnPlaintext tells, once per process, that the env file still holds its secrets in plaintext.
 func warnPlaintext(path string) {
 	plaintextWarned.Do(func() {
-		fmt.Fprintf(os.Stderr, "warning: %s holds its secrets in plaintext; run `emu secrets encrypt` to encrypt it (key in the login Keychain)\n", path)
+		sys.Warn("%s holds its secrets in plaintext; encrypt it (key in the login Keychain)\n%s", path, sys.TryLine("emu secrets encrypt"))
 	})
 }
 

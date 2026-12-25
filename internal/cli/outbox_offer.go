@@ -21,7 +21,7 @@ func afterSession(c *config.Config, repoArg string, err error, con sys.Console) 
 	}
 	obs, lerr := loadOutboxes(c, cmp.Or(repoArg, "."), nil)
 	if lerr != nil {
-		fmt.Fprintf(os.Stderr, "note: cannot read the session's outbox: %v\n", lerr)
+		sys.Note("cannot read the session's outbox: %v", lerr)
 		return
 	}
 	ready, unset := outboxOffer(obs)
@@ -29,7 +29,7 @@ func afterSession(c *config.Config, repoArg string, err error, con sys.Console) 
 	case ready == 0:
 		return
 	case unset:
-		fmt.Fprintf(os.Stderr, "note: the session left %d outbox draft(s), and issues_repo is unset in the repo's [repo] table of policy.toml, so emu outbox --file refuses; emu outbox shows them\n", ready)
+		sys.Note("the session left %d outbox draft(s), and issues_repo is unset in the repo's [repo] table of policy.toml, so emu outbox --file refuses; they are shown by\n%s", ready, sys.TryLine("emu outbox"))
 		return
 	}
 	ok, aerr := con.Ask(fmt.Sprintf("File %d outbox draft(s) now? Each is shown in full and confirmed first.", ready))
@@ -37,7 +37,7 @@ func afterSession(c *config.Config, repoArg string, err error, con sys.Console) 
 		return
 	}
 	if ferr := (outboxCommand{repo: repoArg, file: true}).Exec(c); ferr != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", ferr)
+		sys.Say(os.Stderr, sys.ErrorLine, "%v", ferr)
 	}
 }
 

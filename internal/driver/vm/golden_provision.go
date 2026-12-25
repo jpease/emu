@@ -366,7 +366,7 @@ func (p provisioner) showFailure(from int64) {
 	for _, l := range p.log.tail(from, provisionTailLines) {
 		_, _ = fmt.Fprintln(w, l)
 	}
-	_, _ = fmt.Fprintf(w, "emu: the full output of the provisioning run is in %s\n", p.log.path)
+	sys.Say(w, sys.NoteLine, "the full output of the provisioning run is in %s", p.log.path)
 }
 
 // root runs remote as the admin with script (or nothing) on stdin.

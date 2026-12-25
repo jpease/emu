@@ -388,7 +388,7 @@ func nextLines(acts []sys.Action) string {
 func notesText(notes []string) string {
 	var b strings.Builder
 	for _, n := range notes {
-		fmt.Fprintf(&b, "note: %s\n", n)
+		sys.Say(&b, sys.NoteLine, "%s", n)
 	}
 	return b.String()
 }

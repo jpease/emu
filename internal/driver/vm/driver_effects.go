@@ -57,7 +57,7 @@ func hostEffects() effects {
 func arpMAC(ctx context.Context, ip string) (string, error) {
 	rc, out := hostPf().run(ctx, "neighbours")
 	if rc != 0 {
-		return "", fmt.Errorf("sudo -n %s neighbours exited %d: %s (run: emu vm install, which grants it)", helperPath, rc,
+		return "", fmt.Errorf("sudo -n %s neighbours exited %d: %s\n"+sys.TryLine("emu vm install"), helperPath, rc,
 			strings.TrimSpace(out))
 	}
 	return arpEntryMAC(out, ip), nil

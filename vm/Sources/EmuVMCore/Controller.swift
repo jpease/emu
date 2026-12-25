@@ -146,9 +146,9 @@ public final class Controller {
         guard let trip = check(limits, now: now, free: free) else { return }
         halt(trip.exitCode, "\(trip.message(limits)): pausing the VM, then stopping it")
         machine.pause { [self] e in
-            if let e { log("pause: \(e)") }
+            if let e { log("warning: pause: \(e)") }
             machine.stop { [self] e in
-                if let e { log("stop: \(e)") }
+                if let e { log("warning: stop: \(e)") }
                 end(trip.exitCode)
             }
         }
@@ -177,7 +177,7 @@ public final class Controller {
 
     /// The VM stopped with an error.
     public func failed(_ error: Error) {
-        log("the VM stopped with an error: \(error)")
+        log("error: the VM stopped with an error: \(error)")
         end(ExitCode.error)
     }
 
@@ -219,7 +219,7 @@ public final class Controller {
         let code = stopCodes.forced
         halt(code, "\(why): stopping the VM")
         machine.stop { [self] e in
-            if let e { log("stop: \(e)") }
+            if let e { log("warning: stop: \(e)") }
             end(code)
         }
     }
@@ -232,7 +232,7 @@ public final class Controller {
         let grace = limits.grace
         after(grace) { [self] in
             guard phase == .halting(code) else { return }
-            log("the VM did not stop within \(Int(grace))s; exiting")
+            log("warning: the VM did not stop within \(Int(grace))s; exiting")
             end(code)
         }
     }

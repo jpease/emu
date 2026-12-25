@@ -159,12 +159,12 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 	}
 	for _, f := range d.setUpFiles(g) {
 		if !exists(f) {
-			problems = append(problems, f+" is missing (run: "+d.plat.setUp+")")
+			problems = append(problems, f+" is missing\n"+sys.TryLine(d.plat.setUp))
 		}
 	}
 	if !d.plat.linux {
 		if rc, out := d.pfc().run(ctx, "check"); rc != 0 && rc != 3 {
-			problems = append(problems, fmt.Sprintf("sudo -n %s check exited %d: %s (run: emu vm doctor)", d.pfHelper, rc, strings.TrimSpace(out)))
+			problems = append(problems, fmt.Sprintf("sudo -n %s check exited %d: %s\n%s", d.pfHelper, rc, strings.TrimSpace(out), sys.TryLine("emu vm doctor")))
 		}
 	}
 	if len(problems) > 0 {
@@ -249,9 +249,6 @@ func (d *Driver) helperDrift(ctx context.Context) (_ []string, err error) {
 		return nil, fmt.Errorf("read %s: %w", d.pfHelper, err)
 	}
 	drift := driver.HelperDrift([]driver.HelperPair{{Name: d.pfHelper, Installed: in, Shipped: sh}})
-	for i := range drift {
-		drift[i] += " (run: emu vm install)"
-	}
 	return drift, nil
 }
 
@@ -433,7 +430,7 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 	switch {
 	case w.seeded() || len(sc.leftover) > 0:
 		if s.Branch != nil {
-			sys.Info("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", s.Branch, s.Slug)
+			sys.Note("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", s.Branch, s.Slug)
 		}
 	default:
 		if err := sys.InSpan(ctx, "queue.seed", func(ctx context.Context) error {
@@ -477,7 +474,7 @@ func (d *Driver) recordIdentity(ctx context.Context, w wsDir, m *meta, s driver.
 
 func (d *Driver) queueSeed(ctx context.Context, w wsDir, root string, branch, base *repo.BranchName, baseFrom string) error {
 	if repo.HasUncommitted(ctx, root) {
-		sys.Info("note: %s has uncommitted changes; only commits are cloned", root)
+		sys.Note("%s has uncommitted changes; only commits are cloned", root)
 	}
 	src, err := repo.ResolveSeedSource(ctx, root, branch)
 	if err != nil {
@@ -636,7 +633,7 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
-			return leftoverFailure(sc.leftover[0], "its recovery failed", err, "emu import tries it again")
+			return leftoverFailure(sc.leftover[0], "its recovery failed", err, "emu import tries it again", "")
 		}
 	}
 	w := d.ws(job.Slug)
@@ -779,7 +776,7 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 	}
 	// A leftover clone holds a newer HOME and unimported work; the next import or run recovers both into the store.
 	if scope == driver.ScopeHome && len(sc.leftover) > 0 {
-		return sys.Errorf("%s has a stopped clone not yet recovered into the store (%s); run emu import first", idle.Slug, strings.Join(sc.leftover, ", "))
+		return sys.Refuse(fmt.Sprintf("%s has a stopped clone not yet recovered into the store (%s)", idle.Slug, strings.Join(sc.leftover, ", ")), "emu import")
 	}
 	if err := d.removeUnstarted(sc.discard); err != nil {
 		return err

@@ -159,11 +159,11 @@ func (s *session) stopMCP() {
 	}
 	if mp.live != nil {
 		for _, msg := range mp.live.Stop() {
-			fmt.Fprintf(os.Stderr, "emu: MCP: %s\n", sys.SanitizeLine(msg))
+			sys.Warn("MCP: %s", sys.SanitizeLine(msg))
 		}
 	}
 	if err := os.RemoveAll(mp.dir); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: cannot delete %s: %v\n", mp.dir, err)
+		sys.Warn("cannot delete %s: %v", mp.dir, err)
 	}
 }
 

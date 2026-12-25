@@ -26,7 +26,7 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "emu-goproxy:", err)
+		fmt.Fprintln(os.Stderr, "emu-goproxy: error:", err)
 		os.Exit(1)
 	}
 }

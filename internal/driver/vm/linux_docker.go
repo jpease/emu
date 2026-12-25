@@ -251,7 +251,7 @@ func containerDockerOptions() []string {
 // (docker run, compose, build), to nestedProxy with dockerNoProxy, keeping the rest of the file. HOME is the agent's,
 // so this is a default for nested containers, not a control: they have no other way out either way. A file that is
 // not a JSON object is left alone, with a note.
-const dockerClientScript = `python3 - <<'EOF' || echo "emu: could not set the docker CLI's proxies in ~/.docker/config.json; nested containers get no proxy settings" >&2
+const dockerClientScript = `python3 - <<'EOF' || echo "emu: warning: could not set the docker CLI's proxies in ~/.docker/config.json; nested containers get no proxy settings" >&2
 import json, os
 p = os.path.expanduser("~/.docker/config.json")
 try:

@@ -21,7 +21,7 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do new+=("$1"); shift; done
 [ $# -eq 0 ] || shift
 shopt -s nocasematch
 for p in "${new[@]}" "$@"; do
-  case "$p" in ''|/*|..|../*|*/..|*/../*|.git|.git/*|*/.git|*/.git/*) echo "bad context path: $p" >&2; exit 2 ;; esac
+  case "$p" in ''|/*|..|../*|*/..|*/../*|.git|.git/*|*/.git|*/.git/*) echo "emu: error: bad context path: $p" >&2; exit 2 ;; esac
 done
 shopt -u nocasematch
 tracked() { [ -n "$(git ls-files -- ":(literal)$1")" ]; }
@@ -29,9 +29,9 @@ is_new() { local q; for q in "${new[@]}"; do [ "$q" = "$1" ] && return 0; done; 
 for p in "$@" "${new[@]}"; do
   if tracked "$p"; then
     if is_new "$p"; then
-      echo "emu: context $p is tracked in the workspace; its copy was replaced with the host's, and the next import blocks until the workspace stops tracking it (emu run --fresh re-clones)" >&2
+      echo "emu: warning: context $p is tracked in the workspace; its copy was replaced with the host's, and the next import blocks until the workspace stops tracking it (emu run --fresh re-clones)" >&2
     else
-      echo "emu: $p is tracked in the workspace and no longer context; left as it is" >&2
+      echo "emu: note: $p is tracked in the workspace and no longer context; left as it is" >&2
       continue
     fi
   fi

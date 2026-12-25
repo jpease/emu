@@ -47,7 +47,7 @@ func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now
 		}
 		if held {
 			if has, _ := s.Exists(); has {
-				sys.Info("the env file holds a %s key, which the key forwarder holds; the shared %s login is not staged", o.Tool, p.Tool())
+				sys.Note("the env file holds a %s key, which the key forwarder holds; the shared %s login is not staged", o.Tool, p.Tool())
 			}
 			return stagedLogin{}, func() {}, nil
 		}
@@ -57,7 +57,7 @@ func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now
 		return stagedLogin{}, func() {}, err
 	}
 	for _, n := range prep.Notes {
-		fmt.Fprintf(os.Stderr, "warning: %s\n", n)
+		sys.Warn("%s", n)
 	}
 	dir, err := c.MkTemp(config.TempLogin, 0o755)
 	if err != nil {
@@ -134,7 +134,7 @@ func LoginAdd(c *config.Config, t string, force bool) error {
 	// the two never displace each other.
 	if !p.Held() {
 		if held, err := tool.WouldHoldKey(c, tool.Tool(p.Tool())); err == nil && held {
-			fmt.Fprintf(os.Stderr, "warning: the env file holds a %s key; while it does, the key forwarder holds it and this login is not staged\n", p.Tool())
+			sys.Warn("the env file holds a %s key; while it does, the key forwarder holds it and this login is not staged", p.Tool())
 		}
 	}
 	cred, err := login.Add(context.Background(), s, p, loginClient(), os.Stdout, time.Now())
@@ -234,7 +234,7 @@ func LoginRemove(c *config.Config, t string, force bool) error {
 		return err
 	}
 	if revokeErr != nil {
-		fmt.Fprintf(os.Stderr, "warning: could not revoke the %s login at the provider (%v); it was deleted here, sign out of its sessions in the provider's settings\n", p.Tool(), revokeErr)
+		sys.Warn("could not revoke the %s login at the provider (%v); it was deleted here, sign out of its sessions in the provider's settings", p.Tool(), revokeErr)
 	}
 	fmt.Printf("deleted the %s login; running sessions keep their access token until it expires\n", p.Tool())
 	return nil

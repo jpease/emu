@@ -217,7 +217,7 @@ func (w *watcher) observe() (sessionView, bool) {
 	}
 	if err != nil {
 		if !w.failing {
-			fmt.Fprintf(os.Stderr, "emu watch: cannot read %s from Docker: %v\n", w.o.Session, err)
+			fmt.Fprintf(os.Stderr, "emu watch: warning: cannot read %s from Docker: %v\n", w.o.Session, err)
 		}
 		w.failing = true
 		return sessionView{}, false
@@ -243,6 +243,9 @@ func (w *watcher) takeOver() error {
 	giveUp := w.h.now().Add(startGrace)
 	guard := newFloorGuard(w.h.disk, w.o.MinFree, name, func() error { return w.h.kill(name) })
 	guard.watch.Now = w.h.now
+	guard.say = func(reason, cname string) { // the watcher's stderr is its log, not a session's terminal
+		fmt.Fprintf(os.Stderr, "emu watch: warning: %s; killing %s\n", reason, cname)
+	}
 	ticks, stopTicks := w.h.newTicks()
 	defer stopTicks()
 	var stopping chan error // the deadline stop in flight, if any
@@ -253,7 +256,7 @@ func (w *watcher) takeOver() error {
 		case err := <-stopping:
 			stopping, stopped = nil, err == nil
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "emu watch: %v; trying again\n", err)
+				fmt.Fprintf(os.Stderr, "emu watch: warning: %v; trying again\n", err)
 			}
 			continue
 		}

@@ -62,7 +62,8 @@ func ParseHost(s string) (string, error) {
 // Run runs gh without prompts, pager, colour or update checks. Its error carries gh's first error line, sanitized.
 func (h HostGH) Run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	if _, err := exec.LookPath("gh"); err != nil {
-		return nil, sys.Errorf("gh not found on the host's PATH: emu runs the host's gh with the host's login; install it (brew install gh) and run: gh auth login")
+		return nil, sys.Errorf("gh not found on the host's PATH: emu runs the host's gh with the host's login; install it, then log in\n%s\n%s",
+			sys.TryLine("brew install gh"), sys.TryLine("gh auth login"))
 	}
 	// gh is killed once its output passes MaxOutput, so one enormous thread cannot stall or fill emu.
 	ctx, cancel := context.WithCancel(ctx)

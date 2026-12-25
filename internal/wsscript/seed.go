@@ -25,7 +25,7 @@ git config user.name "$GIT_NAME"; git config user.email "$GIT_EMAIL"
 git config commit.gpgsign false
 ` + LFSApply + `
 if [ -n "$lfs" ]; then
-  git lfs checkout || echo "emu: note: git lfs checkout failed; some Git LFS files may be pointer text" >&2
+  git lfs checkout || echo "emu: warning: git lfs checkout failed; some Git LFS files may be pointer text" >&2
 fi
 mv /work/.seed /work/repo
 `

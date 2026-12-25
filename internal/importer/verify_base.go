@@ -89,7 +89,7 @@ func (v Verification) baseOf(ctx context.Context, job VerifyJob, b baseRef) *Ver
 	}
 	cache, err := loadBaseCache(v.BaseStore)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: cannot read the earlier base verify results (%v); running the base\n", err)
+		sys.Warn("cannot read the earlier base verify results (%v); running the base", err)
 		cache = nil
 	}
 	for _, e := range cache {
@@ -101,7 +101,7 @@ func (v Verification) baseOf(ctx context.Context, job VerifyJob, b baseRef) *Ver
 	r := v.run(ctx, job)
 	if r.reusable() {
 		if err := cacheResult(v.BaseStore, cache, r, func(e VerifyResult) bool { return isBase(e, job, base) }); err != nil {
-			fmt.Fprintf(os.Stderr, "emu: the base verify result was not saved, so the next run runs it again: %v\n", err)
+			sys.Warn("the base verify result was not saved, so the next run runs it again: %v", err)
 		}
 	}
 	return &r

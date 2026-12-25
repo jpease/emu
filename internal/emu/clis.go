@@ -48,7 +48,7 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 	case workspace.KindLinuxVM:
 		return cliRoute{
 			what: "the Linux golden", fix: "emu build refresh && emu vm golden linux",
-			others:  "image extensions other than this repo's keep the CLIs they were built with until: emu build refresh && emu vm golden linux",
+			others:  "image extensions other than this repo's keep the CLIs they were built with until they are rebuilt\n" + sys.TryLine("emu build refresh && emu vm golden linux"),
 			cost:    "the image that all Linux VM sessions on this host use: many minutes",
 			behind:  func(context.Context, clipin.Active) bool { return !vmdriver.LinuxGoldenCurrent(c) },
 			runs:    activeVersion,
@@ -86,7 +86,7 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 	}
 	return cliRoute{
 		what: "the container image", fix: "emu build refresh",
-		others: "image extensions other than this repo's keep the CLIs they were built with until: emu build refresh",
+		others: "image extensions other than this repo's keep the CLIs they were built with until they are rebuilt\n" + sys.TryLine("emu build refresh"),
 		cost:   "the container image: a few minutes",
 		behind: func(context.Context, clipin.Active) bool {
 			current, err := dockerdriver.BaseCurrent(c)
@@ -166,8 +166,8 @@ func (h cliHook) run(ctx context.Context, t tool.Tool) error {
 		whose = "your override"
 	}
 	if !canAsk {
-		h.say("warning: %s on this host is %s %s; this session runs %s (%s). To match it, run emu run %s at a terminal (and choose to stop asking there to silence this)\n",
-			bin, t, host, runs, whose, t)
+		sys.Say(h.con.Out, sys.WarnLine, "%s on this host is %s %s; this session runs %s (%s). To match it, or to silence this by choosing to stop asking, run at a terminal:\n%s",
+			bin, t, host, runs, whose, sys.TryLine("emu run "+string(t)))
 		return nil
 	}
 	choice, err := h.ask(t, host, runs, bin, active)
@@ -188,7 +188,7 @@ func (h cliHook) load() (clipin.State, clipin.Active, error) {
 		return clipin.State{}, clipin.Active{}, err
 	}
 	for _, n := range notes {
-		h.say("note: %s\n", n)
+		sys.Say(h.con.Out, sys.NoteLine, "%s", n)
 	}
 	st, err := h.store.Read()
 	if err != nil {
@@ -206,7 +206,7 @@ func (h cliHook) offerRebuild(ctx context.Context, active clipin.Active, canAsk 
 	}
 	if !canAsk {
 		if h.route.warn {
-			h.say("warning: %s is not built from the agent CLI pins in use (%s); run: %s\n", h.route.what, pinsNamed(active), h.route.fix)
+			sys.Say(h.con.Out, sys.WarnLine, "%s is not built from the agent CLI pins in use (%s)\n%s", h.route.what, pinsNamed(active), sys.TryLine(h.route.fix))
 		}
 		return false, nil
 	}
@@ -215,7 +215,7 @@ func (h cliHook) offerRebuild(ctx context.Context, active clipin.Active, canAsk 
 		return false, err
 	}
 	if err := h.route.rebuild(ctx); err != nil {
-		h.say("rebuilding %s failed: %v\n", h.route.what, err)
+		sys.Say(h.con.Out, sys.ErrorLine, "rebuilding %s failed: %v", h.route.what, err)
 		return false, nil
 	}
 	return true, nil
@@ -228,14 +228,14 @@ func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs
 		if err := h.store.Quiet(t, host); err != nil {
 			return err
 		}
-		h.say("running %s %s; emu will not ask about %s %s again (%s %s asks again)\n", t, runs, t, host, clipin.ResetCommand, t)
+		sys.Say(h.con.Out, sys.StepLine, "running %s %s; emu will not ask about %s %s again (%s %s asks again)", t, runs, t, host, clipin.ResetCommand, t)
 	case matchHost:
 		if err := h.route.match(ctx, t, host); err != nil {
 			var me clipin.MatchError
 			if !errors.As(err, &me) {
 				err = fmt.Errorf("the build failed: %w", err)
 			}
-			h.say("%s %s not matched: %v; no session has started\n", t, host, err)
+			sys.Say(h.con.Out, sys.ErrorLine, "%s %s not matched: %v; no session has started", t, host, err)
 			con := h.con
 			con.In = byteReader{h.con.In}
 			yes, err := con.Ask(fmt.Sprintf("Continue on %s %s?", t, runs))
@@ -247,12 +247,12 @@ func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs
 			}
 			return nil
 		}
-		h.say("matched: this session runs %s %s (%s removes the override)\n", t, host, clipin.ResetCommand)
+		sys.Say(h.con.Out, sys.StepLine, "matched: this session runs %s %s (%s removes the override)", t, host, clipin.ResetCommand)
 		if h.route.others != "" {
-			h.say("note: %s\n", h.route.others)
+			sys.Say(h.con.Out, sys.NoteLine, "%s", h.route.others)
 		}
 	default:
-		h.say("running %s %s\n", t, runs)
+		sys.Say(h.con.Out, sys.StepLine, "running %s %s", t, runs)
 	}
 	return nil
 }

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -10,6 +9,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/task"
 	"github.com/jpease/emu/internal/taskctl"
 	"github.com/jpease/emu/internal/workspace"
@@ -74,7 +74,7 @@ func (o hostServeCommand) Exec(c *config.Config) error {
 		_ = ln.Close()
 	}()
 	sock := taskctl.SocketPath(c, srv.Slug())
-	fmt.Printf("emu host serve: the task control surface of %s, on %s\nMCP front for the lead tool: emu-taskctl %s\n",
+	sys.Say(os.Stdout, sys.StepLine, "the task control surface of %s, on %s\n  MCP front for the lead tool: emu-taskctl %s",
 		srv.Root(), sock, sock)
 	return srv.Serve(ln)
 }

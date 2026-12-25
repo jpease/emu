@@ -174,6 +174,6 @@ func BuildExtension(c *config.Config, n imageext.Name) error {
 	if err := e.Build(imageext.LockDir(c.TmpDir), c.Image, baseID, os.Stdout); err != nil {
 		return err
 	}
-	fmt.Printf("built %s on %s (%d pins)\n", n.Tag(), c.Image, len(e.Pins))
+	sys.Say(os.Stdout, sys.StepLine, "built %s on %s (%d pins)", n.Tag(), c.Image, len(e.Pins))
 	return nil
 }

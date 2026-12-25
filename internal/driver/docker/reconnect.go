@@ -3,8 +3,6 @@ package docker
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -81,7 +79,7 @@ func ReconnectProxy(ctx context.Context) error {
 		}
 	}
 	if len(plan) > 0 {
-		fmt.Fprintf(os.Stderr, "emu: rejoined the proxy containers to live session networks (%d joins)\n", len(plan))
+		sys.Info("rejoined the proxy containers to live session networks (%d joins)", len(plan))
 	}
 	return errors.Join(errs...)
 }

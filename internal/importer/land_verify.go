@@ -2,11 +2,11 @@ package importer
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // combinedBranch is the name the combined tree's checkout gets in its verify run.
@@ -48,7 +48,7 @@ func combinedResult(p LandPlan, slug repopkg.Slug, v Verification) VerifyResult 
 	}
 	cache, err := loadBaseCache(v.Combined)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: cannot read the earlier combined verify results (%v); running the combined tree\n", err)
+		sys.Warn("cannot read the earlier combined verify results (%v); running the combined tree", err)
 		cache = nil
 	}
 	key := v.Key()
@@ -65,7 +65,7 @@ func combinedResult(p LandPlan, slug repopkg.Slug, v Verification) VerifyResult 
 	r := v.runCombined(p, slug, kept)
 	if kept == nil && r.reusable() {
 		if err := cacheResult(v.Combined, cache, r, same); err != nil {
-			fmt.Fprintf(os.Stderr, "emu: the combined verify result was not saved, so the next emu land runs it again: %v\n", err)
+			sys.Warn("the combined verify result was not saved, so the next emu land runs it again: %v", err)
 		}
 	}
 	return r

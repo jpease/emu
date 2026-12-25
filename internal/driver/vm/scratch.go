@@ -61,7 +61,7 @@ func scratchStatus(m images, name string, alive func(pid int) (bool, error), hel
 func (m images) sweepScratch(alive func(pid int) (bool, error), held func(bundle string) (bool, error)) {
 	names, err := m.scratches()
 	if err != nil {
-		sys.Info("could not list stray scratch bundles in %s: %v", m.dir, err)
+		sys.Warn("could not list stray scratch bundles in %s: %v", m.dir, err)
 		return
 	}
 	for _, n := range names {
@@ -69,7 +69,7 @@ func (m images) sweepScratch(alive func(pid int) (bool, error), held func(bundle
 			continue
 		}
 		if err := os.RemoveAll(m.golden(n)); err != nil {
-			sys.Info("could not delete %s: %v", m.golden(n), err)
+			sys.Warn("could not delete %s: %v", m.golden(n), err)
 			continue
 		}
 		sys.Info("deleted %s: pid %d, which made it, is gone", m.golden(n), scratchOwner(n))

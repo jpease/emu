@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,9 @@ func runHomeTar(t *testing.T, home, cmd string) []string {
 	c.Stderr = &errb
 	if err := c.Run(); err != nil {
 		t.Fatalf("%s: %v\n%s", cmd, err, errb.String())
+	}
+	if errb.Len() > 0 {
+		t.Errorf("the export wrote to stderr: %q", errb.String())
 	}
 	var names []string
 	r := tar.NewReader(&out)
@@ -72,6 +76,29 @@ func TestHomeTarLeavesOutTheBuiltInDirectory(t *testing.T) {
 		if !slices.Contains(got, want) {
 			t.Errorf("home.tar lacks %q: %q", want, got)
 		}
+	}
+}
+
+// A socket cannot be archived and tar warns about each, so the export removes them first and stores the rest.
+func TestHomeTarLeavesSocketsOutSilently(t *testing.T) {
+	// A socket's path has to fit in 104 bytes, which t.TempDir's does not leave room for.
+	home, err := os.MkdirTemp("/tmp", "emu-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	writeTree(t, home, ".omp/run/daemon/log")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(home, ".omp/run/daemon/d.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetUnlinkOnClose(false) // a killed daemon leaves its socket behind
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := runHomeTar(t, home, builtinHomeTar)
+	if !slices.Contains(got, ".omp/run/daemon/log") || slices.Contains(got, ".omp/run/daemon/d.sock") {
+		t.Errorf("home.tar holds %q", got)
 	}
 }
 

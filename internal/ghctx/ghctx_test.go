@@ -163,11 +163,11 @@ func TestRenderListTruncatesBodiesAndSaysSo(t *testing.T) {
 	capBytes := len(headerText) + 1024 + 300 + 2*2050
 	text := renderList(testRepo, items, 5, capBytes, testHeader)
 	begin := strings.Index(text, "-----BEGIN")
-	notice := strings.Index(text, "emu: TRUNCATED: the bodies of 3 of 5 issues (#3 and older) are left out")
+	notice := strings.Index(text, "note: TRUNCATED: the bodies of 3 of 5 issues (#3 and older) are left out")
 	if notice < 0 || notice > begin {
 		t.Errorf("truncation notice missing or inside the untrusted block:\n%s", text)
 	}
-	if !strings.Contains(text[:begin], "emu: gh returned its limit of 5 issues") {
+	if !strings.Contains(text[:begin], "note: gh returned its limit of 5 issues") {
 		t.Errorf("limit note missing")
 	}
 	for i := 1; i <= 5; i++ {
@@ -1010,7 +1010,7 @@ func TestRenderItemCapsCommentsAndSaysSo(t *testing.T) {
 	capBytes := len(headerText) + 1024 + 600 + 3*1100
 	text := renderItem("issue", testRepo, it, capBytes, testHeader)
 	begin := strings.Index(text, "-----BEGIN")
-	if note := strings.Index(text, "emu: TRUNCATED: the 7 oldest of 10 comments and reviews are left out"); note < 0 || note > begin {
+	if note := strings.Index(text, "note: TRUNCATED: the 7 oldest of 10 comments and reviews are left out"); note < 0 || note > begin {
 		t.Errorf("note missing or inside the block:\n%s", text)
 	}
 	if !strings.Contains(text, "> the task\n> line two\n") || strings.Contains(text, "cut by emu") {
@@ -1025,7 +1025,7 @@ func TestRenderItemCapsCommentsAndSaysSo(t *testing.T) {
 
 	it.Body = strings.Repeat("line\n", 5000)
 	text = renderItem("issue", testRepo, it, capBytes, testHeader)
-	if !strings.Contains(text, "emu: TRUNCATED: the body is cut") || !strings.Contains(text, "> [cut by emu]") || len(text) > capBytes {
+	if !strings.Contains(text, "note: TRUNCATED: the body is cut") || !strings.Contains(text, "> [cut by emu]") || len(text) > capBytes {
 		t.Errorf("huge body not cut (%d bytes, cap %d)", len(text), capBytes)
 	}
 }
@@ -1356,7 +1356,7 @@ func TestRenderItemDropsTheOldestOfCommentsAndReviews(t *testing.T) {
 	}
 	it.Reviews = append(it.Reviews, ghNote{Body: strings.Repeat("r", 1000), State: "APPROVED", SubmittedAt: "2026-06-02T12:00:00Z"})
 	text := renderItem("pull request", testRepo, it, len(headerText)+1024+600+3*1100, testHeader)
-	if !strings.Contains(text, "emu: TRUNCATED: the 4 oldest of 7 comments and reviews are left out") {
+	if !strings.Contains(text, "note: TRUNCATED: the 4 oldest of 7 comments and reviews are left out") {
 		t.Errorf("note:\n%s", text)
 	}
 	var got []string

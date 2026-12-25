@@ -29,7 +29,7 @@ MANIFEST=/etc/emu/manifest
 PROXY=http://127.0.0.1:3128
 CHECK_IMAGE=emu-check:latest
 
-fail() { echo "guest: $*" >&2; exit 1; }
+fail() { echo "guest: error: $*" >&2; exit 1; }
 root() { [ "$(id -u)" -eq 0 ] || fail "$1 needs root"; }
 
 seal() {

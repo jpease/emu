@@ -82,7 +82,7 @@ func (s *Server) draft(a map[string]string, rec *callRecord) (any, error) {
 		return nil, err
 	}
 	step := sys.NewOwnerAction("outbox", "emu", "outbox", "--lead", s.root.String())
-	s.logf("draft written: %s (sha256 %s) to the lead agent's outbox; the owner reads and files it with: %s", d.File, d.Sum, step.Command)
+	s.logTry([]string{step.Command}, "draft written: %s (sha256 %s) to the lead agent's outbox; the owner reads and files it", d.File, d.Sum)
 	return draftDoc{Written: true, Draft: d.File, Sha256: d.Sum, OwnerStep: step, Untrusted: true,
 		Note: "Nothing was filed. The draft is in the lead agent's outbox on the host, and the request is in emu's record " +
 			"and on the owner's emu host serve output. The owner runs owner_step to read it, and files it with " +

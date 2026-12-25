@@ -118,7 +118,7 @@ func TestInstallFromTheInstalledDirectoryCopiesNothingButReloadsTheReaper(t *tes
 	if entries, _ := os.ReadDir(dir); len(entries) != len(installFiles) {
 		t.Errorf("the directory holds %d entries, want %d: no temporary file left behind", len(entries), len(installFiles))
 	}
-	if len(a.calls) != 2 || !strings.Contains(out.String(), "Add "+dir+" to PATH") {
+	if len(a.calls) != 2 || !strings.Contains(out.String(), "add "+dir+" to PATH") {
 		t.Errorf("calls %v, output:\n%s", a.calls, out.String())
 	}
 }

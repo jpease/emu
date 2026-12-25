@@ -2,7 +2,6 @@ package docker
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // BaseBuildArgs is the docker build of the base image tag from the context directory dir: labelled emu=1 so prune
@@ -59,13 +59,13 @@ func MakeBase(ctx context.Context, c *config.Config, local bool) error {
 	switch {
 	case local:
 	case a.Overridden():
-		fmt.Printf("your agent CLI override (%s) is active and no published image carries it; building %s here\n", a.Summary(), c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "your agent CLI override (%s) is active and no published image carries it; building %s here", a.Summary(), c.Image)
 	default:
 		pulled, err := PullPublished(ctx, c.Image, "", assets, os.Getenv(RegistryEnv))
 		if pulled || err != nil {
 			return err
 		}
-		fmt.Printf("no published image for this binary's image/ assets (%s); building %s here\n", assets, c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "no published image for this binary's image/ assets (%s); building %s here", assets, c.Image)
 	}
 	return BuildBase(c, c.Image, a, assets)
 }

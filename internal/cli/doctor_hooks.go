@@ -439,13 +439,17 @@ func writeHookTrial(w io.Writer, hp hookPolicy, t hookTrial) {
 	for _, r := range t.runs {
 		key := keyOfHook(r.hook)
 		if r.missing {
-			_, _ = fmt.Fprintf(w, "  %s (%s %s): not installed in the session\n", r.hook, key, hp.command(key))
+			_, _ = fmt.Fprintf(w, "  %s (%s %s): %s\n", r.hook, key, hp.command(key), sys.Mark(w, sys.ErrorLine, "not installed in the session"))
 			continue
 		}
 		if r.timedOut {
-			_, _ = fmt.Fprintf(w, "  %s (%s %s): still running after %ss, stopped\n", r.hook, key, hp.command(key), r.limit)
+			_, _ = fmt.Fprintf(w, "  %s (%s %s): %s\n", r.hook, key, hp.command(key), sys.Mark(w, sys.ErrorLine, "still running after "+r.limit+"s, stopped"))
 		} else {
-			_, _ = fmt.Fprintf(w, "  %s (%s %s): exit %d after %s\n", r.hook, key, hp.command(key), r.exit, r.took.Round(100*time.Millisecond))
+			kind := sys.StepLine
+			if r.exit != 0 {
+				kind = sys.ErrorLine
+			}
+			_, _ = fmt.Fprintf(w, "  %s (%s %s): %s after %s\n", r.hook, key, hp.command(key), sys.Mark(w, kind, "exit "+strconv.Itoa(r.exit)), r.took.Round(100*time.Millisecond))
 		}
 		for _, l := range r.tail {
 			_, _ = fmt.Fprintf(w, "    | %s\n", l)
@@ -491,7 +495,7 @@ func trialError(root string, t hookTrial) error {
 	case t.outcome != "committed":
 		return sys.Errorf("git commit failed in the session after the hooks passed (its output is above)")
 	case t.changed:
-		return sys.Errorf("the workspace changed while the hooks trial ran; emu run shell %s -- git status shows what", root)
+		return sys.Refuse("the workspace changed while the hooks trial ran", "emu run shell "+sys.ShellQuote(root)+" -- git status")
 	}
 	return nil
 }

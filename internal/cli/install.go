@@ -89,8 +89,8 @@ func defaultInstanceOnly(name string) error {
 // from. With dry set it prints the plan and changes nothing.
 func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path string, environ []string, dry bool) error {
 	if missing := missingInstallFiles(srcDir); len(missing) > 0 {
-		return sys.Errorf("%s is missing beside emu in %s: run emu install from an unpacked release or from bin/ in a "+
-			"build (just install does this after building)", strings.Join(missing, ", "), srcDir)
+		return sys.Errorf("%s is missing beside emu in %s: emu install runs from an unpacked release or from bin/ in a "+
+			"build\n%s   (builds, then installs)", strings.Join(missing, ", "), srcDir, sys.TryLine("just install"))
 	}
 	job := schedule.ReapJob(filepath.Join(dstDir, "emu"), path, environ, filepath.Join(logDir, "emu-reap.log"))
 	if s := job.Checked(); s != "" {
@@ -110,11 +110,11 @@ func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path str
 		if err := copyInstalled(srcDir, dstDir, installFiles); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(w, "Copied %d files into %s.\n", len(installFiles), dstDir)
+		sys.Say(w, sys.StepLine, "Copied %d files into %s.", len(installFiles), dstDir)
 	}
 	for _, f := range retiredFiles {
 		if p := filepath.Join(dstDir, f); fileExists(p) {
-			_, _ = fmt.Fprintf(w, "note: %s is left from an earlier emu and no longer used (the key forwarder and MCP gateway run in the proxy VM); remove it: rm %s\n", p, p)
+			sys.Say(w, sys.NoteLine, "%s is left from an earlier emu and no longer used (the key forwarder and MCP gateway run in the proxy VM); remove it\n%s", p, sys.TryLine("rm "+p))
 		}
 	}
 	// Unload the old definition first: bootstrap refuses a label that is already loaded.
@@ -124,11 +124,11 @@ func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path str
 	if err := a.Install(job); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "Loaded %s (emu reap every 10 s; log %s).\n", schedule.ReapLabel, job.Log)
+	sys.Say(w, sys.StepLine, "Loaded %s (emu reap every 10 s; log %s).", schedule.ReapLabel, job.Log)
 	if !onPath(dstDir, path) {
-		_, _ = fmt.Fprintf(w, "Add %s to PATH first: export PATH=\"%s:$PATH\"  (put that in ~/.zshrc)\n", dstDir, dstDir)
+		sys.Say(w, sys.NoteLine, "add %s to PATH first (put this line in ~/.zshrc)\n%s", dstDir, sys.TryLine(fmt.Sprintf("export PATH=\"%s:$PATH\"", dstDir)))
 	}
-	_, _ = fmt.Fprintln(w, "Next: emu doctor, then emu build refresh (gets the session image and the helper images the proxy VM needs before any session starts).")
+	sys.Say(w, sys.NoteLine, "next, check the host, then get the session image and the helper images the proxy VM needs before any session starts\n%s\n%s", sys.TryLine("emu doctor"), sys.TryLine("emu build refresh"))
 	return nil
 }
 

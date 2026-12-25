@@ -46,7 +46,7 @@ const (
 	// linuxVsockUnit is the image's unit that serves ssh over vsock; an image without it is from before D-565, which the
 	// first boot says on its console with linuxNoVsockNote.
 	linuxVsockUnit   = "/etc/systemd/system/emu-sshd-vsock.socket"
-	linuxNoVsockNote = "emu: this image has no ssh over vsock"
+	linuxNoVsockNote = "emu-guest: error: this image has no ssh over vsock"
 )
 
 // GoldenLinuxCommand is `emu vm golden linux [--file ARCHIVE] [--disk-gb N]`.
@@ -70,11 +70,11 @@ func (o GoldenLinuxCommand) make(c *config.Config, clis *clipin.Active) error {
 		return err
 	}
 	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
-		return sys.Errorf("%s", strings.Join(problems, "; "))
+		return sys.Errorf("%s", strings.Join(problems, "\n  "))
 	}
 	exe := filepath.Join(c.ExeDir, "emu-vm")
 	if problems := emuVMProblems(ctx, exe); len(problems) > 0 {
-		return sys.Errorf("%s", strings.Join(problems, "; "))
+		return sys.Errorf("%s", strings.Join(problems, "\n  "))
 	}
 	img := images{dir: p.VMDir}
 	release, err := img.lockGolden("linux", "emu vm golden linux")
@@ -204,7 +204,7 @@ func (g linuxGolden) fromFile(ctx context.Context, file string) error {
 	if err != nil {
 		return err
 	}
-	sys.Info("using %s (%s), built locally: no pin checks it", file, sum)
+	sys.Note("using %s (%s), built locally: no pin checks it", file, sum)
 	work, err := g.workDir()
 	if err != nil {
 		return err
@@ -218,7 +218,7 @@ func (g linuxGolden) fromFile(ctx context.Context, file string) error {
 func archiveAssets(archive string) string {
 	b, err := os.ReadFile(filepath.Join(filepath.Dir(archive), "assets"))
 	if err != nil {
-		sys.Info("no assets file beside %s: the golden will record no image sources", archive)
+		sys.Note("no assets file beside %s: the golden will record no image sources", archive)
 		return ""
 	}
 	return strings.TrimSpace(string(b))
@@ -253,7 +253,7 @@ var linuxWorkPattern = regexp.MustCompile(`^linux-([1-9][0-9]{0,8})\.work$`)
 
 func removeWork(dir string) {
 	if err := os.RemoveAll(dir); err != nil {
-		sys.Info("could not delete %s: %v", dir, err)
+		sys.Warn("could not delete %s: %v", dir, err)
 	}
 }
 

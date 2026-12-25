@@ -134,7 +134,7 @@ final class ControllerTests: XCTestCase {
         r.controller.tick(now: 1000, free: nil)
         XCTAssertEqual(r.machine.calls, ["pause", "stop"])
         XCTAssertEqual(r.exits, [ExitCode.deadline])
-        XCTAssertTrue(r.logs.contains("pause: boom") && r.logs.contains("stop: boom"))
+        XCTAssertTrue(r.logs.contains("warning: pause: boom") && r.logs.contains("warning: stop: boom"))
     }
 
     func testHungHaltExitsAfterGrace() {

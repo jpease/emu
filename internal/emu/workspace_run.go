@@ -119,7 +119,7 @@ func workStatesOn(ctx context.Context, c *config.Config, backends []driver.Drive
 	ready := make([]bool, len(ws))
 	p, err := policy.Load(c)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+		sys.Warn("%v", err)
 		p = nil
 	}
 	for i, w := range ws {
@@ -168,7 +168,7 @@ func deleteWorkspace(c *config.Config, w workspace.Info, idle workspace.Idle) er
 
 func printNotes(notes []string) {
 	for _, n := range notes {
-		fmt.Fprintln(os.Stderr, "note: "+n)
+		sys.Note("%s", n)
 	}
 }
 
@@ -265,17 +265,17 @@ func refuseAmbiguousDir(arg string, root repopkg.Path, inv workspace.Inventory) 
 	}
 	var other []string
 	if slug, err := repopkg.ParseSlug(arg); err == nil && len(inv.Of(slug)) > 0 {
-		other = append(other, fmt.Sprintf("  the workspace %s: emu rm %s", slug, slug))
+		other = append(other, fmt.Sprintf("  the workspace %s:\n%s", slug, sys.TryLine("emu rm "+slug.String())))
 	} else {
 		for _, m := range reposNamed(arg, inv.WS) {
-			other = append(other, fmt.Sprintf("  the repo %s (%s): emu rm %s", m.Repo, m.Slug, m.Slug))
+			other = append(other, fmt.Sprintf("  the repo %s (%s):\n%s", m.Repo, m.Slug, sys.TryLine("emu rm "+m.Slug.String())))
 		}
 	}
 	if len(other) == 0 {
 		return nil
 	}
-	msg := fmt.Sprintf("%s is a directory inside %s and also names something else; it could mean either:\n  the directory's repo %s: emu rm ./%s\n%s\nnothing deleted",
-		arg, root.Root, root.Root, arg, strings.Join(other, "\n"))
+	msg := fmt.Sprintf("%s is a directory inside %s and also names something else; it could mean either:\n  the directory's repo %s:\n%s\n%s\nnothing deleted",
+		arg, root.Root, root.Root, sys.TryLine("emu rm ./"+arg), strings.Join(other, "\n"))
 	return sys.Refuse(msg, "emu ls")
 }
 

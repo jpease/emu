@@ -407,7 +407,7 @@ func (s Store) Commit(a Active) error {
 	}
 	if now, _ := Resolve(st, a.Embedded); now.Digest() != a.From.Digest() {
 		return MatchError{Why: "the agent CLI pins changed while this match was building (another emu run matched a CLI, or " +
-			ResetCommand + " ran), so it wrote nothing; run emu run again to match on top of them"}
+			ResetCommand + " ran), so it wrote nothing; the next emu run matches on top of them"}
 	}
 	pins, err := ParseManifest(a.Embedded.Package)
 	if err != nil {

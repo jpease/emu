@@ -99,6 +99,6 @@ func (policyInitCommand) Exec(c *config.Config) error {
 		_ = os.Remove(path)
 		return werr
 	}
-	fmt.Println("wrote " + path)
+	sys.Say(os.Stdout, sys.StepLine, "wrote %s", path)
 	return nil
 }

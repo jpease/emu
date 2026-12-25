@@ -54,13 +54,14 @@ func (e *env) autoSetup(ctx context.Context, s slot) error {
 	setup := e.img.scratch(setupPurpose)
 	defer func() { _ = os.RemoveAll(setup) }() // renamed to the base on success
 	if err := e.setUpClone(ctx, s, setup); err != nil {
-		return fmt.Errorf("setting up the base image: %w\nThe installed macOS is kept: run emu vm golden create again, or emu vm golden create --manual for the Setup Assistant step in a window", err)
+		return fmt.Errorf("setting up the base image: %w\n  the installed macOS is kept; --manual does the Setup Assistant step in a window\n"+
+			sys.TryLine("emu vm golden create")+"\n"+sys.TryLine("emu vm golden create --manual"), err)
 	}
 	if err := os.Rename(setup, e.img.base()); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(e.img.partial()); err != nil {
-		sys.Info("could not delete %s, which the base image no longer needs: %v", e.img.partial(), err)
+		sys.Warn("could not delete %s, which the base image no longer needs: %v", e.img.partial(), err)
 	}
 	return nil
 }

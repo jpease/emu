@@ -157,7 +157,7 @@ func (s *session) runMCPVM(ctx context.Context, mp *mcpProc) error {
 		return fmt.Errorf("starting the MCP gateway in the proxy VM: %w", err)
 	}
 	mp.p, mp.stdin, mp.boot = p, inW, st.bootKey()
-	warn := func(msg string) { fmt.Fprintf(os.Stderr, "emu: MCP gateway: %s\n", msg) }
+	warn := func(msg string) { sys.Interject(sys.WarnLine, "MCP gateway: %s", msg) }
 	if mp.live, err = s.p.mcp.Serve(inW, outR, warn); err != nil {
 		go func() { _, _ = io.Copy(io.Discard, outR) }()
 		if exited(p) {
@@ -254,7 +254,7 @@ func (s *session) proxyTick(said string) string {
 			why = "emu down stopped it"
 		}
 		if why != said {
-			fmt.Fprintf(os.Stderr, "\r\nemu: the proxy VM is down (%s); this session has no egress until it runs again (emu vm proxy status)\r\n", sys.SanitizeLine(why))
+			sys.Interject(sys.WarnLine, "the proxy VM is down (%s); this session has no egress until it runs again\r\n%s", sys.SanitizeLine(why), sys.TryLine("emu vm proxy status"))
 		}
 		return why
 	case st.Ready:
@@ -271,18 +271,18 @@ func (s *session) restartSidecars(ctx context.Context, st proxyState) {
 	if kp := s.keys; kp != nil && kp.p != nil && exited(kp.p) && kp.boot != st.bootKey() {
 		_ = kp.stdin.Close()
 		if err := s.runKeysVM(ctx, kp); err != nil {
-			fmt.Fprintf(os.Stderr, "\r\nemu: the key forwarder did not start again in the proxy VM: %v\r\n", err)
+			sys.Interject(sys.ErrorLine, "the key forwarder did not start again in the proxy VM: %v", err)
 		}
 	}
 	if mp := s.mcp; mp != nil && mp.p != nil && exited(mp.p) && mp.boot != st.bootKey() {
 		_ = mp.stdin.Close()
 		if mp.live != nil {
 			for _, msg := range mp.live.Stop() {
-				fmt.Fprintf(os.Stderr, "\r\nemu: MCP: %s\r\n", sys.SanitizeLine(msg))
+				sys.Interject(sys.WarnLine, "MCP: %s", sys.SanitizeLine(msg))
 			}
 		}
 		if err := s.runMCPVM(ctx, mp); err != nil {
-			fmt.Fprintf(os.Stderr, "\r\nemu: the MCP gateway did not start again in the proxy VM: %v\r\n", err)
+			sys.Interject(sys.ErrorLine, "the MCP gateway did not start again in the proxy VM: %v", err)
 		}
 	}
 }

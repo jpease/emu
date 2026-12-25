@@ -4,7 +4,6 @@ package sys
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,9 +18,6 @@ func ExecScript(path string, args []string) error {
 }
 
 func IsHelp(a string) bool { return a == "-h" || a == "--help" }
-
-// Info prints one "==> " line on standard error, above the status line when one is showing.
-func Info(format string, a ...any) { statusPrint(fmt.Sprintf("==> "+format+"\n", a...)) }
 
 // CmdContext is exec.CommandContext that stops the child with SIGTERM rather than SIGKILL, so `docker run`
 // forwards the stop to its container instead of orphaning it.
@@ -62,7 +58,7 @@ func Passthrough(cmd *exec.Cmd, onStart, onStop func()) int {
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		Say(os.Stderr, ErrorLine, "%v", err)
 		return 127
 	}
 	if onStart != nil {

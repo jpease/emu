@@ -52,7 +52,7 @@ git for-each-ref --format='delete %(refname)' refs/heads/` + WorktreeBranchPrefi
 missing=
 while IFS=$'\t' read -r id wt; do
   if [ -z "$wt" ] || [ ! -d "$wt" ]; then
-    echo "emu: worktree ${wt:-$id} is not in the workspace; its uncommitted changes, if any, are lost (its commits are exported)" >&2
+    echo "emu: warning: worktree ${wt:-$id} is not in the workspace; its uncommitted changes, if any, are lost (its commits are exported)" >&2
     missing=1
   fi
   set +e
@@ -78,10 +78,10 @@ while IFS=$'\t' read -r id wt; do
   )
   rc=$?
   set -e
-  if [ $rc -ne 0 ]; then echo "emu: cannot export worktree ${wt:-$id} (.git/worktrees/$id)" >&2; exit 1; fi
+  if [ $rc -ne 0 ]; then echo "emu: error: cannot export worktree ${wt:-$id} (.git/worktrees/$id)" >&2; exit 1; fi
 done < "$tmp/worktrees"
 while IFS= read -r -d '' p; do
-  printf 'emu: %s is a git repository of its own; its files and history are not exported\n' "$p" >&2
+  printf 'emu: warning: %s is a git repository of its own; its files and history are not exported\n' "$p" >&2
 done < "$tmp/nested"
 if [ -n "$missing" ]; then git worktree prune; fi
 headref=

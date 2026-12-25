@@ -297,13 +297,17 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 	if strict {
 		switch {
 		case e.SRT == "":
-			return e, root, sys.RefuseNoTry("srt (Anthropic's sandbox-runtime) is not on PATH, and confinement of the lead tool is required; install it with: npm install -g @anthropic-ai/sandbox-runtime")
+			return e, root, sys.RefuseNoTry("srt (Anthropic's sandbox-runtime) is not on PATH, and confinement of the lead tool is required\n" + sys.TryLine("npm install -g @anthropic-ai/sandbox-runtime"))
 		case e.SRTProblem != "":
+			// The refusal is main's to print: the command goes on its own try line.
+			if what, ok := strings.CutSuffix(e.SRTProblem, hostprofile.SRTUpdateJoint+hostprofile.SRTUpdate); ok {
+				return e, root, sys.Errorf("%s\n%s", what, sys.TryLine(hostprofile.SRTUpdate))
+			}
 			return e, root, sys.RefuseNoTry(e.SRTProblem)
 		case e.ToolBin == "":
 			return e, root, sys.Errorf("%s is not on PATH", t)
 		case e.Front == "":
-			return e, root, sys.RefuseNoTry("emu-taskctl, the MCP front of the control surface, is not beside emu or in ~/.local/bin; `just install` in emu's checkout builds and installs it")
+			return e, root, sys.RefuseNoTry("emu-taskctl, the MCP front of the control surface, is not beside emu or in ~/.local/bin\n" + sys.TryLine("just install") + "   (in emu's checkout; builds and installs it)")
 		}
 	}
 	return e, root, nil
@@ -400,7 +404,7 @@ func (o hostSetupCommand) Exec(c *config.Config) error {
 		return nil
 	}
 	w := os.Stdout
-	_, _ = fmt.Fprintf(w, "emu host setup %s: the profile for %s is in %s\n", o.Tool, e.Repo, p.Dir)
+	sys.Say(w, sys.StepLine, "the %s profile for %s is in %s", o.Tool, e.Repo, p.Dir)
 	for _, f := range p.Files {
 		state := "unchanged"
 		if contains(changed, f.Path) {
@@ -409,11 +413,11 @@ func (o hostSetupCommand) Exec(c *config.Config) error {
 		_, _ = fmt.Fprintf(w, "  %-9s %s\n", state, f.Path)
 	}
 	_, _ = fmt.Fprintf(w, "\nemu changed no configuration of %s outside its own directories (~/.claude, ~/.codex, ~/.omp and the repo are as they were).\n", o.Tool)
-	_, _ = fmt.Fprintf(w, "Start it under srt, with the control surface running outside the sandbox:\n    emu lead %s %s\n", o.Tool, sys.ShellQuote(e.Repo))
+	_, _ = fmt.Fprintf(w, "Start it under srt, with the control surface running outside the sandbox:\n%s\n", sys.TryLine(fmt.Sprintf("emu lead %s %s", o.Tool, sys.ShellQuote(e.Repo))))
 	for _, n := range p.Notes {
 		_, _ = fmt.Fprintf(w, "\n  %s\n", n)
 	}
-	_, _ = fmt.Fprintf(w, "\nWhat the profile cannot restrict: emu host check %s\n", sys.ShellQuote(e.Repo))
+	_, _ = fmt.Fprintf(w, "\nWhat the profile cannot restrict:\n%s\n", sys.TryLine("emu host check "+sys.ShellQuote(e.Repo)))
 	return nil
 }
 
@@ -432,14 +436,21 @@ func (o hostSetupCommand) print(e hostprofile.Env, opts hostprofile.Options) err
 	if err != nil {
 		return err
 	}
-	for _, f := range p.Files {
-		_, _ = fmt.Fprintf(os.Stdout, "==> %s\n%s", f.Path, f.Content)
+	for i, f := range p.Files {
+		if i == 0 {
+			sys.Say(os.Stdout, sys.StepLine, "%s", f.Path)
+		} else {
+			sys.Section(os.Stdout, "%s", f.Path)
+		}
+		_, _ = io.WriteString(os.Stdout, f.Content)
 		if !strings.HasSuffix(f.Content, "\n") {
 			_, _ = fmt.Fprintln(os.Stdout)
 		}
 	}
-	_, _ = fmt.Fprintf(os.Stdout, "==> the tool is started with\n%s\n", shellLine(p.Command(nil)))
-	_, _ = fmt.Fprintf(os.Stdout, "==> in the environment\n%s\nand, from the parent's, only: %s\n", strings.Join(p.Environ(nil), "\n"), strings.Join(p.Passed(), " "))
+	sys.Section(os.Stdout, "the tool is started with")
+	_, _ = fmt.Fprintln(os.Stdout, shellLine(p.Command(nil)))
+	sys.Section(os.Stdout, "in the environment")
+	_, _ = fmt.Fprintf(os.Stdout, "%s\nand, from the parent's, only: %s\n", strings.Join(p.Environ(nil), "\n"), strings.Join(p.Passed(), " "))
 	_, _ = fmt.Fprintln(os.Stdout, "nothing was written")
 	return nil
 }
@@ -556,7 +567,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 		return err
 	}
 	if w := hostprofile.ToolVersionWarning(o.Tool, e.ToolVersion); w != "" {
-		_, _ = fmt.Fprintf(os.Stderr, "emu lead: note: %s\n", w)
+		sys.Note("%s", w)
 	}
 	first := false
 	opts, err := hostprofile.LoadOptions(e.Dir(o.Tool))
@@ -594,9 +605,9 @@ func (o leadCommand) Exec(c *config.Config) error {
 	}
 	defer s.stop()
 	if s.ln == nil {
-		_, _ = fmt.Fprintf(os.Stderr, "emu lead: the control surface already serves this repo on %s; using it\n", sock)
+		sys.Note("the control surface already serves this repo on %s; using it", sock)
 	} else {
-		_, _ = fmt.Fprintf(os.Stderr, "emu lead: serving the control surface on %s (log %s)\n", sock, logPath)
+		sys.Info("serving the control surface on %s (log %s)", sock, logPath)
 	}
 	return runUnderSRT(p, e.Repo, o.ToolArgs, filepath.Join(e.StateDir, "host", e.Slug+".tool.log"))
 }
@@ -606,7 +617,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 // login yet needs them each time it starts without one.
 func printLeadNotes(w io.Writer, first bool, tool, repo string, notes []string) {
 	if first {
-		_, _ = fmt.Fprintf(w, "emu lead: first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's); emu host setup %s changes that\n", tool, repo, tool)
+		sys.Say(w, sys.NoteLine, "first use for %s in %s: wrote the default profile (no web search, no extra domains, no MCP servers except emu's), which you can change\n%s", tool, repo, sys.TryLine("emu host setup "+tool))
 	}
 	for _, n := range notes {
 		_, _ = fmt.Fprintf(w, "  %s\n", n)
@@ -625,7 +636,7 @@ func leadPreflight(w io.Writer, checks []doctorCheck) error {
 	}
 	for _, c := range checks {
 		if c.State == checkMissing {
-			_, _ = fmt.Fprintf(w, "emu lead: note: %s: %s (fix: %s)\n", c.Name, c.Detail, c.Fix)
+			sys.Say(w, sys.NoteLine, "%s: %s\n  fix: %s", c.Name, c.Detail, c.Fix)
 		}
 	}
 	return nil
@@ -674,7 +685,7 @@ func prepareTerminal(cmd *exec.Cmd, toolLog string) func() {
 func enterRaw(f *os.File, w io.Writer, makeRaw func(*os.File) (func(), error)) func() {
 	restore, err := makeRaw(f)
 	if err != nil {
-		_, _ = fmt.Fprintf(w, "emu lead: note: could not put the terminal in raw mode (%v); the tool starts with the terminal as it is, so input may be line-buffered with echo on and its terminal replies may print as text\n", err)
+		sys.Say(w, sys.NoteLine, "could not put the terminal in raw mode (%v); the tool starts with the terminal as it is, so input may be line-buffered with echo on and its terminal replies may print as text", err)
 		return func() {}
 	}
 	return restore
@@ -734,12 +745,12 @@ type proc struct {
 type treeRecord struct {
 	mu     sync.Mutex
 	procs  []proc
-	warn   io.Writer // where a failure to list processes is said; nil says nothing
-	warned bool      // the note was printed, once per launch
+	say    bool // whether a failure to list processes is said
+	warned bool // the note was printed, once per launch
 }
 
 // rows lists the processes. When that fails the Ctrl-C escape and the sweep can only do less than they should, so a
-// note on r.warn says so, once.
+// note says so, once, when r.say is set.
 func (r *treeRecord) rows() []procRow {
 	rows, err := psRows()
 	if err == nil {
@@ -747,9 +758,9 @@ func (r *treeRecord) rows() []procRow {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.warn != nil && !r.warned {
+	if r.say && !r.warned {
 		r.warned = true
-		_, _ = fmt.Fprintf(r.warn, "emu lead: note: could not list processes (%v); Ctrl-C may leave the tool's child processes running\n", err)
+		sys.Interject(sys.NoteLine, "could not list processes (%v); Ctrl-C may leave the tool's child processes running", err)
 	}
 	return nil
 }
@@ -903,7 +914,7 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string, toolLog stri
 		return err
 	}
 	relayDone, relayExited := make(chan struct{}), make(chan struct{})
-	rec := &treeRecord{warn: os.Stderr}
+	rec := &treeRecord{say: true}
 	go func() { relaySignals(cmd, sigs, relayDone, rec); close(relayExited) }()
 	err := cmd.Wait()
 	close(relayDone)

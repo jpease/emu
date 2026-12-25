@@ -115,7 +115,7 @@ func TestListNamesStaleEnvironment(t *testing.T) {
 	if err := List(h, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "stale environment: DOCKER_HOST no longer match what emu uses now; run 'emu schedule rm nightly', then 'emu schedule add' again"; !strings.Contains(out.String(), want) {
+	if want := "stale environment: DOCKER_HOST no longer match what emu uses now; to capture them, remove the schedule and 'emu schedule add' it again\n    try: emu schedule rm nightly"; !strings.Contains(out.String(), want) {
 		t.Errorf("ls lacks %q:\n%s", want, out)
 	}
 	out.Reset()

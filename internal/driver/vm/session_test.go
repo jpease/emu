@@ -1759,7 +1759,7 @@ func TestStatusOverTheCapFailsTheExport(t *testing.T) {
 	})}
 	dir := t.TempDir()
 	e := &exporter{s: &session{d: r.d}, g: g, dir: dir, limit: sys.GiB, left: sys.GiB}
-	if err := e.status(context.Background(), "\n"); err == nil || !strings.Contains(err.Error(), "run emu import to recover the clone") {
+	if err := e.status(context.Background(), "\n"); err == nil || !strings.Contains(err.Error(), "the clone can be recovered\n  try: emu import") {
 		t.Fatalf("err %v; want the recovery advice", err)
 	}
 	if exists(filepath.Join(dir, statusFile)) {

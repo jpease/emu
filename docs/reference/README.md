@@ -22,6 +22,7 @@ emu's commands, flags and operations. The threat model is in [security.md](../se
 - [Upgrading](upgrading.md): what to redo after an upgrade.
 - [Updating pins](pins.md): pinned images and CLIs.
 - [Matching the host's agent CLI versions](cli-match.md): version matching and `emu pins reset`.
+- [Output style](output-style.md): line prefixes, layout, colour, `NO_COLOR`.
 
 ## Workspaces and review
 

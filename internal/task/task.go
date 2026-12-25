@@ -437,8 +437,8 @@ func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, slo
 	}
 	h.report(t)
 	if full != nil && t.Status.State == workspace.TaskQueued {
-		_, _ = fmt.Fprintf(h.Out, "%s; task %s is queued and starts when a slot frees: emu task cancel %s %s takes it off the queue\n",
-			full.Error(), t.Name, t.Name, sys.ShellQuote(root.String()))
+		_, _ = fmt.Fprintf(h.Out, "%s; task %s is queued and starts when a slot frees; to take it off the queue:\n%s\n",
+			full.Error(), t.Name, sys.TryLine("emu task cancel "+t.Name.String()+" "+sys.ShellQuote(root.String())))
 	}
 	return nil
 }
@@ -460,11 +460,11 @@ func recordRunner(s *workspace.TaskStatus, pid int) {
 // (D-240), and that here has changes the session will not see.
 func (h Host) noteStart(t workspace.Task, here, root repo.Path) {
 	if here != root {
-		_, _ = fmt.Fprintf(h.Out, "note: %s is a linked worktree; task %s is recorded under its main checkout %s and starts from branch %s\n",
+		sys.Say(h.Out, sys.NoteLine, "%s is a linked worktree; task %s is recorded under its main checkout %s and starts from branch %s",
 			here, t.Name, root, t.Base)
 	}
 	if h.Dirty(here.String()) {
-		_, _ = fmt.Fprintf(h.Out, "note: %s has uncommitted changes; task %s starts from branch %s as committed and does not see them\n",
+		sys.Say(h.Out, sys.NoteLine, "%s has uncommitted changes; task %s starts from branch %s as committed and does not see them",
 			here, t.Name, t.Base)
 	}
 }
@@ -511,7 +511,7 @@ func (h Host) scanText(what, nothing, text string) error {
 	res := h.Scan(text)
 	switch {
 	case res.Skipped:
-		_, _ = fmt.Fprintf(h.Out, "note: the %s's secret scan was skipped: gitleaks is not installed\n", what)
+		sys.Say(h.Out, sys.NoteLine, "the %s's secret scan was skipped: gitleaks is not installed", what)
 		return nil
 	case res.Failure != "":
 		return sys.RefuseNoTry("cannot scan the " + what + " for secrets (" + sys.SanitizeLine(res.Failure) + "); nothing " + nothing)
@@ -583,7 +583,7 @@ func (h Host) settle(t workspace.Task, detail string, startFailed bool) {
 		}
 	})
 	if err != nil {
-		_, _ = fmt.Fprintf(h.Out, "warning: cannot record the end of task %s: %v\n", t.Name, err)
+		sys.Say(h.Out, sys.WarnLine, "cannot record the end of task %s: %v", t.Name, err)
 		return
 	}
 	if ended {
@@ -1112,7 +1112,8 @@ func (h Host) settleClean(t, cur workspace.Task, root repo.Path, rc int, oom str
 	h.log(t, "the session exited 0; importing")
 	if err := h.Import(t); err != nil {
 		record(workspace.TaskStatus{State: workspace.TaskRefused, Detail: err.Error(), Exit: &rc})
-		h.log(t, "the task is paused until the owner imports it: emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))
+		h.log(t, "the task is paused until the owner imports it")
+		_, _ = fmt.Fprintln(h.Out, sys.TryLine(sys.SanitizeLine("emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))))
 		return err
 	}
 	record(workspace.TaskStatus{State: workspace.TaskImported, Exit: &rc})
@@ -1316,7 +1317,7 @@ func Cancel(h Host, o CancelOptions) error {
 	// A runner stopped before its session began dies of the signal without recording why.
 	h.settle(t, cancelledDetail, false)
 	t, _ = workspace.FindTask(h.C, parent, o.Name)
-	_, _ = fmt.Fprintf(h.Out, "task %s: %s; its workspace is kept: %s\n", t.Name, stateWord(t.Status.Current()), importTry)
+	_, _ = fmt.Fprintf(h.Out, "task %s: %s; its workspace is kept\n%s\n", t.Name, stateWord(t.Status.Current()), sys.TryLine(importTry))
 	return nil
 }
 
@@ -1413,6 +1414,6 @@ func (h Host) cancelUnheld(t workspace.Task, o CancelOptions, root repo.Path, im
 		return Cancel(h, o)
 	}
 	workspace.NoteTaskCancel(h.C, workspace.TaskAction{Root: root, Task: t, Surface: o.Surface})
-	_, _ = fmt.Fprintf(h.Out, "task %s: ended; its workspace is kept: %s\n", t.Name, importTry)
+	_, _ = fmt.Fprintf(h.Out, "task %s: ended; its workspace is kept\n%s\n", t.Name, sys.TryLine(importTry))
 	return nil
 }

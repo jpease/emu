@@ -16,15 +16,15 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
   p=${1%%=*}
   n=${1#*=}
   shift
-  case "$p" in ''|/*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) echo "emu: bad login path: $p" >&2; exit 2 ;; esac
-  case "$n" in ''|*/*|.|..) echo "emu: bad login file: $n" >&2; exit 2 ;; esac
+  case "$p" in ''|/*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) echo "emu: error: bad login path: $p" >&2; exit 2 ;; esac
+  case "$n" in ''|*/*|.|..) echo "emu: error: bad login file: $n" >&2; exit 2 ;; esac
   d=$HOME/$p
   if [ -L "$d" ]; then
     case $(readlink "$d") in "$root"/*) rm -f -- "$d" ;; esac
   fi
   [ -f "$root/$n" ] || continue
   if ! { mkdir -p -- "$(dirname -- "$d")" && rm -rf -- "$d" && ln -s "$root/$n" "$d"; }; then
-    echo "emu: cannot link ~/$p to the login emu staged" >&2
+    echo "emu: error: cannot link ~/$p to the login emu staged" >&2
     exit 1
   fi
 done

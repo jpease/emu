@@ -22,7 +22,7 @@ func checkSessionImage(ctx context.Context, c *config.Config, kind workspace.Kin
 		return nil
 	}
 	if !kind.Linux() {
-		sys.Info("note: the policy's image key applies on the container route only; this %s session does not use %s", kind, n.Tag())
+		sys.Note("the policy's image key applies on the container route only; this %s session does not use %s", kind, n.Tag())
 		return nil
 	}
 	im := imageext.HostImages(c.HostStateDir)
@@ -31,7 +31,7 @@ func checkSessionImage(ctx context.Context, c *config.Config, kind workspace.Kin
 		return err
 	}
 	if w := s.Warning(n, c.Image); w != "" {
-		sys.Info("%s", w)
+		sys.Note("%s", w)
 	}
 	if s != imageext.Missing {
 		warnPinDrift(ctx, im, root, n)

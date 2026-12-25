@@ -167,7 +167,7 @@ func ProxyLog(q LogQuery, src LogSource) error {
 		src.Rotate()
 	}
 	if err == nil && hidden > 0 {
-		fmt.Fprintf(os.Stderr, "%d macOS VM background request(s) hidden; --all shows them\n", hidden)
+		sys.Note("%d macOS VM background request(s) hidden; --all shows them", hidden)
 	}
 	return err
 }

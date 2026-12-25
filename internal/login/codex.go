@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jpease/emu/internal/sys"
 )
 
 // codex is the ChatGPT login of codex 0.172.0, the image's pin. The requests are codex's own
@@ -260,12 +262,12 @@ func (p codex) pollDevice(ctx context.Context, c Doer, id, userCode string, ever
 		case err == nil:
 			return deviceCode{}, errors.New("the device login answer has no authorization code")
 		case ctx.Err() != nil:
-			return deviceCode{}, errors.New("the device code expired before it was entered; run emu login add codex again")
+			return deviceCode{}, sys.Refuse("the device code expired before it was entered", "emu login add codex")
 		case !errors.As(err, &st) || (st.status != http.StatusForbidden && st.status != http.StatusNotFound):
 			return deviceCode{}, err
 		}
 		if err := p.sleep(ctx, every); err != nil {
-			return deviceCode{}, errors.New("the device code expired before it was entered; run emu login add codex again")
+			return deviceCode{}, sys.Refuse("the device code expired before it was entered", "emu login add codex")
 		}
 	}
 }

@@ -2,6 +2,7 @@ package emu
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/sys"
@@ -18,12 +19,13 @@ func showHandoff(con sys.Console, read func() ([]byte, error)) {
 	}
 	raw, err := read()
 	if err != nil {
-		_, _ = fmt.Fprintf(con.Out, "note: cannot read the agent's handoff note: %s\n", sys.SanitizeLine(err.Error()))
+		sys.Say(con.Out, sys.NoteLine, "cannot read the agent's handoff note: %s", sys.SanitizeLine(err.Error()))
 		return
 	}
 	n, ok := ghctx.ParseNote(raw)
 	if !ok {
 		return
 	}
-	_, _ = fmt.Fprintf(con.Out, "==> the agent's handoff note (its words, not emu's; ~/%s):\n%s", ghctx.HandoffName, n.Show(sys.Fence{}))
+	sys.Section(con.Out, "the agent's handoff note (its words, not emu's; ~/%s):\n", ghctx.HandoffName)
+	_, _ = fmt.Fprintf(con.Out, "%s\n\n", strings.TrimRight(n.Show(sys.Fence{}), "\n"))
 }

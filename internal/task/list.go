@@ -313,7 +313,7 @@ func (d ListDoc) text() string {
 	out.WriteString(sessionText("TASK VERIFY", flagged.String()))
 	for _, e := range d.Tasks {
 		for _, n := range e.Notes {
-			fmt.Fprintf(&out, "note: task %s: %s\n", e.Name, n)
+			sys.Say(&out, sys.NoteLine, "task %s: %s", e.Name, n)
 		}
 	}
 	if n := len(d.Hidden); n > 0 {

@@ -200,13 +200,17 @@ func blocked(err error) error {
 }
 
 // leftoverFailure is the refusal for a leftover clone whose recovery failed with err. what says what failed ("its
-// export failed"), retry what to do once that is out of the way; the discard advice follows only when the clone itself
-// is the likely cause, not when the boot was blocked (see blockedError).
-func leftoverFailure(clone, what string, err error, retry string) error {
-	if errors.As(err, &blockedError{}) {
-		return sys.Errorf("%s was left unexported by an earlier session and cannot be booted to export it right now (%v); %s", clone, err, retry)
+// export failed"), note what that means now, try the command that follows up once the cause is out of the way ("" when
+// note says it); the discard advice follows only when the clone itself is the likely cause, not when the boot was
+// blocked (see blockedError).
+func leftoverFailure(clone, what string, err error, note, try string) error {
+	if try != "" {
+		try = "\n" + sys.TryLine(try)
 	}
-	return sys.Errorf("%s was left unexported by an earlier session and %s (%v); %s, or %s", clone, what, err, retry, discardAdvice)
+	if errors.As(err, &blockedError{}) {
+		return sys.Errorf("%s was left unexported by an earlier session and cannot be booted to export it right now (%v); %s%s", clone, err, note, try)
+	}
+	return sys.Errorf("%s was left unexported by an earlier session and %s (%v); %s\n  %s%s", clone, what, err, note, discardAdvice, try)
 }
 
 // recoverLeftovers exports, oldest first, the clones of p's workspace an earlier session left unexported, before emu
@@ -237,7 +241,7 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
-			return leftoverFailure(clone, "its export failed", err, "nothing ran: try emu import, then run again")
+			return leftoverFailure(clone, "its export failed", err, "nothing ran", "emu import, then run again")
 		}
 	}
 	return nil

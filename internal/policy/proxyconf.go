@@ -9,6 +9,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/sys"
 )
 
 func loadProxyInputs(c *config.Config) (proxy.ProxyInputs, error) {
@@ -87,7 +88,7 @@ func StaleProxyWarning(c *config.Config, running func() (digest string, up bool)
 	if proxy.FilesDigest(files) == have {
 		return "", nil
 	}
-	return "warning: the running proxy serves an older allowlist than this policy renders, so a host reported allowed here may still be denied to sessions; `emu reload` restarts it (sessions already running lose their open connections and cannot reach the proxy while it restarts)", nil
+	return "the running proxy serves an older allowlist than this policy renders, so a host reported allowed here may still be denied to sessions; restarting it cuts the open connections of sessions already running, which cannot reach the proxy while it restarts\n" + sys.TryLine("emu reload"), nil
 }
 
 // EnsureProxy renders the proxy's files from the policy and starts the shared egress proxy (proxy.Up, which renders

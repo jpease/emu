@@ -178,7 +178,7 @@ func Add(h Host, o AddOptions) error {
 	}
 	emuBin := h.emuPath()
 	if _, err := os.Stat(emuBin); err != nil {
-		return sys.Errorf("%s is missing: a schedule runs the emu 'just install' links there; run 'just install' in the emu checkout", emuBin)
+		return sys.Errorf("%s is missing: a schedule runs the emu 'just install' links there, so run it in the emu checkout\n%s", emuBin, sys.TryLine("just install"))
 	}
 	if err := h.refuseTaken(o.Name); err != nil {
 		return err
@@ -320,7 +320,7 @@ func Remove(h Host, name string, force bool) error {
 	}
 	if pid > 0 {
 		if err := h.Stop(repoRoot, pid); err != nil {
-			return sys.Errorf("schedule %s is removed, but its session (emu, pid %d) is still running: %v; stop it with: kill %d", name, pid, err, pid)
+			return sys.Errorf("schedule %s is removed, but its session (emu, pid %d) is still running: %v\n%s", name, pid, err, sys.TryLine("kill "+strconv.Itoa(pid)))
 		}
 		sys.Info("stopped the running session (emu, pid %d)", pid)
 	}
@@ -425,8 +425,8 @@ func (h Host) staleEnv(name string) []string {
 func lsDetails(l Listed) []string {
 	var d []string
 	if len(l.StaleEnv) > 0 {
-		d = append(d, fmt.Sprintf("stale environment: %s no longer match what emu uses now; run 'emu schedule rm %s', then 'emu schedule add' again to capture them",
-			strings.Join(l.StaleEnv, ", "), l.Name))
+		d = append(d, fmt.Sprintf("stale environment: %s no longer match what emu uses now; to capture them, remove the schedule and 'emu schedule add' it again",
+			strings.Join(l.StaleEnv, ", ")), sys.TryLine("emu schedule rm "+l.Name))
 	}
 	if l.Paused {
 		d = append(d, "paused: "+l.PausedReason)
@@ -612,7 +612,7 @@ func (h Host) checkTracker(o AddOptions, root string) error {
 		return nil
 	}
 	line := ghctx.ExposureLine(t.Repo, t.Visibility, o.Net, false)
-	_, _ = fmt.Fprintf(h.Out, "warning: %s\n", line)
+	sys.Say(h.Out, sys.WarnLine, "%s", line)
 	if t.Allowed {
 		return nil
 	}

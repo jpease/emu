@@ -66,6 +66,6 @@ func noteUnverifiedEngine(ctx context.Context, stateDir string) {
 	}
 	rec, ok := ReadVerified(stateDir)
 	if n := versionNote(rec, ok, running); n != "" {
-		sys.Info("%s", n)
+		sys.Note("%s", n)
 	}
 }

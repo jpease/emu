@@ -45,12 +45,12 @@ func PrecheckFor(c *config.Config, p *importer.PrecheckPolicy, platform string) 
 	}
 	helper := filepath.Join(c.ExeDir, PrecheckExe+"-"+platform)
 	if why := precheckProblem(helper); why != "" {
-		sys.Info("note: this session has no import pre-check (emu-precheck): %s; run: just install", why)
+		sys.Note("this session has no import pre-check (emu-precheck): %s\n%s", why, sys.TryLine("just install"))
 		return nil
 	}
 	policy, err := json.Marshal(p)
 	if err != nil {
-		sys.Info("note: this session has no import pre-check (emu-precheck): %v", err)
+		sys.Note("this session has no import pre-check (emu-precheck): %v", err)
 		return nil
 	}
 	return &Precheck{Helper: helper, Policy: policy}

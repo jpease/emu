@@ -58,7 +58,7 @@ final class ConsoleLogTests: XCTestCase {
         c.write(Data("5678".utf8))
         c.write(Data("9".utf8))
         XCTAssertEqual(logs.count, 1)
-        XCTAssertTrue(logs[0].hasPrefix("console: rename "), logs[0])
+        XCTAssertTrue(logs[0].hasPrefix("warning: console: rename "), logs[0])
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
     }
 
@@ -109,11 +109,11 @@ final class BalloonTests: XCTestCase {
         c.apply()
         XCTAssertEqual(set, [512 * mib, 2048 * mib])
         XCTAssertEqual(logs, [
-            "balloon: cannot read \(file.path); target unchanged",
+            "warning: balloon: cannot read \(file.path); target unchanged",
             "balloon: target 512 MiB of 2048 MiB",
             "balloon: target 2048 MiB of 2048 MiB",
-            "balloon: \(file.path) wants a positive whole number of MiB, got \"lots\"; target unchanged",
-            "balloon: boom; target unchanged",
+            "warning: balloon: \(file.path) wants a positive whole number of MiB, got \"lots\"; target unchanged",
+            "warning: balloon: boom; target unchanged",
         ])
     }
 }

@@ -85,7 +85,7 @@ func (id sessionID) remove() {
 		return
 	}
 	if err := os.RemoveAll(id.dir); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: cannot delete %s: %v\n", id.dir, err)
+		sys.Warn("cannot delete %s: %v", id.dir, err)
 	}
 }
 
@@ -134,8 +134,8 @@ func verifySessionID(ctx context.Context, fx effects, g guest, l login, p *vmPro
 			last = "it printed nothing"
 		}
 		if fx.clk.now().After(deadline) {
-			return guest{}, sys.Errorf("the guest at %s did not report this boot's session identity (its %s share) within %s (%s): nothing was sent to it and the session is refused; if this persists, run emu vm doctor, then emu vm golden provision",
-				g.host, sessionIDTag, limit, last)
+			return guest{}, sys.Errorf("the guest at %s did not report this boot's session identity (its %s share) within %s (%s): nothing was sent to it and the session is refused\n%s",
+				g.host, sessionIDTag, limit, last, sys.TryLine("emu vm doctor, then emu vm golden provision, if this persists"))
 		}
 		select {
 		case <-ctx.Done():
@@ -187,8 +187,8 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 			last = why
 		}
 		if fx.clk.now().After(deadline) {
-			return guest{}, sys.Errorf("the guest at %s did not take this boot's session identity within %s (%s): nothing was sent to it and the session is refused; if this persists, make a new golden: emu vm golden linux",
-				g.host, limit, last)
+			return guest{}, sys.Errorf("the guest at %s did not take this boot's session identity within %s (%s): nothing was sent to it and the session is refused\n%s",
+				g.host, limit, last, sys.TryLine("emu vm golden linux (a new golden, if this persists)"))
 		}
 		select {
 		case <-ctx.Done():
@@ -203,7 +203,7 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 func pinSessionKey(g guest, pub, known string) (guest, error) {
 	line, err := hostKeyLine(pub)
 	if err != nil {
-		return guest{}, sys.Errorf("the guest at %s reported this boot's session identity but not its new host key (%v): nothing was sent to it and the session is refused; run emu vm golden provision", g.host, err)
+		return guest{}, sys.Errorf("the guest at %s reported this boot's session identity but not its new host key (%v): nothing was sent to it and the session is refused\n%s", g.host, err, sys.TryLine("emu vm golden provision"))
 	}
 	if err := config.WriteAtomic(known, []byte(line), 0o600); err != nil {
 		return guest{}, err

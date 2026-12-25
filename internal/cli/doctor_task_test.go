@@ -242,7 +242,7 @@ func TestDoctorTaskProxy(t *testing.T) {
 	}{
 		{"current", proxyCurrent, checkOK, ""},
 		{"stopped", func() (bool, string, error) { return false, "", nil }, checkSkipped, ""},
-		{"stale", func() (bool, string, error) { return true, "warning: older", nil }, checkMissing, "emu reload"},
+		{"stale", func() (bool, string, error) { return true, "older", nil }, checkMissing, "emu reload"},
 		{"unreadable", func() (bool, string, error) { return true, "", errors.New("render failed") }, checkSkipped, ""},
 	} {
 		c := proxyCheck(tc.state)

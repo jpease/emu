@@ -42,14 +42,14 @@ func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, r
 	if _, err := repopkg.Git(ctx, root.String(), "merge-base", "--is-ancestor", head, prev); err == nil {
 		return
 	}
-	sys.Info("note: the host's HEAD (%s) has moved on since this workspace was seeded or synced (%s); the session sees the old clone. emu sync fetches the new commits into refs/host/, emu run --fresh re-clones",
+	sys.Note("the host's HEAD (%s) has moved on since this workspace was seeded or synced (%s); the session sees the old clone. emu sync fetches the new commits into refs/host/, emu run --fresh re-clones",
 		short(head), short(prev))
 }
 
 // recordHostHead records head as the commit slug's clone holds, with a warning when it cannot.
 func recordHostHead(c *config.Config, slug repopkg.Slug, head string) {
 	if err := workspace.SetHostHead(c, slug, head); err != nil {
-		sys.Info("warning: cannot record the host HEAD of workspace %s: %v", slug, err)
+		sys.Warn("cannot record the host HEAD of workspace %s: %v", slug, err)
 	}
 }
 

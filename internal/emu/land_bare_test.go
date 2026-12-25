@@ -387,7 +387,7 @@ func TestLandSeriesDraftFailureIsAWarning(t *testing.T) {
 		t.Fatalf("err %v, %v; want the landing to succeed\n%s", lerr, err, out)
 	}
 	want := "the series landed, but its pull request draft " + draft + " was not written: "
-	if len(doc.Landed) != 2 || doc.PRDraft != nil || !strings.HasPrefix(doc.PRDraftError, want) || !strings.Contains(stderr, "emu: warning: "+want) {
+	if len(doc.Landed) != 2 || doc.PRDraft != nil || !strings.HasPrefix(doc.PRDraftError, want) || !strings.Contains(stderr, "warning: "+want) {
 		t.Errorf("landed %d, pr_draft %+v, pr_draft_error %q, stderr %q; want two landed and the warning", len(doc.Landed), doc.PRDraft,
 			doc.PRDraftError, stderr)
 	}

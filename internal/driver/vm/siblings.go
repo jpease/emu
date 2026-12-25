@@ -94,7 +94,7 @@ new=(); prev=()
 while [ $# -gt 0 ] && [ "$1" != -- ]; do new+=("$1"); shift; done
 [ $# -eq 0 ] || shift
 while [ $# -gt 0 ]; do prev+=("$1"); shift; done
-bad() { echo "emu: siblings path $p: $1" >&2; exit 2; }
+bad() { echo "emu: error: siblings path $p: $1" >&2; exit 2; }
 for p in "${new[@]}" "${prev[@]}"; do
   case "$p" in
     "$users"/?*) ;;

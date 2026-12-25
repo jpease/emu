@@ -18,7 +18,7 @@ prev=()
 while IFS= read -r p; do new+=("$p"); done < /in/home.new
 while IFS= read -r p; do prev+=("$p"); done < /in/home.prev
 for p in "${new[@]}" "${prev[@]}"; do
-  case "$p" in ''|/*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) echo "emu: bad home_seed path: $p" >&2; exit 2 ;; esac
+  case "$p" in ''|/*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) echo "emu: error: bad home_seed path: $p" >&2; exit 2 ;; esac
 done
 blocked() {
   local d
@@ -52,7 +52,7 @@ for p in "${new[@]}"; do
   mkparents "$p"
   if [ -L "$p" ]; then rm -f -- "$p"; fi
   if [ -e "$p" ]; then
-    echo "emu: home_seed: ~/$p is already in HOME and emu did not put it there; left as it is (remove it to seed it)" >&2
+    echo "emu: note: home_seed: ~/$p is already in HOME and emu did not put it there; left as it is (remove it to seed it)" >&2
     continue
   fi
   mv -- "$stage/$p" "$p"

@@ -65,7 +65,7 @@ func TestReapStaleWarning(t *testing.T) {
 // An unattended run (a schedule's tick) prints a given warning once until it goes away; a person gets it every time.
 func TestReapWarningToShow(t *testing.T) {
 	dir := t.TempDir()
-	const msg = "warning: com.emu.reap is not loaded"
+	const msg = "com.emu.reap is not loaded"
 	if got := reapWarningToShow(dir, msg, false); got != msg {
 		t.Errorf("first unattended run: %q", got)
 	}

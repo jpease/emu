@@ -2,7 +2,6 @@ package vm
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -147,6 +146,6 @@ func (s *session) stopKeys() {
 		}
 	}
 	if err := os.RemoveAll(kp.dir); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: cannot delete %s: %v\n", kp.dir, err)
+		sys.Warn("cannot delete %s: %v", kp.dir, err)
 	}
 }

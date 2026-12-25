@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -62,7 +63,7 @@ func (o pinsResetCommand) Exec(c *config.Config) error {
 			return err
 		}
 		if why != nil {
-			fmt.Printf("removed %s, which emu could not read (%v): every override and stop-asking answer in it is gone\n", store.Path(), why)
+			sys.Say(os.Stdout, sys.StepLine, "removed %s, which emu could not read (%v): every override and stop-asking answer in it is gone", store.Path(), why)
 			printRebuild()
 			return nil
 		}
@@ -72,18 +73,18 @@ func (o pinsResetCommand) Exec(c *config.Config) error {
 		return err
 	}
 	if len(removed) == 0 {
-		fmt.Println("no agent CLI override to remove: the agent CLIs are at emu's pins")
+		sys.Say(os.Stdout, sys.NoteLine, "no agent CLI override to remove: the agent CLIs are at emu's pins")
 		return nil
 	}
 	for _, t := range slices.Sorted(maps.Keys(removed)) {
-		fmt.Printf("removed the %s override %s (emu pins %s)\n", t, removed[t].Version, removed[t].Pin)
+		sys.Say(os.Stdout, sys.StepLine, "removed the %s override %s (emu pins %s)", t, removed[t].Version, removed[t].Pin)
 	}
 	if st, err := store.Read(); err == nil && len(st.Overrides) > 0 {
 		var left []string
 		for _, t := range slices.Sorted(maps.Keys(st.Overrides)) {
 			left = append(left, string(t)+" "+st.Overrides[t].Version)
 		}
-		fmt.Printf("suspended until matched again (the next emu run of the tool offers it): %s\n", strings.Join(left, ", "))
+		sys.Say(os.Stdout, sys.NoteLine, "suspended until matched again (the next emu run of the tool offers it): %s", strings.Join(left, ", "))
 	}
 	printRebuild()
 	return nil
@@ -91,7 +92,7 @@ func (o pinsResetCommand) Exec(c *config.Config) error {
 
 // printRebuild names the rebuilds that bring the host's artifacts back to the pins in use.
 func printRebuild() {
-	fmt.Println("rebuild what ran the override (the next emu run on each route offers this too):")
+	sys.Say(os.Stdout, sys.NoteLine, "rebuild what ran the override (the next emu run on each route offers this too):")
 	if macOSHost {
 		fmt.Println("  Linux VM sessions: emu build refresh && emu vm golden linux")
 		fmt.Println("  macOS VM sessions: emu vm golden provision")

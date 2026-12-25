@@ -24,7 +24,7 @@ if [ -d /work/repo/.git ] && [ ${#patterns[@]} -gt 0 ]; then
   while IFS= read -r -d '' p; do emu_rm "$p"; done < <(emu_buildout "$tmp/worktrees" "$tmp/excludes" "$tmp/list" "$root")
 fi
 for d in "$@"; do
-  case "$d" in ''|/*|*..*) echo "bad directory: $d" >&2; exit 2 ;; esac
+  case "$d" in ''|/*|*..*) echo "emu: error: bad directory: $d" >&2; exit 2 ;; esac
   emu_rm "$HOME/$d"
 done
 `

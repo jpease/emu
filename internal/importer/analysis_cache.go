@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // The review analysis of a branch (readBranchFrom, D-171) costs about ten git processes and a gitleaks run over everything
@@ -275,7 +276,7 @@ func (c *analysisCache) save() {
 		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(os.Stderr, "warning: cannot keep the review analysis: %v\n", err)
+		sys.Warn("cannot keep the review analysis: %v", err)
 	}
 }
 

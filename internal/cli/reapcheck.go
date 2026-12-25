@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -19,7 +17,7 @@ func reapNotLoadedWarning(a schedule.Agents) string {
 	if a.Loaded(reapAgent) {
 		return ""
 	}
-	return "warning: " + reapAgent + " is not loaded, so nothing stops this session if emu run is killed; run 'emu install' from the release or build you want, or 'just install' in the emu checkout"
+	return reapAgent + " is not loaded, so nothing stops this session if emu run is killed\n" + reapInstallTry()
 }
 
 // reapStaleWarning is the text emu run warns with when the reap agent's captured environment holds a DOCKER_HOST,
@@ -34,7 +32,12 @@ func reapStaleWarning(captured map[string]string, cur schedule.Effective) string
 	if len(stale) > 1 {
 		verb = "match"
 	}
-	return "warning: " + reapAgent + "'s " + strings.Join(stale, ", ") + " no longer " + verb + " what emu uses now, so it may look at another Docker daemon or state than this session; run 'emu install' from the release or build you want, or 'just install' in the emu checkout"
+	return reapAgent + "'s " + strings.Join(stale, ", ") + " no longer " + verb + " what emu uses now, so it may look at another Docker daemon or state than this session\n" + reapInstallTry()
+}
+
+// reapInstallTry is the two ways to load the reap agent again, under a warning about it.
+func reapInstallTry() string {
+	return sys.TryLine("emu install") + "    (from the release or build you want)\n" + sys.TryLine("just install") + "   (in the emu checkout)"
 }
 
 // reapWarnStamp is the file in the state directory that remembers the warning an unattended run last printed.
@@ -87,6 +90,6 @@ func warnReapNotLoaded(stateDir string) {
 	}
 	msg := reapWarning(a, schedule.CurrentEffective())
 	if msg = reapWarningToShow(stateDir, msg, sys.StdConsole().CanAsk()); msg != "" {
-		fmt.Fprintln(os.Stderr, msg)
+		sys.Warn("%s", msg)
 	}
 }

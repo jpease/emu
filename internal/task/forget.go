@@ -106,7 +106,7 @@ func (h Host) removeChecked(plan *workspace.TaskRemoval, checks map[repo.TaskNam
 		switch {
 		case res.Err != nil && dropped[t.Name]:
 			failed = errors.Join(failed, sys.Errorf("cannot remove task %s (workspace %s): %v; its imported refs were deleted, as its work is landed, "+
-				"and its workspace and record stay (try: emu task forget %s %s)", t.Name, t.Slug, res.Err, t.Name, sys.ShellQuote(root.String())))
+				"and its workspace and record stay\n%s", t.Name, t.Slug, res.Err, sys.TryLine("emu task forget "+t.Name.String()+" "+sys.ShellQuote(root.String()))))
 		case res.Err != nil:
 			failed = errors.Join(failed, sys.Errorf("cannot forget task %s (workspace %s): %v; nothing of it was removed", t.Name, t.Slug, res.Err))
 		default:
@@ -199,7 +199,7 @@ func notLandedWhy(c forgetCheck) string {
 // keptLine is one task forget leaves, with why and the command that helps ("" for none).
 func keptLine(name, why, try string) string {
 	if try != "" {
-		why += " (try: " + try + ")"
+		why += "\n" + sys.TryLine(try)
 	}
 	return "kept task " + name + ": " + why + "\n"
 }
@@ -239,7 +239,7 @@ func dropRefRecords(h Host, t workspace.Task) {
 func removeFiles(paths ...string) {
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			sys.Warn("%v", err)
 		}
 	}
 }

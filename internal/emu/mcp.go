@@ -2,7 +2,6 @@ package emu
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -54,7 +53,7 @@ func prepareMCP(c *config.Config, ctx context.Context, o *driver.RunOptions, roo
 	if err != nil {
 		return nil, err
 	}
-	note := func(msg string) { fmt.Fprintf(os.Stderr, "emu: %s\n", msg) }
+	note := func(msg string) { sys.Warn("%s", msg) }
 	return mcprun.Prepare(ctx, c.StateDir, slug, servers, o.Net == proxy.NetDev, r.Dev, mcprun.NewRefresher(c, st), note)
 }
 
@@ -90,7 +89,7 @@ func stageMCPResults(c *config.Config, slug repopkg.Slug, ghDir string) (string,
 	markStaged := func() {
 		once.Do(func() {
 			if err := markFiledStaged(c, slug, fresh); err != nil {
-				sys.Info("could not mark the staged MCP results as delivered; the next session stages them again: %v", err)
+				sys.Warn("could not mark the staged MCP results as delivered; the next session stages them again: %v", err)
 			}
 		})
 	}

@@ -68,7 +68,7 @@ func startCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if err := h.run(); err != nil {
-		_, _ = fmt.Fprintln(stderr, "trace-start:", err)
+		_, _ = fmt.Fprintln(stderr, "trace-start: error:", err)
 		return 1
 	}
 	return 0
@@ -150,7 +150,7 @@ func (h *harness) preflight() error {
 	if !h.force {
 		return fmt.Errorf("not measuring (FORCE=1 overrides): %s", strings.Join(why, "; "))
 	}
-	_, _ = fmt.Fprintf(h.out, "FORCE=1: measuring anyway: %s\n", strings.Join(why, "; "))
+	_, _ = fmt.Fprintf(h.out, "trace-start: warning: FORCE=1: measuring anyway: %s\n", strings.Join(why, "; "))
 	return nil
 }
 

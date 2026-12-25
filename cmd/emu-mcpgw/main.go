@@ -33,7 +33,7 @@ const Port = 8080
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "emu-mcpgw:", err)
+		fmt.Fprintln(os.Stderr, "emu-mcpgw: error:", err)
 		os.Exit(1)
 	}
 }

@@ -64,7 +64,7 @@ IFCONFIG=/sbin/ifconfig
 NL='
 '
 
-die() { echo "vm-pf: $*" >&2; exit 1; }
+die() { echo "vm-pf: error: $*" >&2; exit 1; }
 usage() { echo "usage: vm-pf up|down|check|neighbours" >&2; exit 2; }
 
 [ $# -eq 1 ] || usage
@@ -81,7 +81,7 @@ bridge() {
     case "${i#bridge}" in ''|*[!0-9]*) continue ;; esac
     out="$($IFCONFIG "$i" inet 2>/dev/null || true)"
     case "$out" in *"inet $HOST netmask 0xffffff00 "*) ;; *) continue ;; esac
-    [ -z "$found" ] || { echo "vm-pf: both $found and $i carry $HOST" >&2; return 1; }
+    [ -z "$found" ] || { echo "vm-pf: error: both $found and $i carry $HOST" >&2; return 1; }
     found="$i"
   done
   printf '%s\n' "$found"
@@ -125,24 +125,25 @@ token() {
   printf '%s\n' "$t"
 }
 
-# assess: sets STATE to up, down or bad, and WHY to the reason it is bad.
+# assess: sets STATE to up, down or bad, WHY to the reason it is bad, and FIX to the verb that gets past it ("" when
+# none does).
 assess() {
   local have iface want cur
-  STATE=bad WHY=""
+  STATE=bad WHY="" FIX=""
   have="$(loaded)"
   if [ -z "$have" ]; then
-    if [ -e "$TOKEN" ]; then WHY="the anchor is empty but $TOKEN exists (run: vm-pf down)"; else STATE=down; fi
+    if [ -e "$TOKEN" ]; then WHY="the anchor is empty but $TOKEN exists" FIX=down; else STATE=down; fi
     return 0
   fi
   iface="$(printf '%s\n' "$have" | /usr/bin/sed -n 's/^block drop in quick on \(bridge[0-9][0-9]*\) inet6 all$/\1/p')"
-  case "$iface" in bridge*) ;; *) WHY="the anchor holds rules vm-pf does not load (run: vm-pf down)"; return 0 ;; esac
-  case "$iface" in *"$NL"*) WHY="the anchor holds rules for more than one bridge (run: vm-pf down)"; return 0 ;; esac
+  case "$iface" in bridge*) ;; *) WHY="the anchor holds rules vm-pf does not load" FIX=down; return 0 ;; esac
+  case "$iface" in *"$NL"*) WHY="the anchor holds rules for more than one bridge" FIX=down; return 0 ;; esac
   want="$(expected "$iface" 2>/dev/null)" || { WHY="pf cannot parse vm-pf's rules for $iface"; return 0; }
-  [ "$have" = "$want" ] || { WHY="the anchor's rules differ from vm-pf's for $iface (run: vm-pf down)"; return 0; }
+  [ "$have" = "$want" ] || { WHY="the anchor's rules differ from vm-pf's for $iface" FIX=down; return 0; }
   cur="$(bridge 2>/dev/null)" || cur="more than one bridge"
-  if [ -n "$cur" ] && [ "$cur" != "$iface" ]; then WHY="the rules name $iface but $HOST is on $cur (run: vm-pf up)"; return 0; fi
-  token >/dev/null || { WHY="no pf enable reference in $TOKEN (run: vm-pf up)"; return 0; }
-  pf_enabled || { WHY="pf is disabled (run: vm-pf up)"; return 0; }
+  if [ -n "$cur" ] && [ "$cur" != "$iface" ]; then WHY="the rules name $iface but $HOST is on $cur" FIX=up; return 0; fi
+  token >/dev/null || { WHY="no pf enable reference in $TOKEN" FIX=up; return 0; }
+  pf_enabled || { WHY="pf is disabled" FIX=up; return 0; }
   anchor_point || { WHY="the main pf ruleset lacks anchor \"com.apple/*\", so the rules are not evaluated"; return 0; }
   STATE=up
 }
@@ -158,6 +159,7 @@ show() {
   echo "anchor $ANCHOR:"
   loaded | /usr/bin/sed 's/^/  /'
   echo "state: $STATE${WHY:+ ($WHY)}"
+  [ -z "$FIX" ] || echo "  try: sudo $0 $FIX"
 }
 
 # take_ref: makes sure $TOKEN holds an enable reference of ours while pf is enabled.
@@ -182,11 +184,11 @@ up() {
   [ -n "$iface" ] || die "no bridge carries $HOST/24; start the VM first (vmnet creates the bridge with it)"
   expected "$iface" >/dev/null || die "pf rejected the rules; nothing loaded"
   take_ref
-  rules "$iface" | $PFCTL -a "$ANCHOR" -f - || die "loading $ANCHOR failed; run: sudo $0 down"
+  rules "$iface" | $PFCTL -a "$ANCHOR" -f - || die "loading $ANCHOR failed$NL  try: sudo $0 down"
   for n in $GUEST_NETS; do $PFCTL -k "$n" >/dev/null 2>&1 || true; done
   assess
   show
-  [ "$STATE" = up ] || die "$ANCHOR is not as loaded: $WHY"
+  [ "$STATE" = up ] || die "$ANCHOR is not as loaded: $WHY${FIX:+$NL  try: sudo $0 $FIX}"
 }
 
 down() {
@@ -194,7 +196,7 @@ down() {
   $PFCTL -a "$ANCHOR" -F rules >/dev/null 2>&1 || true
   [ -z "$(loaded)" ] || die "flushing $ANCHOR left rules in it"
   if tok="$(token)"; then
-    $PFCTL -X "$tok" >/dev/null 2>&1 || echo "vm-pf: pfctl -X $tok failed; the reference may already be gone" >&2
+    $PFCTL -X "$tok" >/dev/null 2>&1 || echo "vm-pf: warning: pfctl -X $tok failed; the reference may already be gone" >&2
   fi
   /bin/rm -f "$TOKEN" "$TOKEN.new"
   assess

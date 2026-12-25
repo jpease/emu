@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/jpease/emu/internal/sys"
 )
 
 // Level ranks a finding. Check fails on a Fail; a Warn is something the owner should know and does not stop the
@@ -66,7 +68,14 @@ func (r Report) Write(w io.Writer) {
 		}
 		_, _ = fmt.Fprintf(w, "%s (profile %s)\n", t.Tool, t.Dir)
 		for _, f := range t.Findings {
-			_, _ = fmt.Fprintf(w, "  %s  %s\n", f.Level, strings.ReplaceAll(f.Msg, "\n", "\n        "))
+			kind := sys.WarnLine
+			switch f.Level {
+			case Info:
+				kind = sys.StepLine
+			case Fail:
+				kind = sys.ErrorLine
+			}
+			_, _ = fmt.Fprintf(w, "  %s  %s\n", sys.Mark(w, kind, f.Level.String()), strings.ReplaceAll(f.Msg, "\n", "\n        "))
 		}
 		_, _ = fmt.Fprintln(w, "  the profile cannot restrict:")
 		for _, l := range t.Limits {
@@ -117,7 +126,7 @@ func checkTool(t Tool, in Input) ToolReport {
 	optText, err := in.Read(OptionsPath(rep.Dir))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		add(Warn, "no profile: `emu host setup %s %s` writes it. Until then %s is not launched under srt by emu.", t, in.Repo, t)
+		add(Warn, "no profile: until one is written %s is not launched under srt by emu.\n%s", t, sys.TryLine(fmt.Sprintf("emu host setup %s %s", t, in.Repo)))
 	case err != nil:
 		add(Fail, "cannot read the profile's options: %v", err)
 	default:

@@ -200,6 +200,9 @@ func (s *statusLine) draw() {
 	if c := s.cols(); c > 1 && utf8.RuneCountInString(line) > c-1 {
 		line = string([]rune(line)[:c-2]) + "…"
 	}
+	if rest, ok := strings.CutPrefix(line, kinds[StepLine].prefix); ok {
+		line = Mark(s.w, StepLine, kinds[StepLine].prefix) + rest
+	}
 	_, _ = io.WriteString(s.w, "\r\033[K"+line)
 	s.drawn = true
 }

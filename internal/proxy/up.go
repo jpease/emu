@@ -188,7 +188,7 @@ func LockUp(c *config.Config) (config.Lock, error) {
 	if !errors.Is(err, config.ErrLockBusy) {
 		return lock, err
 	}
-	fmt.Fprintln(os.Stderr, "emu: another emu is starting or replacing the proxy; waiting for it")
+	sys.Info("another emu is starting or replacing the proxy; waiting for it")
 	return c.TakeLock(upLock)
 }
 

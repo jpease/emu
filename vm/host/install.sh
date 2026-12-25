@@ -22,7 +22,7 @@ DIR=/usr/local/libexec/emu-vm
 HELPER="$DIR/vm-pf"
 SUDOERS=/etc/sudoers.d/emu-vm
 
-fail() { echo "install: $*" >&2; exit 1; }
+fail() { echo "install: error: $*" >&2; exit 1; }
 
 install_helper() {
   install -d -o root -g wheel -m 755 /usr/local/libexec "$DIR"
@@ -45,19 +45,19 @@ uninstall() {
   local rc=0
   if [ -x "$HELPER" ]; then
     "$HELPER" check >/dev/null 2>&1 || rc=$?
-    [ "$rc" = 3 ] || fail "vm-pf's pf rules are loaded or partly removed (vm-pf check exit $rc); stop every emu VM, then run: sudo $HELPER down"
+    [ "$rc" = 3 ] || fail "vm-pf's pf rules are loaded or partly removed (vm-pf check exit $rc); stop every emu VM first"$'\n'"  try: sudo $HELPER down"
   fi
   rm -f "$SUDOERS" "$SUDOERS.new"
   rm -f "$HELPER" "$HELPER.new"
   if [ -d "$DIR" ]; then rmdir "$DIR"; fi
-  echo "removed $SUDOERS and $HELPER"
+  echo "install: removed $SUDOERS and $HELPER"
 }
 
 case "$1" in
   install)
     install_helper
     write_sudoers "$2"
-    echo "installed $HELPER and $SUDOERS: $SUDO_USER may run vm-pf up, down, check and neighbours as root"
+    echo "install: installed $HELPER and $SUDOERS: $SUDO_USER may run vm-pf up, down, check and neighbours as root"
     "$HELPER" check || true ;;
   uninstall) uninstall ;;
 esac

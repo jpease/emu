@@ -67,7 +67,7 @@ func (o mcpLogCommand) Exec(c *config.Config) error {
 		return sys.WriteJSON(os.Stdout, evs)
 	}
 	if len(evs) == 0 {
-		sys.Info("no MCP audit entries for %s", r.slug)
+		sys.Note("no MCP audit entries for %s", r.slug)
 		return nil
 	}
 	return writeMCPLog(os.Stdout, evs)

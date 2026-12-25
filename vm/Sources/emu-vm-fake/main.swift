@@ -38,19 +38,19 @@ while let a = args.popFirst() {
     switch a {
     case "--honor-stop": honorStop = true
     case "--grace", "--start-after", "--arm-after", "--events":
-        guard let v = args.popFirst() else { log("\(a) needs a value"); exit(ExitCode.usage) }
+        guard let v = args.popFirst() else { log("error: \(a) needs a value"); exit(ExitCode.usage) }
         if a == "--events" {
             eventsPath = v
             continue
         }
-        guard let n = TimeInterval(v), n >= 0 else { log("\(a) \(v): not a number of seconds"); exit(ExitCode.usage) }
+        guard let n = TimeInterval(v), n >= 0 else { log("error: \(a) \(v): not a number of seconds"); exit(ExitCode.usage) }
         switch a {
         case "--grace": grace = n
         case "--start-after": startAfter = n
         default: armAfter = n
         }
     default:
-        log("unknown argument \(a)")
+        log("error: unknown argument \(a)")
         exit(ExitCode.usage)
     }
 }

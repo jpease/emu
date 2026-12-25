@@ -110,12 +110,12 @@ func pinnedRefs(c *config.Config) ([]registry.Ref, error) {
 func pruneImageCache(c *config.Config, st registry.Store) {
 	refs, err := pinnedRefs(c)
 	if err != nil {
-		sys.Info("image cache not pruned: %v", err)
+		sys.Warn("image cache not pruned: %v", err)
 		return
 	}
 	tags, err := st.LocalTags()
 	if err != nil {
-		sys.Info("image cache not pruned: %v", err)
+		sys.Warn("image cache not pruned: %v", err)
 		return
 	}
 	var keep []registry.Image
@@ -131,7 +131,7 @@ func pruneImageCache(c *config.Config, st registry.Store) {
 	}
 	freed, err := st.Prune(keep, imageCacheAge)
 	if err != nil {
-		sys.Info("image cache pruned in part: %v", err)
+		sys.Warn("image cache pruned in part: %v", err)
 	}
 	if freed > 0 {
 		sys.Info("freed %s of images no longer pinned from %s", sys.Size(freed), st.Dir)

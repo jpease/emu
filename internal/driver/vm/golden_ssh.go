@@ -128,7 +128,8 @@ func (m sshMode) forwardArgs(remote string) []string {
 			a = append(a, "-L", f)
 		}
 	case m.tty:
-		a = append(a, "-o", "ClearAllForwardings=yes", "-tt")
+		// LogLevel ERROR drops ssh's "Connection to ADDR closed." at the end of every session.
+		a = append(a, "-o", "ClearAllForwardings=yes", "-o", "LogLevel=ERROR", "-tt")
 	default:
 		a = append(a, "-o", "ClearAllForwardings=yes", "-T")
 	}

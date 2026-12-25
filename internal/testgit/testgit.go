@@ -19,7 +19,7 @@ import (
 // sets with -c, so a commit's author is "test" whatever the test passes.
 func Main(m *testing.M) {
 	if err := isolate(); err != nil {
-		fmt.Fprintln(os.Stderr, "testgit:", err)
+		fmt.Fprintln(os.Stderr, "testgit: error:", err)
 		os.Exit(1)
 	}
 	os.Exit(m.Run())

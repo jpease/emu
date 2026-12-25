@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jpease/emu/internal/sys"
 )
 
 // ClientMetadataURL is emu's Client ID Metadata Document (docs/mcp-client.json, published from the public repo
@@ -308,7 +310,7 @@ func (l *Login) checkIssuer(st SecretStore, s Server, issuer string) error {
 	}
 	if old, ok, err := Load(st, s.Name); err == nil && ok && old.Issuer != "" && old.Issuer != issuer && !l.NewIssuer {
 		return fmt.Errorf("the server now names the authorization server %s, not %s of the stored login; "+
-			"if that change is expected run: emu mcp login --new-issuer %s", issuer, old.Issuer, s.Name)
+			"log in again only if that change is expected\n%s", issuer, old.Issuer, sys.TryLine("emu mcp login --new-issuer "+s.Name))
 	}
 	return nil
 }

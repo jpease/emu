@@ -463,8 +463,8 @@ func noteLeadDrafts(c *config.Config, arg string, task *repo.TaskName, w io.Writ
 		return
 	}
 	if n, err := workspace.PendingLeadDrafts(c, slug, names); err == nil && n > 0 {
-		_, _ = fmt.Fprintf(w, "note: the lead agent left %d draft(s) for %s; list them with: %s\n", n, root,
-			sys.NewAction("", "emu", "outbox", "--lead", root.String()).Command)
+		sys.Say(w, sys.NoteLine, "the lead agent left %d draft(s) for %s\n%s", n, root,
+			sys.TryLine(sys.NewAction("", "emu", "outbox", "--lead", root.String()).Command))
 	}
 }
 
@@ -530,7 +530,7 @@ func (ob outbox) list(w io.Writer) {
 		_, _ = fmt.Fprintf(w, "%-8s %-28s %s\n", "refused", r.Name, r.Reason)
 	}
 	if ob.skipped > 0 {
-		_, _ = fmt.Fprintf(w, "note: %d other *.md entries left out (not regular files, over %d bytes, or past the first %d)\n",
+		sys.Say(w, sys.NoteLine, "%d other *.md entries left out (not regular files, over %d bytes, or past the first %d)",
 			ob.skipped, ghctx.MaxDraftBytes, ghctx.MaxDrafts)
 	}
 	if ready := ob.ready(); len(ready) > 0 {
@@ -674,7 +674,7 @@ func (ob outbox) file(yes bool, rv reviewedSet, con sys.Console) error {
 		return err
 	}
 	if len(ob.live) > 0 {
-		fmt.Fprintf(os.Stderr, "note: a session of %s is running; it may add or change drafts after this listing\n", ob.owner())
+		sys.Note("a session of %s is running; it may add or change drafts after this listing", ob.owner())
 	}
 	if con.CanAsk() {
 		// One reader for every question, so a buffered answer is never lost between them.
@@ -737,8 +737,8 @@ func (ob outbox) notSent(out []ghctx.Outcome, changed []string, asked map[string
 		errs = append(errs, sys.Errorf("%d draft(s) not sent: refused (the reasons are above)", refused))
 	}
 	if len(changed) > 0 {
-		errs = append(errs, sys.Errorf("%d draft(s) not sent: changed since review (list them with %s, read one with %s)", len(changed),
-			ob.command("").Command, ob.command("", "--show", "NAME").Command))
+		errs = append(errs, sys.Errorf("%d draft(s) not sent: changed since review; list them, then read one\n%s\n%s", len(changed),
+			sys.TryLine(ob.command("").Command), sys.TryLine(ob.command("", "--show", "NAME").Command)))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return notSentError{err}
@@ -776,7 +776,7 @@ func (ob outbox) heldError(out []ghctx.Outcome) error {
 	if held == 0 {
 		return nil
 	}
-	return sys.Errorf("%d draft(s) not sent: an earlier send was interrupted and may have reached GitHub (each held line says what to check; then run %s at a terminal to answer)", held, ob.command("", "--file").Command)
+	return sys.Errorf("%d draft(s) not sent: an earlier send was interrupted and may have reached GitHub (each held line says what to check; then answer at a terminal)\n%s", held, sys.TryLine(ob.command("", "--file").Command))
 }
 
 // confirmFiling asks for the owner's go-ahead: --yes needs the unattended override and reviewed drafts, otherwise the
@@ -871,6 +871,7 @@ func confirmer(yes bool, con sys.Console, target ghctx.Repo, vis string) func(gh
 	}
 	r := bufio.NewReader(con.In)
 	return func(d ghctx.Draft, cur *ghctx.Issue) (bool, error) {
+		_, _ = io.WriteString(w, "\n")
 		if con.OutTTY && showPaged(w, d, cur, target, vis) {
 			return ask(r, w, d, cur, target, vis)
 		}
@@ -888,10 +889,9 @@ func interrupted(con sys.Console, target ghctx.Repo) func(ghctx.Draft, string) (
 	r := bufio.NewReader(con.In)
 	return func(d ghctx.Draft, since string) (ghctx.Resolution, error) {
 		did, look := d.MayHaveDone(target)
-		_, _ = fmt.Fprintf(con.Out, "warning: an earlier send of %s was interrupted (%s) and may have %s.\n"+
-			"Check %s before answering.\n"+
-			"Send it again, mark it as filed (it is there; it will not be sent), or skip it? [s]end again / [m]ark filed / [N]o skip: ",
+		sys.Say(con.Out, sys.WarnLine, "an earlier send of %s was interrupted (%s) and may have %s.\n  Check %s before answering.",
 			sys.SanitizeLine(d.File), since, did, look)
+		_, _ = io.WriteString(con.Out, "Send it again, mark it as filed (it is there; it will not be sent), or skip it? [s]end again / [m]ark filed / [N]o skip: ")
 		line, err := r.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return ghctx.Hold, err
@@ -914,7 +914,7 @@ func lockVisibly(c *config.Config, name, what string, w io.Writer) (func(), erro
 	if !errors.Is(err, config.ErrLockBusy) {
 		return unlock, err
 	}
-	_, _ = fmt.Fprintf(w, "emu: another %s of this repo is running, maybe waiting at a prompt; waiting for it to finish\n", what)
+	sys.Say(w, sys.NoteLine, "another %s of this repo is running, maybe waiting at a prompt; waiting for it to finish", what)
 	return c.LockFile(name)
 }
 
@@ -932,7 +932,7 @@ func showPaged(w io.Writer, d ghctx.Draft, cur *ghctx.Issue, target ghctx.Repo, 
 		return false
 	}
 	if err := importer.Page(".", b.String()); err != nil {
-		_, _ = fmt.Fprintln(w, "emu: pager failed:", err)
+		sys.Say(w, sys.WarnLine, "pager failed: %v", err)
 		return false
 	}
 	return true
@@ -945,37 +945,46 @@ func askFile(r *bufio.Reader, w io.Writer, d ghctx.Draft, cur *ghctx.Issue, targ
 	return ask(r, w, d, cur, target, vis)
 }
 
-// question is what the owner is asked about d: the file, the op, the title (a new issue's own, or the current one
-// of the issue acted on) and the body's line count, so the answer does not rest on a preview that scrolled away.
+// question is what the owner is asked about d, so the answer does not rest on a preview that scrolled away: the issue
+// (or the tracker of a new one) with its title, then the file, the op and the body's line count. The title is on a line
+// of its own and quoted: it can be the session's text.
 func question(d ghctx.Draft, cur *ghctx.Issue, target ghctx.Repo, vis string) string {
-	act, title := d.Action(target), ""
+	head, title := fmt.Sprintf("# Issue\n%s#%d\n", target, d.Issue), ""
 	switch {
 	case d.Op == ghctx.Create:
-		act, title = "as a new issue", d.Title
+		head, title = fmt.Sprintf("# New issue\n%s\n", target), d.Title
 	case cur != nil:
 		title = cur.Title
 	}
-	var size string
-	if d.Body != "" || d.Op == ghctx.Create {
-		size = fmt.Sprintf("%d lines", d.Lines())
-	}
 	if title = sys.SanitizeLine(title); title != "" {
-		title = strconv.Quote(title)
-		if d.Op == ghctx.Create {
-			act += " " + title
-		} else if size != "" {
-			size = title + ", " + size
-		} else {
-			size = title
-		}
+		head += strconv.Quote(title) + "\n"
 	}
-	if size != "" {
-		act += " (" + size + ")"
+	act := draftAct(d)
+	if d.Body != "" || d.Op == ghctx.Create {
+		act += fmt.Sprintf(" (%d lines)", d.Lines())
 	}
 	if vis == "PUBLIC" {
 		act += " in PUBLIC " + target.String()
 	}
-	return fmt.Sprintf("File %s %s? [y/N] ", d.File, sys.SanitizeLine(act))
+	return fmt.Sprintf("\n%s\nFile %s %s? [y/N] ", head, d.File, sys.SanitizeLine(act))
+}
+
+// draftAct is what filing d does to the issue named above the question.
+func draftAct(d ghctx.Draft) string {
+	switch d.Op {
+	case ghctx.Comment:
+		return "as a comment"
+	case ghctx.AddLabel:
+		return "adding label(s) " + strings.Join(d.Labels, ", ")
+	case ghctx.RemoveLabel:
+		return "removing label(s) " + strings.Join(d.Labels, ", ")
+	case ghctx.Close:
+		if d.Body != "" {
+			return "closing the issue with a comment"
+		}
+		return "closing the issue"
+	}
+	return "as a new issue"
 }
 
 // ask prints the question for d and reads the answer.

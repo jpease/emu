@@ -299,6 +299,6 @@ func moreSuffix(n, shown int) string {
 // NoteSeedLimits prints one note per SeedLimits entry.
 func NoteSeedLimits(ctx context.Context, repo string, src SeedSource) {
 	for _, l := range SeedLimits(ctx, repo, src) {
-		sys.Info("note: %s", l)
+		sys.Note("%s", l)
 	}
 }

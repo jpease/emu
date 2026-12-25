@@ -6,7 +6,7 @@ import Foundation
 import Virtualization
 
 func die(_ msg: String, _ code: Int32 = ExitCode.error) -> Never {
-    log(msg)
+    log("error: \(msg)")
     exit(code)
 }
 
@@ -244,7 +244,7 @@ func install(_ o: InstallOptions) -> Never {
                         return finish()
                     }
                     vm.stop { e in
-                        if let e { log("stopping the VM after install: \(e)") }
+                        if let e { log("warning: stopping the VM after install: \(e)") }
                         // The service releases the lock a moment after the stop completes.
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { finish() }
                     }
@@ -417,7 +417,7 @@ func run(_ o: RunOptions) -> Never {
             try FileManager.default.removeItem(at: b.seed)
             log("removed the NoCloud seed \(b.seed.path)")
         } catch {
-            log("removing the NoCloud seed: \(error)")
+                log("warning: removing the NoCloud seed: \(error)")
         }
     }
     vm.delegate = delegate
@@ -443,12 +443,12 @@ func run(_ o: RunOptions) -> Never {
             let t = Date()
             vm.pause { r in
                 if case .failure(let e) = r {
-                    log("pause: \(e)")
+                    log("error: pause: \(e)")
                     return controller.end(ExitCode.error)
                 }
                 vm.saveMachineStateTo(url: url) { e in
                     if let e {
-                        log("save: \(e)")
+                        log("error: save: \(e)")
                         return controller.end(ExitCode.error)
                     }
                     log("saved state to \(url.path) in \(elapsed(t))")

@@ -94,6 +94,6 @@ func keepGoProxy(ctx context.Context, live func(context.Context) (int, error)) (
 	if err != nil || n == 0 {
 		return false, err
 	}
-	fmt.Fprintf(os.Stderr, "emu: the Go module proxy runs an older image (%s); `emu reload` replaces it (live sessions: %d)\n", sys.SanitizeLine(have), n)
+	sys.Warn("the Go module proxy runs an older image (%s) until it is replaced (live sessions: %d)\n%s", sys.SanitizeLine(have), n, sys.TryLine("emu reload"))
 	return true, nil
 }

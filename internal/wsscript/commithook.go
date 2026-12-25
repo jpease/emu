@@ -17,7 +17,7 @@ hook=${0##*/}
 case $hook in
   pre-commit) key=commit_hook ;;
   commit-msg) key=commit_msg_hook ;;
-  *) echo "emu: $hook is not one of emu's git hooks" >&2; exit 2 ;;
+  *) echo "emu: error: $hook is not one of emu's git hooks" >&2; exit 2 ;;
 esac
 cmd=$(<"$dir/$key") || exit 2
 pre=0
@@ -26,19 +26,19 @@ if [ "$hook" = pre-commit ] && [ -n "${EMU_PRECHECK:-}" ]; then
   pre=$?
   case $pre in
     0) ;;
-    1) echo "emu: emu-precheck says emu import would refuse this commit (above), so git refused it" >&2 ;;
-    *) echo "emu: emu-precheck could not check this commit (exit $pre); that does not hold the commit up" >&2; pre=0 ;;
+    1) echo "emu: error: emu-precheck says emu import would refuse this commit (above), so git refused it" >&2 ;;
+    *) echo "emu: warning: emu-precheck could not check this commit (exit $pre); that does not hold the commit up" >&2; pre=0 ;;
   esac
 fi
 bash -c "$cmd" "emu-$hook" "$@"
 rc=$?
 if [ "$rc" -ne 0 ]; then
-  echo "emu: the repo's $key ($cmd) exited $rc, so git refused the commit; fix what it reports and commit again" >&2
+  echo "emu: error: the repo's $key ($cmd) exited $rc, so git refused the commit; fix what it reports and commit again" >&2
 elif [ "$pre" -ne 0 ]; then
   rc=$pre
 fi
 if [ "$rc" -ne 0 ]; then
-  echo "emu: it is advice from the host's policy: git commit --no-verify skips it, and the owner's import and review still check the work" >&2
+  echo "emu: note: it is advice from the host's policy: git commit --no-verify skips it, and the owner's import and review still check the work" >&2
 fi
 exit "$rc"
 `

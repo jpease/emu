@@ -22,7 +22,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT_TYPE=B921B045-1DF0-41C3-AF44-4C6F280D3FAE # Linux root (arm64)
 ESP_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B  # EFI system partition
 
-fail() { echo "build: $*" >&2; exit 1; }
+fail() { echo "build: error: $*" >&2; exit 1; }
 
 WORK=
 LOOPS=()
@@ -35,7 +35,7 @@ cleanup() {
   for l in ${LOOPS[@]+"${LOOPS[@]}"}; do losetup -d "$l" 2>/dev/null || true; done
   [ -n "$WORK" ] || return 0
   if awk -v w="$WORK" '$5 == w || index($5, w "/") == 1 { found = 1 } END { exit !found }' /proc/self/mountinfo; then
-    echo "build: $WORK still has mounts under it; left in place" >&2
+    echo "build: warning: $WORK still has mounts under it; left in place" >&2
     return 0
   fi
   rm -rf --one-file-system "$WORK"

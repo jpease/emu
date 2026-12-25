@@ -53,10 +53,30 @@ func ParseNote(raw []byte) (Note, bool) {
 	return Note{Text: text, Truncated: cut, Untrusted: true}, true
 }
 
-// Show is the note for a person: the text, between BEGIN and END lines when f is active (stdout is read by a
-// program), then emu's own line when the note was cut.
+// mdHeading is a Markdown heading line.
+var mdHeading = regexp.MustCompile(`^#{1,6}[ \t]`)
+
+// spaced is text with a blank line after each Markdown heading that has none; fenced code is left as written.
+func spaced(text string) string {
+	var b strings.Builder
+	fenced, heading := false, false
+	for line := range strings.Lines(text) {
+		if heading && strings.TrimSpace(line) != "" {
+			b.WriteByte('\n')
+		}
+		if mark := strings.TrimLeft(line, " "); strings.HasPrefix(mark, "```") || strings.HasPrefix(mark, "~~~") {
+			fenced = !fenced
+		}
+		heading = !fenced && mdHeading.MatchString(line)
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+// Show is the note for a person: the text, with a blank line under each heading, between BEGIN and END lines when f is
+// active (stdout is read by a program), then emu's own line when the note was cut.
 func (n Note) Show(f sys.Fence) string {
-	out := f.Wrap("HANDOFF NOTE", n.Text)
+	out := f.Wrap("HANDOFF NOTE", spaced(n.Text))
 	if n.Truncated {
 		if !strings.HasSuffix(out, "\n") {
 			out += "\n"

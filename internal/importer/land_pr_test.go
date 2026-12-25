@@ -429,7 +429,7 @@ func TestPRCreateNamesAFork(t *testing.T) {
 		if d.PRCreate == nil || !strings.Contains(d.PRCreate.Command, tc.wantCommand) || (d.Note != "") != tc.wantNote {
 			t.Errorf("%s: %+v, note %q; want %q (note %v)", tc.name, d.PRCreate, d.Note, tc.wantCommand, tc.wantNote)
 		}
-		if tc.wantNote && !strings.Contains(prDraftText(d), "Note: emu cannot tell whether remote "+tc.pushRemote) {
+		if tc.wantNote && !strings.Contains(prDraftText(d), "note: emu cannot tell whether remote "+tc.pushRemote) {
 			t.Errorf("%s: the note is not printed:\n%s", tc.name, prDraftText(d))
 		}
 	}

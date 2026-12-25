@@ -122,7 +122,7 @@ func LeasePublish(locks string, ports []int, probe Probe) (*PublishLease, error)
 			if err != nil {
 				return nil, err
 			}
-			sys.Info("note: %s:%d is in use; trying the next session address", addr, busy)
+			sys.Note("%s:%d is in use; trying the next session address", addr, busy)
 			continue
 		}
 		return &PublishLease{Published: Published{Addr: addr, Ports: slices.Clone(ports)}, f: f}, nil

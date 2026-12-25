@@ -10,9 +10,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - `vm_tools` takes `kind = "go"`, a Go command built from source during provisioning.
 - `emu policy init` shows how to allow semgrep.dev for a repo that runs `semgrep mcp`.
+- A [style guide for emu's output](docs/reference/output-style.md). On a terminal the line prefixes are coloured;
+  `NO_COLOR` turns that off.
 
 ### Changed
 
+- emu's messages use one set of prefixes (`==>`, `note:`, `warning:`, `error:`), and a command to run is on its own
+  `try:` line. Scripts that match the old wording need updating.
+- The end of a session is easier to read: blank lines between its parts, the issue and title above the outbox
+  question, and no ssh, `emu-vm` or socket messages that every normal run produced.
 - The documentation is reorganized. `docs/concepts.md` is now [docs/security.md](docs/security.md), with the detail in
   reference pages. Delegated tasks have a [walkthrough](docs/guides/delegated-tasks.md) and a
   [reference page](docs/reference/delegated-tasks.md).

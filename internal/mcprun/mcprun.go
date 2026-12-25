@@ -21,6 +21,7 @@ import (
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/mcpstate"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // Server is one MCP server a repo's policy enables: what the gateway serves (its tool lists and the repo's pins) and
@@ -88,7 +89,7 @@ func Prepare(ctx context.Context, stateDir string, slug repo.Slug, servers []Ser
 		name := s.Gateway.Name
 		rec, err := rf.Fresh(ctx, s.Auth, "")
 		if errors.Is(err, mcpauth.ErrNeedsLogin) {
-			note(fmt.Sprintf("%s: no valid login; run: emu mcp login %s", name, name))
+			note(fmt.Sprintf("%s: no valid login\n%s", name, sys.TryLine("emu mcp login "+name)))
 			continue
 		}
 		if err != nil {
@@ -264,7 +265,7 @@ func (l *Live) refresh(name, stale string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if errors.Is(err, mcpauth.ErrNeedsLogin) {
-		l.failed[name] = fmt.Sprintf("%s: %v; run: emu mcp login %s", name, err, name)
+		l.failed[name] = fmt.Sprintf("%s: %v\n%s", name, err, sys.TryLine("emu mcp login "+name))
 		return err
 	}
 	if err != nil {

@@ -78,7 +78,7 @@ func TestCommitHookRefusesCommit(t *testing.T) {
 	if err == nil {
 		t.Fatalf("the commit went through a failing commit_hook:\n%s", out)
 	}
-	for _, want := range []string{"lint: tab in a.txt", "emu: the repo's commit_hook", "exited 3", "--no-verify"} {
+	for _, want := range []string{"lint: tab in a.txt", "emu: error: the repo's commit_hook", "exited 3", "--no-verify"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("hook output lacks %q:\n%s", want, out)
 		}
@@ -95,7 +95,7 @@ func TestCommitHookRefusesCommit(t *testing.T) {
 	writeHook(t, filepath.Join(s.repo, ".git", "hooks", "pre-commit"), "exit 0")
 	s.git("config", "core.hooksPath", own)
 	s.change("b.txt")
-	if out, err := s.run("commit", "-q", "-m", "add b"); err == nil || !strings.Contains(out, "emu: the repo's commit_hook") {
+	if out, err := s.run("commit", "-q", "-m", "add b"); err == nil || !strings.Contains(out, "emu: error: the repo's commit_hook") {
 		t.Errorf("an edit to .git/config replaced emu's hook: %v\n%s", err, out)
 	}
 }
@@ -119,7 +119,7 @@ func TestCommitMsgHook(t *testing.T) {
 	}
 	s.change("a.txt")
 	out, err := s.run("commit", "-q", "-m", "wip")
-	if err == nil || !strings.Contains(out, "bad subject: wip") || !strings.Contains(out, "emu: the repo's commit_msg_hook") {
+	if err == nil || !strings.Contains(out, "bad subject: wip") || !strings.Contains(out, "emu: error: the repo's commit_msg_hook") {
 		t.Fatalf("a rejected message: %v\n%s", err, out)
 	}
 	s.git("commit", "-q", "--no-verify", "-m", "wip")

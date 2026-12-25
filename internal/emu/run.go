@@ -117,7 +117,7 @@ func tickConfig(c *config.Config, root repopkg.Path) *config.Config {
 func idleDefault(o *driver.RunOptions, tl tool.Tool, tick, tty bool) {
 	switch {
 	case o.Given["--idle-timeout"] && tty && o.IdleTimeout > 0:
-		sys.Info("note: --idle-timeout does not apply to a session at a terminal; ignored")
+		sys.Note("--idle-timeout does not apply to a session at a terminal; ignored")
 	case tick && !o.Given["--idle-timeout"] && !tool.BuffersOutput(tl, o.Extra):
 		o.IdleTimeout = ScheduleIdleTimeout
 	}
@@ -553,10 +553,10 @@ func noteHomeUse(c *config.Config, slug repopkg.Slug, o *driver.RunOptions) {
 	github := !(ghctx.Request{Issues: o.Issues, PRs: o.PRs, List: o.IssueList}).Empty()
 	prev, err := workspace.NoteHomeUse(c, slug, o.Net, github, o.Yolo)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot record how the HOME is used: %v\n", err)
+		sys.Warn("cannot record how the HOME is used: %v", err)
 	}
 	if prev.WarnsFor(o.Net) {
-		fmt.Fprintln(os.Stderr, workspace.TaintedHomeWarning)
+		sys.Warn("%s", workspace.TaintedHomeWarning)
 	}
 }
 
@@ -766,7 +766,7 @@ func warnDeniedIncludes(root repopkg.Path, paths []repopkg.IncludePath) error {
 			return err
 		}
 		if w != "" {
-			fmt.Fprintf(os.Stderr, "warning: include %s will be copied into the session with %s\n", p, w)
+			sys.Warn("include %s will be copied into the session with %s", p, w)
 		}
 	}
 	return nil
@@ -863,10 +863,10 @@ func discardForFresh(c *config.Config, ctx context.Context, d driver.Driver, idl
 // sessionEnded tells the user how to bring work back, and warns when the workspace holds work the host lacks. It
 // returns what it measured.
 func sessionEnded(ctx context.Context, c *config.Config, w workspace.Info, root repopkg.Path) workspace.WorkState {
-	fmt.Fprintf(os.Stderr, "==> session ended. Bring work back with: emu import %s\n", sys.ShellQuote(root.String()))
+	sys.Section(os.Stderr, "session ended. To bring its work back:\n%s", sys.TryLine("emu import "+sys.ShellQuote(root.String())))
 	st := workOf(ctx, c, w, &root)
 	if n := unimportedNote(w, st); n != "" {
-		fmt.Fprintln(os.Stderr, n)
+		sys.Warn("%s", n)
 	}
 	return st
 }
@@ -886,7 +886,7 @@ func offerImport(c *config.Config, root repopkg.Path, lock *workspace.Lock, st w
 	}
 	lock.Release() // Import takes the workspace lock itself
 	if err := Import(c, importer.ImportOptions{RepoArg: root.String()}); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		sys.Say(sys.Stderr(), sys.ErrorLine, "%v", err)
 		return
 	}
 	slug, err := repopkg.SlugOf(root)
@@ -895,7 +895,7 @@ func offerImport(c *config.Config, root repopkg.Path, lock *workspace.Lock, st w
 	}
 	branches, err := importer.ImportedBranches(root.String(), slug)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		sys.Say(sys.Stderr(), sys.ErrorLine, "%v", err)
 		return
 	}
 	offerReviews(con, branches, func(b repopkg.BranchName) error {
@@ -917,7 +917,7 @@ func offerReviews(con sys.Console, branches []string, review func(repopkg.Branch
 			continue
 		}
 		if err := review(b); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			sys.Say(sys.Stderr(), sys.ErrorLine, "%v", err)
 		}
 	}
 }
@@ -928,9 +928,9 @@ func unimportedNote(w workspace.Info, s workspace.WorkState) string {
 	case s.Clean():
 		return ""
 	case s.Unknown != "":
-		return "warning: cannot tell whether " + w.String() + " holds work emu import has not brought back (" + s.Unknown + ")"
+		return "cannot tell whether " + w.String() + " holds work emu import has not brought back (" + s.Unknown + ")"
 	case !s.Importable():
-		return "warning: " + w.String() + " holds " + s.String() + ", which emu import cannot bring back; --fresh and emu rm refuse it without --force"
+		return w.String() + " holds " + s.String() + ", which emu import cannot bring back; --fresh and emu rm refuse it without --force"
 	}
-	return "warning: " + w.String() + " holds work emu import has not brought back (" + s.String() + "); --fresh and emu rm refuse it until imported or --force"
+	return w.String() + " holds work emu import has not brought back (" + s.String() + "); --fresh and emu rm refuse it until imported or --force"
 }

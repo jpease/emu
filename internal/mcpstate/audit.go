@@ -17,6 +17,7 @@ import (
 	"github.com/jpease/emu/internal/mcpauth"
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // Retention is how long a month file of the audit log stays after its month ended (design section 9).
@@ -121,7 +122,7 @@ func (a *AuditLog) write(t time.Time, b []byte) error {
 func AuthEvent(stateDir, server, outcome string, now time.Time) {
 	a := OpenAudit(AuthAuditDir(stateDir), mcpgw.MaxEventBytes, func() time.Time { return now })
 	if _, err := a.Append(mcpgw.Event{Event: "audit", Server: server, Outcome: outcome}); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: could not write the MCP audit log: %v\n", err)
+		sys.Interject(sys.WarnLine, "could not write the MCP audit log: %v", err)
 	}
 }
 

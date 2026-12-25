@@ -304,7 +304,7 @@ func (p purgePlan) print(out io.Writer, c *config.Config, name string) {
 		if runtime.GOOS == "darwin" { // no container route, so no import from a volume (D-512)
 			next = instance.Env + "=" + name + " emu doctor --legacy reports what these volumes hold"
 		}
-		fmt.Fprintf(&b, "%s; to delete them with their work: docker volume rm %s\n", next, strings.Join(volumes, " "))
+		fmt.Fprintf(&b, "%s; to delete them with their work:\n%s\n", next, sys.TryLine("docker volume rm "+strings.Join(volumes, " ")))
 	}
 	b.WriteString("Directories of the instance, which emu leaves in place:\n")
 	for _, d := range []string{c.StateDir, c.ConfigDir, c.TmpDir} {

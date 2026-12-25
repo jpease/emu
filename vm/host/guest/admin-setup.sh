@@ -19,7 +19,7 @@ set -euo pipefail
 
 REPLACED=/etc/emu/admin-password-replaced
 
-fail() { echo "admin-setup: $*" >&2; exit 1; }
+fail() { echo "admin-setup: error: $*" >&2; exit 1; }
 
 # replace_password ADMIN TRIES: ADMIN's password replaced by 128 random bits, with the old one read from stdin; TRIES
 # failed tries fail. A change given the old password keeps ADMIN's SecureToken. dscl takes both passwords as arguments; at
@@ -41,7 +41,7 @@ replace_password() {
       mv -f "$REPLACED.new" "$REPLACED"
       return 0
     fi
-    echo "admin-setup: $1's password was not changed (try $i of $2)" >&2
+    echo "admin-setup: warning: $1's password was not changed (try $i of $2)" >&2
   done
   fail "$1's password was not replaced; run the command again"
 }
@@ -87,7 +87,7 @@ visudo -cqf /etc/sudoers.d/.emu-admin.new || { rm -f /etc/sudoers.d/.emu-admin.n
 mv -f /etc/sudoers.d/.emu-admin.new "$rule"
 
 if ! launchctl print system/com.openssh.sshd >/dev/null 2>&1; then
-  echo "admin-setup: Remote Login looks off; turn it on in System Settings > General > Sharing" >&2
+  echo "admin-setup: warning: Remote Login looks off; turn it on in System Settings > General > Sharing" >&2
 fi
 
 # Everything that can fail for the guest's sake comes before the password is replaced.

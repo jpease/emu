@@ -3,7 +3,6 @@ package docker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"time"
@@ -86,6 +85,6 @@ func snapshotHome(ctx context.Context, c *config.Config, src transcripts.Source,
 // markTranscripts marks the session about to start as one whose transcripts are to be archived.
 func markTranscripts(c *config.Config, src transcripts.Source) {
 	if err := transcripts.SetPending(c, src); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: this session's transcripts will not be archived: %v\n", err)
+		sys.Warn("this session's transcripts will not be archived: %v", err)
 	}
 }

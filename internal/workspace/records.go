@@ -110,7 +110,7 @@ func Admit(ctx context.Context, c *config.Config, slug repo.Slug, root repo.Path
 		return refused
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot record workspace use: %v\n", err)
+		sys.Warn("cannot record workspace use: %v", err)
 	}
 	return nil
 }
@@ -129,7 +129,7 @@ func (r wsRecord) admitted(slug repo.Slug, have bool, root repo.Path, roots stri
 		case err != nil:
 			return r, false, err
 		case adopt:
-			fmt.Fprintf(os.Stderr, "note: workspace %s predates repository identities; it now belongs to %s\n", slug, root)
+			sys.Note("workspace %s predates repository identities; it now belongs to %s", slug, root)
 		}
 	}
 	if !note && (!have || r.Roots == roots) {
@@ -277,7 +277,7 @@ func (u HomeUse) WarnsFor(net proxy.NetProfile) bool {
 }
 
 // TaintedHomeWarning is what emu run prints when HomeUse.WarnsFor holds.
-const TaintedHomeWarning = "warning: this HOME was used by a session on untrusted input; emu clean --home resets it"
+var TaintedHomeWarning = "this HOME was used by a session on untrusted input\n" + sys.TryLine("emu clean --home")
 
 // NoteHomeUse adds a session on net to slug's record and returns the HOME's use before it. Without a record (Admit
 // could not write one) it records nothing and returns the zero use.
@@ -411,7 +411,7 @@ func ActivityPath(c *config.Config, s repo.Slug) string {
 // and the review is what a landing of them shows. A missing file is fine; any other failure warns.
 func DropRecords(c *config.Config, s repo.Slug) {
 	if err := removeRecord(c, s); err != nil && !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+		sys.Warn("%v", err)
 	}
 	drop := []string{OutboxRecordPath(c, s), HomeManifestPath(c, s), AnalysisCachePath(c, s), LandedCachePath(c, s), ConflictsCachePath(c, s),
 		PatchesCachePath(c, s), PushedLandedCachePath(c, s), ActivityPath(c, s)}
@@ -424,11 +424,11 @@ func DropRecords(c *config.Config, s repo.Slug) {
 	}
 	for _, p := range drop {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			sys.Warn("%v", err)
 		}
 	}
 	if err := mcpstate.RemoveRepo(c.StateDir, s); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+		sys.Warn("%v", err)
 	}
 }
 

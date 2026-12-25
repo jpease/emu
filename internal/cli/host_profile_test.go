@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -466,7 +467,7 @@ func TestEnterRawSaysWhenItFails(t *testing.T) {
 	var w bytes.Buffer
 	restore := enterRaw(os.Stdin, &w, func(*os.File) (func(), error) { return nil, errors.New("inappropriate ioctl") })
 	restore()
-	if got := w.String(); !strings.HasPrefix(got, "emu lead: note: ") || !strings.Contains(got, "inappropriate ioctl") {
+	if got := w.String(); !strings.HasPrefix(got, "note: ") || !strings.Contains(got, "inappropriate ioctl") {
 		t.Errorf("note = %q", got)
 	}
 	w.Reset()
@@ -525,7 +526,8 @@ func TestCLocaleEnv(t *testing.T) {
 	}
 }
 
-// A ps that fails, or prints nothing that parses, is said once with an emu lead note, not skipped silently.
+// A ps that fails, or prints nothing that parses, is said once with a note inside the tool's output, not skipped
+// silently.
 func TestProcessListFailureIsSaid(t *testing.T) {
 	for name, body := range map[string]string{
 		"fails":      "exit 3\n",
@@ -533,15 +535,26 @@ func TestProcessListFailureIsSaid(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fakePS(t, body)
-			var w bytes.Buffer
-			rec := &treeRecord{warn: &w}
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := os.Stderr
+			os.Stderr = w
+			defer func() { os.Stderr = old }()
+			rec := &treeRecord{say: true}
 			if got := rec.rows(); got != nil {
 				t.Errorf("rows = %v", got)
 			}
 			rec.record(os.Getpid())
 			rec.sweep()
-			if got := w.String(); !strings.HasPrefix(got, "emu lead: note: could not list processes") || strings.Count(got, "\n") != 1 {
-				t.Errorf("note = %q, want one emu lead: note: line", got)
+			_ = w.Close()
+			b, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(b); !strings.HasPrefix(got, "\r\nemu: note: could not list processes") || strings.Count(got, "emu: note:") != 1 {
+				t.Errorf("note = %q, want one interjected note", got)
 			}
 		})
 	}

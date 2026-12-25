@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -437,7 +436,7 @@ func (o buildCommand) Exec(c *config.Config) error {
 	}
 	if o.base {
 		if left, lerr := outdatedDefined(c, imageext.HostImages(c.HostStateDir), false); lerr == nil && len(left) > 0 {
-			fmt.Fprintf(os.Stderr, "note: image extensions on an earlier base until rebuilt: %s; run: emu build refresh\n", strings.Join(left, ", "))
+			sys.Note("image extensions on an earlier base until rebuilt: %s\n%s", strings.Join(left, ", "), sys.TryLine("emu build refresh"))
 		}
 	}
 	return err
@@ -469,7 +468,7 @@ func (o buildCommand) extensions(c *config.Config, im imageext.Images, baseChang
 	case o.refresh:
 		names, err := outdatedDefined(c, im, baseChanges)
 		if err == nil && len(names) == 0 {
-			fmt.Println("no image extension needs a rebuild")
+			sys.Say(os.Stdout, sys.NoteLine, "no image extension needs a rebuild")
 		}
 		return names, err
 	}
@@ -494,7 +493,7 @@ func (upCommand) Exec(c *config.Config) error {
 		if err := vmdriver.StartProxyVM(context.Background(), c); err != nil {
 			return err
 		}
-		fmt.Println("proxy VM up")
+		sys.Say(os.Stdout, sys.StepLine, "proxy VM up")
 		return nil
 	}
 	if err := docker.NeedDocker(context.Background()); err != nil {
@@ -508,7 +507,7 @@ func (upCommand) Exec(c *config.Config) error {
 			return err
 		}
 	}
-	fmt.Println("proxy up")
+	sys.Say(os.Stdout, sys.StepLine, "proxy up")
 	return nil
 }
 
@@ -518,7 +517,7 @@ func (downCommand) Exec(c *config.Config) error {
 		// A running VM session's watch does not start it again (DECISIONS D-467).
 		ran, err := vmdriver.StopProxyVM(c, true)
 		if ran {
-			fmt.Println("proxy VM stopped; running VM sessions have no proxy until the next emu run or emu up starts it")
+			sys.Say(os.Stdout, sys.StepLine, "proxy VM stopped; running VM sessions have no proxy until the next emu run or emu up starts it")
 		}
 		return err
 	}
@@ -538,17 +537,17 @@ func (downCommand) Exec(c *config.Config) error {
 func warnLiveSessions(w io.Writer, live func(context.Context) (int, error), cmd, verb string) {
 	n, err := live(context.Background())
 	if err != nil {
-		_, _ = fmt.Fprintf(w, "warning: %v\n", err)
+		sys.Say(w, sys.WarnLine, "%v", err)
 		return
 	}
 	if n == 0 {
 		return
 	}
 	if macOSHost {
-		_, _ = fmt.Fprintf(w, "warning: %d VM(s) of emu's live; `emu %s` %s the proxy VM, so their open connections are reset and new ones fail while it is away. A VM session's tunnel reaches it again by itself once it is back.\n", n, cmd, verb)
+		sys.Say(w, sys.WarnLine, "%d VM(s) of emu's live; `emu %s` %s the proxy VM, so their open connections are reset and new ones fail while it is away. A VM session's tunnel reaches it again by itself once it is back.", n, cmd, verb)
 		return
 	}
-	_, _ = fmt.Fprintf(w, "warning: %d session(s) live; `emu %s` %s the proxy, so their open connections are reset and new ones fail while it is away. New connections work once it is back: a container session's network is rejoined to it (`emu reload` does so itself, `emu up` after `emu down`). A container session's disk floor is measured through a helper container meanwhile; a session whose free space stays unmeasured for %s is stopped.\n", n, cmd, verb, sys.UnmeasuredBound)
+	sys.Say(w, sys.WarnLine, "%d session(s) live; `emu %s` %s the proxy, so their open connections are reset and new ones fail while it is away. New connections work once it is back: a container session's network is rejoined to it (`emu reload` does so itself, `emu up` after `emu down`). A container session's disk floor is measured through a helper container meanwhile; a session whose free space stays unmeasured for %s is stopped.", n, cmd, verb, sys.UnmeasuredBound)
 }
 
 func (reloadCommand) Exec(c *config.Config) error {
@@ -558,7 +557,7 @@ func (reloadCommand) Exec(c *config.Config) error {
 		// once (D-464), the next one otherwise.
 		ran, err := vmdriver.StopProxyVM(c, false)
 		if ran {
-			fmt.Println("proxy VM stopped; it boots again with the current policy")
+			sys.Say(os.Stdout, sys.StepLine, "proxy VM stopped; it boots again with the current policy")
 		}
 		return err
 	}
@@ -584,7 +583,7 @@ func (o proxyLogCommand) Exec(c *config.Config) error {
 		if filtered {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "warning: cannot read the session record: %v\n", err)
+		sys.Warn("cannot read the session record: %v", err)
 	}
 	q := proxy.LogQuery{Kind: o.kind, Count: o.lines, JSON: o.json, HideBackground: o.hideBackground}
 	if filtered {

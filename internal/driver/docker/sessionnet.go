@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -306,7 +305,7 @@ func sweepSessionNetworks(ctx context.Context, instance string, now time.Time) (
 	}
 	owned := func(n sessionNetwork) string { return n.Instance }
 	for _, n := range keepOwned(swept(ns, unreadable, now), instance, owned) {
-		fmt.Fprintf(os.Stderr, "emu: removing abandoned network %s\n", n.Name)
+		sys.Info("removing abandoned network %s", n.Name)
 		// Docker refuses to remove a network a container is still attached to.
 		for _, c := range n.Attached {
 			if n.sidecar(c) && dockercli.DockerQuiet(ctx, "rm", "-f", c) != nil {

@@ -77,7 +77,7 @@ func TestSSHModes(t *testing.T) {
 			t.Errorf("%s: %q does not start with the hardened options %q", name, args, common)
 		}
 	}
-	if want := []string{"-o", "ClearAllForwardings=yes", "-tt", "-l", "agent", "--", "g", "true"}; !reflect.DeepEqual(tty[len(common):], want) {
+	if want := []string{"-o", "ClearAllForwardings=yes", "-o", "LogLevel=ERROR", "-tt", "-l", "agent", "--", "g", "true"}; !reflect.DeepEqual(tty[len(common):], want) {
 		t.Errorf("tty tail %q, want %q", tty[len(common):], want)
 	}
 	if want := []string{"-N", "-T", "-R", "127.0.0.1:3128:127.0.0.1:3130", "-l", "agent", "--", "g"}; !reflect.DeepEqual(tunnel[len(common):], want) {
@@ -1995,11 +1995,13 @@ func TestAgentCheckAdminPassword(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "kept")
 	for _, tc := range []struct {
-		kept bool
-		want string
+		kept  bool
+		want  string
+		lines int
+		try   string
 	}{
-		{true, "FAIL: "},
-		{false, "ok: "},
+		{true, "FAIL: ", 2, "\n  try: emu vm golden create\n"},
+		{false, "ok: ", 1, "\n"},
 	} {
 		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
@@ -2011,8 +2013,8 @@ func TestAgentCheckAdminPassword(t *testing.T) {
 		}
 		script := "ADMIN_KEPT=" + marker + "\nok() { echo \"ok: $*\"; }\nno() { echo \"FAIL: $*\"; }\n" + funcs + "\ncheck_admin_password\n"
 		out, err := exec.Command("/bin/bash", "-c", script).Output()
-		if err != nil || !strings.HasPrefix(string(out), tc.want) || strings.Count(string(out), "\n") != 1 {
-			t.Errorf("kept %v: %q, %v; want one line starting %q", tc.kept, out, err, tc.want)
+		if err != nil || !strings.HasPrefix(string(out), tc.want) || strings.Count(string(out), "\n") != tc.lines || !strings.HasSuffix(string(out), tc.try) {
+			t.Errorf("kept %v: %q, %v; want %d lines starting %q and ending %q", tc.kept, out, err, tc.lines, tc.want, tc.try)
 		}
 	}
 }

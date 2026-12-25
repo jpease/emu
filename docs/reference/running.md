@@ -128,7 +128,7 @@ Output from emu v0.5.1-0.20261217205053-892e2c3b03dc:
 
 ```text
 $ emu --help
-emu: enclosing mechanism for untrusted agents.
+emu - enclosing mechanism for untrusted agents.
 
 usage: emu <command> [args]
 

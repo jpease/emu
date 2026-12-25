@@ -3,13 +3,13 @@ package importer
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // publishedEntry is the commit emu land --push last pushed for one imported branch, once the remote branch held it,
@@ -79,6 +79,6 @@ func RecordPublished(path string, j LandJournal) {
 		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(os.Stderr, "warning: cannot record the pushed commit: %v\n", err)
+		sys.Warn("cannot record the pushed commit: %v", err)
 	}
 }

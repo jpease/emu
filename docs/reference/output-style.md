@@ -1,0 +1,65 @@
+# Output style
+
+How emu words and lays out what it prints. It covers every line a person reads: the CLI, the scripts emu runs on the
+host and in a guest, and its helper programs.
+
+## Line kinds
+
+| Prefix | Use it for | From Go |
+|---|---|---|
+| `==>` | a step emu is taking or has taken | `sys.Info`, `sys.Section` |
+| `note:` | something worth knowing; nothing is wrong | `sys.Note` |
+| `warning:` | something is at risk and emu carries on | `sys.Warn` |
+| `error:` | emu stopped, or a step of it failed | `sys.Refuse`, `sys.Errorf`, `sys.Say(w, sys.ErrorLine, …)` |
+
+`sys.Say(w, kind, …)` writes any of them to a given writer. A line has one prefix: write `note:`, never `==> note:`.
+The result of a command (a table, a report, JSON) is not a message and takes no prefix.
+
+## Who is speaking
+
+emu's own lines on its own terminal have no name. A line that lands inside another program's output starts with the
+speaker's name, then the kind:
+
+- `emu: warning: …` while a session's tool owns the terminal (`sys.Interject`), in a guest script and in a git hook.
+- `emu-vm: …`, `vm-pf: error: …`, `provision: warning: …` for a helper program or script.
+
+A step has no kind after the name: `emu: kept the changes as a stash entry`.
+
+## Commands to run
+
+A command the reader should run is on its own line under the message, never inside a sentence:
+
+```text
+note: this session has no import pre-check (emu-precheck): not installed
+  try: just install
+```
+
+Build it with `sys.TryLine`; a refusal (`sys.Refuse`) does this itself. A command named as a fact ("emu rm refuses it
+without --force") stays in the sentence.
+
+Text that a program also reads (`--json`, a stored record) keeps the command in the one line (`sys.RunJoint`); where a
+person reads the same text as a message, the printer moves the command to a `try:` line. A cell of a table or a line of
+a report keeps the report's own shape, such as the `fix:` lines of `emu doctor`.
+
+## Layout
+
+- A blank line comes between phases (`sys.Section`), none within one.
+- A question ends `[y/N]` and defaults to no. What it is about is directly above it.
+- A second fact goes on its own line, indented two spaces.
+- A normal run prints nothing that is expected and needs no action.
+
+## Colour
+
+On a terminal the prefixes, `try:` and check statuses are coloured. `NO_COLOR` (any value) and `TERM=dumb` turn colour
+off; a pipe or a file never gets it. Colour marks emu's own voice only: relayed text is never coloured.
+
+## Text that is not emu's
+
+Text from a session, a guest or an issue is sanitized and visibly marked: `guest:` at the start of a line, a `  | `
+gutter, or `BEGIN`/`END` fences when a program reads stdout.
+
+## Unchanged by this guide
+
+`--json` output, MCP protocol replies, the fences and gutters, and which of stdout and stderr a line goes to.
+
+`internal/sys/style_test.go` fails on a prefix written by hand and on a command written mid-sentence.

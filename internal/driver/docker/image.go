@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io/fs"
 	"os"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // sessionImage is the image a session runs: the repo's image extension when its policy names one, else base. The
@@ -208,7 +208,7 @@ func (h *HelperImage) Make(ctx context.Context, local bool, registry string, ifM
 		if pulled || err != nil {
 			return image, err
 		}
-		fmt.Printf("no published %s image for this binary's sources (%s); building %s here\n", h.what, digest, image)
+		sys.Say(os.Stdout, sys.StepLine, "no published %s image for this binary's sources (%s); building %s here", h.what, digest, image)
 	}
 	return h.Build()
 }
@@ -243,10 +243,10 @@ func (h *HelperImage) Prune(current string) error {
 	}
 	for _, ref := range h.stale(string(out), current) {
 		if msg, err := dockercli.Docker("image", "rm", ref).CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "emu: kept %s: %s\n", ref, strings.TrimSpace(string(msg)))
+			sys.Note("kept %s: %s", ref, strings.TrimSpace(string(msg)))
 			continue
 		}
-		fmt.Printf("removed stale %s image %s\n", h.what, ref)
+		sys.Say(os.Stdout, sys.StepLine, "removed stale %s image %s", h.what, ref)
 	}
 	return nil
 }

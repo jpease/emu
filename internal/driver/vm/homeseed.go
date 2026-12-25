@@ -38,7 +38,7 @@ func (d *Driver) watchHome(w wsDir, slug repo.Slug) {
 		return
 	}
 	if err := homewatch.Report(os.Stderr, workspace.HomeManifestPath(d.c, slug), string(d.plat.kind), m, seeded); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: HOME manifest: %v\n", err)
+		sys.Warn("HOME manifest: %v", err)
 	}
 }
 

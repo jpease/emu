@@ -61,7 +61,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	blocks, err := check(args, stdout)
 	switch {
 	case err != nil:
-		_, _ = fmt.Fprintln(stderr, "emu-precheck:", err)
+		_, _ = fmt.Fprintln(stderr, "emu-precheck: error:", err)
 		return 2
 	case blocks:
 		return 1

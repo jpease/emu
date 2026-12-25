@@ -382,7 +382,8 @@ func PushTo(w io.Writer, p PushPlan, ok Confirmed, journal string, pp PushPolicy
 		held, rerr := remoteHead(repo, pub.Remote, pub.Head)
 		switch {
 		case rerr != nil:
-			return doc, errors.Join(err, sys.Errorf("whether the push reached %s is unknown (%v); emu land%s asks again and records it if it did", pub.Remote, rerr, repoSuffix(t.RepoArg)))
+			return doc, errors.Join(err, sys.Errorf("whether the push reached %s is unknown (%v); this asks again and records it if it did\n%s", pub.Remote, rerr,
+				sys.TryLine("emu land"+repoSuffix(t.RepoArg))))
 		case held != p.Commit:
 			return doc, errors.Join(err, removeJournal(journal))
 		}
@@ -413,8 +414,8 @@ func recheckPush(p PushPlan, pp PushPolicy) error {
 		return err
 	}
 	if pushURL != p.Publish.PushURL || ref != p.Ref || base != p.Publish.Base {
-		return sys.RefuseNoTry(fmt.Sprintf("the remote, its URL or the base changed after the confirmation (%s at %s, %s); nothing pushed, run emu land --push again",
-			pp.Remote, ghctx.ShowURL(pushURL), sys.SanitizeLine(base)))
+		return sys.Refuse(fmt.Sprintf("the remote, its URL or the base changed after the confirmation (%s at %s, %s); nothing pushed",
+			pp.Remote, ghctx.ShowURL(pushURL), sys.SanitizeLine(base)), "emu land --push "+t.landArgs()+repoSuffix(t.RepoArg))
 	}
 	if _, err := fetchBase(repo, pp.Remote, base, "nothing pushed"); err != nil {
 		return err
@@ -424,8 +425,8 @@ func recheckPush(p PushPlan, pp PushPolicy) error {
 		return err
 	}
 	if !slices.Equal(r, p.Range) {
-		return sys.RefuseNoTry(fmt.Sprintf("after a fresh fetch of %s/%s the push would add %d commit(s), not the %d the confirmation showed; nothing pushed, run emu land --push again",
-			pp.Remote, base, len(r), len(p.Range)))
+		return sys.Refuse(fmt.Sprintf("after a fresh fetch of %s/%s the push would add %d commit(s), not the %d the confirmation showed; nothing pushed",
+			pp.Remote, base, len(r), len(p.Range)), "emu land --push "+t.landArgs()+repoSuffix(t.RepoArg))
 	}
 	return nil
 }
@@ -457,9 +458,10 @@ func pushedText(j LandJournal) string {
 	p := j.Publish
 	return fmt.Sprintf("Pushed %s to %s as branch %s (remote %s, %s), hooks off, no force.\n"+
 		"Open the pull request: %s\n"+
-		"Before you merge it, check that its head is still %s: gh pr merge NUMBER --match-head-commit %s merges only if it is.\n"+
+		"Before you merge it, check that its head is still %s; this merges only if it is:\n%s\n"+
 		"Nothing landed in %s; its tree is unchanged.\n",
-		j.Commit, p.Repo, p.Head, p.Remote, ghctx.ShowURL(p.PushURL), compareURLOf(*p), j.Commit, j.Commit, j.Root)
+		j.Commit, p.Repo, p.Head, p.Remote, ghctx.ShowURL(p.PushURL), compareURLOf(*p), j.Commit,
+		sys.TryLine("gh pr merge NUMBER --match-head-commit "+j.Commit), j.Root)
 }
 
 // Republish prints the push of t's tip again when emu's published record shows that tip pushed to the remote pp
@@ -525,10 +527,12 @@ func resumePush(path, repo string, j LandJournal, abort bool, record func(LandJo
 	switch {
 	case moved:
 		return true, sys.Refuse(fmt.Sprintf("an interrupted push of %s to %s is journaled, and remote %s no longer reaches where it went (%v); emu does not ask it, "+
-			"and the journal stays. Run emu land again once the remote is restored", short12(j.Commit), p.Repo, p.Remote, err), "emu land --abort"+repoSuffix(repo))
+			"and the journal stays. Once the remote is restored, land again:\n%s\nor drop the journal:", short12(j.Commit), p.Repo, p.Remote, err,
+			sys.TryLine("emu land"+repoSuffix(repo))), "emu land --abort"+repoSuffix(repo))
 	case err != nil:
 		return true, sys.Refuse(fmt.Sprintf("an interrupted push of %s to %s is journaled, and %s cannot be asked whether it happened (%v); the journal stays. "+
-			"Run emu land again once the remote answers", short12(j.Commit), p.Repo, p.Remote, err), "emu land --abort"+repoSuffix(repo))
+			"Once the remote answers, land again:\n%s\nor drop the journal:", short12(j.Commit), p.Repo, p.Remote, err,
+			sys.TryLine("emu land"+repoSuffix(repo))), "emu land --abort"+repoSuffix(repo))
 	case held == j.Commit:
 		j.Step = landPushed
 		record(j)

@@ -409,8 +409,13 @@ func SwitchNewBranch(p *LandPlan, name, journal string) (undo func() error, err 
 		return nil, err
 	}
 	if ref != p.Ref || cur != p.Head {
-		return nil, sys.RefuseNoTry(fmt.Sprintf("the checked-out branch of %s changed after the confirmation (%s at %s, then %s at %s); nothing landed, run emu land again",
-			repo, strings.TrimPrefix(p.Ref, "refs/heads/"), short12(p.Head), strings.TrimPrefix(ref, "refs/heads/"), short12(cur)))
+		args := make([]string, len(p.Steps))
+		for i, s := range p.Steps {
+			args[i] = s.Target.landArgs()
+		}
+		return nil, sys.Refuse(fmt.Sprintf("the checked-out branch of %s changed after the confirmation (%s at %s, then %s at %s); nothing landed",
+			repo, strings.TrimPrefix(p.Ref, "refs/heads/"), short12(p.Head), strings.TrimPrefix(ref, "refs/heads/"), short12(cur)),
+			"emu land --new-branch "+strings.Join(args, " ")+repoSuffix(p.Steps[0].Target.RepoArg))
 	}
 	nref, old := "refs/heads/"+name, p.Ref
 	if err := gitRun(repo, nil, "update-ref", "-m", "emu land --new-branch", nref, cur, ""); err != nil {

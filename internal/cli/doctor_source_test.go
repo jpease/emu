@@ -75,7 +75,7 @@ func TestSourceBehindIsInTheJSONAndTheTextReport(t *testing.T) {
 	if failed := printDoctor(&text, checks); failed != 0 {
 		t.Errorf("%d failed", failed)
 	}
-	if !strings.Contains(text.String(), "emu is 2 commits behind /src/emu; run just install there") {
+	if !strings.Contains(text.String(), "emu is 2 commits behind /src/emu\n           try: just install\n") {
 		t.Errorf("text report:\n%s", text.String())
 	}
 	var out strings.Builder

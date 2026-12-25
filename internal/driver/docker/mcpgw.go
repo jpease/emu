@@ -2,7 +2,6 @@ package docker
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -140,7 +139,7 @@ type mcpGateway struct {
 func startMCP(ctx context.Context, m *mcpPlan) (*mcpGateway, error) {
 	g := &mcpGateway{}
 	pr, pw := io.Pipe()
-	warn := func(msg string) { fmt.Fprintf(os.Stderr, "emu: %s: %s\n", m.name, msg) }
+	warn := func(msg string) { sys.Interject(sys.WarnLine, "%s: %s", m.name, msg) }
 	feed := func(in io.Writer) error {
 		live, err := m.plan.Serve(in, pr, warn)
 		if err != nil {
@@ -166,12 +165,12 @@ func startMCP(ctx context.Context, m *mcpPlan) (*mcpGateway, error) {
 func (g *mcpGateway) stop(ctx context.Context) {
 	select {
 	case <-g.side.exited:
-		fmt.Fprintf(os.Stderr, "emu: the MCP gateway %s ended before the session: %s\n", g.side.name, g.side.failure())
+		sys.Warn("the MCP gateway %s ended before the session: %s", g.side.name, g.side.failure())
 	default:
 	}
 	g.side.stop(ctx)
 	for _, msg := range g.live.Stop() {
-		fmt.Fprintf(os.Stderr, "emu: MCP: %s\n", sys.SanitizeLine(msg))
+		sys.Warn("MCP: %s", sys.SanitizeLine(msg))
 	}
 }
 

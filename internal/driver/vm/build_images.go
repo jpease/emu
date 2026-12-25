@@ -123,7 +123,7 @@ func (ib *imageBuilds) build(ctx context.Context, b ImageBuild) error {
 		return ib.run(ctx, ib.exts[n])
 	})
 	if baseChanges || len(ib.offline)+len(ib.jobs) > 0 || len(names) > 0 {
-		fmt.Println("the Linux golden holds the images it was made with until: emu vm golden linux")
+		sys.Say(os.Stdout, sys.NoteLine, "the Linux golden holds the images it was made with until it is made again\n%s", sys.TryLine("emu vm golden linux"))
 	}
 	return err
 }
@@ -165,7 +165,7 @@ func (ib *imageBuilds) runHelpers(ctx context.Context) error {
 	}
 	ran, err := ib.stopProxy()
 	if ran {
-		fmt.Println("stopped the proxy VM: it boots with the new helper images")
+		sys.Say(os.Stdout, sys.StepLine, "stopped the proxy VM: it boots with the new helper images")
 	}
 	return err
 }
@@ -180,27 +180,27 @@ func (ib *imageBuilds) planBase(ctx context.Context, refresh, local bool) (bool,
 		return false, err
 	}
 	if have, err := ib.st.Local(c.Image); refresh && err == nil && have.Labels[dockerdriver.LabelAssets] == assets {
-		fmt.Printf("%s is up to date\n", c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "%s is up to date", c.Image)
 		return false, nil
 	}
 	switch {
 	case local:
 	case a.Overridden():
-		fmt.Printf("your agent CLI override (%s) is active and no published image carries it; building %s in a build VM\n", a.Summary(), c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "your agent CLI override (%s) is active and no published image carries it; building %s in a build VM", a.Summary(), c.Image)
 	default:
 		p, pinned, err := dockerdriver.PinnedSessionImage(os.Getenv(dockerdriver.RegistryEnv))
 		if err != nil {
 			return false, err
 		}
 		if pinned {
-			fmt.Printf("pulling %s for %s\n", p.Ref(), c.Image)
+			sys.Say(os.Stdout, sys.StepLine, "pulling %s for %s", p.Ref(), c.Image)
 			im, err := pullPublished(ctx, ib.st, p)
 			if err != nil {
 				return false, err
 			}
 			return true, ib.tag(c.Image, im)
 		}
-		fmt.Printf("no published image for this binary's image/ assets (%s); building %s in a build VM\n", assets, c.Image)
+		sys.Say(os.Stdout, sys.StepLine, "no published image for this binary's image/ assets (%s); building %s in a build VM", assets, c.Image)
 	}
 	j, err := ib.baseJob(a, assets, func(im registry.Image) error { return ib.tag(c.Image, im) })
 	if err != nil {
@@ -255,7 +255,7 @@ func (ib *imageBuilds) planHelpers(ctx context.Context, refresh, local bool) err
 			if err := ib.st.Untag(old); err != nil {
 				return err
 			}
-			fmt.Printf("removed stale %s image %s\n", h.What(), old)
+			sys.Say(os.Stdout, sys.StepLine, "removed stale %s image %s", h.What(), old)
 		}
 		if _, err := ib.st.Local(ref); refresh && err == nil {
 			continue
@@ -275,14 +275,14 @@ func (ib *imageBuilds) planHelper(ctx context.Context, h *dockerdriver.HelperIma
 			return err
 		}
 		if pinned {
-			fmt.Printf("pulling %s for %s\n", p.Ref(), ref)
+			sys.Say(os.Stdout, sys.StepLine, "pulling %s for %s", p.Ref(), ref)
 			im, err := pullPublished(ctx, ib.st, p)
 			if err != nil {
 				return err
 			}
 			return ib.tag(ref, im)
 		}
-		fmt.Printf("no published %s image for this binary's sources; building %s in a build VM\n", h.What(), ref)
+		sys.Say(os.Stdout, sys.StepLine, "no published %s image for this binary's sources; building %s in a build VM", h.What(), ref)
 	}
 	dockerfile, src, err := h.Source(shipped.Assets)
 	if err != nil {
@@ -383,7 +383,7 @@ func (ib *imageBuilds) planExtension(n imageext.Name) {
 			if err := ib.tag(n.Tag(), im); err != nil {
 				return err
 			}
-			fmt.Printf("built %s on %s (%d pins)\n", n.Tag(), c.Image, len(e.Pins))
+			sys.Say(os.Stdout, sys.StepLine, "built %s on %s (%d pins)", n.Tag(), c.Image, len(e.Pins))
 			return nil
 		},
 	}

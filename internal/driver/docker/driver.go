@@ -5,7 +5,6 @@ package docker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -93,7 +92,7 @@ func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error
 	_, err = sweepSessionNetworks(sctx, instanceOf(d.Config.StateDir), time.Now())
 	span.End(err)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: %v\n", err)
+		sys.Warn("%v", err)
 	}
 	sctx, span = sys.StartSpan(ctx, spanEngineCheck)
 	noteUnverifiedEngine(sctx, d.Config.StateDir)
@@ -251,7 +250,7 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 		if gone {
 			endWatch()
 		} else {
-			fmt.Fprintln(os.Stderr, leftBehind(p.id))
+			sys.Warn("%s", leftBehind(p.id))
 		}
 	}()
 	_, span = sys.StartSpan(ctx, spanPublishStart)
@@ -343,8 +342,8 @@ func (d Driver) startSessionHosts(ctx context.Context, network string, subnet ne
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(driver.ToolExited(ctx)), sessionHostsEndWait)
 		defer cancel()
 		if err := proxy.EndSessionHosts(ctx, d.Config, network); err != nil {
-			fmt.Fprintf(os.Stderr, "emu: the repo's hosts could not be dropped from the session's subnet (%v); "+
-				"their rule stays until a session takes that subnet again\n", err)
+			sys.Warn("the repo's hosts could not be dropped from the session's subnet (%v); "+
+				"their rule stays until a session takes that subnet again", err)
 		}
 	}, nil
 }

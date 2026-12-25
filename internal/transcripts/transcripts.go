@@ -302,15 +302,15 @@ func (e FullError) Error() string {
 // nothing amiss prints nothing.
 func Report(w io.Writer, s Snapshot, err error) {
 	if err != nil {
-		_, _ = fmt.Fprintf(w, "warning: transcripts not archived: %s\n", sys.Sanitize(err.Error()))
+		sys.Say(w, sys.WarnLine, "transcripts not archived: %s", sys.Sanitize(err.Error()))
 		return
 	}
 	if s.Stopped != "" {
-		_, _ = fmt.Fprintf(w, "warning: the transcript copy ended early (%s); %d files are in %s\n", sys.SanitizeLine(s.Stopped), len(s.Files), s.Dir)
+		sys.Say(w, sys.WarnLine, "the transcript copy ended early (%s); %d files are in %s", sys.SanitizeLine(s.Stopped), len(s.Files), s.Dir)
 	}
 	if s.LeftOutCount > 0 {
 		first := s.LeftOut[0]
-		_, _ = fmt.Fprintf(w, "warning: %d transcript entries were not archived, the first %s (%s); %s names them\n", s.LeftOutCount,
+		sys.Say(w, sys.WarnLine, "%d transcript entries were not archived, the first %s (%s); %s names them", s.LeftOutCount,
 			sys.SanitizeLine(first.Path), first.Reason, filepath.Join(s.Dir, manifestFile))
 	}
 }

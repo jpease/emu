@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net/netip"
@@ -17,6 +16,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // The events of the session record (SessionsPath): a session's start and end, written by emu run; what emu import
@@ -145,7 +145,7 @@ func AppendSession(c *config.Config, e SessionEvent) error {
 // NoteSession appends e, warning on stderr when it cannot: the record is never the reason a command fails.
 func NoteSession(c *config.Config, e SessionEvent) {
 	if err := AppendSession(c, e); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot write the session record %s: %v\n", SessionsPath(c), err)
+		sys.Warn("cannot write the session record %s: %v", SessionsPath(c), err)
 	}
 }
 
@@ -182,7 +182,7 @@ func ReadSessions(c *config.Config, slug repo.Slug) ([]SessionEvent, error) {
 		}
 	}
 	if skipped > 0 && !longLinesSaid.Swap(true) {
-		fmt.Fprintf(os.Stderr, "warning: skipped %d lines of the session record that are too long to read\n", skipped)
+		sys.Warn("skipped %d lines of the session record that are too long to read", skipped)
 	}
 	if errors.Is(err, io.EOF) {
 		err = nil

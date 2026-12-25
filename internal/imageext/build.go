@@ -2,9 +2,7 @@ package imageext
 
 import (
 	"context"
-	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -165,9 +163,9 @@ func pruneOne(lockDir, ref string, w io.Writer) error {
 	}
 	defer release()
 	if msg, err := docker.Docker("image", "rm", ref).CombinedOutput(); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "emu: kept %s: %s\n", ref, strings.TrimSpace(string(msg)))
+		sys.Warn("kept %s: %s", ref, strings.TrimSpace(string(msg)))
 		return nil
 	}
-	_, _ = fmt.Fprintf(w, "removed leftover build image %s\n", ref)
+	sys.Say(w, sys.StepLine, "removed leftover build image %s", ref)
 	return nil
 }

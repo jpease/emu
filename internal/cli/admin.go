@@ -2,7 +2,7 @@ package cli
 
 // shortUsage is what `emu`, `emu --help` and `emu help` print: the loop commands, one line each. adminUsage, behind
 // `emu help all`, is the full listing.
-const shortUsage = `emu: enclosing mechanism for untrusted agents.
+const shortUsage = `emu - enclosing mechanism for untrusted agents.
 
 usage: emu <command> [args]
 
@@ -21,7 +21,7 @@ usage: emu <command> [args]
 // unknownUsage is the one line printed with an unknown command's error and its suggestion.
 const unknownUsage = "usage: emu <command>   ('emu help' lists the common ones, 'emu help all' every one)"
 
-const adminUsage = `emu: enclosing mechanism for untrusted agents.
+const adminUsage = `emu - enclosing mechanism for untrusted agents.
 
 usage: emu <command>   ('emu <command> --help' describes one)
 Every command takes --no-input: it never prompts, and a command that would ask fails with 'error:' and a 'try:' line naming the

@@ -121,7 +121,7 @@ func (o mcpLoginCommand) Exec(c *config.Config) error {
 // confirmLogin prints the authorization host and scopes before the browser opens, and waits for Enter when a person
 // is at a terminal.
 func confirmLogin(con sys.Console, name, host string, scopes []string) error {
-	_, _ = fmt.Fprintf(con.Out, "==> %s: the browser opens %s, asking for scopes: %s\n", name, sys.SanitizeLine(host), sys.SanitizeLine(scopesText(scopes)))
+	sys.Say(con.Out, sys.StepLine, "%s: the browser opens %s, asking for scopes: %s", name, sys.SanitizeLine(host), sys.SanitizeLine(scopesText(scopes)))
 	if !con.CanAsk() {
 		return nil
 	}
@@ -168,7 +168,7 @@ func (o mcpLogoutCommand) Exec(c *config.Config) error {
 	had, err := mcpauth.Logout(context.Background(), mcpauth.NewHTTPClient(), st, c.StateDir, o.name)
 	switch {
 	case !had && err == nil:
-		sys.Info("%s: not logged in", o.name)
+		sys.Note("%s: not logged in", o.name)
 	case had:
 		sys.Info("%s: logged out", o.name)
 	}
@@ -186,7 +186,7 @@ func (mcpStatusCommand) Exec(c *config.Config) error {
 		return err
 	}
 	if len(p.MCPServers) == 0 {
-		sys.Info("policy.toml defines no [mcp_server] table")
+		sys.Note("policy.toml defines no [mcp_server] table")
 		return nil
 	}
 	st, err := mcprun.OpenStore(c)
@@ -209,11 +209,11 @@ func writeMCPStatus(w io.Writer, p *policy.Policy, st mcpauth.SecretStore, now t
 		if err != nil {
 			return err
 		}
-		state := "not logged in"
+		state, login := "not logged in", ""
 		switch {
 		case !ok:
 		case mcpauth.Void(r, s.Auth()) != "":
-			state = "void: " + mcpauth.Void(r, s.Auth()) + "; run: emu mcp login " + n
+			state, login = "void: "+mcpauth.Void(r, s.Auth()), "emu mcp login "+n
 		default:
 			state = fmt.Sprintf("logged in; scopes %s; %s", scopesText(r.Scopes), expiryText(r.Expiry))
 			if !r.Expiry.IsZero() && r.Expiry.Before(now) {
@@ -222,6 +222,11 @@ func writeMCPStatus(w io.Writer, p *policy.Policy, st mcpauth.SecretStore, now t
 		}
 		if _, err := fmt.Fprintf(w, "%-20s %s  %s\n", n, s.Gateway.URL, sys.SanitizeLine(state)); err != nil {
 			return err
+		}
+		if login != "" {
+			if _, err := fmt.Fprintln(w, sys.TryLine(login)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

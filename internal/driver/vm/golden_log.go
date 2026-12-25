@@ -2,7 +2,6 @@ package vm
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -81,7 +80,7 @@ func (l *provisionLog) Close() error { return l.f.Close() }
 
 // begin starts a step's section of the log and returns where its output starts.
 func (l *provisionLog) begin(what string) int64 {
-	_, _ = fmt.Fprintf(l.f, "==> %s\n", what)
+	sys.Say(l.f, sys.StepLine, "%s", what)
 	st, err := l.f.Stat()
 	if err != nil {
 		return 0

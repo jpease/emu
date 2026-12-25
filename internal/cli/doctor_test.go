@@ -353,7 +353,7 @@ func TestDoctorLegacyReport(t *testing.T) {
 	}
 	for _, want := range []string{"emu-ws-app-1", "repo /r/app", "3 commit(s) the host repo lacks (branches feat); 2 uncommitted file(s)",
 		"not read: cannot compare with /r/old: gone", "2 workspace volume(s): 1 read, 1 of them holding work", "1 not read",
-		"do not remove those", "remove a volume that was read", "Nothing was changed"} {
+		"do not remove those", "Remove a volume that was read", "Nothing was changed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, out.String())
 		}

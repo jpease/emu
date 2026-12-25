@@ -54,9 +54,9 @@ func archiveIncomplete(notes []string) error {
 		return nil
 	}
 	for _, n := range notes {
-		fmt.Fprintln(os.Stderr, "note: "+n)
+		sys.Note("%s", n)
 	}
-	fmt.Fprintf(os.Stderr, "emu rm --archive: %d of the bundles need commits they do not hold (exit status %d)\n", len(notes), ExitArchiveIncomplete)
+	sys.Warn("%d of the bundles need commits they do not hold (exit status %d)", len(notes), ExitArchiveIncomplete)
 	return sys.ExitError{Code: ExitArchiveIncomplete}
 }
 
@@ -237,7 +237,7 @@ func (a *archiver) commit() ([]string, error) {
 		fmt.Printf("archived %s to %s\n", b.w, b.to)
 		if b.thin != "" {
 			notes = append(notes, b.note())
-			fmt.Fprintln(os.Stderr, "note: "+b.note())
+			sys.Note("%s", b.note())
 		}
 	}
 	return notes, nil

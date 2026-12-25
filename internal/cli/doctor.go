@@ -97,7 +97,13 @@ type doctorCheck struct {
 	Detail   string
 	Fix      string
 	Required bool
+	// try is the command Detail ends with, joint and all; the text report puts it on a try line of its own.
+	try tryTail
 }
+
+// tryTail is the command at the end of a check's Detail, which --json keeps in the one line: Detail is what comes
+// before, then joint, command and after.
+type tryTail struct{ joint, command, after string }
 
 // doctorEnv is everything doctor asks of the host, so a test can make each requirement absent in turn. Every field
 // is set.
@@ -320,7 +326,8 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		add(doctorCheck{Route: doctorVM, Name: "Swift " + strconv.Itoa(swiftMajor), Detail: firstLine(ver)})
 	}
 
-	add(doctorCheck{Route: doctorVM, Name: "golden image", State: checkSkipped, Detail: "booting one is slow; run: emu vm doctor"})
+	golden := tryTail{joint: sys.RunJoint, command: "emu vm doctor"}
+	add(doctorCheck{Route: doctorVM, Name: "golden image", State: checkSkipped, Detail: "booting one is slow" + golden.joint + golden.command, try: golden})
 	if c, ok := leftoverCheck(ctx, env); ok {
 		add(c)
 	}
@@ -456,11 +463,25 @@ func printDoctor(w io.Writer, checks []doctorCheck) (failed int) {
 		if c.State == checkMissing {
 			tag = strings.ToUpper(tag)
 		}
-		line := fmt.Sprintf("  %-8s %s", tag, c.Name)
-		if c.Detail != "" {
-			line += ": " + c.Detail
+		kind := sys.StepLine
+		switch {
+		case c.State == checkMissing && c.Required:
+			kind = sys.ErrorLine
+		case c.State == checkMissing:
+			kind = sys.WarnLine
+		}
+		tag = fmt.Sprintf("%-8s", tag)
+		if c.State != checkSkipped {
+			tag = sys.Mark(w, kind, tag)
+		}
+		line := fmt.Sprintf("  %s %s", tag, c.Name)
+		if detail := strings.TrimSuffix(c.Detail, c.try.joint+c.try.command+c.try.after); detail != "" {
+			line += ": " + detail
 		}
 		_, _ = fmt.Fprintln(w, line)
+		if c.try.command != "" {
+			_, _ = fmt.Fprintf(w, "         %s\n", sys.TryLine(c.try.command))
+		}
 		if c.State == checkMissing {
 			_, _ = fmt.Fprintf(w, "           fix: %s\n", c.Fix)
 			if c.Required {
@@ -604,12 +625,12 @@ func legacyReport(ctx context.Context, w io.Writer, env doctorEnv, scan func(eac
 	case n == 0:
 		_, _ = fmt.Fprintln(w, "no workspace volumes of the earlier container route")
 	case unread == 0:
-		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d holding work the host repo lacks. Nothing was changed; remove a volume you no longer need with: docker volume rm NAME\n", n, unsaved)
+		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d holding work the host repo lacks. Nothing was changed. Remove a volume you no longer need with:\n%s\n", n, unsaved, sys.TryLine("docker volume rm NAME"))
 	case unread == n:
 		_, _ = fmt.Fprintf(w, "%d workspace volume(s), %d not read, so what they hold is unknown: do not remove them. Nothing was changed.\n", n, unread)
 	default:
 		_, _ = fmt.Fprintf(w, "%d workspace volume(s): %d read, %d of them holding work the host repo lacks; %d not read, so what they hold is unknown: do not remove those. "+
-			"Nothing was changed; remove a volume that was read and you no longer need with: docker volume rm NAME\n", n, n-unread, unsaved, unread)
+			"Nothing was changed. Remove a volume that was read and you no longer need with:\n%s\n", n, n-unread, unsaved, unread, sys.TryLine("docker volume rm NAME"))
 	}
 	return nil
 }

@@ -55,7 +55,7 @@ func (GoldenLsCommand) Exec(c *config.Config) error {
 		return err
 	}
 	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
-		return sys.Errorf("%s", strings.Join(problems, "; "))
+		return sys.Errorf("%s", strings.Join(problems, "\n  "))
 	}
 	return listGoldens(os.Stdout, images{dir: p.VMDir}, time.Now(), lockHeld, pidAlive)
 }
@@ -66,7 +66,7 @@ func (o GoldenRmCommand) Exec(c *config.Config) error {
 		return err
 	}
 	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
-		return sys.Errorf("%s", strings.Join(problems, "; "))
+		return sys.Errorf("%s", strings.Join(problems, "\n  "))
 	}
 	return removeGolden(images{dir: p.VMDir}, o.Name)
 }
@@ -146,9 +146,29 @@ func (o GoldenProvisionCommand) Exec(c *config.Config) error {
 	return e.provision(ctx, o.Trial)
 }
 
+// commandsOnOwnLines joins problems for a report, moving the "(…: command)" a problem ends with onto a try line. The
+// problems keep that form elsewhere: emu doctor --json carries them.
+func commandsOnOwnLines(problems []string) string {
+	out := make([]string, len(problems))
+	for i, p := range problems {
+		out[i] = p
+		body, closed := strings.CutSuffix(p, ")")
+		if !closed {
+			continue
+		}
+		for _, marker := range []string{" (run: ", " (build and link it with: ", " (rebuild it with: "} {
+			if at := strings.LastIndex(body, marker); at >= 0 {
+				out[i] = body[:at] + "\n" + sys.TryLine(body[at+len(marker):])
+				break
+			}
+		}
+	}
+	return strings.Join(out, "\n  ")
+}
+
 // RootRefusal is why emu vm install does not run as root; cli.Execute refuses before it writes anything.
 func (InstallCommand) RootRefusal() string {
-	return "run emu vm install from your own account; it asks for sudo itself"
+	return "run it from your own account, not as root; it asks for sudo itself\n" + sys.TryLine("emu vm install")
 }
 
 func (InstallCommand) Exec(c *config.Config) error {
@@ -208,20 +228,20 @@ func (DoctorCommand) Exec(c *config.Config) error {
 	}
 	var msgs []string
 	if len(problems) > 0 {
-		msgs = append(msgs, fmt.Sprintf("the macOS VM host setup is incomplete:\n  %s\nRun: emu vm install", strings.Join(problems, "\n  ")))
+		msgs = append(msgs, fmt.Sprintf("the macOS VM host setup is incomplete:\n  %s\n%s", commandsOnOwnLines(problems), sys.TryLine("emu vm install")))
 	} else {
-		fmt.Println("macOS VM host setup: OK")
+		fmt.Println("macOS VM host setup: " + sys.Mark(os.Stdout, sys.StepLine, "OK"))
 	}
 	if len(golden) > 0 {
 		msgs = append(msgs, fmt.Sprintf("the golden image is not ready:\n  %s", strings.Join(golden, "\n  ")))
 	}
 	if linux := LinuxGoldenProblems(c); len(linux) > 0 {
-		msgs = append(msgs, fmt.Sprintf("the Linux golden (the Linux route's sessions, the proxy VM and the build VM clone it) is not ready:\n  %s", strings.Join(linux, "\n  ")))
+		msgs = append(msgs, fmt.Sprintf("the Linux golden (the Linux route's sessions, the proxy VM and the build VM clone it) is not ready:\n  %s", commandsOnOwnLines(linux)))
 	} else {
-		fmt.Println("Linux golden: OK")
+		fmt.Println("Linux golden: " + sys.Mark(os.Stdout, sys.StepLine, "OK"))
 	}
 	if detail, problem := ProxyVMDoctor(c); problem != "" {
-		msgs = append(msgs, "the proxy VM: "+problem+"; the next VM session boots it again, or run: emu vm proxy status")
+		msgs = append(msgs, "the proxy VM: "+problem+"; the next VM session boots it again\n"+sys.TryLine("emu vm proxy status"))
 	} else {
 		fmt.Println("proxy VM: " + detail)
 	}

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +85,6 @@ func (o secretsSetCommand) Exec(c *config.Config) error {
 	if err := envStore(c).Set(o.name, value); err != nil {
 		return sys.Errorf("emu secrets set: %v", err)
 	}
-	fmt.Fprintf(os.Stderr, "==> %s set\n", o.name)
+	sys.Info("%s set", o.name)
 	return nil
 }

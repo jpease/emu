@@ -41,7 +41,7 @@ ADMIN_KEPT=/etc/emu/admin-password-kept
 # A session's tool runs with /usr/local/bin first (toolScript in internal/driver/vm); so do the checks.
 PATH=/usr/local/bin:$PATH
 
-fail() { echo "agent: $*" >&2; exit 1; }
+fail() { echo "agent: error: $*" >&2; exit 1; }
 
 # udids_named [NAME]: the UDIDs of the agent's devices called NAME (default $NAME).
 udids_named() {
@@ -91,9 +91,9 @@ watch() {
   fi
   phone=$(udids_named | sed -n 1p)
   if [ -z "$phone" ]; then
-    echo "agent: no $NAME to pair $WATCH_NAME with" >&2
+    echo "agent: warning: no $NAME to pair $WATCH_NAME with" >&2
   elif ! xcrun simctl list pairs | grep -qF -- "$u"; then
-    xcrun simctl pair "$u" "$phone" >&2 || echo "agent: could not pair $WATCH_NAME with $NAME" >&2
+    xcrun simctl pair "$u" "$phone" >&2 || echo "agent: warning: could not pair $WATCH_NAME with $NAME" >&2
   fi
   printf '%s\n' "$u"
 }
@@ -167,7 +167,8 @@ check_guest_pf() {
     [ "$(stat -f %u "$GUEST_PF_CONF")" = 0 ] && [ ! -w "$GUEST_PF_CONF" ]; then
     ok "the guest's pf filter is loaded this boot: inbound only from the host"
   else
-    no "the guest's pf filter is not loaded at this boot (no root-owned $GUEST_PF_LOADED), so another guest on the bridge may connect; the golden predates it or its daemon failed: run emu vm golden provision"
+    no "the guest's pf filter is not loaded at this boot (no root-owned $GUEST_PF_LOADED), so another guest on the bridge may connect; the golden predates it or its daemon failed
+  try: emu vm golden provision"
   fi
 }
 
@@ -176,7 +177,8 @@ check_guest_pf() {
 # is guest root one local `su` away, keys-only sshd or not, so it fails. It reports through check's ok and no.
 check_admin_password() {
   if [ -f "$ADMIN_KEPT" ]; then
-    no "the golden's admin keeps the password set in Setup Assistant, which with its sudo rule makes guest root one su away; make a new base image: delete vm_dir/base.bundle, then run emu vm golden create"
+    no "the golden's admin keeps the password set in Setup Assistant, which with its sudo rule makes guest root one su away; make a new base image: delete vm_dir/base.bundle first
+  try: emu vm golden create"
   else
     ok "the golden's admin password was replaced by one nobody keeps"
   fi

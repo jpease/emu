@@ -587,7 +587,9 @@ func prDraftText(d PRDraftDoc) string {
 	if d.PRCreate != nil {
 		s += "  " + d.PRCreate.Command + "\n"
 		if d.Note != "" {
-			s += "Note: " + d.Note + "\n"
+			var b strings.Builder
+			sys.Say(&b, sys.NoteLine, "%s", d.Note)
+			s += b.String()
 		}
 		return s
 	}

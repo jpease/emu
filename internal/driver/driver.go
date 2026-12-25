@@ -229,7 +229,7 @@ func (r Registry) Of(k workspace.Kind) Driver {
 			return d
 		}
 	}
-	panic("emu: no backend of kind " + string(k))
+	panic("no backend of kind " + string(k))
 }
 
 // ExportOrder is the backends emu import tries for p: its own, then the Linux route's, which holds its workspace when

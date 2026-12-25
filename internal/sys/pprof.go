@@ -31,7 +31,7 @@ func StartProfile(sessionRoots ...string) (stop func()) {
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: %s is ignored: %v\n", PprofEnv, err)
+		Warn("%s is ignored: %v", PprofEnv, err)
 		return func() {}
 	}
 	return func() {

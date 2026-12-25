@@ -37,7 +37,7 @@ func TranscriptsList(c *config.Config, target string, asJSON bool) error {
 	}
 	snaps, err := transcripts.List(c, owner)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: %s\n", sys.Sanitize(err.Error()))
+		sys.Warn("%s", sys.Sanitize(err.Error()))
 	}
 	if asJSON {
 		if snaps == nil {
@@ -203,5 +203,5 @@ func keptTranscripts(c *config.Config, owner repo.Slug) string {
 	case u.Snapshots == 0:
 		return ""
 	}
-	return fmt.Sprintf("kept the transcript archive of %s (%s); delete it with: emu transcripts rm %s\n", owner, u, owner)
+	return fmt.Sprintf("kept the transcript archive of %s (%s); to delete it:\n%s\n", owner, u, sys.TryLine("emu transcripts rm "+owner.String()))
 }

@@ -63,7 +63,7 @@ func Prepare(ctx context.Context, s Store, p Provider, c Doer, now, deadline tim
 	}
 	pin, cred, err := checkPinned(s, p, b)
 	if err != nil {
-		return Prepared{}, false, err
+		return Prepared{}, false, sys.Refuse(err.Error(), "emu login add "+string(p.Tool()))
 	}
 	if NeedsRefresh(cred, now, deadline.Add(Margin)) {
 		b, cred, err = refresh(ctx, s, p, c, b, cred, pin, now, &prep)
@@ -91,14 +91,14 @@ func Prepare(ctx context.Context, s Store, p Provider, c Doer, now, deadline tim
 func checkPinned(s Store, p Provider, b []byte) (string, Credential, error) {
 	pin, err := s.Pin()
 	if err != nil {
-		return "", Credential{}, sys.Errorf("the %s login store has no readable account record (%v); run emu login add %s", p.Tool(), err, p.Tool())
+		return "", Credential{}, sys.Errorf("the %s login store has no readable account record (%v)", p.Tool(), err)
 	}
 	cred, err := p.Parse(b)
 	if err != nil {
-		return "", Credential{}, sys.Errorf("the %s login store cannot be read (%v); run emu login add %s", p.Tool(), err, p.Tool())
+		return "", Credential{}, sys.Errorf("the %s login store cannot be read (%v)", p.Tool(), err)
 	}
 	if pin == "" || cred.Account != pin {
-		return "", Credential{}, sys.Errorf("the %s login in %s is for another account than the one recorded at login; run emu login add %s", p.Tool(), s.Dir(), p.Tool())
+		return "", Credential{}, sys.Errorf("the %s login in %s is for another account than the one recorded at login", p.Tool(), s.Dir())
 	}
 	return pin, cred, nil
 }
@@ -113,10 +113,10 @@ func refresh(ctx context.Context, s Store, p Provider, c Doer, b []byte, cred Cr
 			prep.Notes = append(prep.Notes, fmt.Sprintf("could not refresh the %s login (%v); the session gets the current access token, valid until %s", p.Tool(), err, stamp(cred.Expires)))
 			return b, cred, nil
 		}
-		return nil, Credential{}, sys.Errorf("could not refresh the %s login (%v), and its access token has expired; run emu login add %s", p.Tool(), err, p.Tool())
+		return nil, Credential{}, sys.Refuse(fmt.Sprintf("could not refresh the %s login (%v), and its access token has expired", p.Tool(), err), "emu login add "+string(p.Tool()))
 	}
 	if err := s.writeCred(nb); err != nil {
-		prep.Notes = append(prep.Notes, fmt.Sprintf("refreshed the %s login but could not save it (%v); the stored refresh token may now be spent: if the next session's refresh fails, run emu login add %s", p.Tool(), err, p.Tool()))
+		prep.Notes = append(prep.Notes, fmt.Sprintf("refreshed the %s login but could not save it (%v); the stored refresh token may now be spent, and if the next session's refresh fails, log in again\n%s", p.Tool(), err, sys.TryLine("emu login add "+string(p.Tool()))))
 	}
 	return nb, ncred, nil
 }
@@ -229,7 +229,10 @@ func status(s Store, tool string) (st Status, ok bool) {
 		p, _ := For(tool)
 		var b []byte
 		if b, err = s.Read(); err == nil {
-			_, st.Cred, err = checkPinned(s, p, b)
+			if _, st.Cred, err = checkPinned(s, p, b); err != nil {
+				// The status is also emu login status --json's, so the command stays in the one line.
+				err = fmt.Errorf("%w; run emu login add %s", err, tool)
+			}
 		}
 		st.Err = err
 	default:

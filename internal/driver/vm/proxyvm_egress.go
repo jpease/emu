@@ -197,7 +197,7 @@ func (s *egressServer) serveConn(c net.Conn) {
 		if why != nil {
 			reason = ": " + sys.SanitizeLine(why.Error())
 		}
-		sys.Info("the proxy VM's egress forward refused CONNECT %s: %d %s%s", sys.SanitizeLine(req.Host), status, http.StatusText(status), reason)
+		sys.Note("the proxy VM's egress forward refused CONNECT %s: %d %s%s", sys.SanitizeLine(req.Host), status, http.StatusText(status), reason)
 		_ = c.SetWriteDeadline(time.Now().Add(egressAnswerWait)) // a peer that does not read it cannot hold the connection
 		_, _ = io.WriteString(c, "HTTP/1.1 "+strconv.Itoa(status)+" "+http.StatusText(status)+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 		return
@@ -249,7 +249,7 @@ func (s *egressServer) connect(host string) (net.Conn, int, error) {
 		up, status, err := s.try(ctx, host)
 		if status != http.StatusBadGateway {
 			if up != nil && failed != nil {
-				sys.Info("the proxy VM's egress forward reached %s at try %d, after: %s", host, n, sys.SanitizeLine(failed.Error()))
+				sys.Note("the proxy VM's egress forward reached %s at try %d, after: %s", host, n, sys.SanitizeLine(failed.Error()))
 			}
 			return up, status, err
 		}

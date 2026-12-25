@@ -37,8 +37,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case err == nil:
 		return 0
 	case errors.As(err, &ue):
-		if ue.Msg != "" {
+		switch {
+		case ue.Msg == "":
+		case ue.Help:
 			_, _ = fmt.Fprintln(stderr, ue.Msg)
+		default:
+			sys.Say(stderr, sys.ErrorLine, "%s", ue.Msg)
 		}
 		if ue.Help {
 			_, _ = fmt.Fprint(stdout, cli.ExpandDocs(ue.Usage))
@@ -53,7 +57,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func fail(stderr io.Writer, err error) int {
-	_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+	sys.Say(stderr, sys.ErrorLine, "%v", err)
 	return 1
 }
 

@@ -88,7 +88,7 @@ func ompEnv(dir string) []string {
 func runOmp(c ompCmd) ([]byte, error) {
 	exe, err := exec.LookPath("omp")
 	if err != nil {
-		return nil, sys.Errorf("omp is not installed on the host; emu runs the host's omp to log in and to read the login's access token (Homebrew: brew install can1357/tap/omp)")
+		return nil, sys.Refuse("omp is not installed on the host; emu runs the host's omp to log in and to read the login's access token (with Homebrew, the command below installs it)", "brew install can1357/tap/omp")
 	}
 	ctx := c.ctx
 	if !c.login {

@@ -137,7 +137,7 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 			}
 			fmt.Print(r.String() + rec.movedNotice(h.branch, h.sha))
 		}
-		fmt.Printf("\nShow one: emu review%s --branch NAME%s\n", taskFlag(o.Task), repoSuffix(o.RepoArg))
+		fmt.Printf("\nShow one:\n%s\n", sys.TryLine("emu review"+taskFlag(o.Task)+" --branch NAME"+repoSuffix(o.RepoArg)))
 		return nil
 	}
 	want := o.Branch.String()
@@ -398,8 +398,8 @@ func revertedText(repo, revs string, ts []touched) string {
 	b.WriteString("\n== changed in a commit, absent from the diff below (added and removed, or changed and reverted)\n")
 	for i, t := range ts {
 		if i == maxRevertedPaths {
-			fmt.Fprintf(&b, "... and %d more paths; git -C %s log --raw --root --diff-merges=separate %s %s lists them all\n",
-				len(ts)-i, sys.ShellQuote(repo), allSubmodules, revs)
+			fmt.Fprintf(&b, "... and %d more paths; to list them all:\n%s\n", len(ts)-i,
+				sys.TryLine(fmt.Sprintf("git -C %s log --raw --root --diff-merges=separate %s %s", sys.ShellQuote(repo), allSubmodules, revs)))
 			break
 		}
 		shown, more := capCommits(t.commits)

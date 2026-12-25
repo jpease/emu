@@ -3,7 +3,6 @@ package sys
 import (
 	"fmt"
 	"io"
-	"os"
 	"syscall"
 	"time"
 )
@@ -56,7 +55,7 @@ func (w *FloorWatch) Low() (Size, bool) {
 	n, err := w.Probe.Free()
 	if err != nil {
 		if !w.failing {
-			fmt.Fprintf(os.Stderr, "warning: cannot measure free space on %s: %v\n", w.Probe.Where, err)
+			Warn("cannot measure free space on %s: %v", w.Probe.Where, err)
 			w.failing, w.failingSince = true, now()
 		}
 		w.unmeasured = now().Sub(w.failingSince) >= UnmeasuredBound

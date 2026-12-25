@@ -64,7 +64,7 @@ func TestOutboxConfirmation(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("answer %q: %v %v, want %v", in, got, err, want)
 		}
-		if !strings.Contains(shown.String(), "File a.md as a new issue \"t\" (1 lines)? [y/N]") || !strings.Contains(shown.String(), "title:  t") {
+		if !strings.Contains(shown.String(), "\"t\"\n\nFile a.md as a new issue (1 lines)? [y/N]") || !strings.Contains(shown.String(), "title:  t") {
 			t.Errorf("draft not shown before asking: %q", shown.String())
 		}
 	}
@@ -78,17 +78,18 @@ func TestOutboxConfirmationNamesTheOp(t *testing.T) {
 		d    ghctx.Draft
 		want string
 	}{
-		{ghctx.Draft{File: "c.md", Op: ghctx.Comment, Issue: 12, Body: "on it"}, "File c.md as a comment on acme/tracker#12 (\"Export check\", 1 lines)? [y/N]"},
-		{ghctx.Draft{File: "a.md", Op: ghctx.AddLabel, Issue: 12, Labels: []string{"x"}}, "File a.md adding label(s) x to acme/tracker#12 (\"Export check\")? [y/N]"},
-		{ghctx.Draft{File: "r.md", Op: ghctx.RemoveLabel, Issue: 12, Labels: []string{"x", "y"}}, "File r.md removing label(s) x, y from acme/tracker#12 (\"Export check\")? [y/N]"},
-		{ghctx.Draft{File: "k.md", Op: ghctx.Close, Issue: 12, Body: "done"}, "File k.md closing acme/tracker#12 with a comment (\"Export check\", 1 lines)? [y/N]"},
-		{ghctx.Draft{File: "q.md", Op: ghctx.Close, Issue: 12}, "File q.md closing acme/tracker#12 (\"Export check\")? [y/N]"},
+		{ghctx.Draft{File: "c.md", Op: ghctx.Comment, Issue: 12, Body: "on it"}, "File c.md as a comment (1 lines)? [y/N]"},
+		{ghctx.Draft{File: "a.md", Op: ghctx.AddLabel, Issue: 12, Labels: []string{"x"}}, "File a.md adding label(s) x? [y/N]"},
+		{ghctx.Draft{File: "r.md", Op: ghctx.RemoveLabel, Issue: 12, Labels: []string{"x", "y"}}, "File r.md removing label(s) x, y? [y/N]"},
+		{ghctx.Draft{File: "k.md", Op: ghctx.Close, Issue: 12, Body: "done"}, "File k.md closing the issue with a comment (1 lines)? [y/N]"},
+		{ghctx.Draft{File: "q.md", Op: ghctx.Close, Issue: 12}, "File q.md closing the issue? [y/N]"},
 	} {
 		var shown bytes.Buffer
 		if ok, err := askFile(bufio.NewReader(strings.NewReader("n\n")), &shown, tc.d, cur, target, ""); ok || err != nil {
 			t.Errorf("%s: %v %v", tc.d.File, ok, err)
 		}
-		for _, s := range []string{"op:     " + string(tc.d.Op), "issue:  #12 Export check", "now:    state: OPEN", tc.want} {
+		for _, s := range []string{"op:     " + string(tc.d.Op), "issue:  #12 Export check", "now:    state: OPEN",
+			"# Issue\nacme/tracker#12\n\"Export check\"\n\n" + tc.want} {
 			if !strings.Contains(shown.String(), s) {
 				t.Errorf("%s: lacks %q:\n%s", tc.d.File, s, shown.String())
 			}
@@ -187,7 +188,7 @@ func TestOutboxQuestionStatesTitleAndSize(t *testing.T) {
 	target := ghctx.Repo{Owner: "acme", Name: "tracker"}
 	d := ghctx.Draft{File: "a.md", Op: ghctx.Create, Title: "Fix\x1b[2J it", Body: "one\n\n\n\n\ntwo"}
 	got := question(d, nil, target, "")
-	if want := "File a.md as a new issue \"Fix[2J it\" (6 lines)? [y/N] "; got != want {
+	if want := "\n# New issue\nacme/tracker\n\"Fix[2J it\"\n\nFile a.md as a new issue (6 lines)? [y/N] "; got != want {
 		t.Errorf("question %q, want %q", got, want)
 	}
 }

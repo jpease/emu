@@ -149,7 +149,7 @@ func (d *Driver) storedHome(slug repo.Slug, what, these string) (string, error) 
 			slug, what, filepath.Base(sc.leftover[0])), "emu import")
 	}
 	if len(sc.live) > 0 {
-		sys.Info("note: a VM session of %s is running; %s of the last finished session (its own show once it ends)", slug, these)
+		sys.Note("a VM session of %s is running; %s of the last finished session (its own show once it ends)", slug, these)
 	}
 	return d.ws(slug).path(homeTar), nil
 }

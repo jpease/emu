@@ -709,7 +709,7 @@ func (sv *supervision) run(ctx context.Context, n int) (again bool, err error) {
 func (sv *supervision) failed(ctx context.Context, n int, b *proxyBoot, err error) (bool, error) {
 	p := sv.p
 	_ = p.writeState(proxyState{Boot: n, Error: err.Error()})
-	sys.Info("the proxy VM's boot %d failed: %v", n, err)
+	sys.Say(sys.Stderr(), sys.ErrorLine, "the proxy VM's boot %d failed: %v", n, err)
 	b.stop(context.WithoutCancel(ctx), "")
 	if ctx.Err() != nil {
 		return false, nil
@@ -750,15 +750,15 @@ func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (s
 		case <-clk.after(proxyVMPoll):
 		}
 		if exited(b.relay) {
-			sys.Info("the proxy VM's relay exited (status %d); starting it again", b.relay.status())
+			sys.Warn("the proxy VM's relay exited (status %d); starting it again", b.relay.status())
 			if err := b.startRelay(ctx); err != nil {
-				sys.Info("the proxy VM's relay: %v", err)
+				sys.Warn("the proxy VM's relay: %v", err)
 				b.vm.forceStop()
 				return proxyCrashed, nil
 			}
 		}
 		if health.dead(clk.now()) {
-			sys.Info("the proxy VM's Squid did not answer %d checks in a row; stopping the proxy VM", proxyHealthMisses)
+			sys.Warn("the proxy VM's Squid did not answer %d checks in a row; stopping the proxy VM", proxyHealthMisses)
 			b.vm.forceStop()
 			return proxyCrashed, nil
 		}

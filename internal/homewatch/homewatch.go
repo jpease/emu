@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/foldpath"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // Watched are the HOME-relative files and directories a shell, git or an agent CLI loads at start: shell startup
@@ -396,7 +397,8 @@ func Changed(prev, now Manifest, seeded []string) []string {
 // Unchecked says that HOME could not be read for its manifest, because of err. A session can bring that about, so it
 // reads as a change at every start until the reading succeeds; the stored manifest stays for that comparison.
 func Unchecked(out io.Writer, err error) {
-	_, _ = fmt.Fprintf(out, "warning: %v\nnote: HOME: could not check what changed; treat HOME as changed (emu clean --home resets it)\n", err)
+	sys.Say(out, sys.WarnLine, "%v", err)
+	sys.Say(out, sys.NoteLine, "HOME: could not check what changed; treat HOME as changed\n%s", sys.TryLine("emu clean --home"))
 }
 
 // Report prints one line for each watched file in HOME that changed since the last session start on route kind, and
@@ -425,17 +427,17 @@ func Report(out io.Writer, file, kind string, now Manifest, seeded []string) err
 func printCuts(out io.Writer, now Manifest) {
 	for _, key := range slices.Sorted(maps.Keys(now)) {
 		if isAncestor(key, true) {
-			_, _ = fmt.Fprintf(out, "note: HOME: ~/%s is a symlink; emu did not check what is behind it\n", key)
+			sys.Say(out, sys.NoteLine, "HOME: ~/%s is a symlink; emu did not check what is behind it", key)
 		}
 		if root, ok := strings.CutPrefix(key, deeperKey); ok {
-			_, _ = fmt.Fprintf(out, "note: HOME: ~/%s holds directories %d levels down; emu did not check what is in them\n", root, MaxDepth)
+			sys.Say(out, sys.NoteLine, "HOME: ~/%s holds directories %d levels down; emu did not check what is in them", root, MaxDepth)
 		}
 		if root, ok := strings.CutPrefix(key, unlistedKey); ok {
-			_, _ = fmt.Fprintf(out, "note: HOME: could not list all of ~/%s; emu did not check the rest\n", root)
+			sys.Say(out, sys.NoteLine, "HOME: could not list all of ~/%s; emu did not check the rest", root)
 		}
 		if root, ok := strings.CutPrefix(key, truncKey); ok {
 			n, _ := strconv.Atoi(strings.TrimPrefix(now[key], "t "))
-			_, _ = fmt.Fprintf(out, "note: HOME: manifest truncated at %d entries under ~/%s; %d more watched paths there not checked\n", MaxEntries, root, n-MaxEntries)
+			sys.Say(out, sys.NoteLine, "HOME: manifest truncated at %d entries under ~/%s; %d more watched paths there not checked", MaxEntries, root, n-MaxEntries)
 		}
 	}
 }
@@ -454,10 +456,10 @@ func printChanges(out io.Writer, prev, now Manifest, seeded []string) {
 		changed = append(changed, p)
 	}
 	for _, root := range slices.Sorted(maps.Keys(uncompared)) {
-		_, _ = fmt.Fprintf(out, "note: HOME: %d watched path(s) more than %d levels below ~/%s are checked from this start on; emu cannot tell whether they changed before it\n", uncompared[root], oldDepth, root)
+		sys.Say(out, sys.NoteLine, "HOME: %d watched path(s) more than %d levels below ~/%s are checked from this start on; emu cannot tell whether they changed before it", uncompared[root], oldDepth, root)
 	}
 	for _, p := range changed {
-		_, _ = fmt.Fprintf(out, "note: HOME: ~/%s changed since the last session start; this session loads it\n", strings.Trim(strconv.Quote(p), `"`))
+		sys.Say(out, sys.NoteLine, "HOME: ~/%s changed since the last session start; this session loads it", strings.Trim(strconv.Quote(p), `"`))
 	}
 }
 

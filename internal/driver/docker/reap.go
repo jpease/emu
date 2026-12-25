@@ -213,7 +213,7 @@ func newReapHost(image, stateDir string) reapHost {
 	return reapHost{
 		limit: reapLimit,
 		abort: func() {
-			fmt.Fprintf(os.Stderr, "emu reap: still running after %s; exiting so that emu sessions can start\n", reapLimit)
+			fmt.Fprintf(os.Stderr, "emu reap: error: still running after %s; exiting so that emu sessions can start\n", reapLimit)
 			os.Exit(1)
 		},
 		ready: func() (bool, error) {
@@ -368,12 +368,14 @@ type floorGuard struct {
 	watch    sys.FloorWatch
 	cname    string
 	kill     func() error
-	breached bool // a reading went below the floor
-	killed   bool // a kill succeeded
+	say      func(reason, cname string) // reports the breach; emu run's lands on the session's terminal
+	breached bool                       // a reading went below the floor
+	killed   bool                       // a kill succeeded
 }
 
 func newFloorGuard(disk sys.DiskProbe, floor sys.Size, cname string, kill func() error) *floorGuard {
-	return &floorGuard{watch: sys.FloorWatch{Probe: disk, Floor: floor}, cname: cname, kill: kill}
+	say := func(reason, cname string) { sys.Interject(sys.ErrorLine, "%s; killing %s", reason, cname) }
+	return &floorGuard{watch: sys.FloorWatch{Probe: disk, Floor: floor}, cname: cname, kill: kill, say: say}
 }
 
 // done reports whether the guard has nothing left to do: the session has no floor, or the kill landed.
@@ -390,7 +392,7 @@ func (g *floorGuard) tick() {
 			return
 		}
 		g.breached = true
-		fmt.Fprintf(os.Stderr, "emu: %s; killing %s\n", g.watch.Reason(free), g.cname)
+		g.say(g.watch.Reason(free), g.cname)
 	}
 	g.killed = g.kill() == nil
 }
@@ -401,7 +403,7 @@ func (g *floorGuard) tick() {
 func unreachableNote(getenv func(string) string, err error) string {
 	for _, k := range []string{"DOCKER_HOST", "DOCKER_CONTEXT"} {
 		if v := getenv(k); v != "" {
-			return fmt.Sprintf("emu reap: the Docker daemon (%s=%s) is not reachable: %v; no session is being checked", k, v, err)
+			return fmt.Sprintf("emu reap: warning: the Docker daemon (%s=%s) is not reachable: %v; no session is being checked", k, v, err)
 		}
 	}
 	return ""

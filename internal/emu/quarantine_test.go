@@ -363,7 +363,7 @@ func TestLogLineShowsTaskActions(t *testing.T) {
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "start", Task: "fix", Surface: workspace.SurfaceControl, Tool: "claude",
 			Yolo: true, Issues: []int{187}}, "start fix via control claude --yolo --issue 187"},
 		{workspace.SessionEvent{Event: workspace.EventTask, Action: "call", Call: "task_status", Surface: workspace.SurfaceControl,
-			Error: "bad name"}, "call task_status via control error: bad name"},
+			Error: "bad name"}, "call task_status via control failed: bad name"},
 	} {
 		if got := LogLine(tc.e); !strings.Contains(got, tc.want) {
 			t.Errorf("LogLine = %q; want it to contain %q", got, tc.want)

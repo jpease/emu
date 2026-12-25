@@ -8,7 +8,7 @@ import Foundation
 import LocalAuthentication
 
 func fail(_ msg: String, _ code: Int32) -> Never {
-    FileHandle.standardError.write(Data(("emu-confirm: " + msg + "\n").utf8))
+    FileHandle.standardError.write(Data(("emu-confirm: error: " + msg + "\n").utf8))
     exit(code)
 }
 

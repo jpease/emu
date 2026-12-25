@@ -203,7 +203,8 @@ MEMBER, COLLABORATOR, CONTRIBUTOR, NONE); that says who wrote a line, not that i
 func writeHeader(b *strings.Builder, what string, r Repo, h Header, notes ...string) {
 	fmt.Fprintf(b, headerText, what, h.Fetched.UTC().Format(time.RFC3339), h.Nonce, r)
 	for _, n := range notes {
-		fmt.Fprintf(b, "\nemu: %s\n", n)
+		b.WriteString("\n")
+		sys.Say(b, sys.NoteLine, "%s", n)
 	}
 	fmt.Fprintf(b, "\n-----BEGIN UNTRUSTED GITHUB CONTENT %s-----\n\n", h.Nonce)
 }

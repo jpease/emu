@@ -77,8 +77,8 @@ sessions.
 
 ```sh
 emu host serve ~/src/app
-# emu host serve: the task control surface of /Users/me/src/app, on /Users/me/.local/state/emu/host/app-1a2b3c.sock
-# MCP front for the lead's tool: emu-taskctl /Users/me/.local/state/emu/host/app-1a2b3c.sock
+# ==> the task control surface of /Users/me/src/app, on /Users/me/.local/state/emu/host/app-1a2b3c.sock
+#   MCP front for the lead tool: emu-taskctl /Users/me/.local/state/emu/host/app-1a2b3c.sock
 ```
 
 ```json
@@ -263,12 +263,12 @@ What each profile has:
     over 64 KiB passes without waiting for its newline. The checks fail harmlessly.
   - srt lets omp read and write the inherited terminal but not change modes (allowing that, `allowPty`, would open every
     terminal of yours to it, to write and read typing). So `emu lead` sets raw mode itself, keeping Ctrl-C as a signal, and
-    restores it at exit. After `kill -9` of `emu lead`, run `reset`. If raw mode fails, it prints an `emu lead: note:`
+    restores it at exit. After `kill -9` of `emu lead`, run `reset`. If raw mode fails, it prints a `note:`
     line and starts the tool anyway.
   - Ctrl-C reaches the tool and `emu lead`. A second press within three seconds sends SIGTERM, a third SIGKILL to the
     tool and every process below it. When the tool exits after a second press, `emu lead` also kills surviving
     descendants recorded at the first press or before the SIGTERM, matched by pid and start time. It reads `ps` in the C
-    locale; if `ps` gives nothing readable it prints an `emu lead: note:` line and does less.
+    locale; if `ps` gives nothing readable it prints an `emu: note:` line and does less.
   - Tested with omp 19.8.9 against a local model stand-in. A newer omp, which may add tools, settings or files the
     profile misses, gets a warning from `emu lead` and `emu host check`, never a refusal. They read `omp --version`'s
     stdout, run in an empty temporary HOME with only `PATH`; an omp printing it elsewhere gets no warning.

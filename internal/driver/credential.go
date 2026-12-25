@@ -50,7 +50,7 @@ func HoldCredentials(ctx context.Context, c *config.Config, cs []Credential) ([]
 	for _, cr := range cs {
 		v, ok := values[cr.Source]
 		if !ok {
-			sys.Info("note: credential %s is not held: the env file sets no %s", cr.Name, cr.Source)
+			sys.Note("credential %s is not held: the env file sets no %s", cr.Name, cr.Source)
 			continue
 		}
 		if err := keyproxy.CheckKey(v); err != nil {

@@ -39,7 +39,7 @@ ROOTLESS_PKGS="uidmap slirp4netns"
 # CA certificates for the proxy checks, procps for the tool script's process-group cleanup. From the pinned snapshot.
 SESSION_PKGS="git git-lfs curl ca-certificates procps"
 
-fail() { echo "provision: $*" >&2; exit 1; }
+fail() { echo "provision: error: $*" >&2; exit 1; }
 
 # put SRC DEST MODE: SRC installed as DEST, root-owned, MODE.
 put() { install -D -o root -g root -m "$3" "$1" "$2"; }

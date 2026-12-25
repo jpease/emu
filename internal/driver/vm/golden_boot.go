@@ -125,6 +125,8 @@ func (v *vmProc) waitExit(ctx context.Context, limit time.Duration) (rc int, ok 
 // then exits 5. For clones about to be deleted, or after a failure. It returns emu-vm's exit status once it has
 // exited.
 func (v *vmProc) forceStop() int {
+	v.stderr.stopping()
+	defer v.stderr.flush()
 	for i := 0; i < 2 && !v.exited(); i++ {
 		_ = v.p.signal(syscall.SIGTERM)
 		select {
@@ -187,21 +189,62 @@ func (w *startLine) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// tailWriter passes everything to w and keeps the last 4 KiB to read the reason of a failure from.
+// tailWriter passes what it reads to w and keeps the last 4 KiB to read the reason of a failure from. Once emu stops
+// the VM itself it passes whole lines, without those emu-vm logs about emu's own two signals.
 type tailWriter struct {
-	mu   sync.Mutex
-	w    io.Writer
-	tail []byte
+	mu    sync.Mutex
+	w     io.Writer
+	tail  []byte
+	quiet bool   // emu is stopping the VM
+	line  []byte // the line not yet ended, while quiet
 }
 
 func (t *tailWriter) Write(b []byte) (int, error) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.tail = append(t.tail, b...)
 	if len(t.tail) > 4096 {
 		t.tail = t.tail[len(t.tail)-4096:]
 	}
-	t.mu.Unlock()
-	return t.w.Write(b)
+	if !t.quiet {
+		return t.w.Write(b)
+	}
+	t.line = append(t.line, b...)
+	for {
+		i := bytes.IndexByte(t.line, '\n')
+		if i < 0 {
+			return len(b), nil
+		}
+		if !ownStopLine(t.line[:i]) {
+			if _, err := t.w.Write(t.line[:i+1]); err != nil {
+				return len(b), err
+			}
+		}
+		t.line = t.line[i+1:]
+	}
+}
+
+// ownStopLine reports whether line is emu-vm saying that one of forceStop's signals arrived: no news to the owner.
+func ownStopLine(line []byte) bool {
+	return bytes.HasPrefix(line, []byte("emu-vm: SIGTERM: asking the guest to shut down ")) ||
+		string(line) == "emu-vm: SIGTERM again: stopping the VM"
+}
+
+// stopping starts the quiet phase.
+func (t *tailWriter) stopping() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.quiet = true
+}
+
+// flush passes on a last line that had no newline.
+func (t *tailWriter) flush() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.line) > 0 {
+		_, _ = t.w.Write(t.line)
+		t.line = nil
+	}
 }
 
 func (t *tailWriter) String() string {
@@ -409,7 +452,7 @@ func waitFilter(ctx context.Context, fx effects, p *vmProc, lay *layout, g guest
 			if last = strings.TrimSpace(last); last != "" {
 				msg += " (" + last + ")"
 			}
-			return sys.Errorf("%s; run %s", msg, fix)
+			return sys.Errorf("%s\n%s", msg, sys.TryLine(fix))
 		}
 		select {
 		case <-ctx.Done():

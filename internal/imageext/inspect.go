@@ -3,6 +3,7 @@ package imageext
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -136,9 +137,9 @@ func judge(n Name, def string, base, ext *imageInfo) State {
 func (s State) Err(n Name) error {
 	switch s {
 	case Missing:
-		return sys.Errorf("image %s not found: this repo's policy sets image = %q; run: emu build %s", n.Tag(), string(n), n)
+		return sys.Refuse(fmt.Sprintf("image %s not found: this repo's policy sets image = %q", n.Tag(), string(n)), "emu build "+string(n))
 	case Foreign:
-		return sys.Errorf("image %s was not built by emu build %s (no %s=%s label); run: emu build %s", n.Tag(), n, LabelImage, n, n)
+		return sys.Refuse(fmt.Sprintf("image %s was not built by emu build %s (no %s=%s label)", n.Tag(), n, LabelImage, n), "emu build "+string(n))
 	}
 	return nil
 }
@@ -146,12 +147,12 @@ func (s State) Err(n Name) error {
 // Warning is the note a session gets for a stale image; "" otherwise.
 func (s State) Warning(n Name, base string) string {
 	if s == Edited {
-		return "note: " + n.Tag() + " was built from an earlier definition of the extension (its Dockerfile, pins or context files changed since); it runs without the edit until: emu build " + string(n)
+		return n.Tag() + " was built from an earlier definition of the extension (its Dockerfile, pins or context files changed since); it runs without the edit until it is rebuilt\n" + sys.TryLine("emu build "+string(n))
 	}
 	if s != Stale {
 		return ""
 	}
-	return "note: " + n.Tag() + " was built on an earlier " + base + "; it keeps that base's tools (agent CLIs, toolchains) until: emu build " + string(n)
+	return n.Tag() + " was built on an earlier " + base + "; it keeps that base's tools (agent CLIs, toolchains) until it is rebuilt\n" + sys.TryLine("emu build "+string(n))
 }
 
 // Short is s for emu ls.

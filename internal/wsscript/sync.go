@@ -33,15 +33,16 @@ git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 \
   fetch -q --no-tags --no-write-fetch-head /in/sync.bundle "$REFSPEC" ${BASE_REFSPEC:+"$BASE_REFSPEC"}
 ` + LFSApply + `
 if [ -n "${RESET:-}" ]; then
-  case $RESET in *[!0123456789abcdef]*) echo "emu: RESET is not a commit's full object name" >&2; exit 2 ;; esac
-  case ${#RESET} in 40|64) ;; *) echo "emu: RESET is not a commit's full object name" >&2; exit 2 ;; esac
+  case $RESET in *[!0123456789abcdef]*) echo "emu: error: RESET is not a commit's full object name" >&2; exit 2 ;; esac
+  case ${#RESET} in 40|64) ;; *) echo "emu: error: RESET is not a commit's full object name" >&2; exit 2 ;; esac
   g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 "$@"; }
   g cat-file -e "$RESET^{commit}"
   # A stash refuses unmerged entries: record those files as they are on disk, conflict markers included.
   if [ -n "$(g ls-files -u)" ]; then g add -u; fi
   if ! g diff --quiet --no-ext-diff --no-textconv HEAD -- || [ -n "$(g ls-files --others --exclude-standard)" ]; then
     g stash push -q --include-untracked -m "emu: uncommitted changes and untracked files before the reset to $RESET"
-    echo "emu: kept the uncommitted changes and untracked files as a stash entry before the reset (git stash list; git stash pop restores them)" >&2
+    echo "emu: kept the uncommitted changes and untracked files as a stash entry before the reset (git stash list shows it)" >&2
+    echo "  try: git stash pop" >&2
   fi
   g reset -q --hard "$RESET" --
   echo "emu: reset $(g symbolic-ref -q --short HEAD || echo 'the detached HEAD') to $RESET" >&2

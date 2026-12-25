@@ -2,8 +2,6 @@ package emu
 
 import (
 	"context"
-	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,11 +32,11 @@ func warnBuildSize(slug repopkg.Slug, b repopkg.Build, limit sys.Size, measure f
 // reportBuildSize prints the warning for a measurement of size, or the failure to take it.
 func reportBuildSize(slug repopkg.Slug, limit, size sys.Size, err error) {
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot measure build output of %s: %v\n", slug, err)
+		sys.Warn("cannot measure build output of %s: %v", slug, err)
 		return
 	}
 	if w := driver.BuildSizeWarning(slug, size, limit); w != "" {
-		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+		sys.Warn("%s", w)
 	}
 }
 

@@ -497,7 +497,7 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 	out, kept := make([]VerifyResult, len(heads)), make([]bool, len(heads))
 	prev, err := loadVerifyResults(v.Store)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: cannot read the earlier verify results (%v); running every branch\n", err)
+		sys.Warn("cannot read the earlier verify results (%v); running every branch", err)
 		prev = map[string]VerifyResult{}
 	}
 	for i, h := range heads {
@@ -515,7 +515,7 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 		}
 	}
 	if err := saveVerifyResults(v.Store, out); err != nil {
-		fmt.Fprintf(os.Stderr, "emu: the verify results were not saved, so emu review will not show them: %v\n", err)
+		sys.Warn("the verify results were not saved, so emu review will not show them: %v", err)
 	}
 	return out, kept
 }

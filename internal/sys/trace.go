@@ -321,7 +321,7 @@ func safeName(n SpanName) string {
 // write writes one line. A span that ends while stop is closing the file is dropped, not reported.
 func (t *tracer) write(line []byte) {
 	if _, err := t.f.Write(line); err != nil && !errors.Is(err, os.ErrClosed) {
-		t.warn.Do(func() { fmt.Fprintf(os.Stderr, "emu: %s: writing the trace failed: %v\n", TraceEnv, err) })
+		t.warn.Do(func() { Warn("%s: writing the trace failed: %v", TraceEnv, err) })
 	}
 }
 
@@ -343,7 +343,7 @@ func StartTrace(sessionRoots ...string) (stop func()) {
 		stop, err = startTrace(path)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "emu: %s is ignored: %v\n", TraceEnv, err)
+		Warn("%s is ignored: %v", TraceEnv, err)
 		return func() {}
 	}
 	return stop

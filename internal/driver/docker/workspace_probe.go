@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -134,10 +133,10 @@ func runProbe(ctx context.Context, image string, job ProbeJob) workspace.ProbeRu
 	h.Cmd.Stdin = strings.NewReader(ProbeStdin([]ProbeJob{job}))
 	out, err := h.Output(probeOutputLimit)
 	if h.TimedOut() {
-		fmt.Fprintln(os.Stderr, h.Fail("status probe"))
+		sys.Warn("%v", h.Fail("status probe"))
 	}
 	if errors.Is(err, errOutputCap) {
-		fmt.Fprintf(os.Stderr, "emu: status probe output is over %s; its workspace is reported as unknown\n", probeOutputLimit)
+		sys.Warn("status probe output is over %s; its workspace is reported as unknown", probeOutputLimit)
 	}
 	return ParseProbes(string(out), 1, sys.StatusOf(err))[0]
 }

@@ -95,7 +95,7 @@ func buildBase(c *config.Config, refresh, local bool) error {
 		}
 	}
 	if current {
-		fmt.Printf("%s is up to date\n", c.Image)
+		sys.Say(os.Stdout, sys.NoteLine, "%s is up to date", c.Image)
 	} else if err := dockerdriver.MakeBase(context.Background(), c, local); err != nil {
 		return err
 	}
@@ -149,13 +149,13 @@ func outdatedDefined(c *config.Config, im imageext.Images, baseChanges bool) ([]
 func buildEach(names []string, build func(imageext.Name) error) error {
 	var failed []string
 	for _, s := range names {
-		fmt.Printf("building image extension %s\n", s)
+		sys.Say(os.Stdout, sys.StepLine, "building image extension %s", s)
 		n, err := imageext.ParseName(s)
 		if err == nil {
 			err = build(n)
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "image extension %s not rebuilt: %v\n", s, err)
+			sys.Say(os.Stderr, sys.ErrorLine, "image extension %s not rebuilt: %v", s, err)
 			failed = append(failed, s)
 		}
 	}

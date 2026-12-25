@@ -344,7 +344,7 @@ func idOf(fi fs.FileInfo) (fileID, error) {
 // includeDrift is the error for an include path that resolves to a different object than when it was approved.
 func includeDrift(label, rel string, was, now fileID) error {
 	if was != now {
-		return sys.Errorf("%s %s now resolves to a different file than when it was checked; run emu run again", label, rel)
+		return sys.Refuse(fmt.Sprintf("%s %s now resolves to a different file than when it was checked", label, rel), "emu run")
 	}
 	return nil
 }

@@ -135,7 +135,7 @@ func (d *Driver) buildPlan(ctx context.Context) (sessionPlan, error) {
 		return sessionPlan{}, err
 	}
 	if problems := d.vmTool(ctx, d.exe()); len(problems) > 0 {
-		return sessionPlan{}, sys.Errorf("%s", strings.Join(problems, "; "))
+		return sessionPlan{}, sys.Errorf("%s", strings.Join(problems, "\n  "))
 	}
 	p := sessionPlan{slug: repo.Slug{S: "emu-build"}, vmDir: vmDir, golden: bundle, vmName: d.plat.name,
 		net: proxy.NetDev, class: proxy.ClassOf(tool.ToolShell, false), floor: sys.DefaultMinFree}
