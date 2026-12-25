@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/proxy"
 )
 
@@ -187,6 +188,41 @@ func TestAddRepoAllowHostExistingTable(t *testing.T) {
 	}
 	if _, err := AddRepoAllowHost(editConfig(t, dir), root, "allow_dev", "crates.io"); err == nil || !strings.Contains(err.Error(), "read-only registry proxy") {
 		t.Errorf("registry host: %v", err)
+	}
+}
+
+// SetIssuesRepo adds the one line to the repo's table, above its keys and sub-tables, or appends a table, and leaves
+// the rest of the file as it was; a table that already names a tracker keeps it.
+func TestSetIssuesRepo(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := ghctx.Repo{Owner: "acme", Name: "app"}
+	const line = "issues_repo = \"acme/app\"\n"
+	header := "[repo.\"" + root + "\"]\n"
+	for _, tc := range []struct{ name, in, want string }{
+		{"no file", "", header + line},
+		{"no table", "# mine\ntool = \"claude\"\n", "# mine\ntool = \"claude\"\n\n" + header + line},
+		{"a table with a sub-table", "tool = \"claude\"\n" + header + "mem = \"4g\" # why\n[repo.\"" + root + "\".env]\nA = \"b\"\n",
+			"tool = \"claude\"\n" + header + line + "mem = \"4g\" # why\n[repo.\"" + root + "\".env]\nA = \"b\"\n"},
+		{"already set", header + "issues_repo = \"acme/other\"\n", ""},
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, PolicyFile)
+		if tc.in != "" {
+			if err := os.WriteFile(path, []byte(tc.in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := SetIssuesRepo(editConfig(t, dir), root, r)
+		want := tc.want
+		if want == "" {
+			want = tc.in
+		}
+		if b, _ := os.ReadFile(path); string(b) != want || (err != nil) != (tc.want == "") {
+			t.Errorf("%s: err %v, got %q, want %q", tc.name, err, b, want)
+		}
 	}
 }
 

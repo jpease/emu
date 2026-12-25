@@ -140,7 +140,7 @@ func TestDoctorTaskFreshPolicyThenChecklist(t *testing.T) {
 	if c := fresh["go modules"]; c.State != checkMissing || c.Required || !strings.Contains(c.Fix, `task_net = "dev"`) {
 		t.Errorf("go modules on llm: %+v", c)
 	}
-	if c := fresh["issues_repo"]; c.State != checkMissing || c.Required || !strings.Contains(c.Detail, "tasks cannot take issues") ||
+	if c := fresh["issues_repo"]; c.State != checkMissing || c.Required || !strings.Contains(c.Detail, "neither a lead agent nor tasks can read issues") ||
 		!strings.Contains(c.Fix, `issues_repo = "OWNER/NAME"`) {
 		t.Errorf("issues_repo unset: %+v", c)
 	}

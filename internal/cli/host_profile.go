@@ -603,7 +603,7 @@ func (o leadCommand) Exec(c *config.Config) error {
 		return err
 	}
 	td.leadTool = tool.Tool(o.Tool)
-	if err := leadPreflight(os.Stderr, td.root, taskChecks(td)); err != nil {
+	if err := checkLeadRepo(c, td, filepath.Join(e.StateDir, "host", e.Slug+".no-tracker")); err != nil {
 		return err
 	}
 	if err := vmdriver.CheckProxyHelpers(c); err != nil {

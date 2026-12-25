@@ -23,7 +23,8 @@ command at every launch.
 
 The agent calls `task_start`, `task_result`, `task_send` and `task_land_request`. It can read an issue of the repo's
 `issues_repo` (`issue_read`) when an owner, member or collaborator wrote every part of it, and draft new ones
-(`outbox_draft`), which only you file.
+(`outbox_draft`), which only you file. When `issues_repo` is not set and `origin` is on GitHub, `emu lead` offers to set
+it; after a no it does not ask again, and `emu doctor --task` shows the line to add.
 
 Only a tool started with `emu lead` is confined.
 

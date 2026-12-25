@@ -168,8 +168,8 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 		Fix: fmt.Sprintf("lower mem or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", limit)}}
 }
 
-// issuesRepoCheck reports the repo's issues_repo: without it task_start refuses `issues`, and emu outbox --file has no
-// tracker to file a task's drafts to. Not required: a task needs neither.
+// issuesRepoCheck reports the repo's issues_repo: without it task_start refuses `issues`, a lead's issue_read and
+// outbox_draft refuse, and emu outbox --file has no tracker to file a task's drafts to. Not required: a task needs none.
 func issuesRepoCheck(t taskDoctor, table string) doctorCheck {
 	c := doctorCheck{Route: doctorTasks, Name: "issues_repo"}
 	if e, ok := effectiveOf(t.settings, "issues_repo"); ok {
@@ -177,8 +177,8 @@ func issuesRepoCheck(t taskDoctor, table string) doctorCheck {
 		return c
 	}
 	c.State = checkMissing
-	c.Detail = "not set: tasks cannot take issues or file drafts"
-	c.Brief = "issues: tasks cannot take them"
+	c.Detail = "not set: neither a lead agent nor tasks can read issues or file drafts"
+	c.Brief = "issues: neither the lead nor tasks can read them"
 	c.Fix = `issues_repo = "OWNER/NAME" in ` + table
 	return c
 }

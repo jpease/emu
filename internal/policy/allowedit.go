@@ -13,6 +13,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -74,6 +75,45 @@ func AddRepoAllowHost(c *config.Config, root, key string, h proxy.Host) (table s
 		}
 		if !slices.Contains(hs, h) {
 			return fmt.Errorf("the edit did not reach the %s of [repo.%q]; add %q there by hand", key, table, string(h))
+		}
+		return nil
+	})
+	return table, err
+}
+
+// SetIssuesRepo adds issues_repo = r to the [repo] table that applies to root, at the top of the table, creating the
+// table at the end of the file when needed, and returns the table's path as the file writes it. It keeps the rest of
+// the file byte for byte, as AddRepoAllowHost does. A table that already sets the key is left as it is: the second one
+// would not parse, so the edit fails.
+func SetIssuesRepo(c *config.Config, root string, r ghctx.Repo) (table string, err error) {
+	unlock, err := c.LockFile(editLock)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	p, err := LoadPolicy(c.ConfigDir)
+	if err != nil {
+		return "", err
+	}
+	resolved, exists := p.RepoTable(root)
+	err = editPolicy(c.ConfigDir, func(text string) (string, error) {
+		line := fmt.Sprintf("issues_repo = %q\n", r)
+		if !exists {
+			table = filepath.Clean(root)
+			return appendRepoTable(text, table, line), nil
+		}
+		var err error
+		if table, err = repoTableKey(text, resolved); err != nil {
+			return "", err
+		}
+		start, _, ok := repoTableBody(&text, table)
+		if !ok {
+			return "", fmt.Errorf("cannot find the [repo.%q] table header; add %s there by hand", table, strings.TrimSpace(line))
+		}
+		return text[:start] + line + text[start:], nil
+	}, func(np *Policy) error {
+		if !np.repos[filepath.Clean(table)].issues.Same(r) {
+			return fmt.Errorf("the edit did not reach [repo.%q]; add issues_repo there by hand", table)
 		}
 		return nil
 	})
@@ -232,37 +272,47 @@ func repoTableKey(text, resolved string) (string, error) {
 func insertRepoAllowHost(text, table string, exists bool, key string, h proxy.Host) (string, error) {
 	item := fmt.Sprintf("%q", string(h))
 	if !exists {
-		if text != "" && !strings.HasSuffix(text, "\n") {
-			text += "\n"
-		}
-		if text != "" {
-			text += "\n"
-		}
-		return text + fmt.Sprintf("[repo.%q]\n%s = [%s]\n", table, key, item), nil
+		return appendRepoTable(text, table, key+" = ["+item+"]\n"), nil
 	}
-	start := -1
-	for _, m := range repoHeader.FindAllStringSubmatchIndex(text, -1) {
-		if path, ok := unquoteKey(text[m[2]:m[3]]); ok && path == table {
-			start = m[1]
-			break
-		}
-	}
-	if start < 0 {
+	start, end, ok := repoTableBody(&text, table)
+	if !ok {
 		return "", fmt.Errorf("cannot find the [repo.%q] table header; add %s to its %s by hand", table, item, key)
-	}
-	if start == len(text) {
-		text += "\n"
-	}
-	start++ // past the header line's newline
-	end := len(text)
-	if loc := tableHeader.FindStringIndex(text[start:]); loc != nil {
-		end = start + loc[0]
 	}
 	m := keyArray(key).FindStringIndex(text[start:end])
 	if m == nil {
 		return text[:start] + key + " = [" + item + "]\n" + text[start:], nil
 	}
 	return appendItem(text, start+m[1]-1, key, item)
+}
+
+// appendRepoTable returns text with the table [repo."<table>"] holding line at its end.
+func appendRepoTable(text, table, line string) string {
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	if text != "" {
+		text += "\n"
+	}
+	return text + fmt.Sprintf("[repo.%q]\n", table) + line
+}
+
+// repoTableBody is where the keys of the [repo] table whose path as written is table start and end: after its header
+// line, and at the next header (a sub-table's included). It ends a header on the last line of text with a newline.
+func repoTableBody(text *string, table string) (start, end int, ok bool) {
+	for _, m := range repoHeader.FindAllStringSubmatchIndex(*text, -1) {
+		if path, quoted := unquoteKey((*text)[m[2]:m[3]]); !quoted || path != table {
+			continue
+		}
+		if start = m[1]; start == len(*text) {
+			*text += "\n"
+		}
+		start++ // past the header line's newline
+		if loc := tableHeader.FindStringIndex((*text)[start:]); loc != nil {
+			return start, start + loc[0], true
+		}
+		return start, len(*text), true
+	}
+	return 0, 0, false
 }
 
 // appendItem returns text with item appended to the array of key whose '[' is at open, keeping its layout: on a line
