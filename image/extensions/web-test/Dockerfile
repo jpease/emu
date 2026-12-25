@@ -13,7 +13,9 @@ ARG PLAYWRIGHT_NODE_IMAGE
 # on Node 24.16 and later (#177; the base image's Node is 26), so the download runs on the Node 22 LTS image from
 # `pins`. `timeout` turns any other stall into a build failure that says so.
 FROM ${PLAYWRIGHT_NODE_IMAGE} AS playwright-browsers
+# No default: on macOS emu's build VM reaches npm only through the registry proxy this names (docs/reference/images.md).
 ARG PLAYWRIGHT_VERSION
+ARG npm_config_registry
 ARG PLAYWRIGHT_BROWSERS
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN set -eu; \
@@ -59,7 +61,9 @@ COPY --chmod=755 emu-pg /usr/local/bin/emu-pg
 # (install-deps downloads nothing but its npm package). The browsers live read-only in /opt/ms-playwright; the repo's
 # @playwright/test must be the same version, or the session looks for another browser build (see
 # image/extensions/README.md). npm's cache goes to /tmp, not HOME.
+# No default: on macOS emu's build VM reaches npm only through the registry proxy this names (docs/reference/images.md).
 ARG PLAYWRIGHT_VERSION
+ARG npm_config_registry
 ARG PLAYWRIGHT_BROWSERS
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 COPY --from=playwright-browsers /opt/ms-playwright /opt/ms-playwright

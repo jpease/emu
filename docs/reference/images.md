@@ -135,7 +135,9 @@ notes each disagreement on stderr; it does not refuse.
 A missing pin, file or match is skipped. Fix by editing `~/.config/emu/images/NAME/pins`, then `emu build NAME`.
 
 Install everything at build time, pinned by version and sha256: sessions reach only the allowlist, and
-`api.github.com` is denied. Build-time downloads use the host's network, not emu's proxy.
+`api.github.com` is denied. On a Linux host build-time downloads use the host's network. On macOS they go through the
+proxy VM's allowlists ([Building images](#building-images-emu-build)), so a Dockerfile that uses npm declares
+`ARG npm_config_registry`.
 
 **Templates.** None is enabled by default. `image/extensions/` among emu's assets has (`emu build NAME` names its path
 when no extension NAME is defined):
