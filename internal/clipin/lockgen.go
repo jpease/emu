@@ -52,7 +52,7 @@ func NodeImage(fsys fs.FS) (string, error) {
 	return string(m[1]), nil
 }
 
-// MatchError is why a match was refused: the session runs the version it would have run, and says this.
+// MatchError is why a match was refused: emu run says this and asks before running the version it would have run.
 type MatchError struct{ Why string }
 
 func (e MatchError) Error() string { return e.Why }

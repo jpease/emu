@@ -38,7 +38,9 @@ Choose [1/2/3]:
 - **1** runs the session on the version shown.
 - **2** keeps the version and records your answer for that tool and host version. A later host version is asked about
   again.
-- **3** builds the host's version into the artifact this session runs, then starts the session on it.
+- **3** builds the host's version into the artifact this session runs, then starts the session on it. If that fails,
+  emu says why and asks before it starts the session on the version it had
+  ([When a match is refused](#when-a-match-is-refused)).
 
 emu has not tested the host's version. The key forwarder refuses an `anthropic-beta` header it has not reviewed, so a
 newer claude can fail at its first request. omp's settings overlay (`image/omp-settings.yml`) is written for one omp
@@ -95,8 +97,8 @@ The steps:
      the override is written.
 
 A match that fails before the override is written writes nothing and puts `emu:latest` back on the image it named.
-The Linux golden and the macOS golden sessions use are replaced only when a new one is made. The session then runs
-the version it would have run, and emu says why. On the Linux VM route a match that fails before the golden is made
+The Linux golden and the macOS golden sessions use are replaced only when a new one is made. emu then says why and
+asks before it starts a session. On the Linux VM route a match that fails before the golden is made
 also puts the repo's image extension back, so sessions start on the golden there is. An extension rebuilt before
 another failure reads as built on an earlier base until `emu build refresh`: on the container route, or on the Linux
 VM route when the override cannot be written.
@@ -114,7 +116,17 @@ applies to the whole host, not one repo.
 
 ## When a match is refused
 
-The match is refused, and the session runs the version it had, when:
+When a match is refused, or its build fails, emu says why and asks before it starts the session:
+
+```text
+claude 2.1.352 not matched: <why>; no session has started
+Continue on claude 2.1.334? [y/N]
+```
+
+**y** starts the session on the version it had. Any other answer, an empty line or end of input included, stops
+`emu run` with an error and a non-zero exit status, and no session starts.
+
+A match is refused when:
 
 - npm has no such version, or npm fails in the build environment;
 - the new lock is not `lockfileVersion` 3, lacks an integrity value, links a package to a local path, or resolves a

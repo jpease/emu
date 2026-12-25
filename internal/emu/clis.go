@@ -144,7 +144,8 @@ const (
 // run checks t: it says what the store dropped or suspended, offers to rebuild the route's artifact when it is behind
 // the active pins, then compares the host's t with the version the session runs and, when they differ, asks whether to
 // keep it, keep it and stop asking for that host version, or match the host. Without a terminal, with --no-input or
-// with a trial golden it only warns. A refused or failed match runs the session on what it had, saying why.
+// with a trial golden it only warns. After a refused or failed match it says why and asks whether to go on with the
+// version the session had; anything but yes stops the run.
 func (h cliHook) run(ctx context.Context, t tool.Tool) error {
 	st, active, err := h.load()
 	if err != nil {
@@ -234,7 +235,16 @@ func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs
 			if !errors.As(err, &me) {
 				err = fmt.Errorf("the build failed: %w", err)
 			}
-			h.say("%s %s not matched: %v; running %s %s\n", t, host, err, t, runs)
+			h.say("%s %s not matched: %v; no session has started\n", t, host, err)
+			con := h.con
+			con.In = byteReader{h.con.In}
+			yes, err := con.Ask(fmt.Sprintf("Continue on %s %s?", t, runs))
+			if err != nil {
+				return err
+			}
+			if !yes {
+				return fmt.Errorf("cancelled; %s %s was not matched and no session started", t, host)
+			}
 			return nil
 		}
 		h.say("matched: this session runs %s %s (%s removes the override)\n", t, host, clipin.ResetCommand)
@@ -249,6 +259,12 @@ func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs
 
 // say writes to the console's stream; a failed write to the terminal is not the run's to stop.
 func (h cliHook) say(format string, a ...any) { _, _ = fmt.Fprintf(h.con.Out, format, a...) }
+
+// byteReader hands out one byte per Read, so the buffered reader of sys.Console.Ask takes nothing past the answered
+// line; see readLine.
+type byteReader struct{ r io.Reader }
+
+func (b byteReader) Read(p []byte) (int, error) { return b.r.Read(p[:min(1, len(p))]) }
 
 // readLine reads one line from r a byte at a time, so nothing after its newline is consumed: the session the run
 // then starts reads the same stdin. End of input ends the line. (internal/sys is among the MCP gateway image's

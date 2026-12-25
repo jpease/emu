@@ -154,24 +154,18 @@ func TestCLIHookSilentCases(t *testing.T) {
 }
 
 // At a terminal the three answers: keep (the default), keep while stopping the question for that host version, and
-// match (the route's match with the host's version). A refused match runs the session anyway and says why.
+// match (the route's match with the host's version).
 func TestCLIHookAnswers(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		answer, call, says string
-		matchErr           error
 	}{
-		{"\n", "", "running claude 2.1.334", nil},
-		{"3\n", "match claude 2.1.352", "matched: this session runs claude 2.1.352 (emu pins reset removes the override)\nnote: other extensions keep theirs", nil},
-		{"3\n", "match claude 2.1.352", "claude 2.1.352 not matched: npm has no x; running claude 2.1.334", clipin.MatchError{Why: "npm has no x"}},
-		{"2\n", "", "will not ask about claude 2.1.352 again", nil},
+		{"\n", "", "running claude 2.1.334"},
+		{"3\n", "match claude 2.1.352", "matched: this session runs claude 2.1.352 (emu pins reset removes the override)\nnote: other extensions keep theirs"},
+		{"2\n", "", "will not ask about claude 2.1.352 again"},
 	} {
 		var out bytes.Buffer
 		h, calls := hookFor(t, sys.Console{In: strings.NewReader(tc.answer), Out: &out, TTY: true}, "2.1.352")
-		if tc.matchErr != nil {
-			match := h.route.match
-			h.route.match = func(ctx context.Context, tl tool.Tool, v string) error { _ = match(ctx, tl, v); return tc.matchErr }
-		}
 		if err := h.run(context.Background(), tool.ToolClaude); err != nil {
 			t.Fatalf("%q: %v", tc.answer, err)
 		}
@@ -186,6 +180,48 @@ func TestCLIHookAnswers(t *testing.T) {
 		if st.Quieted(tool.ToolClaude, "2.1.352") != (tc.answer == "2\n") {
 			t.Errorf("%q: quiet %v", tc.answer, st.Quiet)
 		}
+	}
+}
+
+// A failed match says why and asks before the session starts on the version it had: only a yes goes on, and the
+// question takes its own line of stdin and no more.
+func TestCLIHookFailedMatchAsksToContinue(t *testing.T) {
+	t.Parallel()
+	refused, broken := clipin.MatchError{Why: "npm has no x"}, errors.New("docker went away")
+	for _, tc := range []struct {
+		name, answer, rest string
+		matchErr           error
+		why                string
+		goesOn             bool
+	}{
+		{"yes", "y\n", "for the session\n", refused, "npm has no x", true},
+		{"yes after a build failure", "y\n", "", broken, "the build failed: docker went away", true},
+		{"no", "n\n", "for the shell\n", refused, "npm has no x", false},
+		{"no after a build failure", "n\n", "", broken, "the build failed: docker went away", false},
+		{"empty line", "\n", "", refused, "npm has no x", false},
+		{"end of input", "", "", refused, "npm has no x", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			in := strings.NewReader("3\n" + tc.answer + tc.rest)
+			h, _ := hookFor(t, sys.Console{In: in, Out: &out, TTY: true}, "2.1.352")
+			h.route.match = func(context.Context, tool.Tool, string) error { return tc.matchErr }
+			err := h.run(context.Background(), tool.ToolClaude)
+			if tc.goesOn && err != nil {
+				t.Errorf("err %v; want the run to go on", err)
+			}
+			if !tc.goesOn && (err == nil || !strings.Contains(err.Error(), "claude 2.1.352 was not matched and no session started")) {
+				t.Errorf("err %v; want the run stopped, naming the match", err)
+			}
+			want := "claude 2.1.352 not matched: " + tc.why + "; no session has started\nContinue on claude 2.1.334? [y/N] "
+			if !strings.HasSuffix(out.String(), want) {
+				t.Errorf("output %q, want it to end %q", out.String(), want)
+			}
+			if rest, _ := io.ReadAll(in); string(rest) != tc.rest {
+				t.Errorf("left %q on stdin, want %q", rest, tc.rest)
+			}
+		})
 	}
 }
 
