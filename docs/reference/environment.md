@@ -42,8 +42,16 @@ pgrep -fl 'emu watch'
 
 A watcher still listed after its session's container is gone is a bug; check `emu-watch.log` and report it.
 
-`emu reap` (on macOS run every 10 s by the LaunchAgent `just install` loads) cleans up what ended sessions and runs
-leave behind:
+`emu reap` cleans up what ended sessions and runs leave behind. On macOS, where the LaunchAgent `just install` loads
+runs it every 10 s:
+
+- Linux and macOS VM clones whose export was recorded, or whose session was killed before the workspace went in;
+- the state a proxy VM's killed supervisor left;
+- stray scratch bundles in `vm_dir` (once their process is gone and their VM's lock is free);
+- the vm-pf rules when no macOS VM of any instance runs ([Listing and cleanup](../apple.md#listing-and-cleanup)), and
+  the repo hosts of a macOS VM slot that no VM holds.
+
+On a Linux host:
 
 - containers past their `--timeout` deadline with no watcher left, or whose `--min-free` floor is above Docker's free
   disk space;
@@ -52,14 +60,21 @@ leave behind:
   proxy, the Go module proxy and the session's sidecars, or a leftover `<session>-keysnet` or `<session>-mcpnet` whose
   `<session>-net` is gone and that holds no container but the proxy and the Go module proxy;
 - a killed `emu verify`'s sibling stage (`$EMU_STATE/siblings/emu-verify-…`), unless under ten minutes old or its
-  container exists;
-- on the macOS VM route, stray scratch bundles in `vm_dir` (once their process is gone and their VM's lock is free),
-  clones whose export was recorded, and the vm-pf rules when
-  no macOS VM of any instance runs ([Listing and cleanup](../apple.md#listing-and-cleanup)).
+  container exists.
 
-It touches only containers and networks of its own emu instance (a hash of `$EMU_STATE` in their `emu.instance` label)
-and those with no such label. A run starts no `docker` or `sudo` command unless a marker says there may be something to
-act on, and looks anyway once a day ([Signals, environment and cleanup](../guides/scheduled-runs.md#signals-environment-and-cleanup)).
+There it touches only containers and networks of its own emu instance (a hash of `$EMU_STATE` in their `emu.instance`
+label) and those with no such label. With Docker not answering it exits 0, and warns once that no session is checked if
+`DOCKER_HOST` or `DOCKER_CONTEXT` is set. It looks only if an emu process may have made something it acts on:
+
+- Before creating a helper, session or verify container, session network or verify stage, a process opens
+  `$EMU_STATE/reap/active` and holds a lock on it until it exits. The kernel drops the lock when the process is killed.
+- With no such file a run returns before its first `docker` call and writes no assets.
+- With one, it keeps the file while anything is listed, and removes it once nothing holds the lock, every listing is
+  empty and a run first saw it unheld a minute ago (`$EMU_STATE/reap/quiet`).
+- A run holding the lock for a minute ends, so a hung Docker cannot block session starts.
+- A run also looks once a day regardless, and keeps a file of its own if it finds anything.
+  `$EMU_STATE/reap/swept` records when, once Docker answered and every listing succeeded.
+- Deleting these files by hand makes runs skip their look until the next daily one.
 
 ## Implementation and environment
 

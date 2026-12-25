@@ -33,7 +33,7 @@ A usage error prints the error, the command's synopsis and `see emu <command> --
 
 ```
 $ emu rm /r < /dev/null
-error: emu rm deletes container workspace r-1a2b3c (12M) needs a confirmation, and there is no terminal
+error: emu rm deletes linux-vm workspace r-1a2b3c needs a confirmation, and there is no terminal
   try: emu rm --force /r
 ```
 

@@ -127,7 +127,8 @@ no schedules; 'emu schedule add --help' describes adding one
 - **Signals:** a tick forwards SIGTERM and SIGHUP (launchd's `bootout`) to its `emu run`, which ends its session on
   either. SIGKILL of `emu run` is not covered.
 - **Environment:** the plist carries `PATH` and, if set at `emu schedule add`, `DOCKER_HOST`, `DOCKER_CONTEXT` and every
-  `EMU_*` variable, so a tick uses your shell's daemon and state. `just install` does the same for `com.emu.reap`.
+  `EMU_*` variable, so a tick uses your shell's state and config. `just install` does the same for `com.emu.reap`. No
+  macOS session uses Docker, but the two `DOCKER_*` variables are still copied and checked for staleness.
   - `emu run` warns on stderr when `com.emu.reap` is not loaded or its captured `DOCKER_HOST`, `DOCKER_CONTEXT` or
     `EMU_*` no longer match what emu uses now: every time at a terminal, once per warning in unattended runs
     (`reap-warned` in the state directory, until it clears).
@@ -137,21 +138,7 @@ no schedules; 'emu schedule add --help' describes adding one
     `EMU_*` values against those emu resolves now (a named `EMU_*` directory must still exist).
 - **reap:** `emu reap` cleans up what dead sessions leave behind
   ([Session watchers](../reference/environment.md#session-watchers) lists what, and for which instance).
-  - With no reachable daemon it exits 0, logging `emu reap: the Docker daemon (...) is not reachable` only when
-    `DOCKER_HOST` or `DOCKER_CONTEXT` is set.
-  - The LaunchAgent logs that line, and any error it exits with, once until it clears or changes (`reap-unreachable`,
-    `reap-error` in the state directory).
+  - The LaunchAgent logs an error it exits with once until it clears or changes (`reap-error` in the state directory).
   - The LaunchAgent serves the default instance only.
-
-  A reap tick looks only if an emu process may have made something it acts on:
-  - Before creating a helper, session or verify container, session network or verify stage, a process opens
-    `$EMU_STATE/reap/active` and holds a lock on it until it exits. The kernel drops the lock when the process is killed.
-  - With no such file a tick returns before its first `docker` call and writes no assets.
-  - With one, it keeps the file while anything is listed, and removes it once nothing holds the lock, every listing is
-    empty and a tick first saw it unheld a minute ago (`$EMU_STATE/reap/quiet`).
-  - A tick holding the lock for a minute ends, so a hung Docker cannot block session starts.
-  - A tick also looks once a day regardless, and keeps a file of its own if it finds anything.
-    `$EMU_STATE/reap/swept` records when, once Docker answered and every listing succeeded.
-  - `sudo -n vm-pf check` is gated likewise: only if `$EMU_HOST_STATE/vm/pf.loaded` or `/var/run/emu-vm-pf.token`
-    exists, plus daily (`$EMU_HOST_STATE/vm/pf.checked`).
-  - Deleting these files by hand makes ticks skip their look until the next daily one.
+  - A tick runs `sudo -n vm-pf check` only if `$EMU_HOST_STATE/vm/pf.loaded` or `/var/run/emu-vm-pf.token` exists, plus
+    once a day (`$EMU_HOST_STATE/vm/pf.checked`).

@@ -77,7 +77,7 @@ func (gi goldenImages) key() string {
 	return b.String()
 }
 
-// refs are the tags docker save writes and the guest's docker load restores.
+// refs are the tags the loaded archive carries and the guest's docker load restores.
 func (gi goldenImages) refs() []string {
 	var out []string
 	for _, im := range gi.all() {
@@ -279,15 +279,15 @@ func sessionBase(ctx context.Context, c *config.Config, st registry.Store, clis 
 	return goldenImage{Ref: c.Image, Host: im.ID(), Local: c.Image, Assets: want}, nil
 }
 
-// linuxLoadBoot bounds the boot that loads the session images: the save, the copy over ssh and the guest's docker
-// load of several GB on the golden's 2 vCPUs.
+// linuxLoadBoot bounds the boot that loads the session images: the copy of several GB over ssh and the guest's docker
+// load on the golden's 2 vCPUs.
 const linuxLoadBoot = 45 * time.Minute
 
 // loadImages is the golden's second boot (D-410): in a Linux slot of its own (under the memory cap), it waits for the
 // guest's filter and the admin's ssh with the scratch golden's host key pinned (known), starts the guest's Docker,
-// streams gi's images into `docker load` over that login (loadInto: the pulled ones from the image cache, the others by
-// `docker save` of the host image IDs gi records), records the guest's image IDs into gi after checking each loaded
-// image's labels against gi (recordGuestIDs), trims the file system, stops Docker and shuts the guest down cleanly.
+// streams gi's images from the host's image cache into `docker load` over that login (loadInto), records the guest's
+// image IDs into gi after checking each loaded image's labels against gi (recordGuestIDs), trims the file system, stops
+// Docker and shuts the guest down cleanly.
 func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string, gi *goldenImages) (err error) {
 	sl, err := linuxSlots.sessionSlot(ctx, g.fx.clk, g.c.HostStateDir, "golden linux", false, "", g.mem)
 	if err != nil {
