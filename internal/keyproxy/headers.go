@@ -60,8 +60,9 @@ func (r route) filterHeaders(h http.Header) {
 
 // claudeBetas are the anthropic-beta values a request may carry: Claude Code's beta registry (read from the pinned
 // 2.1.331 binary), less every beta that turns on a provider-side tool (advisor-tool, web-search-results-only), a
-// remote MCP server, stored files, server-held threads or memory, or a remote environment (tool-provenance is Claude
-// Code Remote's), and less resumption and subagent-review, whose effect the binary does not show; plus
+// remote MCP server, stored files, server-held threads or memory, or a remote environment, and less resumption and
+// subagent-review, whose effect the binary does not show; plus tool-provenance, which lets a tool definition say who
+// owns it (D-571; newer Claude Code and omp send it on a plain turn);
 // mid-conversation-system (a system message inside messages), token-counting (the SDK's count_tokens beta, on an
 // allowlisted path), fine-grained-tool-streaming, which older Claude Code versions sent, and
 // mid-conversation-output-config, which omp 19.3.0 sends on a plain turn (#180). The route's oauthBeta, the betas of
@@ -80,7 +81,7 @@ var claudeBetas = []string{
 	"server-side-fallback-2026-07-01", "program-use-case-ids-2026-09-17", "fallback-credit-2026-06-01",
 	"auto-mode-classifier-2026-07-16", "claude-code-side-query-2026-09-29", "dangerous-tool-use-2026-09-03",
 	"thinking-display-updates-2026-08-18", "thinking-binding-controls-2026-08-01",
-	"mid-conversation-output-config-2026-07-01", "token-counting-2024-11-01",
+	"mid-conversation-output-config-2026-07-01", "token-counting-2024-11-01", "tool-provenance-2026-10-26",
 }
 
 // toolBetas are the beta prefixes that turn on a provider-side tool; a request may name one only when its tool is

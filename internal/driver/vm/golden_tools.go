@@ -187,15 +187,14 @@ func newestMatching(have []runtimeImage, platform, v string) (runtimeImage, bool
 }
 
 // toolSet is the order provisioning installs the tools in: emu's GNU bash (unless a vm_tools entry provides bash) and
-// git-lfs (unless one provides git-lfs), the archives (Node among them), then the npm and pip packages, then the agent
-// CLIs when the set provides npm. npm packages without npm, or a tool claiming an agent CLI's command, are refused.
+// git-lfs (unless one provides git-lfs), the archives (Node, Go and Python among them), then the npm, pip and go
+// packages, then the agent CLIs when the set provides npm. npm packages without npm, go packages without go, or a
+// tool claiming an agent CLI's command, are refused.
 func toolSet(tools []policy.VMTool) ([]policy.VMTool, error) {
 	var archives, packages []policy.VMTool
-	hasNPM, needsNPM := false, false
 	for _, t := range tools {
 		for _, b := range t.Bin {
 			c := path.Base(b)
-			hasNPM = hasNPM || (c == "npm" && t.Kind == policy.VMToolArchive)
 			if slices.ContainsFunc(agentCLIs, func(a policy.VMTool) bool {
 				return slices.ContainsFunc(a.Bin, func(ab string) bool { return path.Base(ab) == c })
 			}) {
@@ -209,18 +208,39 @@ func toolSet(tools []policy.VMTool) ([]policy.VMTool, error) {
 			archives = append(archives, t)
 			continue
 		}
-		needsNPM = needsNPM || t.Kind == policy.VMToolNPM
 		packages = append(packages, t)
 	}
-	if needsNPM && !hasNPM {
-		return nil, sys.Errorf("vm_tools: npm packages need an archive entry whose bin includes npm (Node)")
+	if err := checkInstallers(tools); err != nil {
+		return nil, err
 	}
+	hasNPM := hasInstaller(tools, "npm")
 	out := append(append(builtinTools(tools), archives...), packages...)
 	if hasNPM {
 		return append(out, agentCLIs...), nil
 	}
 	sys.Info("note: vm_tools provides no npm (Node), so the golden gets no agent CLIs; its sessions can run only the shell tool")
 	return out, nil
+}
+
+// hasInstaller reports whether an archive of tools provides the command cmd.
+func hasInstaller(tools []policy.VMTool, cmd string) bool {
+	return slices.ContainsFunc(tools, func(t policy.VMTool) bool {
+		return t.Kind == policy.VMToolArchive && slices.ContainsFunc(t.Bin, func(b string) bool { return path.Base(b) == cmd })
+	})
+}
+
+// checkInstallers refuses an npm or go package in a set whose archives provide nothing to install it with.
+func checkInstallers(tools []policy.VMTool) error {
+	has := func(kind policy.VMToolKind) bool {
+		return slices.ContainsFunc(tools, func(t policy.VMTool) bool { return t.Kind == kind })
+	}
+	if has(policy.VMToolNPM) && !hasInstaller(tools, "npm") {
+		return sys.Errorf("vm_tools: npm packages need an archive entry whose bin includes npm (Node)")
+	}
+	if has(policy.VMToolGo) && !hasInstaller(tools, "go") {
+		return sys.Errorf("vm_tools: go packages need an archive entry whose bin includes go")
+	}
+	return nil
 }
 
 // builtinTools are the tools a golden carries ahead of vm_tools: emu's GNU bash and git-lfs, each left out when a
@@ -249,12 +269,14 @@ func builtinTools(tools []policy.VMTool) []policy.VMTool {
 	return out
 }
 
-// needsProxy reports whether provisioning installs npm or pip packages (the agent CLIs among them). They reach npm and
-// PyPI only through emu's registry proxy, as a dev session does (D-117), and anything else they fetch (a git
+// needsProxy reports whether provisioning installs npm, pip or go packages (the agent CLIs among them). They reach npm,
+// PyPI and the Go module proxy only through emu's registry proxy, as a dev session does (D-117), and anything else they fetch (a git
 // dependency, an allowed install script's download) through the dev profile's proxy: both over the provisioning
 // tunnel, the guest having no DNS.
 func needsProxy(tools []policy.VMTool) bool {
-	return slices.ContainsFunc(tools, func(t policy.VMTool) bool { return t.Kind == policy.VMToolNPM || t.Kind == policy.VMToolPip })
+	return slices.ContainsFunc(tools, func(t policy.VMTool) bool {
+		return t.Kind == policy.VMToolNPM || t.Kind == policy.VMToolPip || t.Kind == policy.VMToolGo
+	})
 }
 
 // provisionForwards are the provisioning tunnel's -R forwards: the guest's proxy port (guestPort) and its registry

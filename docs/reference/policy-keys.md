@@ -165,13 +165,13 @@ host that its read-only image route serves.
 | `vm_dir` | string (absolute path) | none | global | The directory of the macOS VM images, on an APFS volume; the macOS VM commands refuse while it is unset. | [Required settings and pre-run checks](../apple.md#required-settings-and-pre-run-checks) |
 | `vm_runtimes` | list of strings | the host's newest ready iOS runtime | global | The simulator runtimes the golden carries, each `"VERSION"` (iOS) or `"PLATFORM VERSION"` with PLATFORM `iOS`, `watchOS`, `tvOS` or `visionOS`. | [Simulator runtimes](../apple.md#simulator-runtimes) |
 | `vm_tools` | list of tables (`[[vm_tools]]`) | none | global | The tools `emu vm golden provision` installs into the macOS VM golden, root-owned, one table per tool. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.name` | string | none (required) | global | The tool's name: lower-case for an archive, a package name for `npm` or `pip`; listed once. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.name` | string | none (required) | global | The tool's name: lower-case for an archive, a package name for `npm` or `pip`, a package path for `go`; listed once. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.version` | string | none (required) | global | The exact version; a range or `latest` is refused. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.kind` | string | `archive` | global | How the tool is fetched: `archive`, `npm` or `pip`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.url` | string | none (archive: required) | global | An archive's https download URL; not for `npm` or `pip`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.sha256` | string | none (archive: required) | global | An archive's digest, 64 lower-case hex digits; not for `npm` or `pip`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.bin` | list of strings | none (required) | global | The commands the tool puts on the agent's PATH: paths inside an archive, command names for `npm` or `pip`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.check` | list of strings | `["--version"]` | global | The version probe's arguments; its output must contain the version. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.kind` | string | `archive` | global | How the tool is fetched: `archive`, `npm`, `pip` or `go`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.url` | string | none (archive: required) | global | An archive's https download URL; only for an archive. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.sha256` | string | none (archive: required) | global | An archive's digest, 64 lower-case hex digits; only for an archive. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.bin` | list of strings | none (required) | global | The commands the tool puts on the agent's PATH: paths inside an archive, command names for `npm` or `pip`, the one command for `go`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.check` | list of strings | `["--version"]`; none for `go` | global | The version probe's arguments; its output must contain the version. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.install_scripts` | bool | `false` | global | `npm` or `pip` only: lets the package's own install or build script run at provisioning; no dependency's script runs. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 
 ## Other

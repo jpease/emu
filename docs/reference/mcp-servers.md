@@ -15,7 +15,16 @@ The tool inside the session reads `.mcp.json`, so a server it declares runs in t
 - It needs no credential. No API key, OAuth login or token reaches a session except the tool's own provider keys.
 - Every host it contacts is on the allowlist of the session's `--net` profile. A package registry for `npx -y` or `uvx` is reached through emu's registry proxy on `dev`, and not at all on `llm`.
 
-`semgrep mcp` fails the last condition: the base image's `semgrep` fetches OAuth metadata from semgrep.dev at startup, even on stdio, and exits when the proxy refuses it. Scans with local rule files (`semgrep --config rules/`) work in a session.
+`semgrep mcp` fails the last condition as shipped: `semgrep` 1.150 and later fetch OAuth metadata from semgrep.dev at startup, even on stdio, and exit when the proxy refuses it. To run it, allow that host for the repos that need it, on `dev`:
+
+```toml
+[repo."/abs/path/to/repo"]
+allow_dev = ["semgrep.dev"]
+```
+
+That lets the repo's sessions reach semgrep.dev: emu gives them no Semgrep token, but one they get otherwise could send data there. Scans with local rule files (`semgrep --config rules/`) work without it.
+
+On the macOS VM route, the golden's `semgrep` is a `pip` entry of `vm_tools`. Its `mcp` command needs a release that does not require the Pro Engine (1.189.0 works), and so a `python3` of 3.10 or later among the `vm_tools` archives.
 
 `.mcp.json` can't enable a remote server. A remote server's host is on no session's allowlist, so an HTTP entry that names it directly doesn't connect. `emu import` blocks a change to `.mcp.json` like other agent settings, so a session can't add a server to the repo on its own.
 

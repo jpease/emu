@@ -6,15 +6,25 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ## [Unreleased]
 
+### Added
+
+- `vm_tools` takes `kind = "go"`, a Go command built from source during provisioning.
+- `emu policy init` shows how to allow semgrep.dev for a repo that runs `semgrep mcp`.
+
 ### Changed
 
+- On the macOS VM route a `pip` tool is installed with the `python3` of a `vm_tools` archive when one provides it. The
+  guest's Python 3.9 is the fallback.
 - The host version mismatch prompt of `emu run` is laid out as a comparison, says which version emu has tested, and
   lists the rebuild last: **2** now keeps the version and stops asking, **3** matches the host.
 
 ### Fixed
 
+- The key forwarder accepts the `tool-provenance-2026-10-26` beta, so omp 19.8.10 no longer gets a 403 on every turn.
 - Matching the host's agent CLI version no longer fails with npm's "double-loading config" error: the lock generator
   gives npm separate user and global config files.
+- When matching the host's agent CLI version fails, `emu run` asks before it starts the session on the version it had,
+  and stops unless you answer yes. Before, the session started at once and hid the failure (#380).
 
 ## [0.6.1] - 2026-12-23
 

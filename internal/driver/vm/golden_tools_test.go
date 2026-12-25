@@ -497,7 +497,7 @@ func guestInstall(t *testing.T, dir, verb string, args ...string) (stdout, log s
 		"pkill() { echo \"pkill $*\" >>\"$LOG\"; return 1; }\n" +
 		"publish() { echo \"publish $*\" >>\"$LOG\"; }\n" +
 		guestFuncs(t, provisionScript, "fail", "safe", "scratch", "registry_add", "registry_of", "as_build", "stage_into", "npm_tree",
-			"resolved", "package_bins", "agent_bins", "tool_npm", "tool_pip", "agent_clis") + "\n" + verb + " \"$@\"\n"
+			"resolved", "package_bins", "agent_bins", "tool_npm", "tool_pip", "tool_go", "agent_clis") + "\n" + verb + " \"$@\"\n"
 	cmd := exec.Command("/bin/bash", append([]string{"-c", script, "provision.sh"}, args...)...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR=" + dir}
 	if in := filepath.Join(dir, "stdin.tar"); fileExists(in) {
@@ -690,6 +690,65 @@ esac
 	if _, _, err := guestInstall(t, dir, "tool_pip", "semgrep", "1.100.0", "semgrep"); err == nil ||
 		!strings.Contains(err.Error(), "tool-pip: no PIP_INDEX_URL among the --env settings") {
 		t.Errorf("no index: %v", err)
+	}
+}
+
+// tool-pip builds its venv with the python an archive of vm_tools put in BIN, not the guest's own.
+func TestToolPipPrefersTheToolSetPython(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "bin", "python3"), `#!/bin/sh
+echo "toolset $*" >>`+filepath.Join(dir, "log")+`
+case "$*" in
+"-m venv "*) mkdir -p "$3/bin" && cp "$0" "$3/bin/python3" ;;
+"-m pip install "*) printf '#!/bin/sh\n' >"$(dirname "$0")/semgrep" && chmod 755 "$(dirname "$0")/semgrep" ;;
+esac
+`)
+	if err := os.Chmod(filepath.Join(dir, "bin", "python3"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The guest's own python fails whatever it is asked.
+	_, log, err := guestInstall(t, dir, "PYTHON=/usr/bin/false; tool_pip", registryArgs("semgrep", "1.189.0", "semgrep")...)
+	if err != nil {
+		t.Fatalf("tool-pip: %v", err)
+	}
+	for _, want := range []string{"toolset -m pip wheel ", "toolset -m venv "} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no %q in:\n%s", want, log)
+		}
+	}
+}
+
+// provision.sh tool-go installs the package at its version as _emu-build through the module proxy, never switching
+// toolchains, publishes the one command and prints its module list; a build without that command is refused.
+func TestToolGoInstallsUnprivileged(t *testing.T) {
+	needGuestTool(t, "ditto")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "bin", "go"), `#!/bin/sh
+echo "go $*" >>`+filepath.Join(dir, "log")+`
+echo "env $GOTOOLCHAIN $GOPROXY" >>`+filepath.Join(dir, "log")+`
+case "$1" in
+install) mkdir -p "$GOBIN" && printf '#!/bin/sh\n' >"$GOBIN/tool" && chmod 755 "$GOBIN/tool" ;;
+version) printf '%s: go1.27\n\tpath\texample.com/x/tool\n\tmod\texample.com/x\tv1.2.3\th1:a=\n\tdep\texample.com/y\tv0.1.0\th1:b=\n' "$3" ;;
+esac
+`)
+	if err := os.Chmod(filepath.Join(dir, "bin", "go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, log, err := guestInstall(t, dir, "tool_go", registryArgs("example.com/x/tool", "v1.2.3", "tool")...)
+	if err != nil {
+		t.Fatalf("tool-go: %v", err)
+	}
+	dest := filepath.Join(dir, "tools", "gopkg", "example.com+x+tool-v1.2.3")
+	if !strings.Contains(log, " install example.com/x/tool@v1.2.3\nenv local http://127.0.0.1:3131,direct\n") ||
+		!strings.Contains(log, "sudo -n -u _emu-build /usr/bin/env -i ") || !strings.Contains(log, "publish "+dest+" bin/tool\n") {
+		t.Errorf("log:\n%s", log)
+	}
+	if want := "dep example.com/y\tv0.1.0\th1:b=\nmod example.com/x\tv1.2.3\th1:a=\n"; out != want {
+		t.Errorf("stdout %q, want %q", out, want)
+	}
+	if _, _, err := guestInstall(t, dir, "tool_go", registryArgs("example.com/x/tool", "v1.2.3", "other")...); err == nil ||
+		!strings.Contains(err.Error(), "builds no command other") {
+		t.Errorf("a missing command: %v", err)
 	}
 }
 

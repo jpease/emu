@@ -1107,6 +1107,9 @@ sections 2 to 5.
        throwaway clone) loads the vm-pf anchor once emu-vm has started and vmnet's bridge is up, before the first
        ssh, and ends it like a session (`down`, or `check` while another emu VM holds a slot) once the VM has stopped
        (#201).
+     - `kind = "go"` is a command built from source: `provision.sh tool-go` runs `go install PACKAGE@VERSION` as
+       `_emu-build` with the tool set's `go`, `GOTOOLCHAIN=local`, through the same registry proxy (D-572). A `pip`
+       venv is made with the tool set's `python3` when an archive provides one (D-572).
      - No package code runs as root (#201). npm and pip resolve, download and run any allowed install script as
        `_emu-build` (uid and gid 602, created by `provision.sh`, hidden, no password, no shell, not in
        `com.apple.access_ssh`), in a staging directory, with a cleared environment; a process it leaves running is

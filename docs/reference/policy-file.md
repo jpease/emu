@@ -224,7 +224,9 @@ Design: D-139, D-154, D-402 ([DECISIONS.md](../../DECISIONS.md)).
   - A watchOS runtime also gets a paired watch device, `agent-watch`, in the golden.
   - The golden's check prints `ok: watchOS simulator runtime 27.2 (BUILD)` for each runtime. See docs/apple.md.
 - `[[vm_tools]]` (global only) pins the tools `emu vm golden provision` installs into the macOS VM golden. They are root-owned under `/usr/local/emu-tools`, with a root-owned wrapper per command in `/usr/local/bin`, first on the agent's PATH. See docs/design/vm-driver.md, step 4.2, "Tool set".
-  - Keys: `kind = "archive"` (the default; with `url`, `sha256` and `bin`), `"npm"` or `"pip"` (with an exact `version` and `bin`), and `check` (default `["--version"]`).
+  - Keys: `kind = "archive"` (the default; with `url`, `sha256` and `bin`), `"npm"` or `"pip"` (with an exact `version` and `bin`), `"go"`, and `check` (default `["--version"]`; none for `go`).
+  - `kind = "go"` builds one command from source during provisioning: `name` is its package path, `version` a module tag such as `"v0.1.1"`, `bin` its one command name. It needs an archive entry whose `bin` includes `go`. `go install` runs as `_emu-build` through emu's module proxy, and each module is checked against the Go checksum database.
+  - A `pip` package is installed in a venv of the `python3` an archive entry provides, when one does, else of the guest's `/usr/bin/python3` (3.9).
   - The unprivileged guest account `_emu-build` resolves and fetches npm and pip packages without install scripts (npm `--ignore-scripts`, pip wheels only). It fetches from npm and PyPI through emu's registry proxy with a `dev` session's registry settings. None of those settings is written into the golden.
   - `install_scripts = true` on an npm or pip entry runs that package's own install or build script (npm `rebuild`, pip from its source distribution), still as `_emu-build`. No dependency's script runs. `emu policy show` marks such an entry `(install_scripts)`.
   - Before it publishes a golden, `golden provision` prints how each package's resolved dependency tree differs from the previous golden's.

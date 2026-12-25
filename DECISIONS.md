@@ -36,8 +36,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570
@@ -9411,8 +9411,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     and `--before` set to the matched version's own publish time (`npm view <package> time`). Every `resolved` URL
     must be `https://registry.npmjs.org/`. emu shows a package-level summary (added, removed, changed, new install
     scripts) before it builds. The install stays `npm ci --omit=dev --ignore-scripts` with integrity hashes (D-018).
-  - **Refusals.** The session runs the version it would have run, and says why, when npm has no such version, npm
-    fails, the lock is not `lockfileVersion` 3, a new claude-code lacks its linux-arm64, linux-x64 or darwin-arm64
+   - **Refusals.** (Amended, #380: emu says why and asks before the session starts on the version it would have run;
+     anything but yes stops the run.) A match is refused when npm has no such version, npm
+     fails, the lock is not `lockfileVersion` 3, a new claude-code lacks its linux-arm64, linux-x64 or darwin-arm64
     platform package at the same version, or a new omp's `engines.bun` names a range emu cannot meet. When the
     pinned Bun is below that range's floor, the three `@oven/bun-*` pins move to it (and so does the golden's Bun).
   - **Build.** A match rebuilds only the artifact the current run uses, and writes the override last:
@@ -9941,3 +9942,25 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     entries with non-ASCII letters are affected, and the error is on the side of blocking. The comparison does not
     depend on the host's OS or `core.ignorecase`.
   - **Rejected:** a Unicode normalization dependency.
+
+### The key forwarder forwards the tool-provenance beta (amends D-026) {#D-571}
+
+- **Decision (owner):** `tool-provenance-2026-10-26` is on the Claude route's built-in `anthropic-beta` list.
+  - **Reason:** omp 19.8.10 sends it on every turn, so each request was refused. Claude Code sends it on ordinary
+    subscription calls since 2.1.318, so it is not only Claude Code Remote's, as D-026 assumed.
+  - **What it adds:** an `ownership_metadata` label on a tool definition (`verified: false`, `owner: "mcp"`, an optional
+    `server_url`). The tool stays client-run; `mcp_servers` and provider-side tool types stay refused.
+  - **Accepted risk:** Anthropic documents neither the beta nor the label. That the API never contacts `server_url`
+    is inferred from the client, and Claude Code can tell Anthropic an MCP server's address through it. omp 19.8.10
+    sends the header without the label.
+  - **Rejected:** `allow_betas` per repo, which every repo running a newer omp would need.
+
+### vm_tools builds Go commands, and pip tools use the tool set's Python {#D-572}
+
+- **Decision (owner):** `vm_tools` takes `kind = "go"`: a package path at a module tag, built in the guest with the
+  tool set's `go` as `_emu-build`. A `pip` tool's venv is made with the `python3` an archive entry provides.
+  - **Reason:** `mcp-language-server` publishes source only. semgrep's `mcp` command needs the Pro Engine in 1.136.0,
+    the last release for the guest's Python 3.9; current releases need 3.10 or later.
+  - **Consequence:** every `pip` tool moves to the tool set's Python. A `go` tool has no version probe by default:
+    `go install` builds the version asked for, checked against the Go checksum database.
+  - **Rejected:** hosting prebuilt binaries as archives: a rebuild and upload per version.

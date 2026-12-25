@@ -73,8 +73,14 @@
 #   tool-pip [--env NAME=VALUE]... NAME VERSION [--scripts] CMD...
 #                          as _emu-build, `pip wheel --only-binary :all:` of NAME==VERSION from the index PIP_INDEX_URL
 #                          names (with --scripts NAME alone is built from its source distribution); then as root,
-#                          offline, a venv of /usr/bin/python3 in /usr/local/emu-tools/pip/ with those wheels, which
-#                          run no code when installed; each CMD linked into /usr/local/bin
+#                          offline, a venv in /usr/local/emu-tools/pip/ with those wheels, which run no code when
+#                          installed, of /usr/local/bin/python3 when an archive entry of vm_tools provides it, else of
+#                          /usr/bin/python3; each CMD linked into /usr/local/bin
+#   tool-go [--env NAME=VALUE]... PACKAGE VERSION CMD
+#                          as _emu-build, `go install PACKAGE@VERSION` with /usr/local/bin/go (an archive entry of
+#                          vm_tools) through the module proxy GOPROXY names, each module checked against the Go
+#                          checksum database; the one binary CMD copied root-owned into /usr/local/emu-tools/gopkg/ and
+#                          linked into /usr/local/bin
 #   agent-clis [--env NAME=VALUE]... [--scripts PKG]... CMD...
 #                          the agent CLIs from a tar on stdin of image/clis' package.json and package-lock.json: as
 #                          _emu-build, `npm ci --omit=dev --ignore-scripts` (the lock's whole tree, integrity-checked)
@@ -737,8 +743,10 @@ tool_pip() {
     shift 2
   done
   [ $# -ge 2 ] || fail "tool-pip: no NAME and VERSION"
-  local name=$1 version=$2 from=--only-binary=:all: a dest reg
+  local name=$1 version=$2 from=--only-binary=:all: a dest reg py=$PYTHON
   shift 2
+  # The python vm_tools provides (archives install first): current packages no longer support the guest's own.
+  if [ -x "$BIN/python3" ]; then py=$BIN/python3; fi
   if [ "${1:-}" = --scripts ]; then from=--no-binary=$name && shift; fi
   [ $# -gt 0 ] || fail "tool-pip $name: no command"
   for a in "$name" "$version" "$@"; do safe "$a"; done
@@ -747,18 +755,46 @@ tool_pip() {
   build_user
   build_scratch pip
   # --no-binary=NAME after --only-binary=:all: makes NAME alone come from source, built into a wheel here.
-  as_build "$WORK" "$PYTHON" -m pip wheel --no-cache-dir --disable-pip-version-check --wheel-dir "$WORK/wheels" \
+  as_build "$WORK" "$py" -m pip wheel --no-cache-dir --disable-pip-version-check --wheel-dir "$WORK/wheels" \
     --only-binary=:all: "$from" "$name==$version" >&2 || fail "tool-pip $name==$version: pip wheel from $reg failed"
   dest="$TOOLS/pip/$name-$version"
   rm -rf "$dest"
   mkdir -p "$TOOLS/pip"
-  "$PYTHON" -m venv "$dest"
+  "$py" -m venv "$dest"
   "$dest/bin/python3" -m pip install --no-index --find-links "$WORK/wheels" --only-binary=:all: --no-cache-dir \
     --disable-pip-version-check "$name==$version" >&2
   # As _emu-build: the venv's python runs the installed packages' .pth files at startup.
   as_build "$WORK" "$dest/bin/python3" -m pip freeze --all --disable-pip-version-check | LC_ALL=C sort >"$SCRATCH/resolved"
   # shellcheck disable=SC2046 # one command name per line, each a safe word
   publish "$dest" $(package_bins bin "$@")
+  resolved "$dest" "$SCRATCH/resolved"
+}
+
+tool_go() {
+  root tool-go
+  while [ "${1:-}" = --env ]; do
+    registry_add "${2:-}"
+    shift 2
+  done
+  [ $# -eq 3 ] || fail "tool-go: PACKAGE VERSION and one command"
+  local name=$1 version=$2 cmd=$3 a dest reg
+  for a in "$name" "$version" "$cmd"; do safe "$a"; done
+  reg=$(registry_of tool-go GOPROXY)
+  [ -x "$BIN/go" ] || fail "tool-go: $BIN/go is missing (Go comes from an archive entry of vm_tools)"
+  tool_dirs
+  build_user
+  build_scratch go
+  # GOTOOLCHAIN=local: never fetch another toolchain than the pinned one. -modcacherw: the scratch can be removed.
+  as_build "$WORK" /usr/bin/env GOBIN="$WORK/stage/bin" GOPATH="$WORK/gopath" GOCACHE="$WORK/cache" \
+    GOTOOLCHAIN=local "GOFLAGS=-trimpath -modcacherw" "$BIN/go" install "$name@$version" >&2 ||
+    fail "tool-go $name@$version: go install from $reg failed"
+  [ -x "$WORK/stage/bin/$cmd" ] || fail "tool-go $name@$version builds no command $cmd"
+  # The binary's module list, without its path in the stage or the toolchain's header line.
+  as_build "$WORK" "$BIN/go" version -m "$WORK/stage/bin/$cmd" | sed -n -E 's/^[[:space:]]+(mod|dep)[[:space:]]+/\1 /p' |
+    LC_ALL=C sort >"$SCRATCH/resolved"
+  dest="$TOOLS/gopkg/$(printf '%s' "$name" | tr '/' '+')-$version"
+  stage_into "$WORK/stage" "$dest"
+  publish "$dest" "bin/$cmd"
   resolved "$dest" "$SCRATCH/resolved"
 }
 
@@ -871,6 +907,7 @@ main() {
     tool-archive:*) at_least $# 5; tool_archive "$@" ;;
     tool-npm:*) at_least $# 3; tool_npm "$@" ;;
     tool-pip:*) at_least $# 3; tool_pip "$@" ;;
+    tool-go:*) at_least $# 3; tool_go "$@" ;;
     agent-clis:*) at_least $# 1; agent_clis "$@" ;;
     record-manifest:0) record_manifest ;;
     guest-pf:0) guest_pf ;;

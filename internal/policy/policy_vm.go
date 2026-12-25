@@ -65,6 +65,8 @@ const (
 	VMToolNPM VMToolKind = "npm"
 	// VMToolPip is a PyPI package at an exact version, installed in its own venv of the guest's python3.
 	VMToolPip VMToolKind = "pip"
+	// VMToolGo is a Go command's package at an exact module version, built in the guest with the tool set's go.
+	VMToolGo VMToolKind = "go"
 )
 
 // VMTool is one pinned entry of the golden's tool set, installed root-owned so the agent cannot replace it.
@@ -98,9 +100,12 @@ var (
 	npmName          = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]{0,127}$`)
 	vmToolVersion    = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$`)
 	npmVersion       = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`)
-	sha256Hex        = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	commandName      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
-	checkArg         = regexp.MustCompile(`^-{0,2}[A-Za-z0-9][A-Za-z0-9._=-]*$`)
+	// goName is a package path under a module host (a dot in its first element); goVersion a module version tag.
+	goName      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+(/[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*)+$`)
+	goVersion   = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`)
+	sha256Hex   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	commandName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+	checkArg    = regexp.MustCompile(`^-{0,2}[A-Za-z0-9][A-Za-z0-9._=-]*$`)
 )
 
 // IsNPMVersion reports whether v is an exact npm version as vm_tools takes one: x.y.z and an optional prerelease or
@@ -172,6 +177,10 @@ func parseVMTool(d vmToolDoc) (VMTool, error) {
 	if t.Kind == "" {
 		t.Kind = VMToolArchive
 	}
+	// A Go command need not print its version, and go install builds exactly the one asked for: no default probe.
+	if t.Kind == VMToolGo {
+		t.Check = nil
+	}
 	if d.Check != nil {
 		t.Check = *d.Check
 	}
@@ -188,8 +197,10 @@ func parseVMTool(d vmToolDoc) (VMTool, error) {
 		return t, checkArchive(t)
 	case VMToolNPM, VMToolPip:
 		return t, checkPackage(t)
+	case VMToolGo:
+		return t, checkGoPackage(t)
 	}
-	return t, fmt.Errorf("%s: kind %q: want archive, npm or pip", t.Name, d.Kind)
+	return t, fmt.Errorf("%s: kind %q: want archive, npm, pip or go", t.Name, d.Kind)
 }
 
 func checkArchive(t VMTool) error {
@@ -231,8 +242,11 @@ func inArchive(b string) bool {
 
 func checkPackage(t VMTool) error {
 	name, version := vmToolName, vmToolVersion
-	if t.Kind == VMToolNPM {
+	switch t.Kind {
+	case VMToolNPM:
 		name, version = npmName, npmVersion
+	case VMToolGo:
+		name, version = goName, goVersion
 	}
 	if !name.MatchString(t.Name) {
 		return fmt.Errorf("name %q is not a %s package name", t.Name, t.Kind)
@@ -247,6 +261,19 @@ func checkPackage(t VMTool) error {
 		if !commandName.MatchString(b) {
 			return fmt.Errorf("%s: bin %q is not a command name", t.Name, b)
 		}
+	}
+	return nil
+}
+
+func checkGoPackage(t VMTool) error {
+	if err := checkPackage(t); err != nil {
+		return err
+	}
+	if t.Scripts {
+		return fmt.Errorf("%s: install_scripts is for npm and pip packages; go install runs no package code", t.Name)
+	}
+	if len(t.Bin) != 1 {
+		return fmt.Errorf("%s: bin names exactly the one command go install builds", t.Name)
 	}
 	return nil
 }
