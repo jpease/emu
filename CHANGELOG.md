@@ -19,6 +19,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- Refusals, warnings, notes and `emu doctor` lines are much shorter: what happened first, then only what you need to
+  act. Scripts that match message text need updating.
 - `emu lead` prints less before the tool starts: what limits tasks is one note with a line each, with
   `emu doctor --task` for the reasons and fixes.
 - Messages follow the output style more closely: commands move to their own `try:` line, long notes are one fact per
