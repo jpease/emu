@@ -111,7 +111,7 @@ emu host serve ~/src/app
 | `task_list` | optional `state`, `names`, `wait_seconds` | `emu task ls` and a wait on several tasks; returns the `--json` object with `finished` added. |
 | `task_send` | `name`, `text`, optional `base` | [`emu task send`](delegated-tasks.md#answering-a-waiting-task); `base` is `--base` (imported tasks only). Refused for a task the owner cancelled at a terminal. |
 | `task_cancel` | `name` | Cancels, or unqueues. With `task_send` after it, redirects a running task. |
-| `task_review` | `name`, optional `branch` | Reads the review. |
+| `task_review` | `name`, optional `branch`, `path`, `part` | Reads the review. |
 | `task_land_request` | `name`, `branch` | Asks the owner to land. |
 | `task_info` | none | What a task of the repo can run and reach. |
 | `issue_read` | `number` | One issue of `issues_repo`. |
@@ -146,12 +146,29 @@ What the tools return:
   record line names the draft and its SHA-256, never text.
 - `task_review` returns the `emu review --task --json` object with an `unchanged` list: seed-commit branches move there,
   as in `task_result` ([Unchanged branches](delegated-tasks.md#unchanged-branches)), and are refused as `branch`. With
-  `branch` it returns `{"branch": {...}, "review": {"text", "truncated", "untrusted": true}}`.
-  - `branch` is the entry of that branch, without `verify_tail`. Its `verify.base` has no `command` and no `output`; the
-    other fields of `verify.base`, and `verify.baseline`, are whole.
-  - `review.text` is the branch's report, commits and diff, at most 256 KiB. `truncated` is true when it was cut.
+  `branch` it returns `{"branch": {...}, "review": {"text", "part", "parts", "truncated", "untrusted": true}}`.
+  - `path` and `part` are taken only with `branch`.
+  - `review.text` is one part of the branch's report, commits and diff. `part` is a whole number from 1, as a string,
+    and defaults to 1. `parts` is how many parts the text has. A `part` above it is refused.
+  - A part is at most 16 KiB and ends at the end of a line. A longer line is split. The parts joined are the whole
+    text.
+  - emu pages at most 8 MiB of text. `truncated` is true when the text is longer than that.
+  - `path` names a file or directory from the repo's root. The text is then only the diff stat and patch of that path,
+    and `review.path` repeats it. It has no report, commit list, `Land:` line or `Merge:` line.
+  - `path` is read literally: `*` and `:(` in it mean themselves. An absolute path, a `..` element, a control character
+    and a path the branch's diff does not touch are refused.
+  - A renamed file shows under `path` as an addition at its new path.
+  - On part 1 without `path`, `branch` is the entry of that branch, without `verify_tail`. Its `verify.base` has no
+    `command` and no `output`; the other fields of `verify.base`, and `verify.baseline`, are whole.
+  - On every other call `branch` is only `{"branch", "commit", "untrusted": true}`. A changed `commit` means the branch
+    moved between two calls.
   - `review.text` has no `state:` line and no verify result, unlike `emu review --task NAME --branch B`. The verify
-    output is in `branch.verify.output`, and the text's first line says so when there is output.
+    output is in `branch.verify.output` on part 1, and the text's first line says so when there is output.
+  - `review.text` has the `Land:` line only where `emu review --task NAME --branch B` prints it. A flagged, landed or
+    pushed branch has none.
+
+  To read a large diff, call first without `path` and `part`: part 1 starts with the report, the commits and the diff
+  stat. Then read every other part, or call with `path` for each file that matters.
 
   It runs no repo code and does not mark the branch reviewed; only a person at a terminal does.
 

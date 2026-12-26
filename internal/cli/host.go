@@ -8,6 +8,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/emu"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/task"
@@ -56,7 +57,9 @@ func (o hostServeCommand) Exec(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	review := func(t workspace.Task, b repo.BranchName, w io.Writer) error { return emu.TaskBranchReview(c, t, b, w) }
+	review := func(t workspace.Task, b repo.BranchName, p importer.ReviewPath, w io.Writer) error {
+		return emu.TaskBranchReview(c, t, b, p, w)
+	}
 	srv, err := taskctl.New(c, h, review, o.RepoArg, os.Stdout)
 	if err != nil {
 		return err

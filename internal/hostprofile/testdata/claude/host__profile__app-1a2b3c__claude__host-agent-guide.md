@@ -57,8 +57,10 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   you ask for a landing. A task's session does not see host commits made after it started. To continue an `imported`
   task from a host branch that now holds its work (the owner rebased or squash-merged it), send with `base` set to that
   branch: the task's checked-out branch is reset to it first, and your `text` should say so. Otherwise start a new task.
-- `task_review` (`name`, optional `branch`) shows a branch's commits and diff. It does not mark the branch reviewed.
-  Like `task_result`, it lists a branch still at the commit the task started from in `unchanged`, not `branches`.
+- `task_review` (`name`, optional `branch`, `path` and `part`) shows a branch's commits and diff. It does not mark the
+  branch reviewed. Like `task_result`, it lists a branch still at the commit the task started from in `unchanged`, not
+  `branches`. `review.parts` above 1 means there is more than you were given: read every `part`, or pass `path` for the
+  files that matter and tell the owner which files you did not read. Never call a branch checked after part 1 alone.
 - `task_send` (`name`, `text`, optional `base`) answers a `waiting` task's questions, gives an `imported` one a
   follow-up, or continues an `ended` one that you cancelled or whose session exited non-zero (a `cause` of `rate-limit`
   with `retry_at` says when to); `allowed_actions` lists `send` exactly when it applies. `base` is refused for any task

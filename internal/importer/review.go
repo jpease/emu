@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
 
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -164,7 +165,7 @@ func reviewBranch(o ReviewOptions, repo, cur string, h head, a Acceptance, v Ver
 		return reviewJSON(os.Stdout, repo, cur, []head{h}, a, rec, sc)
 	}
 	notice := rec.movedNotice(h.branch, h.sha)
-	write, err := prepareReview(repo, h, cur, a, sc)
+	write, err := prepareReview(repo, h, cur, a, reviewLandLine(sc, repo, h))
 	if err != nil {
 		return err
 	}
@@ -225,8 +226,8 @@ func rangeFrom(repo, from string, h head) (base, revs string, commit bool, err e
 }
 
 // prepareReview reads h's report and commit list, and returns what writes them and then streams the diff, so a pager
-// is started only once the slow reads have succeeded.
-func prepareReview(repo string, h head, cur string, a Acceptance, sc scope) (func(io.Writer) error, error) {
+// is started only once the slow reads have succeeded. land is the line above the merge command (reviewLandLine).
+func prepareReview(repo string, h head, cur string, a Acceptance, land string) (func(io.Writer) error, error) {
 	r, err := readBranch(repo, h, cur, a)
 	if err != nil {
 		return nil, err
@@ -261,37 +262,104 @@ func prepareReview(repo string, h head, cur string, a Acceptance, sc scope) (fun
 			}
 			return sys.Errorf("git diff %s: %v", sys.SanitizeLine(h.branch), err)
 		}
-		_, err := io.WriteString(w, "\n"+reviewLandLine(sc, repo, h)+"Merge:   "+mergeCommand(repo, h.sha, drivers)+"    # this commit, as reviewed\n")
+		merge := "Merge:   " + mergeCommand(repo, h.sha, drivers) + "    # this commit, as reviewed\n"
+		_, err := io.WriteString(w, "\n"+land+merge)
 		return err
 	}, nil
 }
 
-// writeReview writes h's report, commit list and diff from where it left HEAD, sanitized, to w. The diff is
-// streamed from git through the sanitizer, never held whole.
+// writeReview writes h's report, commit list and diff from where it left HEAD, sanitized, to w. h's status decides
+// the land line and is not shown. The diff is streamed from git through the sanitizer, never held whole.
 func writeReview(w io.Writer, repo string, h head, cur string, a Acceptance, sc scope) error {
-	write, err := prepareReview(repo, h, cur, a, sc)
+	land := reviewLandLine(sc, repo, h)
+	h.status = nil
+	write, err := prepareReview(repo, h, cur, a, land)
 	if err != nil {
 		return err
 	}
 	return write(w)
 }
 
+// ReviewPath is a file or directory of a repo, from its root, that narrows a branch's review to the diff of that path.
+// The zero value narrows nothing.
+type ReviewPath struct{ p string }
+
+// maxReviewPath is the longest ReviewPath in bytes.
+const maxReviewPath = 4096
+
+// ParseReviewPath is s as a ReviewPath, refused when it cannot name something inside the repo. git reads it
+// literally, so a glob or pathspec magic in it means itself.
+func ParseReviewPath(s string) (ReviewPath, error) {
+	var why string
+	switch {
+	case s == "":
+		why = "is empty"
+	case len(s) > maxReviewPath:
+		why = fmt.Sprintf("is longer than %d bytes", maxReviewPath)
+	case strings.ContainsFunc(s, unicode.IsControl):
+		why = "has a control character"
+	case strings.HasPrefix(s, "/"):
+		why = "is absolute: name it from the repo's root"
+	case slices.Contains(strings.Split(s, "/"), ".."):
+		why = `has a ".." element`
+	default:
+		return ReviewPath{p: s}, nil
+	}
+	return ReviewPath{}, sys.RefuseNoTry("path " + why)
+}
+
+func (p ReviewPath) String() string { return p.p }
+
 // WriteTaskBranch writes imported branch b of the task workspace slug of the repo at repo to w: its report, commit
 // list and diff from where it left HEAD, sanitized. It is emu review --task --branch without the state line and the
-// verify result, which the caller has from TaskReport. It records nothing: the reviewed-tip record is made only when
-// a person reads the branch at a terminal.
-func WriteTaskBranch(w io.Writer, repo string, slug repopkg.Slug, task repopkg.TaskName, b repopkg.BranchName, a Acceptance) error {
+// verify result, which the caller has from TaskReport; the status they make up still decides the land line. With path
+// it writes only the diff of that path, and refuses a path the diff does not touch. It never records the tip as
+// reviewed: only a person reading the branch at a terminal does.
+func WriteTaskBranch(w io.Writer, repo string, slug repopkg.Slug, task repopkg.TaskName, b repopkg.BranchName,
+	path ReviewPath, a Acceptance, v Verification) error {
 	ns := "refs/agent/" + slug.String()
 	heads, err := importedHeads(repo, ns)
 	if err != nil {
 		return err
 	}
-	for _, h := range heads {
-		if h.branch == b.String() {
-			return writeReview(w, repo, h, currentBranch(repo), a, taskScope(&task))
-		}
+	i := slices.IndexFunc(heads, func(h head) bool { return h.branch == b.String() })
+	if i < 0 {
+		return sys.Errorf("no imported branch %s under %s/*", sys.SanitizeLine(b.String()), ns)
 	}
-	return sys.Errorf("no imported branch %s under %s/*", sys.SanitizeLine(b.String()), ns)
+	if path != (ReviewPath{}) {
+		return writePathDiff(w, repo, heads[i], path)
+	}
+	a.analyses = loadAnalyses(v.Analyses) // the caller's TaskReport has just kept this branch's
+	sc := taskScope(&task)
+	sc.records(v)
+	// The status of every head, as in Review: saving the landed cache drops the pairs a run did not ask about.
+	h := withStatus(repo, withVerify(heads, v), loadReviewed(v.Reviewed), sc)[i]
+	h.verify = nil
+	return writeReview(w, repo, h, currentBranch(repo), a, sc)
+}
+
+// writePathDiff writes the diff of path alone, from where h left HEAD, to w, sanitized.
+func writePathDiff(w io.Writer, repo string, h head, path ReviewPath) error {
+	base, _, _, err := reviewRange(repo, h)
+	if err != nil {
+		return err
+	}
+	spec := ":(top,literal)" + path.p
+	// --quiet exits 1 when the two differ.
+	_, err = reviewOutput(repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv", allSubmodules,
+		base, h.sha, "--", spec)
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return sys.RefuseNoTry(fmt.Sprintf("the diff of branch %s does not touch %s",
+			sys.SanitizeLine(h.branch), sys.SanitizeLine(path.p)))
+	case !errors.As(err, &exit) || exit.ExitCode() != 1:
+		return sys.Errorf("git diff %s: %v", sys.SanitizeLine(h.branch), err)
+	}
+	if err := streamDiff(w, sys.OutputFence(), repo, base, h.sha, spec); err != nil {
+		return sys.Errorf("git diff %s: %v", sys.SanitizeLine(h.branch), err)
+	}
+	return nil
 }
 
 // diffIdle is how long git may go without producing a byte of the diff before it is killed. Time spent writing to the
@@ -313,12 +381,13 @@ func (i *idleReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// streamDiff writes `git diff --stat --patch base sha` to w, sanitized, inside the fence f.
-func streamDiff(w io.Writer, f sys.Fence, repo, base, sha string) error {
+// streamDiff writes `git diff --stat --patch base sha -- paths` to w, sanitized, inside the fence f.
+func streamDiff(w io.Writer, f sys.Fence, repo, base, sha string, paths ...string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", reviewArgv(repo, "diff", "--no-color", "--text", "--no-ext-diff", "--no-textconv",
-		allSubmodules, "--stat", "--stat-count=100", "--patch", base, sha)...)
+	args := append([]string{"diff", "--no-color", "--text", "--no-ext-diff", "--no-textconv",
+		allSubmodules, "--stat", "--stat-count=100", "--patch", base, sha, "--"}, paths...)
+	cmd := exec.CommandContext(ctx, "git", reviewArgv(repo, args...)...)
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.StdoutPipe()
 	if err != nil {

@@ -3,6 +3,7 @@ package taskctl
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/importer"
@@ -20,8 +22,13 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// maxReviewText caps the report and diff task_review returns for one branch.
-const maxReviewText = 256 << 10
+// task_review returns the text of one branch in parts of reviewPartBytes, and pages no more than maxReviewText of it.
+// Clients cut a tool result at about 10,000 tokens or 50,000 characters, and the first part comes with the branch's
+// entry, whose verify output alone can be 8 KiB.
+const (
+	reviewPartBytes = 16 << 10
+	maxReviewText   = 8 << 20
+)
 
 // argSpec is one argument of a tool. Every argument is a string.
 type argSpec struct {
@@ -119,15 +126,7 @@ func tools() []tool {
 			args: []argSpec{nameArg},
 			run:  (*Server).cancel,
 		},
-		{
-			name: "task_review",
-			desc: "The import report of each branch imported from a task of the bound repo, as emu review --task --json " +
-				"prints it, with the branches still at a commit the task was seeded with (none of its work) moved to " +
-				"unchanged, as task_result lists them; with branch, its entry (verify.base without command and output), " +
-				"commits and diff (at most 256 KiB). Runs no repo code and does not mark it reviewed: the owner does that.",
-			args: []argSpec{nameArg, {"branch", "an imported branch of the task, as task_result lists it", false}},
-			run:  (*Server).reviewTask,
-		},
+		reviewTool(),
 		{
 			name: "task_land_request",
 			desc: "Ask the owner to land an imported branch of a task of the bound repo. Lands and pushes nothing: emu " +
@@ -169,6 +168,22 @@ func sendTool() tool {
 				"host's version of the work after it was rebased or squash-merged (only for a task whose state is imported, " +
 				"never a waiting or failed one whose work did not come back; say so in text)", false}},
 		run: (*Server).send,
+	}
+}
+
+// reviewTool is task_review: emu review --task as data, a branch's text in parts.
+func reviewTool() tool {
+	return tool{
+		name: "task_review",
+		desc: "The import report of each branch imported from a task of the bound repo, as emu review --task --json " +
+			"prints it, with the branches still at a commit the task was seeded with (none of its work) moved to " +
+			"unchanged, as task_result lists them; with branch, its entry (verify.base without command and output), " +
+			"commits and diff, one of review.parts per call. Runs no repo code and does not mark it reviewed: " +
+			"the owner does that.",
+		args: []argSpec{nameArg, {"branch", "an imported branch of the task, as task_result lists it", false},
+			{"path", "with branch: a file or directory of the repo; the text is then only its diff", false},
+			{"part", "with branch: which part of the text to return, a whole number from 1 (default 1)", false}},
+		run: (*Server).reviewTask,
 	}
 }
 
@@ -517,11 +532,19 @@ func (s *Server) cancel(a map[string]string, rec *callRecord) (any, error) {
 	return s.afterVerb(name, &out)
 }
 
-// branchReviewDoc is task_review with a branch: its entry of the report, and the branch's report, commits and diff as
-// text, which is the session's.
+// branchReviewDoc is task_review with a branch: its entry of the report, and a part of the branch's text, which is the
+// session's. Branch is a reviewBranch for the first part of the whole text, else a branchTip.
 type branchReviewDoc struct {
-	Branch reviewBranch `json:"branch"`
-	Review reviewText   `json:"review"`
+	Branch any        `json:"branch"`
+	Review reviewText `json:"review"`
+}
+
+// branchTip is the branch beside a later part or a path's diff: enough to see that the tip has not moved, without
+// sending the verify output again.
+type branchTip struct {
+	Branch    string `json:"branch"`
+	Commit    string `json:"commit"`
+	Untrusted bool   `json:"untrusted"`
 }
 
 // reviewBranch is emu review --json's entry of a branch, except that the base run has no command and no output: the
@@ -546,8 +569,49 @@ type reviewBase struct {
 
 type reviewText struct {
 	Text      string `json:"text"`
-	Truncated bool   `json:"truncated"` // cut at 256 KiB
+	Part      int    `json:"part"`
+	Parts     int    `json:"parts"`
+	Truncated bool   `json:"truncated"` // the text is longer than maxReviewText
+	Path      string `json:"path,omitempty"`
 	Untrusted bool   `json:"untrusted"`
+}
+
+// reviewArgs is which part of which branch's text a task_review call asks for. The zero path is the whole branch.
+type reviewArgs struct {
+	branch repo.BranchName
+	path   importer.ReviewPath
+	part   int
+}
+
+// parseReviewArgs reads task_review's branch, path and part; nil without a branch, which path and part need.
+func parseReviewArgs(a map[string]string) (*reviewArgs, error) {
+	raw, ok := a["branch"]
+	if !ok {
+		for _, k := range []string{"path", "part"} {
+			if _, ok := a[k]; ok {
+				return nil, sys.RefuseNoTry(k + " needs branch: task_review takes it only with one")
+			}
+		}
+		return nil, nil
+	}
+	b, err := repo.ParseBranchName(raw)
+	if err != nil {
+		return nil, err
+	}
+	r := &reviewArgs{branch: b, part: 1}
+	if raw, ok := a["part"]; ok {
+		n, err := strconv.ParseUint(raw, 10, 31)
+		if err != nil || n == 0 {
+			return nil, sys.RefuseNoTry("part must be a whole number from 1")
+		}
+		r.part = int(n)
+	}
+	if raw, ok := a["path"]; ok {
+		if r.path, err = importer.ParseReviewPath(raw); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
 }
 
 func (s *Server) reviewTask(a map[string]string, rec *callRecord) (any, error) {
@@ -559,54 +623,126 @@ func (s *Server) reviewTask(a map[string]string, rec *callRecord) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, ok := a["branch"]
-	if !ok {
-		return task.ReviewOf(t, rep), nil
-	}
-	b, err := repo.ParseBranchName(raw)
+	r, err := parseReviewArgs(a)
 	if err != nil {
 		return nil, err
 	}
-	rec.branch = b.String()
-	i := slices.IndexFunc(rep.Branches, func(d importer.BranchDoc) bool { return d.Ref == b.String() })
+	if r == nil {
+		return task.ReviewOf(t, rep), nil
+	}
+	rec.branch = r.branch.String()
+	i := slices.IndexFunc(rep.Branches, func(d importer.BranchDoc) bool { return d.Ref == r.branch.String() })
 	if i < 0 {
-		return nil, sys.RefuseNoTry(fmt.Sprintf("task %s has no imported branch %s; task_review without a branch lists them", t.Name, b))
+		return nil, sys.RefuseNoTry(fmt.Sprintf("task %s has no imported branch %s; task_review without a branch lists them", t.Name, r.branch))
 	}
 	rec.commit = rep.Branches[i].Commit
 	if t.AtSeed(rec.commit) {
-		return nil, sys.RefuseNoTry(fmt.Sprintf("branch %s of task %s is still at a commit the task was seeded with: it holds none of the task's work", b, t.Name))
+		return nil, sys.RefuseNoTry(fmt.Sprintf("branch %s of task %s is still at a commit the task was seeded with: it holds none of the task's work", r.branch, t.Name))
 	}
-	d := reviewBranch{BranchDoc: rep.Branches[i], Verify: reviewVerify{VerifyDoc: rep.Branches[i].Verify}}
+	return s.reviewPage(t, *r, rep.Branches[i])
+}
+
+// reviewPage is the part r asks for of the text of task t's branch bd, beside the branch's entry.
+func (s *Server) reviewPage(t workspace.Task, r reviewArgs, bd importer.BranchDoc) (any, error) {
+	d := reviewBranch{BranchDoc: bd, Verify: reviewVerify{VerifyDoc: bd.Verify}}
 	d.VerifyTail = nil // the last lines of verify.output
 	if base := d.Verify.VerifyDoc.Base; base != nil {
 		d.Verify.Base = &reviewBase{VerifyDoc: *base}
 	}
-	w := &capWriter{max: maxReviewText}
-	if d.Verify.Output != "" {
-		_, _ = io.WriteString(w, "verify output: branch.verify.output in this result\n") // capWriter returns no error
+	whole := r.path == (importer.ReviewPath{})
+	w := &partWriter{size: reviewPartBytes, max: maxReviewText, want: r.part}
+	if whole && d.Verify.Output != "" {
+		// The first write is far below the cap, so it cannot fail.
+		_, _ = io.WriteString(w, "verify output: branch.verify.output in this result\n")
 	}
-	if err := s.review(t, b, w); err != nil {
+	// A full writer fails the write to stop git, which is not the caller's error.
+	if err := s.review(t, r.branch, r.path, w); err != nil && !w.truncated {
 		return nil, err
 	}
-	return branchReviewDoc{Branch: d,
-		Review: reviewText{Text: strings.ToValidUTF8(w.b.String(), "\uFFFD"), Truncated: w.cut, Untrusted: true}}, nil
-}
-
-// capWriter keeps the first max bytes written to it and notes that it dropped the rest.
-type capWriter struct {
-	b   bytes.Buffer
-	max int
-	cut bool
-}
-
-func (w *capWriter) Write(p []byte) (int, error) {
-	n := len(p)
-	if room := w.max - w.b.Len(); room < n {
-		w.cut = true
-		p = p[:max(room, 0)]
+	text, parts := w.result()
+	if r.part > parts {
+		return nil, sys.RefuseNoTry(fmt.Sprintf("part %d is past the end: the number of parts is %d", r.part, parts))
 	}
-	w.b.Write(p)
-	return n, nil
+	doc := branchReviewDoc{Branch: d, Review: reviewText{Text: text, Part: r.part, Parts: parts, Truncated: w.truncated,
+		Path: sys.SanitizeLine(r.path.String()), Untrusted: true}}
+	if r.part > 1 || !whole {
+		doc.Branch = branchTip{Branch: d.Branch, Commit: d.Commit, Untrusted: true}
+	}
+	return doc, nil
+}
+
+// partWriter cuts the text written to it into parts of at most size bytes (at least utf8.UTFMax) and keeps only part
+// want. A part ends at a line's end; a line longer than a part is cut between runes. It takes max bytes in all, then
+// fails.
+type partWriter struct {
+	size, max, want int
+	buf             []byte // the part being filled
+	part            []byte // part want, once another follows it
+	done            int    // parts before buf
+	total           int    // bytes taken
+	truncated       bool
+}
+
+var errTextFull = errors.New("the text is longer than task_review pages")
+
+func (w *partWriter) Write(p []byte) (n int, err error) {
+	if room := w.max - w.total; len(p) > room {
+		p, w.truncated, err = p[:room], true, errTextFull
+	}
+	n = len(p)
+	w.total += n
+	for len(p) > 0 {
+		if len(w.buf) == w.size {
+			w.cut()
+		}
+		k := min(len(p), w.size-len(w.buf))
+		w.buf = append(w.buf, p[:k]...)
+		p = p[k:]
+	}
+	return n, err
+}
+
+// cut ends the part in the full buf, and leaves what follows it to start the next one.
+func (w *partWriter) cut() {
+	end := bytes.LastIndexByte(w.buf, '\n') + 1
+	if end == 0 {
+		end = wholeRunes(w.buf)
+	}
+	w.done++
+	if w.done == w.want {
+		w.part = bytes.Clone(w.buf[:end])
+	}
+	w.buf = append(w.buf[:0], w.buf[end:]...)
+}
+
+// result is part want, empty when there is none, and how many parts the text has, at least 1. Call it once, after the
+// last write.
+func (w *partWriter) result() (string, int) {
+	last := w.buf
+	if w.truncated {
+		last = last[:wholeRunes(last)] // the cap may have split a rune
+	}
+	parts := w.done
+	if len(last) > 0 || parts == 0 {
+		parts++
+		if parts == w.want {
+			w.part = last
+		}
+	}
+	return string(w.part), parts
+}
+
+// wholeRunes is the length of b without a rune its end cuts short.
+func wholeRunes(b []byte) int {
+	for i := len(b) - 1; i >= 0 && i > len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return i
+			}
+			break
+		}
+	}
+	return len(b)
 }
 
 // landDoc is a recorded landing request. Branch is the session's name, so the whole is marked.

@@ -151,14 +151,16 @@ func TaskReport(c *config.Config, t workspace.Task) (importer.ReviewDoc, error) 
 	return importer.TaskReport(root, t.Slug, t.Name, acceptanceOf(p, root, false), verificationOf(c, p, root, t.Slug))
 }
 
-// TaskBranchReview writes the report, commits and diff of imported branch b of task t to w (importer.WriteTaskBranch),
-// recording nothing.
-func TaskBranchReview(c *config.Config, t workspace.Task, b repopkg.BranchName, w io.Writer) error {
+// TaskBranchReview writes the report, commits and diff of imported branch b of task t to w, or with path only the diff
+// of that path (importer.WriteTaskBranch), recording nothing.
+func TaskBranchReview(c *config.Config, t workspace.Task, b repopkg.BranchName, path importer.ReviewPath,
+	w io.Writer) error {
 	root, p, err := taskRepoPolicy(c, t)
 	if err != nil {
 		return err
 	}
-	return importer.WriteTaskBranch(w, root, t.Slug, t.Name, b, acceptanceOf(p, root, false))
+	a, v := acceptanceOf(p, root, false), verificationOf(c, p, root, t.Slug)
+	return importer.WriteTaskBranch(w, root, t.Slug, t.Name, b, path, a, v)
 }
 
 // taskRepoPolicy is the root of task t's repo, once it is known that the task and the repo are still what the record

@@ -16,6 +16,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `emu vm golden create --ui-automation on`. It is off by default. Where emu sets the image up by itself, no window opens
   and nothing is typed; in the manual step you approve one macOS dialog ([UI tests](docs/apple.md#ui-tests)). The guest
   scripts changed, so the next `emu vm golden provision` builds a new golden.
+- A lead can read a large diff: `task_review` returns a branch's text in parts of at most 16 KiB (`part`), and shows one
+  file or directory with `path`. `truncated` now means that the text is longer than the 8 MiB emu pages (#401).
 - `emu lead codex` and `emu lead omp` offer to log in when the profile has no login, instead of printing a command that
   the tool's screen then hides.
 - `emu lead` offers to set a missing `issues_repo` from a GitHub `origin`, so the lead and its tasks can read issues. A
@@ -83,6 +85,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   comparison shows nothing new, and send new failures back to the task at most two times (#393).
 - `task_review` with a branch holds the verify output once, so a lead loses less of a long diff to its client's cut. The
   base run has no command and no output there (#394).
+- `task_review` with a branch shows the `Land:` line only where `emu review` does, so not for a flagged, landed or pushed
+  branch (#402).
+- `emu denied` and `emu allowed` no longer credit later traffic to a session whose `emu run` was killed. It now ends when
+  its VM slot or subnet is used again, or at its deadline. The session record has a new `slot` event and a `deadline` on
+  `start` for this ([The session record](docs/reference/session-record.md#the-session-record), #403).
 
 ## [0.6.1] - 2026-12-23
 

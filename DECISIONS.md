@@ -4359,6 +4359,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `branch.verify.base` has no `command` and no `output`, and `branch` has no `verify_tail`. `review.text` is the
     report, commits and diff without the state line and verify result that the terminal command prints. Clients cut
     long results, and a repeated output cost the lead part of the diff. `emu review --json` is unchanged.
+  - **Amended (#402):** `review.text` takes its land line from the branch's status, as `emu review` does, so a flagged,
+    landed or pushed branch has none. A lead could read the line as advice to land a flagged branch.
+  - **Amended (#401, owner's decision):** `task_review` takes `path` and `part` with a branch. The text comes in parts of
+    at most 16 KiB, cut at line ends, up to 8 MiB in all; `path` limits it to the diff of one literal pathspec. Only
+    part 1 without `path` carries the branch's whole entry, so the verify output is sent once.
+    - **Reason:** clients document limits of about 10,000 tokens or 50,000 characters for a tool result, so the 256 KiB
+      this returned before was partly unread, and a lead has no shell to page it. The limits were not measured.
+    - **Rejected:** `part` alone (a lead pages through generated files to reach the code) and `path` alone (one large
+      file stays unreadable).
   - `task_land_request` checks that the branch is imported from the task and not landed, records the request with
     its tip, prints it on the server's output and returns `emu land --task NAME --branch B REPO` for the owner. It
     lands nothing.

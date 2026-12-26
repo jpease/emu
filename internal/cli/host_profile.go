@@ -23,6 +23,7 @@ import (
 	vmdriver "github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/hostprofile"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/task"
@@ -553,7 +554,9 @@ func serveInBackground(c *config.Config, repoArg string, lead tool.Tool, logPath
 	if err != nil {
 		return nil, err
 	}
-	review := func(t workspace.Task, b repo.BranchName, w io.Writer) error { return emu.TaskBranchReview(c, t, b, w) }
+	review := func(t workspace.Task, b repo.BranchName, p importer.ReviewPath, w io.Writer) error {
+		return emu.TaskBranchReview(c, t, b, p, w)
+	}
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return nil, err
 	}

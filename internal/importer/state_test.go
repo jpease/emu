@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,15 +272,121 @@ func TestWriteTaskBranchReadsOnlyItsTasksRefs(t *testing.T) {
 	feat, _ := repopkg.ParseBranchName("feat")
 	fix, _ := repopkg.ParseTaskName("fix")
 	var b strings.Builder
-	if err := WriteTaskBranch(&b, f.host, mine, fix, feat, noScan); err != nil || !strings.Contains(b.String(), "login.go") {
+	if err := WriteTaskBranch(&b, f.host, mine, fix, feat, ReviewPath{}, noScan, f.v); err != nil || !strings.Contains(b.String(), "login.go") {
 		t.Fatalf("WriteTaskBranch = %v:\n%s", err, b.String())
 	}
 	if want := "Land:    emu land --task fix --branch feat " + sys.ShellQuote(f.host); landAvailable && !strings.Contains(b.String(), want) {
 		t.Errorf("no task land line %q:\n%s", want, b.String())
 	}
 	secret, _ := repopkg.ParseBranchName("secret")
-	if err := WriteTaskBranch(io.Discard, f.host, mine, fix, secret, noScan); err == nil {
+	if err := WriteTaskBranch(io.Discard, f.host, mine, fix, secret, ReviewPath{}, noScan, f.v); err == nil {
 		t.Error("another workspace's branch was shown")
+	}
+}
+
+// The task branch text has the land line emu review prints, and none for a branch emu review offers no landing. Its
+// state line and verify result, which decide that, stay out.
+func TestWriteTaskBranchLandLineFollowsStatus(t *testing.T) {
+	t.Parallel()
+	const output = "verify-output-marker"
+	for name, tc := range map[string]struct {
+		exit          int
+		landed, offer bool
+	}{
+		"open":    {offer: true},
+		"flagged": {exit: 1},
+		"landed":  {landed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newStateFixture(t)
+			tip := f.commit(t, "a.txt")
+			f.v.Command, f.v.Push = "make test", true
+			r := VerifyResult{Commit: tip, Command: "make test", Key: f.v.Key(), Ran: true, Exit: tc.exit, Output: output}
+			if err := saveVerifyResults(f.v.Store, []VerifyResult{r}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.landed {
+				gitT(t, f.host, "merge", "-q", "--ff-only", tip)
+			}
+			task, _ := repopkg.ParseTaskName("fix")
+			feat, _ := repopkg.ParseBranchName("feat")
+			var b strings.Builder
+			if err := WriteTaskBranch(&b, f.host, f.slug, task, feat, ReviewPath{}, noScan, f.v); err != nil {
+				t.Fatal(err)
+			}
+			text := b.String()
+			want := ""
+			if tc.offer {
+				sc := taskScope(&task)
+				sc.records(f.v)
+				want = reviewLandLine(sc, f.host, head{branch: "feat"})
+			}
+			if !strings.Contains(text, "\n"+want+"Merge:   ") || (want == "" && strings.Contains(text, "\nLand:")) {
+				t.Errorf("want land line %q:\n%s", want, text)
+			}
+			report, _, _ := strings.Cut(text, "\n== commits\n")
+			report = strings.ToLower(report)
+			if strings.Contains(report, "state:") || strings.Contains(report, "verify") || strings.Contains(text, output) {
+				t.Errorf("text shows the state or the verify result:\n%s", text)
+			}
+		})
+	}
+}
+
+// With a path the task branch text is the diff of that file or directory alone: a name with a glob or pathspec magic
+// means itself, a deleted file shows, and a path the diff does not touch is refused.
+func TestWriteTaskBranchNarrowsToPath(t *testing.T) {
+	t.Parallel()
+	f := newStateFixture(t)
+	for _, name := range []string{"src/a.go", "src/b.go", "*.txt", "z.txt"} {
+		writeFile(t, f.agent, name)
+	}
+	gitT(t, f.agent, "rm", "-q", "f.txt")
+	f.commit(t, "other.go")
+	task, _ := repopkg.ParseTaskName("fix")
+	feat, _ := repopkg.ParseBranchName("feat")
+	all := []string{"a/src/a.go", "a/src/b.go", "a/*.txt", "a/z.txt", "a/f.txt", "a/other.go"}
+	for path, want := range map[string][]string{
+		"src":      {"a/src/a.go", "a/src/b.go"},
+		"src/":     {"a/src/a.go", "a/src/b.go"},
+		"src/a.go": {"a/src/a.go"},
+		"*.txt":    {"a/*.txt"},
+		"f.txt":    {"a/f.txt"},
+		"nope":     nil,
+		"src/*.go": nil,
+		":(glob)*": nil,
+	} {
+		p, err := ParseReviewPath(path)
+		if err != nil {
+			t.Fatalf("ParseReviewPath(%q) = %v", path, err)
+		}
+		var b strings.Builder
+		err = WriteTaskBranch(&b, f.host, f.slug, task, feat, p, noScan, f.v)
+		if (err != nil) != (want == nil) {
+			t.Errorf("path %q: error %v; want one: %v", path, err, want == nil)
+		}
+		text := b.String()
+		for _, file := range all {
+			if got := strings.Contains(text, "diff --git "+file+" "); got != slices.Contains(want, file) {
+				t.Errorf("path %q: shows %s = %v:\n%s", path, file, got, text)
+			}
+		}
+		if strings.Contains(text, "== commits") || strings.Contains(text, "Merge:") {
+			t.Errorf("path %q: the text holds more than the diff:\n%s", path, text)
+		}
+	}
+}
+
+func TestParseReviewPathRefusesWhatLeavesTheRepo(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{"", "/etc/passwd", "..", "../x", "a/../b", "a\x00b", "a\nb", strings.Repeat("a", maxReviewPath+1)} {
+		if _, err := ParseReviewPath(s); err == nil {
+			t.Errorf("ParseReviewPath(%.20q) passed", s)
+		}
+	}
+	if _, err := ParseReviewPath("a..b/...c"); err != nil {
+		t.Errorf("a name with dots was refused: %v", err)
 	}
 }
 
