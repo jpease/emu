@@ -146,9 +146,14 @@ What the tools return:
   record line names the draft and its SHA-256, never text.
 - `task_review` returns the `emu review --task --json` object with an `unchanged` list: seed-commit branches move there,
   as in `task_result` ([Unchanged branches](delegated-tasks.md#unchanged-branches)), and are refused as `branch`. With
-  `branch` it returns `{"branch": {...}, "review": {"text", "truncated", "untrusted": true}}`: the entry and the text of
-  `emu review --task NAME --branch B` (report, commits, diff, at most 256 KiB). It runs no repo code and does not mark
-  the branch reviewed; only a person at a terminal does.
+  `branch` it returns `{"branch": {...}, "review": {"text", "truncated", "untrusted": true}}`.
+  - `branch` is the entry of that branch, without `verify_tail`. Its `verify.base` has no `command` and no `output`; the
+    other fields of `verify.base`, and `verify.baseline`, are whole.
+  - `review.text` is the branch's report, commits and diff, at most 256 KiB. `truncated` is true when it was cut.
+  - `review.text` has no `state:` line and no verify result, unlike `emu review --task NAME --branch B`. The verify
+    output is in `branch.verify.output`, and the text's first line says so when there is output.
+
+  It runs no repo code and does not mark the branch reviewed; only a person at a terminal does.
 
 Waiting:
 

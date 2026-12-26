@@ -338,3 +338,27 @@ func TestReviewJSONListsAnIgnoredSubmodule(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewJSONCarriesTheBaseRunsOutput(t *testing.T) {
+	t.Parallel()
+	host, sha := importedBranch(t)
+	v := Verification{Command: "just check-repo", Store: filepath.Join(t.TempDir(), "s.json")}
+	base := VerifyResult{Commit: strings.Repeat("e", 40), Command: v.Command, Ran: true, Exit: 1, Output: "base broke"}
+	if err := saveVerifyResults(v.Store, []VerifyResult{
+		{Commit: sha, Command: v.Command, Key: v.Key(), Ran: true, Exit: 1, Output: "tip broke", Base: &base},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	heads, err := importedHeads(host, "refs/agent/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := reviewJSON(&out, host, "main", withVerify(heads, v), noScan, nil, ownScope); err != nil {
+		t.Fatal(err)
+	}
+	got := decodeReview(t, out.Bytes()).Branches[0].Verify.Base
+	if got == nil || got.Output != "base broke" || got.Command != v.Command {
+		t.Errorf("verify.base = %+v; want the base run's command and output", got)
+	}
+}

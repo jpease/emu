@@ -151,8 +151,8 @@ func TaskReport(c *config.Config, t workspace.Task) (importer.ReviewDoc, error) 
 	return importer.TaskReport(root, t.Slug, t.Name, acceptanceOf(p, root, false), verificationOf(c, p, root, t.Slug))
 }
 
-// TaskBranchReview writes imported branch b of task t to w as emu review --task --branch shows it (report, commits
-// and diff), recording nothing.
+// TaskBranchReview writes the report, commits and diff of imported branch b of task t to w (importer.WriteTaskBranch),
+// recording nothing.
 func TaskBranchReview(c *config.Config, t workspace.Task, b repopkg.BranchName, w io.Writer) error {
 	root, p, err := taskRepoPolicy(c, t)
 	if err != nil {

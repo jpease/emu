@@ -41,7 +41,7 @@ const maxMessage = 1 << 20
 // The MCP protocol versions the surface speaks; it answers an unknown one with the newest.
 var protocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
-// ReviewFunc writes imported branch b of task t as emu review --task --branch shows it (emu.TaskBranchReview).
+// ReviewFunc writes the report, commits and diff of imported branch b of task t (emu.TaskBranchReview).
 type ReviewFunc func(t workspace.Task, b repo.BranchName, w io.Writer) error
 
 // Server is the control surface of one repo: the work tree it serves, whose tasks are its main checkout's when it is a

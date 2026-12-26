@@ -69,6 +69,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   and stops unless you answer yes. Before, the session started at once and hid the failure (#380).
 - The lead's guide says what a failing base means. It has the lead report a flagged failure as unknown unless a test
   comparison shows nothing new, and send new failures back to the task at most two times (#393).
+- `task_review` with a branch holds the verify output once, so a lead loses less of a long diff to its client's cut. The
+  base run has no command and no output there (#394).
 
 ## [0.6.1] - 2026-12-23
 

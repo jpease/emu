@@ -276,9 +276,10 @@ func writeReview(w io.Writer, repo string, h head, cur string, a Acceptance, sc 
 	return write(w)
 }
 
-// WriteTaskBranch writes imported branch b of the task workspace slug of the repo at repo to w as emu review --task
-// --branch shows it: its report, commit list and diff from where it left HEAD, sanitized. It records nothing: the
-// reviewed-tip record is made only when a person reads the branch at a terminal.
+// WriteTaskBranch writes imported branch b of the task workspace slug of the repo at repo to w: its report, commit
+// list and diff from where it left HEAD, sanitized. It is emu review --task --branch without the state line and the
+// verify result, which the caller has from TaskReport. It records nothing: the reviewed-tip record is made only when
+// a person reads the branch at a terminal.
 func WriteTaskBranch(w io.Writer, repo string, slug repopkg.Slug, task repopkg.TaskName, b repopkg.BranchName, a Acceptance) error {
 	ns := "refs/agent/" + slug.String()
 	heads, err := importedHeads(repo, ns)

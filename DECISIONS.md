@@ -4351,6 +4351,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Results** are JSON objects. One holding session text, and every refusal, carries `"untrusted": true`.
   - `task_review` with a branch returns the text `emu review --task --branch` prints, at most 256 KiB, and does not
     record the branch as reviewed.
+  - **Amended (#394):** the result holds the branch's verify output once, in `branch.verify.output`:
+    `branch.verify.base` has no `command` and no `output`, and `branch` has no `verify_tail`. `review.text` is the
+    report, commits and diff without the state line and verify result that the terminal command prints. Clients cut
+    long results, and a repeated output cost the lead part of the diff. `emu review --json` is unchanged.
   - `task_land_request` checks that the branch is imported from the task and not landed, records the request with
     its tip, prints it on the server's output and returns `emu land --task NAME --branch B REPO` for the owner. It
     lands nothing.

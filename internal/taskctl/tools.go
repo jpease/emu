@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"strconv"
@@ -122,8 +123,8 @@ func tools() []tool {
 			name: "task_review",
 			desc: "The import report of each branch imported from a task of the bound repo, as emu review --task --json " +
 				"prints it, with the branches still at a commit the task was seeded with (none of its work) moved to " +
-				"unchanged, as task_result lists them; with branch, that branch's report, commits and diff as text (at " +
-				"most 256 KiB). Runs no repo code, and does not mark the branch reviewed: that record is the owner's, at a terminal.",
+				"unchanged, as task_result lists them; with branch, its entry (verify.base without command and output), " +
+				"commits and diff (at most 256 KiB). Runs no repo code and does not mark it reviewed: the owner does that.",
 			args: []argSpec{nameArg, {"branch", "an imported branch of the task, as task_result lists it", false}},
 			run:  (*Server).reviewTask,
 		},
@@ -516,11 +517,31 @@ func (s *Server) cancel(a map[string]string, rec *callRecord) (any, error) {
 	return s.afterVerb(name, &out)
 }
 
-// branchReviewDoc is task_review with a branch: its entry of the report, and the text emu review --task --branch
-// prints for it, which is the session's (commits, paths, diff).
+// branchReviewDoc is task_review with a branch: its entry of the report, and the branch's report, commits and diff as
+// text, which is the session's.
 type branchReviewDoc struct {
-	Branch importer.BranchDoc `json:"branch"`
-	Review reviewText         `json:"review"`
+	Branch reviewBranch `json:"branch"`
+	Review reviewText   `json:"review"`
+}
+
+// reviewBranch is emu review --json's entry of a branch, except that the base run has no command and no output: the
+// command is the branch's, and the output is long enough that a client would cut the diff to fit it. The outer Verify
+// and Base replace the embedded fields of the same name.
+type reviewBranch struct {
+	importer.BranchDoc
+	Verify reviewVerify `json:"verify"`
+}
+
+type reviewVerify struct {
+	importer.VerifyDoc
+	Base *reviewBase `json:"base"`
+}
+
+// reviewBase is a base run; Command and Output stay empty, which leaves them out of the result.
+type reviewBase struct {
+	importer.VerifyDoc
+	Command string `json:"command,omitempty"`
+	Output  string `json:"output,omitempty"`
 }
 
 type reviewText struct {
@@ -555,11 +576,19 @@ func (s *Server) reviewTask(a map[string]string, rec *callRecord) (any, error) {
 	if t.AtSeed(rec.commit) {
 		return nil, sys.RefuseNoTry(fmt.Sprintf("branch %s of task %s is still at a commit the task was seeded with: it holds none of the task's work", b, t.Name))
 	}
+	d := reviewBranch{BranchDoc: rep.Branches[i], Verify: reviewVerify{VerifyDoc: rep.Branches[i].Verify}}
+	d.VerifyTail = nil // the last lines of verify.output
+	if base := d.Verify.VerifyDoc.Base; base != nil {
+		d.Verify.Base = &reviewBase{VerifyDoc: *base}
+	}
 	w := &capWriter{max: maxReviewText}
+	if d.Verify.Output != "" {
+		_, _ = io.WriteString(w, "verify output: branch.verify.output in this result\n") // capWriter returns no error
+	}
 	if err := s.review(t, b, w); err != nil {
 		return nil, err
 	}
-	return branchReviewDoc{Branch: rep.Branches[i],
+	return branchReviewDoc{Branch: d,
 		Review: reviewText{Text: strings.ToValidUTF8(w.b.String(), "\uFFFD"), Truncated: w.cut, Untrusted: true}}, nil
 }
 
