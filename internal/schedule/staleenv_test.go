@@ -1,7 +1,6 @@
 package schedule
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,22 +9,6 @@ import (
 
 	"github.com/jpease/emu/internal/sys"
 )
-
-// fakeEndpoint stands for Docker's config: the current context reaches current, colima reaches colima.sock, and
-// nothing else exists. A host answers for itself.
-func fakeEndpoint(current string) func(host, dockerContext string) (string, error) {
-	return func(host, dockerContext string) (string, error) {
-		switch {
-		case host != "":
-			return host, nil
-		case dockerContext == "":
-			return current, nil
-		case dockerContext == "colima":
-			return "unix:///colima.sock", nil
-		}
-		return "", errors.New("context " + dockerContext + " not found")
-	}
-}
 
 // capturedWith is the environment launchd reads back from a job plist that captured env.
 func capturedWith(t *testing.T, env ...string) map[string]string {
@@ -38,7 +21,7 @@ func capturedWith(t *testing.T, env ...string) map[string]string {
 	return captured
 }
 
-// The effective docker endpoint and EMU_* values decide, not the text of the shell's variables.
+// The resolved EMU_* values decide, not the text of the shell's variables.
 func TestStaleEnvComparesEffectiveValues(t *testing.T) {
 	home := t.TempDir()
 	state := filepath.Join(home, "s")
@@ -51,25 +34,17 @@ func TestStaleEnvComparesEffectiveValues(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		plist   []string
-		current string
 		environ []string
 		want    []string
 	}{
-		"same endpoint, plist host":             {[]string{"DOCKER_HOST=unix:///a.sock"}, "unix:///a.sock", nil, nil},
-		"same endpoint, plist context":          {[]string{"DOCKER_CONTEXT=colima"}, "unix:///colima.sock", nil, nil},
-		"shell variables do not matter":         {[]string{"DOCKER_CONTEXT=colima"}, "unix:///colima.sock", []string{"DOCKER_HOST=unix:///z.sock", "DOCKER_CONTEXT=other"}, nil},
-		"other endpoint, plist host":            {[]string{"DOCKER_HOST=unix:///a.sock"}, "unix:///b.sock", nil, []string{"DOCKER_HOST"}},
-		"other endpoint, plist context":         {[]string{"DOCKER_CONTEXT=colima"}, "unix:///a.sock", nil, []string{"DOCKER_CONTEXT"}},
-		"context gone":                          {[]string{"DOCKER_CONTEXT=old"}, "unix:///a.sock", nil, []string{"DOCKER_CONTEXT"}},
-		"no docker variable follows the config": {nil, "unix:///a.sock", []string{"DOCKER_HOST=unix:///z.sock"}, nil},
-		"emu path same":                         {[]string{"EMU_STATE=" + state}, "", []string{"EMU_STATE=" + state}, nil},
-		"emu path is the default":               {[]string{"EMU_STATE=" + defState}, "", nil, nil},
-		"emu path moved":                        {[]string{"EMU_STATE=" + state}, "", []string{"EMU_STATE=" + defState}, []string{"EMU_STATE"}},
-		"emu path unset in plist, set now":      {nil, "", []string{"EMU_CONFIG=/c"}, []string{"EMU_CONFIG"}},
-		"emu path missing":                      {[]string{"EMU_TMP=" + filepath.Join(home, "gone")}, "", []string{"EMU_TMP=" + filepath.Join(home, "gone")}, []string{"EMU_TMP"}},
-		"all moved":                             {[]string{"DOCKER_HOST=unix:///a.sock", "EMU_STATE=" + state}, "unix:///b.sock", []string{"EMU_STATE=" + defState}, []string{"DOCKER_HOST", "EMU_STATE"}},
+		"docker variables an older emu captured": {[]string{"DOCKER_HOST=unix:///a.sock", "DOCKER_CONTEXT=old"}, nil, nil},
+		"emu path same":                          {[]string{"EMU_STATE=" + state}, []string{"EMU_STATE=" + state}, nil},
+		"emu path is the default":                {[]string{"EMU_STATE=" + defState}, nil, nil},
+		"emu path moved":                         {[]string{"DOCKER_HOST=unix:///a.sock", "EMU_STATE=" + state}, []string{"EMU_STATE=" + defState}, []string{"EMU_STATE"}},
+		"emu path unset in plist, set now":       {nil, []string{"EMU_CONFIG=/c"}, []string{"EMU_CONFIG"}},
+		"emu path missing":                       {[]string{"EMU_TMP=" + filepath.Join(home, "gone")}, []string{"EMU_TMP=" + filepath.Join(home, "gone")}, []string{"EMU_TMP"}},
 	} {
-		cur := Effective{Home: home, Environ: tc.environ, Endpoint: fakeEndpoint(tc.current)}
+		cur := Effective{Home: home, Environ: tc.environ}
 		if got := StaleEnv(capturedWith(t, tc.plist...), cur); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: StaleEnv = %v; want %v", name, got, tc.want)
 		}
@@ -81,23 +56,18 @@ func TestStaleEnvEdges(t *testing.T) {
 	if err != nil || len(captured) != 0 {
 		t.Errorf("plist without an environment: %v, %v", captured, err)
 	}
-	cur := Effective{Home: t.TempDir(), Endpoint: fakeEndpoint("unix:///a.sock")}
-	if got := StaleEnv(captured, cur); len(got) != 0 {
+	if got := StaleEnv(captured, Effective{Home: t.TempDir()}); len(got) != 0 {
 		t.Errorf("no environment: %v", got)
 	}
 	if _, err := plistEnv([]byte("<plist><dict><key>EnvironmentVariables</key><dict><key>A</key>")); err == nil {
 		t.Error("truncated plist accepted")
 	}
-	failing := Effective{Home: cur.Home, Endpoint: func(string, string) (string, error) { return "", errors.New("no docker") }}
-	if got := StaleEnv(capturedWith(t, "DOCKER_HOST=unix:///a.sock"), failing); len(got) != 0 {
-		t.Errorf("unreadable current context is no verdict: %v", got)
-	}
 }
 
 func TestListNamesStaleEnvironment(t *testing.T) {
 	h, _, out := testHost(t)
-	h.Endpoint = fakeEndpoint("unix:///a.sock")
-	h.Environ = []string{"DOCKER_HOST=unix:///a.sock"}
+	state := t.TempDir()
+	h.Environ = []string{"EMU_STATE=" + state}
 	if err := Add(h, mustParseAdd(t, "nightly", "--every", "6h", "--yes", "--", "claude")); err != nil {
 		t.Fatal(err)
 	}
@@ -105,17 +75,12 @@ func TestListNamesStaleEnvironment(t *testing.T) {
 	if err := List(h, false); err != nil || strings.Contains(out.String(), "stale") {
 		t.Fatalf("fresh plist: %v\n%s", err, out)
 	}
-	h.Environ = []string{"DOCKER_HOST=unix:///other.sock"} // the shell differs, the effective endpoint does not
-	out.Reset()
-	if err := List(h, false); err != nil || strings.Contains(out.String(), "stale") {
-		t.Fatalf("another shell, same effective endpoint: %v\n%s", err, out)
-	}
-	h.Endpoint = fakeEndpoint("unix:///b.sock") // docker's current context moved
+	h.Environ = []string{"EMU_STATE=" + t.TempDir()}
 	out.Reset()
 	if err := List(h, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "stale environment: DOCKER_HOST changed; remove and add the schedule again\n    try: emu schedule rm nightly"; !strings.Contains(out.String(), want) {
+	if want := "stale environment: EMU_STATE changed; remove and add the schedule again\n    try: emu schedule rm nightly"; !strings.Contains(out.String(), want) {
 		t.Errorf("ls lacks %q:\n%s", want, out)
 	}
 	out.Reset()

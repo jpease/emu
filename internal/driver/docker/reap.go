@@ -398,8 +398,8 @@ func (g *floorGuard) tick() {
 }
 
 // unreachableNote is the one log line for a reap that cannot reach Docker when a daemon was expected: the environment
-// names one (DOCKER_HOST, DOCKER_CONTEXT). "" when it did not, which is Docker Desktop not running. A
-// LaunchAgent that lacks the owner's variables looks at the default daemon; just install copies them into its plist.
+// names one (DOCKER_HOST, DOCKER_CONTEXT). "" when it did not, which is the default daemon not running. It matters on a
+// Linux host only: a cron job or systemd timer that lacks the owner's variables looks at the default daemon.
 func unreachableNote(getenv func(string) string, err error) string {
 	for _, k := range []string{"DOCKER_HOST", "DOCKER_CONTEXT"} {
 		if v := getenv(k); v != "" {

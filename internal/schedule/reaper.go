@@ -14,9 +14,8 @@ const ReapLabel = "com.emu.reap"
 const reapEvery = 10 * time.Second
 
 // ReapJob is the reaper's LaunchAgent: `emu reap` (emu is the installed binary's path) every 10 seconds, also at load,
-// and not throttled as a Background process would be. environ is the owner's environment (KEY=VALUE): the job keeps
-// DOCKER_HOST, DOCKER_CONTEXT and the EMU_* variables, except the two that turn on diagnostics, so it looks at the
-// daemon and state the owner's shell does. path is the PATH it runs with and log its stdout and stderr.
+// and not throttled as a Background process would be. environ is the owner's environment (KEY=VALUE): the job keeps the
+// EMU_* variables, except the two that turn on diagnostics, so it looks at the state the owner's shell does. path is the PATH it runs with and log its stdout and stderr.
 func ReapJob(emu, path string, environ []string, log string) Job {
 	var env []string
 	for _, kv := range envPairs(environ) {

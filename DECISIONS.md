@@ -2748,6 +2748,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** `ls` and `emu run` give the same answer from any shell. A change of Docker's current context, or of
   the `EMU_*` directories, shows as stale at once.
 - **Rejected:** Comparing with what `emu schedule add` would capture from the shell: still depends on the shell.
+- **Amended (#384):** the plists carry `EMU_*` only, and staleness compares only those. LaunchAgents exist only on
+  macOS, where emu uses no Docker (D-512). So `DOCKER_HOST` and `DOCKER_CONTEXT` are neither captured nor checked, and
+  one an older emu captured is ignored. The unreachable-daemon line of `emu reap` stays for a Linux host's cron job or
+  systemd timer.
 
 ### A bare name that is both a subdirectory and a workspace or repo name is refused (#221) {#D-096}
 
@@ -5634,6 +5638,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#112, D-511):** `emu-keyproxy` and `emu-mcpgw` are no longer installed. `emu install` names either when an
   earlier emu left it in `~/.local/bin` and leaves it; `just uninstall` lists and removes them after the installed
   files, and the test keeps that list equal to the installed files followed by those two.
+- **Amended (#384):** the reaper's plist copies no `DOCKER_HOST` or `DOCKER_CONTEXT`: emu uses no Docker on macOS
+  (D-512).
 
 ### Verify reaches emu's read-only registry proxy and nothing else (#15, replaces D-056's `--network none`) {#D-181}
 

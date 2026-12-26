@@ -27,6 +27,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- The LaunchAgents of schedules and of `com.emu.reap` no longer copy `DOCKER_HOST` or `DOCKER_CONTEXT`, and emu no
+  longer reports them as stale. emu uses no Docker on macOS.
 - Refusals, warnings, notes and `emu doctor` lines are much shorter: what happened first, then only what you need to
   act. Scripts that match message text need updating.
 - `emu lead` prints less before the tool starts: what limits tasks is one note with a line each, with

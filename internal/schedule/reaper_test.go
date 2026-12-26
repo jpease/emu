@@ -11,7 +11,7 @@ func TestReapJobRunsEmuReapEveryTenSecondsFromLoad(t *testing.T) {
 	if !slices.Equal(j.Argv, []string{"/h/.local/bin/emu", "reap"}) || j.Label != "com.emu.reap" {
 		t.Fatalf("job = %+v", j)
 	}
-	if want := []string{"DOCKER_CONTEXT=desktop", "EMU_STATE=/s"}; !slices.Equal(j.Env, want) {
+	if want := []string{"EMU_STATE=/s"}; !slices.Equal(j.Env, want) {
 		t.Errorf("env = %v, want %v", j.Env, want)
 	}
 	p := j.Plist()

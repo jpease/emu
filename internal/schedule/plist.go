@@ -91,13 +91,13 @@ func xmlSafe(s string) bool {
 }
 
 // envPairs picks from environ (KEY=VALUE, as os.Environ gives it) the variables a schedule's job and the reaper must
-// share with the owner's shell: DOCKER_HOST and DOCKER_CONTEXT (which daemon) and EMU_* (which state and config). PATH
-// is not among them; the job has its own. The result is sorted by name.
+// share with the owner's shell: EMU_* (which state and config). PATH is not among them; the job has its own. The result
+// is sorted by name.
 func envPairs(environ []string) []string {
 	var r []string
 	for _, kv := range environ {
 		k, v, ok := strings.Cut(kv, "=")
-		if ok && v != "" && (k == "DOCKER_HOST" || k == "DOCKER_CONTEXT" || strings.HasPrefix(k, "EMU_")) {
+		if ok && v != "" && strings.HasPrefix(k, "EMU_") {
 			r = append(r, kv)
 		}
 	}

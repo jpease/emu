@@ -126,16 +126,15 @@ no schedules; 'emu schedule add --help' describes adding one
 
 - **Signals:** a tick forwards SIGTERM and SIGHUP (launchd's `bootout`) to its `emu run`, which ends its session on
   either. SIGKILL of `emu run` is not covered.
-- **Environment:** the plist carries `PATH` and, if set at `emu schedule add`, `DOCKER_HOST`, `DOCKER_CONTEXT` and every
-  `EMU_*` variable, so a tick uses your shell's state and config. `just install` does the same for `com.emu.reap`. No
-  macOS session uses Docker, but the two `DOCKER_*` variables are still copied and checked for staleness.
-  - `emu run` warns on stderr when `com.emu.reap` is not loaded or its captured `DOCKER_HOST`, `DOCKER_CONTEXT` or
-    `EMU_*` no longer match what emu uses now: every time at a terminal, once per warning in unattended runs
-    (`reap-warned` in the state directory, until it clears).
+- **Environment:** the plist carries `PATH` and, if set at `emu schedule add`, every `EMU_*` variable, so a tick uses
+  your shell's state and config. `just install` does the same for `com.emu.reap`.
+  - `emu run` warns on stderr when `com.emu.reap` is not loaded or its captured `EMU_*` no longer match what emu uses
+    now: every time at a terminal, once per warning in unattended runs (`reap-warned` in the state directory, until it
+    clears).
   - `emu schedule ls` names stale variables (`stale environment: ... changed`; `stale_env` in `--json`). Fix with
     `emu schedule rm NAME` and `add` again, or `just install` for the reaper.
-  - Staleness compares effective values: the Docker endpoint the plist reaches against the current context's, and its
-    `EMU_*` values against those emu resolves now (a named `EMU_*` directory must still exist).
+  - Staleness compares effective values: the plist's `EMU_*` values against those emu resolves now (a named `EMU_*`
+    directory must still exist).
 - **reap:** `emu reap` cleans up what dead sessions leave behind
   ([Session watchers](../reference/environment.md#session-watchers) lists what, and for which instance).
   - The LaunchAgent logs an error it exits with once until it clears or changes (`reap-error` in the state directory).

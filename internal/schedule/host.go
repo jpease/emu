@@ -33,9 +33,7 @@ type Host struct {
 	Home     string
 	StateDir string
 	Path     string   // PATH the jobs run with
-	Environ  []string // the process environment (KEY=VALUE); the schedule's plist keeps the docker and EMU_* variables
-	// Endpoint resolves the docker endpoint of a DOCKER_HOST and DOCKER_CONTEXT pair for ls's stale check; nil skips it.
-	Endpoint func(host, dockerContext string) (string, error)
+	Environ  []string // the process environment (KEY=VALUE); the schedule's plist keeps the EMU_* variables
 	Agents   Agents
 	Console  sys.Console
 	Out      io.Writer
@@ -87,7 +85,7 @@ func StdHost(c *config.Config) (Host, error) {
 	}
 	return Host{
 		Home: home, StateDir: stateDir, Path: os.Getenv("PATH"), Environ: os.Environ(),
-		Agents: agents, Console: sys.StdConsole(), Out: os.Stdout, Now: time.Now, Endpoint: dockerEndpoint,
+		Agents: agents, Console: sys.StdConsole(), Out: os.Stdout, Now: time.Now,
 		Repo: func(arg string) (string, error) {
 			root, err := repo.ResolveRepo(context.Background(), arg)
 			return root.String(), err
@@ -341,8 +339,8 @@ type Listed struct {
 	Paused bool `json:"paused"`
 	// PausedReason is why it is paused: "last import refused", or the abnormal endings that paused it; omitted when not.
 	PausedReason string `json:"paused_reason,omitempty"`
-	// StaleEnv names the DOCKER_HOST, DOCKER_CONTEXT and EMU_* variables the plist captured that no longer match what
-	// emu uses now: another docker endpoint, another EMU_* value, or a missing EMU_* directory (#235); omitted when none.
+	// StaleEnv names the EMU_* variables the plist captured that no longer match what emu uses now: another value, or a
+	// missing EMU_* directory (#235); omitted when none.
 	StaleEnv []string `json:"stale_env,omitempty"`
 }
 
@@ -418,7 +416,7 @@ func (h Host) staleEnv(name string) []string {
 	if err != nil {
 		return nil
 	}
-	return StaleEnv(captured, Effective{Home: h.Home, Environ: h.Environ, Endpoint: h.Endpoint})
+	return StaleEnv(captured, Effective{Home: h.Home, Environ: h.Environ})
 }
 
 // lsDetails are the lines ls adds for what a schedule skips or notifies about: nothing for a plain one.

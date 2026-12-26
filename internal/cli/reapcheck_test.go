@@ -35,26 +35,13 @@ func TestReapNotLoadedWarning(t *testing.T) {
 
 func TestReapStaleWarning(t *testing.T) {
 	captured := map[string]string{"DOCKER_HOST": "unix:///a.sock"}
-	endpoint := func(current string) func(host, dockerContext string) (string, error) {
-		return func(host, _ string) (string, error) {
-			if host != "" {
-				return host, nil
-			}
-			return current, nil
-		}
-	}
-	cur := schedule.Effective{Home: t.TempDir(), Endpoint: endpoint("unix:///a.sock")}
+	cur := schedule.Effective{Home: t.TempDir()}
 	if got := reapStaleWarning(captured, cur); got != "" {
-		t.Errorf("same effective endpoint: %q", got)
+		t.Errorf("a docker variable an older emu captured: %q", got)
 	}
-	cur.Environ = []string{"DOCKER_HOST=unix:///z.sock", "HOME=/h"} // the shell's text does not matter
-	if got := reapStaleWarning(captured, cur); got != "" {
-		t.Errorf("another shell, same effective endpoint: %q", got)
-	}
-	cur.Endpoint = endpoint("unix:///b.sock")
 	cur.Environ = []string{"EMU_STATE=/s"}
 	got := reapWarning(fakeAgents{loaded: true, env: captured}, cur)
-	if !strings.Contains(got, "com.emu.reap has an old DOCKER_HOST, EMU_STATE") || !strings.Contains(got, "just install") {
+	if !strings.Contains(got, "com.emu.reap has an old EMU_STATE:") || !strings.Contains(got, "just install") {
 		t.Errorf("stale environment: %q", got)
 	}
 	if got := reapWarning(fakeAgents{loaded: true, envErr: fs.ErrNotExist}, cur); got != "" {

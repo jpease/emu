@@ -20,9 +20,9 @@ func reapNotLoadedWarning(a schedule.Agents) string {
 	return reapAgent + " is not loaded: nothing stops this session if emu run is killed\n" + reapInstallTry()
 }
 
-// reapStaleWarning is the text emu run warns with when the reap agent's captured environment holds a DOCKER_HOST,
-// DOCKER_CONTEXT or EMU_* that no longer matches what emu uses now (cur): the reaper then looks at another daemon or
-// state than this session. "" when they match.
+// reapStaleWarning is the text emu run warns with when the reap agent's captured environment holds an EMU_* value that
+// no longer matches what emu uses now (cur): the reaper then looks at another state than this session. "" when they
+// match.
 func reapStaleWarning(captured map[string]string, cur schedule.Effective) string {
 	stale := schedule.StaleEnv(captured, cur)
 	if len(stale) == 0 {

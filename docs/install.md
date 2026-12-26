@@ -53,7 +53,7 @@ Run `emu install` from the directory that holds the binaries (an unpacked releas
 together: emu finds `emu-vm`, `emu-confirm`, `emu-taskctl` and the `emu-precheck-*` helpers beside itself.
 
 When emu already runs from `~/.local/bin` it copies nothing. Either way it loads the `com.emu.reap` LaunchAgent again
-with the `DOCKER_HOST`, `DOCKER_CONTEXT` and `EMU_*` settings of your shell. The agent runs `emu reap` every 10 seconds, which stops sessions that outlive their deadline.
+with the `EMU_*` settings of your shell. The agent runs `emu reap` every 10 seconds, which stops sessions that outlive their deadline.
 
 Two things are shared by the whole machine, so by two clones of emu:
 

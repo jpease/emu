@@ -77,7 +77,7 @@ func TestInstallCopiesTheBinariesAndLoadsTheReaperAfterUnloadingTheOldOne(t *tes
 	if !slices.Equal(j.Argv, []string{filepath.Join(dst, "emu"), "reap"}) || j.Label != "com.emu.reap" || !j.RunAtLoad || !j.Interactive {
 		t.Errorf("job = %+v", j)
 	}
-	if want := []string{"DOCKER_HOST=unix:///d.sock", "EMU_STATE=/s"}; !slices.Equal(j.Env, want) {
+	if want := []string{"EMU_STATE=/s"}; !slices.Equal(j.Env, want) {
 		t.Errorf("job env = %v, want %v (the diagnostics switches and the rest of the environment stay out)", j.Env, want)
 	}
 	if j.Log != "/logs/emu-reap.log" {

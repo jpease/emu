@@ -546,13 +546,13 @@ func TestRemoveWithLiveSession(t *testing.T) {
 }
 
 func TestPlistEnvironment(t *testing.T) {
-	environ := []string{"PATH=/x", "HOME=/h", "EMU_STATE=/s t", "DOCKER_HOST=unix:///d.sock", "DOCKER_CONTEXT=", "EMU_CONFIG=/c&d"}
-	want := []string{"DOCKER_HOST=unix:///d.sock", "EMU_CONFIG=/c&d", "EMU_STATE=/s t"}
+	environ := []string{"PATH=/x", "HOME=/h", "EMU_STATE=/s t", "DOCKER_HOST=unix:///d.sock", "DOCKER_CONTEXT=desktop", "EMU_CONFIG=/c&d"}
+	want := []string{"EMU_CONFIG=/c&d", "EMU_STATE=/s t"}
 	if got := envPairs(environ); !slices.Equal(got, want) {
 		t.Fatalf("envPairs = %q, want %q", got, want)
 	}
 	j := Job{Label: "l", Argv: []string{"e"}, When: When{At: "03:05"}, Path: "/p", Log: "/log", Env: envPairs(environ)}
-	for _, frag := range []string{"<key>DOCKER_HOST</key>\n\t\t<string>unix:///d.sock</string>", "<string>/c&amp;d</string>", "<key>EMU_STATE</key>"} {
+	for _, frag := range []string{"<string>/c&amp;d</string>", "<key>EMU_STATE</key>"} {
 		if !strings.Contains(j.plist(), frag) {
 			t.Errorf("plist lacks %q:\n%s", frag, j.plist())
 		}
@@ -568,6 +568,9 @@ func TestPlistEnvironment(t *testing.T) {
 	data, _ := os.ReadFile(h.Agents.Definition(Label("nightly")))
 	if !strings.Contains(string(data), "<key>EMU_STATE</key>") {
 		t.Errorf("add did not store EMU_STATE in the plist:\n%s", data)
+	}
+	if strings.Contains(string(data), "DOCKER_") {
+		t.Errorf("add stored a docker variable in the plist:\n%s", data)
 	}
 }
 
