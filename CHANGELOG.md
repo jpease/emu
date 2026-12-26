@@ -48,6 +48,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   guest's Python 3.9 is the fallback.
 - The host version mismatch prompt of `emu run` is laid out as a comparison, says which version emu has tested, and
   lists the rebuild last: **2** now keeps the version and stops asking, **3** matches the host.
+- The release tarball's `emu-vm` is built with the macOS 27 SDK, so `emu vm golden create` needs no manual Setup
+  Assistant step when the host and the restore image are macOS 27 or newer (#399).
 
 ### Fixed
 

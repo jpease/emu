@@ -9,8 +9,9 @@ container route, upgrading, uninstalling and troubleshooting.
 
 - **macOS on Apple silicon.** The one tarball is built for `darwin_arm64`. There is no Linux or Intel Mac build.
 - Nothing else to install: no Go, `just`, Xcode or Docker. Sessions, the proxy and `emu build` all run in Linux VMs.
-- The tarball's `emu-vm` is built without the macOS 27 SDK, so `emu vm golden create` needs its manual Setup Assistant
-  step ([Setting up the base image](apple.md#setting-up-the-base-image)).
+- The tarball's `emu-vm` can set up the macOS base image with no manual Setup Assistant step when the host and the
+  restore image are macOS 27 or newer ([Setting up the base image](apple.md#setting-up-the-base-image)). The v0.6.1
+  tarball and earlier cannot: theirs is built without the macOS 27 SDK.
 - `emu doctor` reports a missing Xcode or Swift 6 as `skipped` (optional).
 
 ### Building from source

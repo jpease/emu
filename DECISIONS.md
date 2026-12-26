@@ -9862,11 +9862,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     installed macOS, because macOS takes the account on its first boot only: the unbooted install stays for the next
     try. The boot has 10 minutes to answer ssh, and the key 2 more to reach the disk.
   - **The build.** The code is compiled only when the SDK's Virtualization module has version 260 or higher (308 in the
-    27.3 SDK, 259 in 26.5). The Swift version does not say which SDK is used. On 2026-12-22 GitHub's image manifests
-    gave `macos-latest`, which CI and the release workflow use, macOS 26.7.3 with SDKs up to 26.5. So a release's
-    `emu-vm` cannot do this. It says so when `golden create` runs, the release workflow prints a warning, and
-    docs/install.md states it. The runner label `xcode-27` (macOS 27.0.1, SDKs 27.0 to 27.3) would build it; moving the
-    release there is the owner's decision.
+    27.3 SDK, 259 in 26.5). The Swift version does not say which SDK is used.
   - **The password.** emu makes it, and gives it to `emu-vm` and to `admin-setup.sh --password-stdin` on standard input.
     ssh gets it from an `SSH_ASKPASS` program that reads a named pipe. On the host it is in no argument, environment
     variable, file or log. In the guest `dscl` still takes it as an argument, as in the manual step.
@@ -9891,6 +9887,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Pinning the key `ssh-keyscan` prints: that is trust on first use over the network.
   - Calling the API by name through the Objective-C runtime, so that a build with an older SDK has it (#268): the compiler
     would check none of it.
+- **Amended (#399):** releases are built with the macOS 27 SDK.
+  - `release-binaries.yml` builds on GitHub's `xcode-27` runner (macOS 27, Xcode 27.1 by default) and fails unless
+    `emu-vm can-provision` prints `yes`, so releases after v0.6.1 can do this. v0.6.1 and earlier were built on
+    `macos-latest`, whose SDKs went up to 26.5, and cannot.
+  - The workflow also fails when a macOS binary's minimum macOS moves: 14.0 for the Swift tools, and 13.0 for the Go
+    binaries, which the Go toolchain sets.
+  - `macos.yml` runs on `macos-latest` and `xcode-27`, so both sides of the SDK check are compiled and tested. The
+    check `macos`, which branch protection requires, stays the `macos-latest` one.
 
 ### `emu down --purge` deletes a named instance's Docker objects, and only what is provably its own (#278) {#D-567}
 

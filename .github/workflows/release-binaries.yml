@@ -4,6 +4,9 @@
 # fails before anything is built (`go run ./ci/image-assets -check-pins`, DECISIONS D-528): its tarball would build
 # those images itself, and could not make a Linux golden at all.
 #
+# Runner: xcode-27, whose macOS 27 SDK emu-vm needs to set up a macOS base image by itself (DECISIONS D-566). A build
+# that cannot do it, or a macOS binary whose minimum macOS has moved, fails before anything is packaged.
+#
 # Signing: the binaries are signed ad hoc unless the Developer ID secrets below exist. With them the build signs every
 # binary with the hardened runtime (emu-vm keeps its virtualization entitlement) and the tarball's contents are
 # notarized. The certificate and notarization steps have not run yet: they were written without the secrets, so expect
@@ -28,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 60
     permissions:
       contents: write
@@ -100,14 +103,24 @@ jobs:
           if [ -n "${EMU_SIGN_IDENTITY:-}" ]; then
             codesign -dv --verbose=2 bin/emu 2>&1 | grep -E 'Authority=Developer ID Application|flags=.*runtime'
           fi
-      - name: Say whether emu-vm can set up a macOS base image by itself
+      - name: Check that emu-vm can set up a macOS base image by itself
         run: |
-          # The runner's own macOS may be too old while the build is fine; only a build without the SDK is announced.
-          answer="$(bin/emu-vm can-provision)"
-          echo "$answer"
-          case "$answer" in
-            *"built without"*) echo "::warning::emu-vm was built without the macOS 27 SDK, so this release's 'emu vm golden create' needs the manual Setup Assistant step (docs/install.md, DECISIONS D-566)." ;;
-          esac
+          answer="$(bin/emu-vm can-provision)" && [ "$answer" = yes ] || {
+            echo "::error::bin/emu-vm can-provision did not print yes (DECISIONS D-566); it printed: '${answer}'"
+            exit 1
+          }
+      - name: Check the minimum macOS of the macOS binaries
+        run: |
+          # The Swift tools' 14.0 is vm/Package.swift's platform. The Go binaries' 13.0 is not set by emu: it is the
+          # minimum of the Go toolchain go.mod names, and moves with it.
+          for want in emu:13.0 emu-taskctl:13.0 emu-precheck-darwin-arm64:13.0 emu-vm:14.0 emu-confirm:14.0; do
+            f="bin/${want%:*}"
+            got="$(xcrun vtool -show-build "$f" | awk '$1 == "minos" { print $2 }')"
+            [ "$got" = "${want#*:}" ] || {
+              echo "::error::$f: minimum macOS is '${got:-not found}', expected ${want#*:}"
+              exit 1
+            }
+          done
       - name: Notarize
         if: env.NOTARY_KEY_BASE64 != '' && env.EMU_SIGN_IDENTITY != ''
         run: |

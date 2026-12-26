@@ -1,6 +1,8 @@
-# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Runs on a GitHub-hosted
-# arm64 runner. Tests that need Docker or Virtualization.framework are tagged `integration`: linux.yml's integration job
-# runs the container route's and the proxy's, and the VM routes' stay local.
+# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Runs on two GitHub-hosted
+# arm64 runners: macos-latest, whose SDK is older than macOS 27, and xcode-27, so both sides of emu-vm's SDK check
+# (DECISIONS D-566) are compiled and tested. The check named `macos` is the macos-latest one: branch protection on main
+# requires that name. Tests that need Docker or Virtualization.framework are tagged `integration`: linux.yml's
+# integration job runs the container route's and the proxy's, and the VM routes' stay local.
 name: macos
 on:
   push:
@@ -13,7 +15,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   macos:
-    runs-on: macos-latest
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos, runner: macos-latest }
+          - { name: macos-27, runner: xcode-27 }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

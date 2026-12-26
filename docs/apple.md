@@ -97,7 +97,7 @@ PyPI through it too, so make the Linux golden before `emu vm golden provision`.
 - the host runs macOS 27 or newer;
 - IPSW is macOS 27 or newer;
 - `emu-vm` was built with the macOS 27 SDK (Xcode 27). `emu-vm can-provision` prints `yes`, or `no:` and the reason. The
-  release tarball's `emu-vm` says no (its builder's newest SDK was macOS 26.5 in December 2026), so
+  `emu-vm` in the v0.6.1 tarball and earlier was built without it, unlike that of later releases. With one of those,
   [build from source](install.md#building-from-source) with Xcode 27.
 
 macOS then makes the account `admin` on first boot, with Remote Login on and a random password. emu reads the guest's
