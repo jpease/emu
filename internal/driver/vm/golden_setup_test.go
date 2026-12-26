@@ -30,10 +30,13 @@ type setupHost struct {
 	password string   // what the askpass program of the last password login printed
 	remotes  []string // the guest commands, in order
 	argv     []string // every argument and added variable of every process
+	// automation is what the guest's automationmodetool prints, and asked what the share's ui-automation held.
+	automation, asked string
+	noVersion         bool // sw_vers fails
 }
 
 func newSetupHost(t *testing.T) (*setupHost, *env) {
-	h := &setupHost{rig: newRig(t), can: "yes\n", diskKey: baseHostKey, netKey: baseHostKey}
+	h := &setupHost{rig: newRig(t), can: "yes\n", diskKey: baseHostKey, netKey: baseHostKey, automation: automationOff}
 	e := goldenEnv(h.rig)
 	e.fx.r, e.fx.start = h, h
 	if err := os.RemoveAll(e.img.base()); err != nil {
@@ -59,6 +62,7 @@ func (h *setupHost) start(s procSpec) (proc, error) {
 	// The owner's step: admin-setup.sh answers through the share.
 	if i := slices.Index(s.args, "--share"); i >= 0 {
 		share := strings.TrimPrefix(s.args[i+1], "emu=")
+		h.asked = readFile(h.t, filepath.Join(share, "ui-automation"))
 		writeFile(h.t, filepath.Join(share, "host_ed25519.pub"), baseHostKey+"\n")
 		writeFile(h.t, filepath.Join(share, "admin-user"), "owner\n")
 	}
@@ -122,6 +126,10 @@ func (h *setupHost) run(ctx context.Context, name string, args []string, c cmdIO
 		}
 	}
 	switch {
+	case strings.Contains(remote, "automationmodetool"):
+		return out(h.automation)
+	case strings.Contains(remote, "sw_vers") && h.noVersion:
+		return errors.New("exit status 1")
 	case strings.Contains(remote, "sw_vers"):
 		return out("ProductVersion:\t27.3.1\nBuildVersion:\t26C91\n")
 	case strings.Contains(remote, "shutdown"):
@@ -135,7 +143,7 @@ func (h *setupHost) run(ctx context.Context, name string, args []string, c cmdIO
 func TestCreateWithoutTheManualStep(t *testing.T) {
 	h, e := newSetupHost(t)
 	var err error
-	stderr := captureStderr(t, func() { err = e.create(context.Background(), "", false) })
+	stderr := captureStderr(t, func() { err = e.create(context.Background(), "", false, "") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +179,8 @@ func TestCreateWithoutTheManualStep(t *testing.T) {
 		t.Errorf("guest commands %q; want admin-setup.sh --password-stdin", h.remotes)
 	}
 	pin, _ := hostKeyLine(baseHostKey)
-	for f, want := range map[string]string{e.keys.known(): pin, e.keys.adminUser(): setupAdmin + "\n", e.keys.guestOSFile(): "27.3.1 26C91\n"} {
+	for f, want := range map[string]string{e.keys.known(): pin, e.keys.adminUser(): setupAdmin + "\n", e.keys.guestOSFile(): "27.3.1 26C91\n",
+		e.keys.uiAutomationFile(): "off\n"} {
 		if b, _ := os.ReadFile(f); string(b) != want {
 			t.Errorf("%s holds %q, want %q", f, b, want)
 		}
@@ -191,7 +200,7 @@ func TestCreateTrustsOnlyTheKeyOnTheDisk(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, e := newSetupHost(t)
 			set(h)
-			err := e.create(context.Background(), "", false)
+			err := e.create(context.Background(), "", false, "")
 			if err == nil || !strings.Contains(err.Error(), "emu vm golden create --manual") {
 				t.Errorf("err %v; want one that names --manual", err)
 			}
@@ -229,7 +238,7 @@ func TestCreateFallsBackToTheManualStep(t *testing.T) {
 				writeFile(t, filepath.Join(e.img.partial(), manualMarker), "")
 			}
 			var err error
-			stderr := captureStderr(t, func() { err = e.create(context.Background(), "", tc.manual) })
+			stderr := captureStderr(t, func() { err = e.create(context.Background(), "", tc.manual, "") })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -250,7 +259,7 @@ func TestCreateFallsBackToTheManualStep(t *testing.T) {
 func TestCreateNeedsAnAnswerFromEmuVM(t *testing.T) {
 	h, e := newSetupHost(t)
 	h.can = ""
-	if err := e.create(context.Background(), "", false); err == nil || errors.Is(err, fs.ErrNotExist) || len(h.starts) > 0 {
+	if err := e.create(context.Background(), "", false, ""); err == nil || errors.Is(err, fs.ErrNotExist) || len(h.starts) > 0 {
 		t.Errorf("err %v after %d boots; want an error before any boot", err, len(h.starts))
 	}
 }
@@ -314,7 +323,7 @@ func TestCreateRefusesASecondRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if err := e.create(context.Background(), "", false); err == nil || !strings.Contains(err.Error(), "running already") {
+	if err := e.create(context.Background(), "", false, ""); err == nil || !strings.Contains(err.Error(), "running already") {
 		t.Errorf("create: %v; want a refusal", err)
 	}
 	if len(h.argv) != 0 || len(h.starts) != 0 {

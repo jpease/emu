@@ -118,7 +118,7 @@ macOS VM route (Apple-platform repos' sessions: host setup and golden image):
   vm install                          install the root-owned pf helper vm-pf and the sudoers rule that runs it (needs sudo; run once)
   vm uninstall                        remove them (refused while vm-pf's pf rules are loaded)
   vm doctor                           verify vm-pf and its sudoers rule match this emu binary, show the pf state, check emu-vm's entitlement, then check the golden image (boots a throwaway clone)
-  vm golden create [--manual] [IPSW]  install macOS into vm_dir/base.bundle and set up its admin account (--manual: by hand in a window)
+  vm golden create [--manual] [--ui-automation on|off] [IPSW]  install macOS into vm_dir/base.bundle and set up its admin account (--manual: by hand in a window; --ui-automation: whether macOS UI tests can run in sessions)
   vm golden provision [--trial NAME]  provision a clone of the base over ssh and publish it as the newest golden (--trial: build a trial golden instead)
   vm golden rm NAME                   delete a trial golden, or an older golden
   vm golden ls                        list the golden images in vm_dir and mark the one sessions clone
@@ -339,7 +339,7 @@ The golden image every macOS VM session clones, under vm_dir in policy.toml (an 
 The global mem and cpus in policy.toml size the VMs create and provision boot. 'emu vm golden <command> --help'
 describes one.
 `
-	vmGoldenCreateUsage = `usage: emu vm golden create [--manual] [IPSW]
+	vmGoldenCreateUsage = `usage: emu vm golden create [--manual] [--ui-automation on|off] [IPSW]
 
 Install macOS into the base image vm_dir/base.bundle and set up its admin account with emu's key. With macOS 27 on the
 host and in IPSW, and an emu-vm built with the macOS 27 SDK, no window opens and nothing is typed. Otherwise emu says
@@ -349,6 +349,10 @@ why, and boots the image in a window for the one manual Setup Assistant step. Ta
         after the install resumes without it
 
   --manual  do the Setup Assistant step by hand where emu could do it
+  --ui-automation on|off
+            whether macOS UI tests (XCUITest) can run in sessions (default: off). 'on' takes the manual step, where you
+            approve one macOS dialog. Every session of the golden can then control its guest's desktop. After a base
+            made with 'on', the next one needs the flag
 
 Docs: {docs}/apple.md#setup
 `

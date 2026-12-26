@@ -419,10 +419,12 @@ func (p provisioner) clis(ctx context.Context) error {
 }
 
 // manifest is /etc/emu/manifest: what provisioning put into the golden, one tab-separated line each, "-" for an
-// empty field. agent.sh check reads the runtime and tool lines.
+// empty field. agent.sh check reads the ui-automation, runtime and tool lines; the first is there only when the base
+// allows UI automation.
 //
 //	macos    VERSION  BUILD
 //	xcode    BUILD
+//	ui-automation  on
 //	runtime  PLATFORM  VERSION  BUILD  IDENTIFIER
 //	tool     KIND  NAME  VERSION  COMMANDS  CHECK-ARGS  SHA256
 func (in inputs) manifest() string {
@@ -439,6 +441,9 @@ func (in inputs) manifest() string {
 	}
 	fmt.Fprintf(&b, "macos\t%s\t%s\n", ver, build)
 	fmt.Fprintf(&b, "xcode\t%s\n", in.xcodeBuild)
+	if in.uiAutomation {
+		b.WriteString("ui-automation\ton\n")
+	}
 	for _, r := range in.runtimes {
 		fmt.Fprintf(&b, "runtime\t%s\t%s\t%s\t%s\n", r.Platform, r.Version, r.Build, r.ID)
 	}

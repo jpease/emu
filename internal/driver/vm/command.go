@@ -31,12 +31,14 @@ type UninstallCommand struct{}
 // the newest golden image, booting a throwaway clone of it for the checks inside the guest.
 type DoctorCommand struct{}
 
-// GoldenCreateCommand is `emu vm golden create [--manual] [IPSW]`: the base image, from macOS install to its admin
-// account and a pinned host key. IPSW, a file or an https URL, is needed unless an earlier run installed it. Manual asks
-// for the owner's Setup Assistant step where emu could set the image up by itself.
+// GoldenCreateCommand is `emu vm golden create [--manual] [--ui-automation on|off] [IPSW]`: the base image, from macOS
+// install to its admin account and a pinned host key. IPSW, a file or an https URL, is needed unless an earlier run
+// installed it. Manual asks for the owner's Setup Assistant step where emu could set the image up by itself.
+// UIAutomation is "" without its flag.
 type GoldenCreateCommand struct {
-	IPSW   string
-	Manual bool
+	IPSW         string
+	Manual       bool
+	UIAutomation UIAutomation
 }
 
 // GoldenProvisionCommand is `emu vm golden provision [--trial NAME]`: a provisioned clone of the base, published as the
@@ -130,7 +132,7 @@ func (o GoldenCreateCommand) Exec(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return e.create(ctx, o.IPSW, o.Manual)
+	return e.create(ctx, o.IPSW, o.Manual, o.UIAutomation)
 }
 
 func (o GoldenProvisionCommand) Exec(c *config.Config) error {

@@ -113,13 +113,16 @@ type inputs struct {
 	agentPub   string // the agent's public key line
 	xcode      string // the host's Xcode.app, copied into the guest
 	xcodeBuild string
-	hostKey    string              // the pinned host key line of known_hosts: it names the base the golden is made from
-	macOS      guestOS             // the base's macOS, recorded by `golden create`; unknown until provisioning asks the guest
-	runtimes   []runtimeImage      // the host's simulator runtimes vm_runtimes selects, by platform (iOS first), oldest first
-	tools      []policy.VMTool     // GNU bash, vm_tools and the agent CLIs, in install order (toolSet)
-	files      map[string][]string // each archive's or source build's verified downloads, by tool name; not digested
-	provision  []byte
-	agent      []byte
+	hostKey    string  // the pinned host key line of known_hosts: it names the base the golden is made from
+	macOS      guestOS // the base's macOS, recorded by `golden create`; unknown until provisioning asks the guest
+	// uiAutomation is whether the base allows UI automation, asked of its booted clone. It is not digested: a base never
+	// changes it, and hostKey names the base.
+	uiAutomation bool
+	runtimes     []runtimeImage      // the host's simulator runtimes vm_runtimes selects, by platform (iOS first), oldest first
+	tools        []policy.VMTool     // GNU bash, vm_tools and the agent CLIs, in install order (toolSet)
+	files        map[string][]string // each archive's or source build's verified downloads, by tool name; not digested
+	provision    []byte
+	agent        []byte
 	// clisPackage and clisLock are image/clis' package.json and package-lock.json, which the agent CLIs are
 	// installed from.
 	clisPackage []byte
@@ -292,11 +295,8 @@ type step struct {
 	do   func(context.Context) error
 }
 
-// run is the provisioning sequence. Each step is idempotent, so a failed run can be repeated on a new clone.
-func (p provisioner) run(ctx context.Context) error {
-	if p.log != nil {
-		p.g.r = logRunner{r: p.g.r, w: p.log}
-	}
+// systemSteps are the steps before any install: the guest's settings, accounts and pf filter.
+func (p provisioner) systemSteps() []step {
 	steps := []step{
 		{"install provision.sh", p.root(installProvision, p.in.provision)},
 		{"chmod 700 the admin's home", p.root(asRoot("admin-home", p.in.admin), nil)},
@@ -312,6 +312,18 @@ func (p provisioner) run(ctx context.Context) error {
 		{"the agent's desktop login at boot (testmanagerd)", p.root(asRoot("agent-login"), nil)},
 		{"the guest's pf filter: inbound only from the host (guest-to-guest)", p.root(asRoot("guest-pf"), nil)},
 	}
+	if p.in.uiAutomation {
+		steps = append(steps, step{"the display kept awake for UI tests", p.root(asRoot("display-awake"), nil)})
+	}
+	return steps
+}
+
+// run is the provisioning sequence. Each step is idempotent, so a failed run can be repeated on a new clone.
+func (p provisioner) run(ctx context.Context) error {
+	if p.log != nil {
+		p.g.r = logRunner{r: p.g.r, w: p.log}
+	}
+	steps := p.systemSteps()
 	if p.tunnel != nil {
 		steps = append(steps, step{"the tunnel to the proxy and the registry proxy for the package installs", p.tunnel})
 	}

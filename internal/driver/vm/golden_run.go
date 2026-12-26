@@ -88,8 +88,9 @@ func exists(p string) bool {
 
 // create is `emu vm golden create`: install macOS into the partial base, set it up (its admin account, emu's key and the
 // pinned host key) and make it the base. emu sets up a clone by itself (autoSetup) where macOS can take the account from
-// the host. Otherwise, and with manual, the partial base boots for the owner's Setup Assistant step (firstBoot).
-func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
+// the host. Otherwise, with manual, and for UI automation, which only a person at the guest's desktop can allow, the
+// partial base boots for the owner's Setup Assistant step (firstBoot).
+func (e *env) create(ctx context.Context, ipsw string, manual bool, ui UIAutomation) error {
 	// Before the check for the base: two runs would download into one file and replace each other's host key pin.
 	release, err := e.img.lockGolden("create", "emu vm golden create")
 	if err != nil {
@@ -99,6 +100,10 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
 	e.img.sweepScratch(pidAlive, lockHeld)
 	if exists(e.img.base()) {
 		return sys.Refuse(e.img.base()+" exists (delete it first to make a new base image)", "emu vm golden provision")
+	}
+	ui, err = e.chooseUIAutomation(ui)
+	if err != nil {
+		return err
 	}
 	if err := e.ensureKey(ctx, e.keys.admin(), "emu-vm-admin"); err != nil {
 		return err
@@ -115,7 +120,7 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
 		return err
 	}
 	if !manual {
-		why, err := e.noAutoSetup(ctx)
+		why, err := e.noAutoSetup(ctx, ui)
 		if err != nil {
 			return err
 		}
@@ -124,9 +129,9 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool) error {
 		}
 	}
 	if manual {
-		err = e.manualSetup(ctx, s)
+		err = e.manualSetup(ctx, s, ui)
 	} else {
-		err = e.autoSetup(ctx, s)
+		err = e.autoSetup(ctx, s, ui)
 	}
 	if err != nil {
 		return err
@@ -210,52 +215,69 @@ func (e *env) fetchIPSW(ctx context.Context, arg string) (string, error) {
 	return dst, os.WriteFile(done, nil, 0o644)
 }
 
-var setupSteps = `
+// setupSteps is what the owner does in the window; ui is the choice the run was started with.
+func setupSteps(ui UIAutomation) string {
+	dialog := ""
+	if ui == UIAutomationOn {
+		dialog = "     First macOS asks to allow UI automation: approve it with the admin's password.\n"
+	}
+	return `
 The base image is booting in a window. One manual step:
   1. Finish Setup Assistant: create the admin account; do not sign in with an Apple Account.
   2. System Settings > General > Sharing: turn on Remote Login.
   3. In Terminal, as the admin:
        sudo mkdir -p /private/tmp/emu && sudo mount_virtiofs emu /private/tmp/emu && sudo /bin/bash /private/tmp/emu/admin-setup.sh
-     It asks for the admin's password again, then replaces it with one nobody keeps.
+` + dialog + `     It asks for the admin's password again, then replaces it with one nobody keeps.
 emu then shuts the VM down. If the VM stops first, start again (the installed image is reused):
-` + sys.TryLine("emu vm golden create") + `
+` + sys.TryLine(createCommand(ui)) + `
 
 `
+}
 
 // manualMarker is in partialBundle once it has booted for the owner's step: its Setup Assistant may be done, and macOS
-// takes an account from the host only before that.
+// takes an account from the host only before that. It holds the UI automation choice, for a run that resumes this one.
 const manualMarker = "emu-manual-setup"
 
 // manualSetup makes the partial base the base through the owner's Setup Assistant step.
-func (e *env) manualSetup(ctx context.Context, s slot) error {
-	if err := os.WriteFile(filepath.Join(e.img.partial(), manualMarker), nil, 0o600); err != nil {
+func (e *env) manualSetup(ctx context.Context, s slot, ui UIAutomation) error {
+	if err := os.WriteFile(filepath.Join(e.img.partial(), manualMarker), []byte(ui), 0o600); err != nil {
 		return err
 	}
-	if err := e.firstBoot(ctx, s); err != nil {
+	if err := e.firstBoot(ctx, s, ui); err != nil {
 		return err
 	}
 	return os.Rename(e.img.partial(), e.img.base())
 }
 
-// firstBoot boots the partial base with a window and a share holding admin-setup.sh and the admin public key, waits
-// for the owner's step, pins the host key admin-setup.sh wrote back, and shuts the guest down cleanly over ssh.
-func (e *env) firstBoot(ctx context.Context, s slot) error {
+// firstBoot boots the partial base with a window and a share holding admin-setup.sh and what it reads, waits for the
+// owner's step, checks the guest over ssh with the host key admin-setup.sh wrote back, and shuts it down cleanly. The
+// pin and the names in keys are written last, so a failed attempt leaves those of the goldens in use.
+func (e *env) firstBoot(ctx context.Context, s slot, ui UIAutomation) error {
 	share, err := e.c.MkTemp(config.TempVMSetup, 0o700)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(share) }()
-	if err := e.fillSetupShare(share); err != nil {
+	if err := e.fillSetupShare(share, ui); err != nil {
 		return err
 	}
+	work, err := e.c.MkTemp(config.TempVMSetup, 0o700) // apart from the share, which the guest can write
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(work) }()
 	p, err := startVM(ctx, e.fx, e.exe, e.img.partial(), e.size, s, append(floorArgs(), "--gui", "--share", "emu="+share)...)
 	if err != nil {
 		return err
 	}
 	defer p.forceStop()
-	fmt.Fprint(os.Stderr, setupSteps)
-	admin, err := e.waitSetup(ctx, p, share)
+	fmt.Fprint(os.Stderr, setupSteps(ui))
+	admin, pin, err := e.waitSetup(ctx, p, share, ui)
 	if err != nil {
+		return err
+	}
+	known := filepath.Join(work, "known_hosts")
+	if err := os.WriteFile(known, []byte(pin), 0o600); err != nil {
 		return err
 	}
 	mac, err := bundleMAC(e.img.partial())
@@ -263,24 +285,22 @@ func (e *env) firstBoot(ctx context.Context, s slot) error {
 		return err
 	}
 	l := login{user: admin, key: e.keys.admin()}
-	g, err := waitSSH(ctx, e.fx, p, mac, e.keys.known(), l, 10*time.Minute)
+	g, err := waitSSH(ctx, e.fx, p, mac, known, l, 10*time.Minute)
 	if err != nil {
 		return err
 	}
-	if err := e.recordGuestOS(ctx, g, l); err != nil {
-		return err
-	}
-	return shutdown(ctx, g, l, p)
-}
-
-// recordGuestOS asks the guest for its macOS version and build and writes them to keys.guestOSFile(): they are part of
-// the digest of every golden made from this base, and `golden provision` cannot ask a stopped base.
-func (e *env) recordGuestOS(ctx context.Context, g guest, l login) error {
-	o, err := guestVersion(ctx, g, l)
+	guestOS, err := guestVersion(ctx, g, l)
 	if err != nil {
 		return err
 	}
-	return config.WriteAtomic(e.keys.guestOSFile(), []byte(o.version+" "+o.build+"\n"), 0o600)
+	got, err := newBaseUIAutomation(ctx, g, l, ui, e.img.partial())
+	if err != nil {
+		return err
+	}
+	if err := shutdown(ctx, g, l, p); err != nil {
+		return err
+	}
+	return e.recordBase(pin, admin, guestOS, got)
 }
 
 // guestVersion is the macOS of the running guest g, as sw_vers reports it.
@@ -292,9 +312,15 @@ func guestVersion(ctx context.Context, g guest, l login) (guestOS, error) {
 	return parseSwVers(out)
 }
 
-// fillSetupShare puts into the first boot's share what admin-setup.sh reads beside itself: the script and the admin
-// public key as admin.pub, readable by the guest.
-func (e *env) fillSetupShare(share string) error {
+// fillSetupShare puts into the first boot's share, readable by the guest, the script admin-setup.sh and what it reads
+// beside itself: the admin public key as admin.pub and, as ui-automation, whether to have macOS allow UI automation.
+func (e *env) fillSetupShare(share string, ui UIAutomation) error {
+	if ui != UIAutomationOn {
+		ui = UIAutomationOff
+	}
+	if err := os.WriteFile(filepath.Join(share, "ui-automation"), []byte(ui+"\n"), 0o644); err != nil {
+		return err
+	}
 	for name, src := range map[string]string{
 		adminSetup:  filepath.Join(e.c.Root, guestDir, adminSetup),
 		"admin.pub": e.keys.admin() + ".pub",
@@ -310,43 +336,33 @@ func (e *env) fillSetupShare(share string) error {
 	return nil
 }
 
-// waitSetup waits for admin-setup.sh to write admin-user into the share, then pins the host key it wrote beside it
-// and records the admin's name.
-func (e *env) waitSetup(ctx context.Context, p *vmProc, share string) (string, error) {
+// waitSetup waits for admin-setup.sh to write admin-user into the share, and returns the admin's name with the pin of
+// the host key the script wrote beside it.
+func (e *env) waitSetup(ctx context.Context, p *vmProc, share string, ui UIAutomation) (name, pin string, err error) {
 	for !exists(filepath.Join(share, "admin-user")) {
 		if p.exited() {
-			return "", sys.Errorf("emu-vm exited (status %d) before admin-setup.sh finished\n%s", p.rc(), sys.TryLine("emu vm golden create"))
+			return "", "", sys.Errorf("emu-vm exited (status %d) before admin-setup.sh finished\n%s", p.rc(), sys.TryLine(createCommand(ui)))
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return "", "", ctx.Err()
 		case <-e.fx.clk.after(2 * time.Second):
 		}
 	}
-	name, err := readShared(filepath.Join(share, "admin-user"))
+	name, err = readShared(filepath.Join(share, "admin-user"))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	name = strings.TrimSpace(name)
 	if !ownerName.MatchString(name) {
-		return "", sys.Errorf("admin-setup.sh reported a bad user name: %q", name)
+		return "", "", sys.Errorf("admin-setup.sh reported a bad user name: %q", name)
 	}
 	pub, err := readShared(filepath.Join(share, "host_ed25519.pub"))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	line, err := hostKeyLine(pub)
-	if err != nil {
-		return "", err
-	}
-	if err := config.WriteAtomic(e.keys.known(), []byte(line), 0o600); err != nil {
-		return "", err
-	}
-	if err := config.WriteAtomic(e.keys.adminUser(), []byte(name+"\n"), 0o600); err != nil {
-		return "", err
-	}
-	sys.Info("pinned the guest's host key in %s", e.keys.known())
-	return name, nil
+	pin, err = hostKeyLine(pub)
+	return name, pin, err
 }
 
 // readShared reads a small regular file the guest wrote into the share; the guest could have put anything there.
@@ -592,10 +608,8 @@ func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *in
 	}); err != nil {
 		return nil, err
 	}
-	if !in.macOS.known() { // a base made before `golden create` recorded it
-		if in.macOS, err = guestVersion(ctx, g, admin); err != nil {
-			return nil, err
-		}
+	if err := e.askBase(ctx, g, admin, in); err != nil {
+		return nil, err
 	}
 	plog, err := openProvisionLog(e.c.StateDir, e.fx.clk.now())
 	if err != nil {
@@ -614,6 +628,18 @@ func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *in
 	sys.Status("provision: shutting the guest down")
 	err = sys.InSpan(ctx, "golden.shutdown", func(ctx context.Context) error { return shutdown(ctx, g, admin, p) })
 	return pr.trees, err
+}
+
+// askBase puts into in what only the base's booted clone g can say: whether it allows UI automation, and its macOS when
+// `golden create` did not record it yet.
+func (e *env) askBase(ctx context.Context, g guest, l login, in *inputs) (err error) {
+	if !in.macOS.known() {
+		if in.macOS, err = guestVersion(ctx, g, l); err != nil {
+			return err
+		}
+	}
+	in.uiAutomation, err = e.baseUIAutomation(ctx, g, l)
+	return err
 }
 
 // tunnelStep is the provisioning step that opens the tunnel to the proxy and the registry proxy (provisioner.tunnel),

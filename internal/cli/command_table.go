@@ -465,7 +465,10 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			{
 				name: "create", summary: "install macOS into the base image and set up its admin account", usage: vmGoldenCreateUsage,
 				parse: parseGoldenCreate, operands: []valueHint{file("IPSW")},
-				flags: []flagSpec{{"--manual", valueHint{}, "do the Setup Assistant step by hand in a window"}},
+				flags: []flagSpec{
+					{"--manual", valueHint{}, "do the Setup Assistant step by hand in a window"},
+					{"--ui-automation", choice("state", string(vm.UIAutomationOn), string(vm.UIAutomationOff)), "let macOS UI tests run in sessions; on needs one approval in a window"},
+				},
 			},
 			{
 				name: "provision", summary: "provision a clone of the base and publish it as the newest golden (--trial NAME: build a trial golden instead)",
@@ -570,13 +573,33 @@ func parseGoldenRm(args []string) (Command, error) {
 	return vm.GoldenRmCommand{Name: pos[0]}, nil
 }
 
+// parseGoldenCreate parses `emu vm golden create [--manual] [--ui-automation on|off] [IPSW]`.
 func parseGoldenCreate(args []string) (Command, error) {
-	rest := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--manual" })
+	var o vm.GoldenCreateCommand
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--manual":
+			o.Manual = true
+		case "--ui-automation":
+			if i+1 >= len(args) {
+				return nil, sys.UsageError{Msg: "--ui-automation needs a value"}
+			}
+			i++
+			o.UIAutomation = vm.UIAutomation(args[i])
+			if o.UIAutomation != vm.UIAutomationOn && o.UIAutomation != vm.UIAutomationOff {
+				return nil, sys.UsageError{Msg: "--ui-automation wants on or off, got " + args[i]}
+			}
+		default:
+			rest = append(rest, args[i])
+		}
+	}
 	pos, err := operands(rest, 1)
 	if err != nil {
 		return nil, err
 	}
-	return vm.GoldenCreateCommand{IPSW: first(pos), Manual: len(rest) < len(args)}, nil
+	o.IPSW = first(pos)
+	return o, nil
 }
 
 // find is the entry of g's sub commands, shown or hidden, called name, if any.

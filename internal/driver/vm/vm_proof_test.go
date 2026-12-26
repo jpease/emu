@@ -19,6 +19,49 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
+// TestVMProofUIAutomation is #390's proof: vm/host/proof/ui-automation, an app with a UI test that clicks its button,
+// passes in a session of a golden whose base was made with --ui-automation on. EMU_VM_PROOF_UI_AUTOMATION asks for it,
+// as the number of seconds the session waits without input before the UI test (0 for none); asked for, it fails without
+// a golden. The golden needs xcodegen (vm_tools).
+func TestVMProofUIAutomation(t *testing.T) {
+	idle := os.Getenv("EMU_VM_PROOF_UI_AUTOMATION")
+	if idle == "" {
+		t.Skip("set EMU_VM_PROOF_UI_AUTOMATION to the seconds to wait before the UI test, 0 for none")
+	}
+	_, p := enterTestInstance(t)
+	if gs, err := (images{dir: p.VMDir}).goldens(); err != nil || newest(gs) == "" {
+		t.Fatalf("no macOS golden in vm_dir %q (%v)", p.VMDir, err)
+	}
+	x := newVMIT(t)
+	_, file, _, _ := runtime.Caller(0)
+	dir := filepath.Join(t.TempDir(), "ui-automation-proof")
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join(filepath.Dir(file), "..", "..", "..", "vm", "host", "proof", "ui-automation"))); err != nil {
+		t.Fatal(err)
+	}
+	x.git(dir, "init", "-q", "-b", "main")
+	x.git(dir, "add", ".")
+	x.git(dir, "commit", "-q", "-m", "one")
+	root, err := repo.ResolveRepo(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slug, err := repo.SlugOf(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if lock, err := workspace.LockWorkspace(x.c, slug); err == nil {
+			defer lock.Release()
+			_ = x.d.Destroy(context.Background(), workspace.Idle{Slug: slug}, driver.ScopeAll)
+		}
+	})
+	o := &driver.RunOptions{Tool: tool.ToolShell, Net: proxy.NetDev, Timeout: sys.Timeout(80 * time.Minute),
+		MinFree: sys.DefaultMinFree, Extra: []string{"/bin/bash", "run.sh", idle}, Given: map[string]bool{}}
+	if rc, err := x.run(root, o); err != nil || rc != 0 {
+		t.Fatalf("the proof failed: rc %d, %v (run.sh's header says what each status means)", rc, err)
+	}
+}
+
 // TestVMProofAdhocSigning is #100's proof on the owner's host: a session on a fresh clone of EMU_VM_PROOF_REPO (an
 // Xcode app repo with Automatic signing, a team and keychain entitlements) runs the repo's unmodified recipes through
 // vm/host/proof/adhoc-signing.sh with EMU_VM_PROOF_PROJECT (the Xcode project's name), EMU_VM_PROOF_RUNNER (the

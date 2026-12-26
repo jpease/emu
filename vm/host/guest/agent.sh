@@ -22,6 +22,8 @@
 #                       and the guest's own pf filter loaded at this boot: inbound only from the host, so another
 #                       guest on the bridge cannot connect (provision.sh guest-pf; design 5.7). `emu vm doctor` shows
 #                       it, as it runs this check in a freshly booted clone
+#                       and, only when the manifest says the base allows UI automation, that macOS still does and that
+#                       the display is kept awake (provision.sh display-awake; #390)
 #   desktop SECONDS     wait up to SECONDS for testmanagerd in the agent's desktop (Aqua) session, which the golden
 #                       logs in at boot; one ok: or FAIL: line, exit 1 on FAIL. `emu vm doctor` runs it in a freshly
 #                       booted clone; provisioning cannot, as its own boot predates the auto-login setting
@@ -216,7 +218,30 @@ desktop() {
   echo "ok: testmanagerd is in the agent's desktop session (gui/$uid)"
 }
 
-# check_manifest: the runtime and tool lines of the golden's manifest (tab-separated, "-" for an empty field):
+# check_ui_automation: a macOS UI test can start, and can still activate its app after a long wait. launchd may have
+# started caffeinate only just now. It reports through check's ok and no.
+check_ui_automation() {
+  local state i=0
+  state=$(automationmodetool 2>&1 || true)
+  case "$state" in
+    *"DOES NOT REQUIRE user authentication"*) ok "macOS UI tests need no password" ;;
+    *) no "macOS UI tests cannot start; automationmodetool printed '$(printf '%s' "$state" | tr '\n' ' ')'" ;;
+  esac
+  while :; do
+    state=$(pmset -g assertions 2>&1 || true)
+    if [[ "$state" =~ PreventUserIdleDisplaySleep[[:space:]]+1 ]]; then
+      ok "the display is kept awake"
+      return 0
+    fi
+    [ "$i" -lt 10 ] || break
+    sleep 1
+    i=$((i + 1))
+  done
+  no "the display can sleep, and the desktop then locks"
+}
+
+# check_manifest: these lines of the golden's manifest (tab-separated, "-" for an empty field):
+#   ui-automation on
 #   runtime PLATFORM VERSION BUILD IDENTIFIER
 #   tool    KIND NAME VERSION COMMANDS CHECK-ARGS SHA256
 # It reports through check's ok and no.
@@ -230,6 +255,7 @@ check_manifest() {
   rts=$(xcrun simctl list runtimes 2>/dev/null || true)
   while IFS=$'\t' read -r kind a b c d e f; do
     case "$kind" in
+      ui-automation) check_ui_automation ;;
       runtime)
         if printf '%s\n' "$rts" | grep -qF -- "$d"; then ok "$a simulator runtime $b ($c)"; else no "$a simulator runtime $b ($c, $d) is not available"; fi
         if [ "$a" = watchOS ]; then

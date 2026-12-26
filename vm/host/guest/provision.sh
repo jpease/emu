@@ -51,6 +51,11 @@
 #   guest-pf-load          what the daemon runs: load those rules into the pf anchor com.apple/100.EmuGuest, enable pf,
 #                          and, only when the anchor holds them and pf is enabled, record that in /var/run/emu-guest-pf
 #                          (cleared at every boot), which agent.sh check reads
+#   display-awake          only on a base that allows UI automation (#390): a LaunchDaemon that runs caffeinate from boot,
+#                          started now too. A display that sleeps locks the desktop after some minutes without input,
+#                          nobody has the agent's password to unlock it, and a UI test cannot activate an app on a locked
+#                          one. Not a screen saver or lock preference: macOS keeps those per hardware UUID, which every
+#                          clone gets anew
 #   xcode-build            print /Applications/Xcode.app's ProductBuildVersion, or nothing (no sudo needed)
 #   xcode-install          replace /Applications/Xcode.app with the contents of an Xcode.app in the tar stream on stdin
 #   xcode-setup            xcode-select, accept the license, run the first-launch packages
@@ -138,6 +143,8 @@ GUEST_PF_ANCHOR=com.apple/100.EmuGuest
 GUEST_PF_CONF=$ETC/guest-pf.conf
 GUEST_PF_PLIST=/Library/LaunchDaemons/dev.emu.guest-pf.plist
 GUEST_PF_LOADED=/var/run/emu-guest-pf
+AWAKE_LABEL=dev.emu.display-awake
+AWAKE_PLIST=/Library/LaunchDaemons/$AWAKE_LABEL.plist
 HOST_ADDR=192.168.64.1
 # The per-user Setup Assistant keys macOS 27.2.1 records once a user has been through the first-login screens: a flag
 # per screen, and the product version for the screens that come back after an update.
@@ -450,6 +457,26 @@ guest_pf_load() {
   printf '%s\n' "$rules" | grep -q '^block' || fail "the anchor $GUEST_PF_ANCHOR holds no block rule"
   /sbin/pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || fail "pf is not enabled"
   printf 'loaded\n' | write "$GUEST_PF_LOADED" 644
+}
+
+# display_awake_plist: the LaunchDaemon that holds off display and idle sleep.
+display_awake_plist() {
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+    '<plist version="1.0">' '<dict>' \
+    '	<key>Label</key>' "	<string>$AWAKE_LABEL</string>" \
+    '	<key>ProgramArguments</key>' '	<array>' '		<string>/usr/bin/caffeinate</string>' '		<string>-di</string>' '	</array>' \
+    '	<key>RunAtLoad</key>' '	<true/>' \
+    '	<key>KeepAlive</key>' '	<true/>' \
+    '</dict>' '</plist>'
+}
+
+# display_awake: see the header. It starts now too, so the golden's own checks see it.
+display_awake() {
+  root display-awake
+  display_awake_plist | write "$AWAKE_PLIST" 644
+  plutil -lint "$AWAKE_PLIST" >/dev/null || fail "$AWAKE_PLIST is not a valid property list"
+  launchctl print "system/$AWAKE_LABEL" >/dev/null 2>&1 || launchctl bootstrap system "$AWAKE_PLIST"
 }
 
 xcode_build() {
@@ -914,6 +941,7 @@ main() {
     record-manifest:0) record_manifest ;;
     guest-pf:0) guest_pf ;;
     guest-pf-load:0) guest_pf_load ;;
+    display-awake:0) display_awake ;;
     session-id-read:0) session_id_read ;;
     *) fail "usage: provision.sh VERB [ARGS] (see the header)" ;;
   esac
