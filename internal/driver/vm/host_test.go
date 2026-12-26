@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -275,7 +276,7 @@ func TestShippedHostFiles(t *testing.T) {
 
 func TestLstatOwner(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "f")
-	if err := os.WriteFile(p, nil, 0o640); err != nil {
+	if err := errors.Join(os.WriteFile(p, nil, 0o600), os.Chmod(p, 0o640)); err != nil { // chmod: whatever the umask is
 		t.Fatal(err)
 	}
 	o, err := lstatOwner(p)

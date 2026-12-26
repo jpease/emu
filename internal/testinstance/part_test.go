@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -207,6 +208,19 @@ func TestSplitProblems(t *testing.T) {
 			continue
 		}
 		t.Errorf("%s: %q, want %q", tc.name, got, tc.bad)
+	}
+}
+
+// A unit test may start its test binary again. With EMU_IT_INSTANCE exported in full, that child must find a whole
+// instance too, not the name without its settings, which panics.
+func TestUseDefaultLeavesAWholeInstance(t *testing.T) {
+	for _, k := range instanceEnv {
+		t.Setenv(k, "x") // restored when the test ends
+	}
+	t.Setenv(PartEnv, "")
+	UseDefault()
+	if name, s := instance(os.Getenv); name != "it" || !maps.Equal(s, Instances["it"]) {
+		t.Errorf("a child process is instance %q with %v, want it", name, s)
 	}
 }
 

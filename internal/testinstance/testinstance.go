@@ -65,9 +65,10 @@ func instance(getenv func(string) string) (string, map[string]string) {
 }
 
 // instanceEnv are the settings that make a process another instance than the default, or change the names and build
-// arguments emu derives: what a developer who builds or runs the tests' instance by hand may have exported.
+// arguments emu derives: what a developer who builds or runs the tests' instance by hand may have exported. OverrideEnv
+// is one: a test binary that a unit test starts again would find it without its settings, and panic (instance).
 var instanceEnv = []string{"EMU_INSTANCE", "EMU_IMAGE", "EMU_PORT_BASE", "EMU_NET_POOL_LLM", "EMU_NET_POOL_DEV",
-	"EMU_NET_POOL_MCP", "BUILDX_BUILDER"}
+	"EMU_NET_POOL_MCP", "BUILDX_BUILDER", OverrideEnv}
 
 // UseDefault unsets instanceEnv, so a package's unit tests see the default instance's names, labels, image, ports,
 // pools and build arguments. A unit-test TestMain calls it before running the tests.
@@ -149,16 +150,17 @@ var Image = "emu-" + Name + ".emu:latest"
 // environment as the tests (OverrideEnv).
 const BuildCommand = "just integration-images"
 
-// Enter makes this process, and every emu it starts, the instance: EMU_INSTANCE, Settings and EMU_IMAGE (Image)
-// whatever the environment says, and EMU_STATE and EMU_TMP in a new directory under the system temp directory. The
-// returned cleanup removes that directory. The names are short: the state directory holds a socket path, which macOS
-// caps at 103 bytes.
+// Enter makes this process, and every emu or test binary it starts, the instance: EMU_INSTANCE, OverrideEnv, Settings
+// and EMU_IMAGE (Image) whatever the environment says, and EMU_STATE and EMU_TMP in a new directory under the system
+// temp directory. The returned cleanup removes that directory. The names are short: the state directory holds a socket
+// path, which macOS caps at 103 bytes.
 func Enter() (cleanup func(), err error) {
 	dir, err := os.MkdirTemp("", "emu-it-")
 	if err != nil {
 		return nil, err
 	}
-	env := map[string]string{"EMU_INSTANCE": Name, "EMU_IMAGE": Image, "EMU_STATE": filepath.Join(dir, "s"), "EMU_TMP": filepath.Join(dir, "t")}
+	env := map[string]string{"EMU_INSTANCE": Name, OverrideEnv: Name, "EMU_IMAGE": Image,
+		"EMU_STATE": filepath.Join(dir, "s"), "EMU_TMP": filepath.Join(dir, "t")}
 	for k, v := range Settings {
 		env[k] = v
 	}

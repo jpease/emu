@@ -37,6 +37,7 @@ import (
 func enterTestInstance(t *testing.T) (*config.Config, *policy.Policy) {
 	t.Helper()
 	t.Setenv("EMU_INSTANCE", testinstance.Name)
+	t.Setenv(testinstance.OverrideEnv, testinstance.Name) // for the test binary a test starts again
 	for k, v := range testinstance.Settings {
 		t.Setenv(k, v)
 	}
