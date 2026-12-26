@@ -1,8 +1,10 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -282,5 +284,93 @@ func TestShareDir(t *testing.T) {
 		if got, err := shareDir(filepath.Join(base, p)); err == nil {
 			t.Errorf("%s was accepted as %q", p, got)
 		}
+	}
+}
+
+// closingLineText is the line ssh prints when the guest it tunnels to closes the tunnel.
+const closingLineText = "Connection to 192.168.64.5 closed by remote host."
+
+func TestClosingLine(t *testing.T) {
+	long := strings.Repeat("a", closingLineMax+1)
+	for _, tc := range []struct {
+		name   string
+		writes []string
+		passed string // what passes on before release
+		all    string // what the output holds once released
+	}{
+		{"closing line alone with CRLF", []string{closingLineText + "\r\n"}, "", closingLineText + "\r\n"},
+		{"closing line alone with LF", []string{closingLineText + "\n"}, "", closingLineText + "\n"},
+		{"closing line in pieces", []string{"Connection to 192.168.64.5 ", "closed by ", "remote host.\r", "\n"}, "",
+			closingLineText + "\r\n"},
+		{"lines around it pass in order", []string{"before\n", closingLineText + "\n", "after\n"}, "before\nafter\n",
+			"before\nafter\n" + closingLineText + "\n"},
+		{"a line that resembles it passes", []string{"Connection to x closed.\n"}, "Connection to x closed.\n",
+			"Connection to x closed.\n"},
+		{"unfinished text waits for release", []string{"Warning: ", "partial"}, "", "Warning: partial"},
+		{"a line past the bound passes at once", []string{long}, long, long},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			c := &closingLine{w: &out}
+			for _, w := range tc.writes {
+				if n, err := c.Write([]byte(w)); n != len(w) || err != nil {
+					t.Fatalf("Write(%q) = %d, %v", w, n, err)
+				}
+			}
+			if got := out.String(); got != tc.passed {
+				t.Errorf("before release: %q, want %q", got, tc.passed)
+			}
+			c.release()
+			c.release()
+			if got := out.String(); got != tc.all {
+				t.Errorf("after release: %q, want %q", got, tc.all)
+			}
+		})
+	}
+}
+
+// closingTunnel makes the rig's tunnel ssh print the closing line its guest leaves when the guest closes the tunnel.
+func closingTunnel(r *rig) {
+	inner := r.d.fx.start
+	r.d.fx.start = starterFunc(func(s procSpec) (proc, error) {
+		p, err := inner.start(s)
+		if err == nil && s.name == sshPath && slices.Contains(s.args, "-N") && s.io.stderr != nil {
+			_, _ = io.WriteString(s.io.stderr, closingLineText+"\r\n")
+		}
+		return p, err
+	})
+}
+
+// TestOpenClosingLine: a window's tunnel shows its closing line only when the tunnel is lost while the VM runs.
+func TestOpenClosingLine(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		set   func(r *rig)
+		end   func(r *rig)
+		shown bool
+		ok    func(err error) bool
+	}{
+		{"guest shut down", func(r *rig) { r.clk.auto = 10 * time.Second }, // the wait for a lost tunnel never ends
+			func(r *rig) { r.tunnelProc.exit(255); r.vmProc.exit(0) }, false, func(err error) bool { return err == nil }},
+		{"tunnel lost while the VM runs", nil, func(r *rig) { r.tunnelProc.exit(255) }, true, lostEgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := openRig(t, tc.end)
+			if tc.set != nil {
+				tc.set(r)
+			}
+			closingTunnel(r)
+			var err error
+			got := captureStderr(t, func() {
+				_, err = r.open(OpenCommand{AllowHosts: []string{"extra.example.com"}})
+			})
+			if !tc.ok(err) {
+				t.Errorf("err %v", err)
+			}
+			if shown := strings.Contains(got, closingLineText); shown != tc.shown {
+				t.Errorf("closing line shown %v, want %v: stderr %q", shown, tc.shown, got)
+			}
+			r.checkOpenGone()
+		})
 	}
 }

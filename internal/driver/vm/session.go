@@ -366,6 +366,9 @@ type session struct {
 	// connection (sshMux). Only workspaceIn sets it, and only its steps use it, so the concurrent xcrun warm-up keeps g.
 	push   guest
 	tunnel proc
+	// tunnelStderr is a window's tunnel ssh stderr (openTunnel): it holds back the closing line a guest shut down
+	// from inside leaves, and watchEgress releases that line when the tunnel is lost while the VM runs.
+	tunnelStderr *closingLine
 	// tunnelUp is the tunnel's span, from its ssh's spawn until the self-check, the first traffic through its
 	// forward, returns: nothing waits for the forward itself, so the self-check records that it waits on this.
 	tunnelUp *sys.Span
@@ -860,7 +863,8 @@ func (s *session) stopFloorWatch() {
 // counts, a transient sudo failure included: an unverified confinement is not a confinement. The poll lives here,
 // in emu run: emu-vm outlives emu run and stops the VM when emu run dies, so a dead emu run needs no poll. Its span,
 // egress.watch, lasts as long as the poll, past session.start, so it hangs under the run's root. A VM in a window may
-// be shut down from inside: its tunnel counts as lost only when the VM still runs guestShutdownWait later.
+// be shut down from inside: its tunnel counts as lost only when the VM still runs guestShutdownWait later, and the
+// closing line its ssh printed is shown then (closingLine).
 func (s *session) watchEgress() {
 	s.stopEgress, s.egressDone = make(chan struct{}), make(chan struct{})
 	tunnel, every := s.tunnel, s.d.pollEvery()
@@ -895,6 +899,7 @@ func (s *session) watchEgress() {
 			case <-shutDown:
 				return
 			case <-stayed:
+				s.tunnelStderr.release()
 				why = fmt.Sprintf("the ssh tunnel to the proxy exited (status %d)", tunnel.status())
 			case <-recheck:
 				checks++
@@ -962,8 +967,13 @@ func (s *session) endSlotHosts(ctx context.Context) {
 func (s *session) openTunnel(ctx context.Context) error {
 	m := s.tunnelMode()
 	ctx, s.tunnelUp = sys.StartSpan(ctx, "tunnel", sys.WithKind(sys.KindChild))
+	var stderr io.Writer // nil: ssh writes to emu's stderr
+	if s.p.window != nil {
+		s.tunnelStderr = &closingLine{w: sys.Stderr()}
+		stderr = s.tunnelStderr
+	}
 	t, err := s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), m, ""),
-		io: cmdIO{stdout: io.Discard}})
+		io: cmdIO{stdout: io.Discard, stderr: stderr}})
 	if err != nil {
 		s.tunnelUp.End(err)
 		return fmt.Errorf("ssh tunnel: %w", err)

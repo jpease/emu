@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
@@ -104,6 +106,11 @@ func (s *session) endByHand(start error) error {
 		ownRC = s.vm.rc()
 	}
 	s.teardown(context.WithoutCancel(s.ctx), false)
+	if start != nil && s.tunnelStderr != nil {
+		// teardown stops watchEgress without releasing the closing line it holds, so a start that failed with the
+		// tunnel up (its self-check) releases it here.
+		s.tunnelStderr.release()
+	}
 	if !exists(s.clone) {
 		sys.Info("deleted the clone")
 	}
@@ -324,4 +331,89 @@ func (s *session) untilClosed() {
 	case <-s.d.fx.clk.after(s.p.deadline.Sub(s.d.fx.clk.now())):
 		sys.Info("timeout reached (%s); ending the VM", s.p.timeout)
 	}
+}
+
+// closingLineMax bounds the unfinished line a closingLine holds back: a longer one passes through as it comes.
+const closingLineMax = 4 << 10
+
+// closingLinePrefix and closingLineSuffix frame the line ssh prints when the guest it tunnels to closes the tunnel.
+const (
+	closingLinePrefix = "Connection to "
+	closingLineSuffix = " closed by remote host."
+)
+
+// closingLine is the stderr of a window's tunnel ssh. A guest shut down from inside ends the tunnel with a closing line
+// that says nothing the person needs, so it is held back until release, which watchEgress calls only when the tunnel
+// is lost while the VM runs. Every other whole line passes at once; an unfinished one waits for its newline.
+type closingLine struct {
+	w       io.Writer
+	mu      sync.Mutex // Write runs on the copying goroutine of the tunnel, release on watchEgress's
+	partial []byte     // the unfinished line, at most closingLineMax bytes
+	passing bool       // the unfinished line is past closingLineMax: its rest passes as it comes
+	kept    []byte     // the closing lines, held back
+}
+
+// Write passes on the whole lines of p as they complete and holds back the closing lines.
+func (c *closingLine) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for n < len(p) {
+		seg := p[n:]
+		if i := bytes.IndexByte(seg, '\n'); i >= 0 {
+			seg = seg[:i+1]
+		}
+		if err := c.add(seg); err != nil {
+			return n, err
+		}
+		n += len(seg)
+	}
+	return n, nil
+}
+
+// add takes the next segment of the output: a line up to and including its newline, or the rest of a line that has
+// none yet.
+func (c *closingLine) add(seg []byte) error {
+	complete := seg[len(seg)-1] == '\n'
+	if c.passing || len(c.partial)+len(seg) > closingLineMax {
+		if len(c.partial) > 0 {
+			if _, err := c.w.Write(c.partial); err != nil {
+				return err
+			}
+			c.partial = c.partial[:0]
+		}
+		c.passing = !complete
+		_, err := c.w.Write(seg)
+		return err
+	}
+	c.partial = append(c.partial, seg...)
+	if !complete {
+		return nil
+	}
+	line := c.partial
+	c.partial = c.partial[:0]
+	if isClosingLine(line) {
+		c.kept = append(c.kept, line...)
+		return nil
+	}
+	_, err := c.w.Write(line)
+	return err
+}
+
+// release writes out the held closing lines, then the unfinished line. A failed write has nowhere to be reported, as
+// emu's stderr has none, so it is dropped.
+func (c *closingLine) release() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := append(c.kept, c.partial...)
+	c.kept, c.partial = nil, nil
+	if len(out) > 0 {
+		_, _ = c.w.Write(out)
+	}
+}
+
+// isClosingLine reports whether line, a whole line of ssh's output, is the closing line of a closed tunnel.
+func isClosingLine(line []byte) bool {
+	line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+	return bytes.HasPrefix(line, []byte(closingLinePrefix)) && bytes.HasSuffix(line, []byte(closingLineSuffix))
 }
