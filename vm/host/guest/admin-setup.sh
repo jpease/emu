@@ -6,9 +6,10 @@
 #   2. gives the admin account passwordless sudo in /etc/sudoers.d/emu-admin (root:wheel 440, after visudo -c), so
 #      `emu vm golden provision` can run as root over ssh with BatchMode;
 #   3. replaces the admin's password, set in Setup Assistant, with 128 random bits nobody keeps (#348). It needs the old
-#      one, typed by the owner or, with --password-stdin, as the first line of standard input, because the Setup Assistant's account holds the SecureToken and root cannot reset its
-#      password without it. /etc/emu/admin-password-replaced then names the admin, so `emu vm golden provision`
-#      knows; that sudo rule and key are how emu logs in from then on;
+#      one, typed by the owner or, with --password-stdin, as the first line of standard input, because the Setup
+#      Assistant's account holds the SecureToken and root cannot reset its password without it.
+#      /etc/emu/admin-password-replaced then names the admin, so `emu vm golden provision` knows; that sudo rule and key
+#      are how emu logs in from then on;
 #   4. (done before 3, so a failure leaves the password alone) creates the SSH host keys if sshd has not yet and writes
 #      the guest's ed25519 host key to host_ed25519.pub beside itself. emu pins that key: it never trusts a key it first
 #      saw over the network. Run by hand, it then writes the admin's short name to admin-name and waits up to 30 seconds
