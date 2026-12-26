@@ -52,6 +52,9 @@ func ReservedEnv(name string) bool {
 	return strings.HasPrefix(name, "EMU_") || slices.Contains(reservedEnv, name)
 }
 
+// DefaultTimeout is how long a session runs when neither a flag nor the policy sets --timeout.
+const DefaultTimeout = sys.Timeout(8 * time.Hour)
+
 // RunOptions is the parsed emu run command line.
 type RunOptions struct {
 	Tool    tool.Tool // "" until the positional or the policy names one

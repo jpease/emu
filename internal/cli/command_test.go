@@ -83,6 +83,7 @@ var commandLines = []struct {
 	{[]string{"vm", "install"}, "usage: emu vm install\n"},
 	{[]string{"vm", "uninstall"}, "usage: emu vm uninstall\n"},
 	{[]string{"vm", "doctor"}, "usage: emu vm doctor\n"},
+	{[]string{"vm", "open"}, "usage: emu vm open [--allow-host HOST]... [--admin] [--share DIR] [--mem SIZE] [--cpus N]\n"},
 	{[]string{"vm", "proxy", "status"}, "usage: emu vm proxy status\n"},
 	{[]string{"vm", "proxy", "stop"}, "usage: emu vm proxy stop\n"},
 	{[]string{"vm", "golden", "create"}, "usage: emu vm golden create "},
@@ -138,6 +139,7 @@ func TestParseCommandRejectsExtraOperand(t *testing.T) {
 		{"quarantine", "--lift", "a", "b"}, {"transcripts", "ls", "a", "b"}, {"transcripts", "rm"}, {"transcripts", "rm", "a", "b"},
 		{"secrets", "encrypt", "x"}, {"secrets", "set"}, {"secrets", "set", "a", "b"},
 		{"vm", "install", "x"}, {"vm", "uninstall", "x"}, {"vm", "doctor", "x"}, {"vm", "install", "--user"},
+		{"vm", "open", "x"}, {"vm", "open", "--share"}, {"vm", "open", "--allow-host", ""}, {"vm", "open", "--mem", "lots"}, {"vm", "open", "--gui"},
 		{"vm", "golden", "create", "a", "b"}, {"vm", "golden", "provision", "x"}, {"vm", "golden", "ls", "x"},
 		{"vm", "golden", "create", "--ui-automation"}, {"vm", "golden", "create", "--ui-automation", "/x/m.ipsw"},
 		{"schedule", "ls", "x"}, {"schedule", "rm", "a", "b"}, {"schedule", "rm"}, {"schedule", "rm", "Bad"},
@@ -233,6 +235,11 @@ func TestParseCommandAdminUsage(t *testing.T) {
 }
 
 func TestParseCommand(t *testing.T) {
+	wantMem := sys.Mem(8 * sys.GiB)
+	open, err := ParseCommand([]string{"vm", "open", "--admin", "--allow-host", "a.example", "--share", "d", "--allow-host", "b.example", "--mem", "8g", "--cpus", "6"})
+	if want := (vm.OpenCommand{Admin: true, AllowHosts: []string{"a.example", "b.example"}, Share: "d", Mem: &wantMem, CPUs: "6"}); err != nil || !reflect.DeepEqual(open, want) {
+		t.Errorf("vm open: %#v, %v", open, err)
+	}
 	for _, tc := range []struct {
 		args []string
 		want Command

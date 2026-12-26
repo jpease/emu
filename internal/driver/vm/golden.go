@@ -130,7 +130,7 @@ func withDigest(goldens []string, digest string) string {
 }
 
 // listGoldens writes `emu vm golden ls`: each golden in m, oldest first, then the trial goldens, then the Linux goldens
-// (emu vm golden linux), then the scratch bundles a provision, doctor or verify run made, with its publication
+// (emu vm golden linux), then the scratch bundles a provision, doctor, verify or open run made, with its publication
 // (scratch: start) time and age, the guest's macOS ("linux" for a Linux golden), the digest of its inputs (a Linux
 // golden's: of its disk archive and session images, linuxGoldenName) and its state. The newest golden of each OS is
 // the one its sessions clone; held reports a bundle's emu-vm lock (lockHeld) and alive whether a pid runs (pidAlive).

@@ -332,6 +332,10 @@ func (d *Driver) reapSlotHosts(ctx context.Context) error {
 	}
 	dropped, err := proxy.ReapSlotHosts(ctx, d.c, held, d.reconfigure)
 	for _, l := range dropped {
+		if l.Slug == "" && l.Session != "" { // emu vm open: its hosts are no repo's
+			sys.Info("dropped the hosts left on VM slot %d by %s (pid %d)", l.Slot, l.Session, l.PID)
+			continue
+		}
 		sys.Info("dropped the repo hosts left on VM slot %d by session %s of %s (pid %d)", l.Slot, l.Session, l.Slug, l.PID)
 	}
 	return err

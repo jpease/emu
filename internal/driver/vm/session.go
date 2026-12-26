@@ -118,6 +118,9 @@ type sessionPlan struct {
 
 	// loginExpires is when the shared login's access token ends, zero for none.
 	loginExpires time.Time
+	// window holds the emu-vm flags of a VM a person drives in a window (emu vm open), nil otherwise. Such a guest may
+	// be shut down from inside, which ends its tunnel before its VM.
+	window []string
 }
 
 // basePlan is what every boot of slug's clones needs: the repo it was seeded from, vm_dir and the golden (the trial
@@ -747,7 +750,7 @@ func (s *session) vmArgs(id sessionID) []string {
 	if s.d.plat.linux {
 		extra = append(append(extra, sshSocketArgs(s.sock)...), "--console", filepath.Join(s.clone, linuxConsole))
 	}
-	return extra
+	return append(extra, s.p.window...)
 }
 
 // linuxConsole is a Linux clone's console file in its bundle.
@@ -772,7 +775,8 @@ func (s *session) freshClone(ctx context.Context) (sessionID, error) {
 }
 
 // cloneGolden makes the session's fresh clone of the golden, owner-only, a macOS one with the slot's MAC: the
-// workspace's clone under vm_dir/sessions, or the path the caller set in s.clone (a verify run's scratch bundle).
+// workspace's clone under vm_dir/sessions, or the path the caller set in s.clone (a scratch bundle: a verify run's or
+// emu vm open's).
 func (s *session) cloneGolden(ctx context.Context) error {
 	d := s.d
 	if s.clone == "" {
@@ -844,7 +848,8 @@ func (s *session) stopFloorWatch() {
 // exitEgressLost. The rules are not reloaded: a guest may hold open connections. A check that does not answer 0
 // counts, a transient sudo failure included: an unverified confinement is not a confinement. The poll lives here,
 // in emu run: emu-vm outlives emu run and stops the VM when emu run dies, so a dead emu run needs no poll. Its span,
-// egress.watch, lasts as long as the poll, past session.start, so it hangs under the run's root.
+// egress.watch, lasts as long as the poll, past session.start, so it hangs under the run's root. A VM in a window may
+// be shut down from inside: its tunnel counts as lost only when the VM still runs guestShutdownWait later.
 func (s *session) watchEgress() {
 	s.stopEgress, s.egressDone = make(chan struct{}), make(chan struct{})
 	tunnel, every := s.tunnel, s.d.pollEvery()
@@ -858,6 +863,9 @@ func (s *session) watchEgress() {
 			span.Set(sys.Polls(checks))
 			span.End(lost)
 		}()
+		tunnelDone := tunnel.done()
+		var shutDown <-chan struct{} // closed when the VM of a guest that lost its tunnel has stopped
+		var stayed <-chan time.Time
 		for {
 			var why string
 			var recheck <-chan time.Time
@@ -867,7 +875,15 @@ func (s *session) watchEgress() {
 			select {
 			case <-s.stopEgress:
 				return
-			case <-tunnel.done():
+			case <-tunnelDone:
+				if s.p.window != nil {
+					tunnelDone, shutDown, stayed = nil, s.vm.p.done(), s.d.fx.clk.after(guestShutdownWait)
+					continue
+				}
+				why = fmt.Sprintf("the ssh tunnel to the proxy exited (status %d)", tunnel.status())
+			case <-shutDown:
+				return
+			case <-stayed:
 				why = fmt.Sprintf("the ssh tunnel to the proxy exited (status %d)", tunnel.status())
 			case <-recheck:
 				checks++

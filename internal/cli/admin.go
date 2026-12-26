@@ -118,6 +118,7 @@ macOS VM route (Apple-platform repos' sessions: host setup and golden image):
   vm install                          install the root-owned pf helper vm-pf and the sudoers rule that runs it (needs sudo; run once)
   vm uninstall                        remove them (refused while vm-pf's pf rules are loaded)
   vm doctor                           verify vm-pf and its sudoers rule match this emu binary, show the pf state, check emu-vm's entitlement, then check the golden image (boots a throwaway clone)
+  vm open [--allow-host HOST] [--admin] [--share DIR]  open a throwaway clone of the newest golden in a window, to test by hand
   vm golden create [--manual] [--ui-automation on|off] [IPSW]  install macOS into vm_dir/base.bundle and set up its admin account (--manual: by hand in a window; --ui-automation: whether macOS UI tests can run in sessions)
   vm golden provision [--trial NAME]  provision a clone of the base over ssh and publish it as the newest golden (--trial: build a trial golden instead)
   vm golden rm NAME                   delete a trial golden, or an older golden
@@ -281,11 +282,25 @@ and exits 1 when a required check is missing.
 Docs: {docs}/reference/doctor.md
 `
 
-	vmUsage = `usage: emu vm <install|uninstall|doctor|proxy|golden>
+	vmUsage = `usage: emu vm <install|uninstall|doctor|open|proxy|golden>
 
 The VMs' host setup: the macOS VMs' root-owned pf helper vm-pf and the sudoers rule that runs it, the golden images every
-session clones (the macOS golden for Apple-platform repos, the Linux golden for the others), and the proxy VM. 'emu vm
-<command> --help' describes one.
+session clones (the macOS golden for Apple-platform repos, the Linux golden for the others), the proxy VM, and emu vm
+open for a VM to test by hand. 'emu vm <command> --help' describes one.
+`
+	vmOpenUsage = `usage: emu vm open [--allow-host HOST]... [--admin] [--share DIR] [--mem SIZE] [--cpus N]
+
+Open a throwaway clone of the newest macOS golden in a window, to test by hand. It returns when the VM ends: close the
+window, press ^C or shut the guest down. The clone is then deleted. It reaches the network as a dev session does,
+through emu's proxy, and takes a VM slot.
+
+  --allow-host HOST  allow HOST too, for this run (repeatable)
+  --admin            make the desktop user agent an administrator of the clone; emu prints its password
+  --share DIR        the VM reads DIR, in /Volumes/My Shared Files
+  --mem SIZE         the VM's memory (default: mem in policy.toml)
+  --cpus N           the VM's CPUs (default: cpus in policy.toml)
+
+Docs: {docs}/apple.md#opening-a-vm-by-hand
 `
 	vmProxyUsage = `usage: emu vm proxy <status|stop>
 

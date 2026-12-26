@@ -252,9 +252,9 @@ Below it, `emu-vm` stops the VM and provision deletes its scratch bundle.
 
 ### Leftover scratch bundles
 
-A provision, `emu vm doctor` or verify run that is killed outright (`SIGKILL`, a reboot) leaves its scratch bundle
-behind: `vm_dir/provision-PID.bundle`, `doctor-PID.bundle` or `verify-PID.bundle`. A provision's grows toward the size
-of a golden.
+A provision, `emu vm doctor`, verify or `emu vm open` run that is killed outright (`SIGKILL`, a reboot) leaves its
+scratch bundle behind: `vm_dir/provision-PID.bundle`, `doctor-PID.bundle`, `verify-PID.bundle` or `open-PID.bundle`. A
+provision's grows toward the size of a golden.
 
 - `emu vm golden ls` lists them last, marking one `stray` once the process in its name is gone and its VM's lock is
   free.
@@ -267,6 +267,37 @@ of a golden.
 `emu import` and `emu verify` run a repo's `verify` command in a throwaway clone of the newest golden. See
 [Verifying imported branches](reference/verify.md#verifying-imported-branches) for its network, slot, time limits and
 failures.
+
+### Opening a VM by hand
+
+```sh
+emu vm open [--allow-host HOST]... [--admin] [--share DIR] [--mem SIZE] [--cpus N]
+```
+
+`emu vm open` boots a throwaway clone of the newest golden in a window, so you can test by hand, for example an
+installer. It holds no repo, workspace, provider key or MCP server, and nothing is exported from it. It returns when the
+VM ends, and the clone is always deleted.
+
+To end it, close the window, press ^C in the terminal or shut the guest down. It also ends at the `--timeout` default
+(8 hours, or `timeout` in the policy) and below the `--min-free` floor. Restarting the guest ends it too: the VM loses
+its connection to the proxy, and emu stops it about a minute later.
+
+It needs a desktop session on the Mac, so it does not work from an ssh login. It takes one of the two macOS VM slots and
+is refused while both are taken. `--mem` and `--cpus` default to the policy's global keys.
+
+**Network.** The VM reaches it as a `dev` session of the `shell` tool does: HTTPS to the dev allowlist, through emu's
+proxy, which the golden's system proxy settings point at. An app that ignores the system proxy stays offline.
+`--allow-host HOST` also allows HOST, for this run only. It takes what a `[repo]` table's `allow_dev` takes, and may be
+repeated. `emu denied --all` lists what the proxy refused.
+
+**Administrator.** The desktop user `agent` is not an administrator, and its password is random and kept by nobody. So
+an installer that asks for an administrator fails, and a locked screen stays locked. `--admin` makes `agent` an
+administrator of this clone with a new random password, which emu prints on your terminal. Without the flag nothing
+changes in the guest.
+
+**Files.** `--share DIR` lets the VM read one directory of your Mac, in `/Volumes/My Shared Files`. The VM cannot write
+to it. emu resolves symlinks, refuses a `.git` directory or a path inside one, and warns when the directory holds a name
+on the `home_seed` deny list, such as `.ssh`.
 
 ### Ports
 
@@ -281,7 +312,7 @@ listeners are listed in [Published ports](reference/allowlist.md#published-ports
 | Guest user | Runs the agent as an unprivileged user. |
 | Egress | Limits outbound network traffic to the session's proxy. |
 | Caps | `emu-vm` stops the VM at the `--timeout` deadline (plus an export grace), below `--min-free`, and when `emu run` dies; `--mem` and `--cpus` size the VM. |
-| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions and verify runs, across every emu instance on the host. A third session is refused, naming both holders; `emu run --wait` queues it. A verify run is not run. |
+| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions, verify runs and `emu vm open`, across every emu instance on the host. A third session is refused, naming both holders; `emu run --wait` queues it. A verify run is not run, and `emu vm open` is refused. |
 | Signing | Builds sign ad hoc, without a team, and the session has no access to Apple's developer portal. |
 
 #### VM
@@ -513,7 +544,8 @@ session.
 ### What the desktop session changes
 
 - Nothing reaches it from outside the guest. `emu-vm` shows a VM's display only for `emu vm golden create`'s manual
-  step, and the session's only connections are emu's ssh logins as `agent`.
+  step and [`emu vm open`](#opening-a-vm-by-hand), never for a session, and the session's only connections are emu's ssh
+  logins as `agent`.
 - It runs as `agent` and gives the agent's processes the desktop's services (WindowServer, LaunchServices,
   `testmanagerd`), not access to another account.
 - The agent cannot read `/etc/kcpassword`. Its encoding is reversible, so root and the admin can recover the password,

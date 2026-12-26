@@ -486,6 +486,14 @@ func resolveSettings(s policySettings, inRepo bool) (settings, error) {
 	return r, errors.Join(errs...)
 }
 
+// ParseRepoHosts checks hosts given for one run under the name key (emu vm open's --allow-host) as a [repo] table's
+// allow_dev is checked.
+func ParseRepoHosts(key string, entries []string) ([]proxy.Host, error) {
+	var errs []error
+	hosts := resolveRepoHosts(key, entries, func(key string, err error) { errs = append(errs, fmt.Errorf("%s: %w", key, err)) })
+	return hosts, errors.Join(errs...)
+}
+
 // resolveRepoHosts checks a [repo] table's allow_llm or allow_dev entries (D-182) as the global keys are checked, and
 // refuses a registry host that D-117 keeps off every session's list or an image registry host the image route serves
 // (D-430): a session that reached it directly could publish or push there. A held key's provider API host is not

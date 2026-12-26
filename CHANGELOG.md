@@ -8,6 +8,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu vm open` opens a throwaway clone of the newest golden in a window, to test by hand. It reaches the network as a
+  `dev` session does, `--allow-host` adds hosts for the run, `--share` lets it read a directory, and `--admin` makes the
+  desktop user an administrator with a printed password
+  ([Opening a VM by hand](docs/apple.md#opening-a-vm-by-hand)).
 - macOS UI tests (XCUITest) can run in macOS VM sessions, on a base image made with
   `emu vm golden create --ui-automation on`. It is off by default. Where emu sets the image up by itself, no window opens
   and nothing is typed; in the manual step you approve one macOS dialog ([UI tests](docs/apple.md#ui-tests)). The guest
@@ -27,6 +31,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- Closing the window of a VM, as in the manual step of `emu vm golden create`, now stops the VM. Before, the VM kept
+  running with no window.
 - `emu vm golden create` finishes a manual setup that was interrupted after the admin's password was replaced, with no
   step for you. Before, it asked for a password that no longer existed.
 - The LaunchAgents of schedules and of `com.emu.reap` no longer copy `DOCKER_HOST` or `DOCKER_CONTEXT`, and emu no

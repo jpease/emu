@@ -94,7 +94,7 @@ func TestParseRunMaxHome(t *testing.T) {
 func TestParseRun(t *testing.T) {
 	t.Parallel()
 	o, err := ParseRun([]string{"claude"})
-	if err != nil || o.Tool != "claude" || o.RepoArg != "." || o.Net != "dev" || o.Timeout != defaultTimeout || o.Mem != nil {
+	if err != nil || o.Tool != "claude" || o.RepoArg != "." || o.Net != "dev" || o.Timeout != driver.DefaultTimeout || o.Mem != nil {
 		t.Fatalf("defaults: %+v, %v", o, err)
 	}
 	o, err = ParseRun([]string{"--net", "llm", "codex", "/r", "--mem", "8g", "--include", "vendor", "--include", "x", "--fresh", "--cpus", "2", "--", "login", "--device-auth"})

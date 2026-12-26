@@ -44,7 +44,7 @@ run:
   --save STATE      on SIGUSR1, pause the VM, save its state to STATE and exit
 macOS only:
   --share TAG=PATH  a virtiofs share; the guest mounts it with mount_virtiofs TAG DIR (:ro for read-only)
-  --gui             show the display in a window
+  --gui             show the display in a window; closing it stops the VM as a signal does
   --provision USER  on the first boot after install, have macOS make the administrator USER itself, with Remote Login
                     on, instead of showing Setup Assistant. The password is the first line of standard input. Needs
                     macOS 27 on the host and in the guest, and an emu-vm built with the macOS 27 SDK (can-provision)

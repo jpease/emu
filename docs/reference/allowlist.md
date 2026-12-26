@@ -389,6 +389,8 @@ bind mount can lag). The proxy is not recreated.
 - A VM session writes its slot's lease before its rule and removes it after the rule is gone. A killed `emu run` leaves
   both. The slot's next session replaces or removes the rule before its tunnel opens; `emu vm golden provision` removes
   it before its own tunnel to the slot's listeners. `emu reap` removes the rule and lease of a slot no emu VM holds.
+- [`emu vm open`](../apple.md#opening-a-vm-by-hand) gives its `--allow-host` hosts to its VM slot the same way, and
+  drops them when its VM ends.
 - Open risk: a reconfigure must leave live sessions' tunnels open. Squid's reconfigure is meant to keep established
   connections, and an integration test checks it, but it has not been run yet. Squid also closes and reopens its
   listening ports during a reconfigure, so a new connection made at that moment may be refused once.
@@ -429,7 +431,10 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
 | 3170, 3171 | `vm0-verify`, `vm1-verify`: a macOS VM verify run with `verify_allow` reaches its slot's, which allows those hosts alone. |
 | 3172-3247 | The Linux VM route's four slots (VM slots 2 to 5), each with 18 `vmN-<profile>-<tool>` listeners and then `vmN-verify`. Their dev listeners serve what a container's dev profile reaches, without the Swift list. |
 
-A session's tunnel reaches the listener for its slot, profile, tool and key state. At most two macOS VMs run at once.
+A session's tunnel reaches the listener for its slot, profile, tool and key state. At most two macOS VMs run at once,
+counting sessions, verify runs and [`emu vm open`](../apple.md#opening-a-vm-by-hand), which uses its slot's `dev`
+`shell` listener. `emu vm open` writes no session record, so `emu denied` counts its requests as background ones and
+shows them with `--all`.
 
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
 3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must

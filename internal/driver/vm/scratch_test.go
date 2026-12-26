@@ -52,7 +52,7 @@ func present(dir, name string) bool {
 }
 
 func TestScratchNameRoundTrips(t *testing.T) {
-	for _, what := range []string{"provision", "doctor", setupPurpose, verifyPurpose} {
+	for _, what := range []string{"provision", "doctor", setupPurpose, verifyPurpose, openPurpose} {
 		name := filepath.Base(images{dir: "/vm"}.scratch(what))
 		if !scratchPattern.MatchString(name) || scratchOwner(name) != os.Getpid() {
 			t.Errorf("%s: scratchPattern/scratchOwner do not read what scratch wrote", name)

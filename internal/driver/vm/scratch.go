@@ -11,12 +11,13 @@ import (
 
 // scratchPattern matches images.scratchOf's output: setup-PID.bundle (a base image being set up, golden_setup.go),
 // provision-PID.bundle, doctor-PID.bundle, verify-PID.bundle and
-// linux-verify-PID.bundle (a verify run's clone, verify.go), linux-PID.bundle (a Linux golden until its first boot
-// is done, linux_golden.go) or linux-builder-PID.bundle (a build VM, or a build bundle being cloned, build_vm.go).
-var scratchPattern = regexp.MustCompile(`^(?:setup|provision|doctor|verify|linux|linux-verify|linux-builder)-([1-9][0-9]{0,8})\.bundle$`)
+// linux-verify-PID.bundle (a verify run's clone, verify.go), open-PID.bundle (emu vm open's clone, open.go),
+// linux-PID.bundle (a Linux golden until its first boot is done, linux_golden.go) or linux-builder-PID.bundle (a build
+// VM, or a build bundle being cloned, build_vm.go).
+var scratchPattern = regexp.MustCompile(`^(?:setup|provision|doctor|verify|open|linux|linux-verify|linux-builder)-([1-9][0-9]{0,8})\.bundle$`)
 
 // scratches lists the scratch bundles in vm_dir by name. Only the process that made one deletes it, so one left by a
-// provision, doctor or verify run that was killed (SIGKILL, a reboot) stays until sweepScratch finds it.
+// provision, doctor, verify or open run that was killed (SIGKILL, a reboot) stays until sweepScratch finds it.
 func (m images) scratches() ([]string, error) { return m.bundles(scratchPattern) }
 
 // scratchOwner is the pid in a scratch bundle's name.

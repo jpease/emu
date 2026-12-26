@@ -82,6 +82,11 @@ session wrote, which can carry instructions to it. `emu lead` starts one under a
 needs your confirmation. A tool started any other way has your shell and credentials.
 [How emu restricts a lead agent, and what an injected one can still do](reference/lead-agents.md#lead-agents).
 
+## A VM you drive by hand
+
+[`emu vm open`](apple.md#opening-a-vm-by-hand) is driven by you, and it holds no repo and no key. The network rules run
+on the Mac, so they hold even with an administrator in the guest (`--admin`).
+
 ## If you suspect a session was compromised
 
 [incident-response.md](incident-response.md) has the steps: quarantine, read the record, inspect, discard.

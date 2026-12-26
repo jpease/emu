@@ -455,6 +455,16 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		{name: "install", summary: "install the pf helper vm-pf and its sudoers rule", usage: vmInstallUsage, parse: bare(vm.InstallCommand{})},
 		{name: "uninstall", summary: "remove vm-pf and its sudoers rule", usage: vmUninstallUsage, parse: bare(vm.UninstallCommand{})},
 		{name: "doctor", summary: "verify vm-pf, its sudoers rule, the pf state, emu-vm and the golden image", usage: vmDoctorUsage, parse: bare(vm.DoctorCommand{})},
+		{
+			name: "open", summary: "open a throwaway clone of the newest golden in a window", usage: vmOpenUsage, parse: parseVMOpen,
+			flags: []flagSpec{
+				{"--allow-host", text("HOST"), "allow HOST too, for this run (repeatable)"},
+				{"--admin", valueHint{}, "make the desktop user an administrator of the clone, with a printed password"},
+				{"--share", dir("DIR"), "let the VM read a host directory"},
+				{"--mem", text("SIZE"), "the VM's memory (default: the policy's mem)"},
+				{"--cpus", text("N"), "the VM's CPUs (default: the policy's cpus)"},
+			},
+		},
 		{name: "proxy", summary: "the VM routes' proxy VM: Squid, the Go module proxy and the key forwarders", usage: vmProxyUsage, sub: []commandSpec{
 			{name: "status", summary: "show whether this instance's proxy VM runs, where, and what it holds", usage: vmProxyStatusUsage, parse: bare(vm.ProxyStatusCommand{})},
 			{name: "stop", summary: "shut this instance's proxy VM down; the next VM session starts it again", usage: vmProxyStopUsage, parse: bare(vm.ProxyStopCommand{})},
@@ -571,6 +581,44 @@ func parseGoldenRm(args []string) (Command, error) {
 		return nil, sys.UsageError{Msg: "emu vm golden rm needs the name of a trial golden or golden"}
 	}
 	return vm.GoldenRmCommand{Name: pos[0]}, nil
+}
+
+// parseVMOpen parses `emu vm open [--allow-host HOST]... [--admin] [--share DIR] [--mem SIZE] [--cpus N]`.
+func parseVMOpen(args []string) (Command, error) {
+	var o vm.OpenCommand
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		flag := args[i]
+		switch flag {
+		case "--admin":
+			o.Admin = true
+		case "--allow-host", "--share", "--mem", "--cpus":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return nil, sys.UsageError{Msg: flag + " needs a value"}
+			}
+			i++
+			switch v := args[i]; flag {
+			case "--allow-host":
+				o.AllowHosts = append(o.AllowHosts, v)
+			case "--share":
+				o.Share = v
+			case "--cpus":
+				o.CPUs = v
+			default:
+				m, err := sys.ParseMem(v)
+				if err != nil {
+					return nil, sys.UsageError{Msg: err.Error()}
+				}
+				o.Mem = &m
+			}
+		default:
+			rest = append(rest, flag)
+		}
+	}
+	if _, err := operands(rest, 0); err != nil {
+		return nil, err
+	}
+	return o, nil
 }
 
 // parseGoldenCreate parses `emu vm golden create [--manual] [--ui-automation on|off] [IPSW]`.

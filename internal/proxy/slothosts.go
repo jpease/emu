@@ -26,13 +26,13 @@ import (
 // lease needs nothing done. A lease whose slot no process holds is stale: its emu run died before its end. The slot's
 // next holder replaces or drops the entry before its tunnel opens, and emu reap drops it meanwhile.
 
-// SlotLease names the holder of a macOS VM slot's repo hosts: a session, or a verify run (Verify, D-191), whose hosts
-// are its verify_allow, on the slot's verify listener alone.
+// SlotLease names the holder of a macOS VM slot's repo hosts: a session, a verify run (Verify, D-191), whose hosts
+// are its verify_allow, on the slot's verify listener alone, or emu vm open, whose hosts are its --allow-host.
 type SlotLease struct {
 	Slot    int    `json:"slot"`
 	Session string `json:"session"` // the VM clone's name, which the session record names the session by
-	Slug    string `json:"slug"`
-	PID     int    `json:"pid"` // emu run's, or the verify run's emu import or emu verify
+	Slug    string `json:"slug"`    // "" for emu vm open, which has no repo
+	PID     int    `json:"pid"`     // emu run's, emu vm open's, or the verify run's emu import or emu verify
 	Verify  bool   `json:"verify,omitempty"`
 }
 

@@ -299,6 +299,13 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) { controller.failed(error) }
 }
 
+/// Closing the window of `run --gui` ends the VM as a signal does: nobody can see or reach the guest's desktop again.
+final class WindowCloser: NSObject, NSWindowDelegate {
+    let controller: Controller
+    init(_ c: Controller) { controller = c }
+    func windowWillClose(_ note: Notification) { controller.signal("the window was closed") }
+}
+
 /// VZVirtualMachine as the Controller drives it. Pause and stop report an error rather than call into the framework
 /// in a state that does not allow them.
 final class VZMachine: Machine {
@@ -504,8 +511,11 @@ func run(_ o: RunOptions) -> Never {
     window.title = "emu-vm: \(b.url.lastPathComponent)"
     window.contentView = view
     window.center()
+    let closer = WindowCloser(controller)
+    window.delegate = closer
+    window.isReleasedWhenClosed = false
     window.makeKeyAndOrderFront(nil)
-    keepAlive += [view, window]
+    keepAlive += [view, window, closer]
     app.activate(ignoringOtherApps: true)
     app.run()
     exit(0)

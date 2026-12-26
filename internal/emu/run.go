@@ -89,8 +89,6 @@ Arguments after -- go to the tool; for shell they are the command to run instead
 Docs: {docs}/reference/running.md#options
 `
 
-const defaultTimeout = sys.Timeout(8 * time.Hour)
-
 // ScheduleTickEnv is set in the environment of the emu run a schedule's tick starts; such a run defaults
 // --idle-timeout to ScheduleIdleTimeout. A flag or the policy's idle_timeout still wins.
 const ScheduleTickEnv = "EMU_SCHEDULE_TICK"
@@ -278,7 +276,7 @@ func ParseRun(args []string) (*driver.RunOptions, error) {
 
 // ScanRunArgs applies the flags in order and collects the positionals; everything after "--" is for the tool.
 func ScanRunArgs(args []string) (driver.RunOptions, []string, error) {
-	o := driver.RunOptions{Net: proxy.NetDev, CPUs: "3", Timeout: defaultTimeout, MinFree: sys.DefaultMinFree, MaxBuild: defaultMaxBuild, MaxHome: defaultMaxHome,
+	o := driver.RunOptions{Net: proxy.NetDev, CPUs: "3", Timeout: driver.DefaultTimeout, MinFree: sys.DefaultMinFree, MaxBuild: defaultMaxBuild, MaxHome: defaultMaxHome,
 		Given: map[string]bool{}}
 	var pos []string
 	for i := 0; i < len(args); i++ {

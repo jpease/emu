@@ -2,6 +2,7 @@ package vm
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -157,6 +158,8 @@ type rig struct {
 	mcpFails        bool              // the fake MCP gateway exits 1 before it listens
 	tunnelPortsDown bool              // the guest's tunnel ports accept no connection
 	tunnelDies      bool              // the fake tunnel's ssh exits 255 as it starts
+	manager         string            // what launchctl managername prints; "" is a desktop session.s Aqua
+	vmProc          *fakeProc         // the last emu-vm the fake started
 	replies         map[string]string // what each labelled guest command prints, for a label a test gives a reply
 	fails           map[string]int    // the exit status of a labelled guest command a test makes fail
 	pfStates        []string          // what the guest's filter probe prints, one per probe, the last repeating; none: loaded
@@ -369,6 +372,8 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 		return nil
 	}
 	switch {
+	case name == "/bin/launchctl":
+		return out(cmp.Or(r.manager, "Aqua") + "\n")
 	case name == r.d.exe() && args[0] == "clone":
 		r.event("%s", strings.TrimSpace("emu-vm clone "+strings.Join(args[3:], " ")))
 		if r.onClone != nil {
@@ -568,6 +573,7 @@ func (r *rig) start(s procSpec) (proc, error) {
 	switch {
 	case s.name == r.d.exe():
 		p.name = "emu-vm"
+		r.vmProc = p
 		r.event("start emu-vm run")
 		p.onSignal = func(p *fakeProc, sig os.Signal) {
 			if sig == syscall.SIGKILL {
