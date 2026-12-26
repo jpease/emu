@@ -155,7 +155,9 @@ func (r VerifyResult) fetchFailed() bool {
 }
 
 // reusable reports whether a later import, or a later base lookup, may keep r instead of running it again.
-func (r VerifyResult) reusable() bool { return r.Executed() && !r.fetchFailed() }
+func (r VerifyResult) reusable() bool {
+	return r.Executed() && !r.fetchFailed() && !r.Report.refusedLongName()
+}
 
 // fetchLine is the line shown under a failed or timed-out run whose dependency fetches failed; "" for any other.
 func (r VerifyResult) fetchLine() string {

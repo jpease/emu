@@ -51,6 +51,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A test report with a test name over 512 bytes is compared with the base's. The name is shown shortened, with a hash
+  of the whole name. A stored result that was refused for this runs again once.
 - A lead can read an epic: an issue with sub-issues was always refused, and now is only when someone other than an
   owner, member or collaborator wrote one of them, or one is in another repository. The same holds for a task's issues
   on a public tracker (#385).

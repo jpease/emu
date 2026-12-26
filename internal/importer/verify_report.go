@@ -2,6 +2,8 @@ package importer
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jpease/emu/internal/sys"
 )
@@ -20,7 +23,7 @@ const ReportMax = 4 << 20
 
 const (
 	reportMaxTests = 20000 // distinct tests kept from one report; more is not parsed
-	reportMaxName  = 512   // bytes of one test's identity; longer is not parsed
+	reportMaxName  = 512   // bytes of one test's identity; a longer one is shortened (shortName)
 	reportListMax  = 20    // names per category in the text report; --json carries all of them
 )
 
@@ -196,14 +199,15 @@ func junitRecord(d *xml.Decoder, se xml.StartElement, status map[string]string) 
 	if id == "" {
 		id = "(unnamed)"
 	}
-	if len(id) > reportMaxName {
-		return fmt.Errorf("a test name is longer than %d bytes", reportMaxName)
-	}
 	st, err := junitCaseStatus(d)
 	if err != nil {
 		return err
 	}
-	id = sys.SanitizeLine(id)
+	if len(id) > reportMaxName {
+		id = shortName(id)
+	} else {
+		id = sys.SanitizeLine(id)
+	}
 	if old, seen := status[id]; seen {
 		st = worse(old, st)
 	} else if len(status) >= reportMaxTests {
@@ -211,6 +215,26 @@ func junitRecord(d *xml.Decoder, se xml.StartElement, status map[string]string) 
 	}
 	status[id] = st
 	return nil
+}
+
+// shortName is the identity of a test whose raw identity id is over reportMaxName: the start of it, sanitized and cut
+// between runes, then the SHA-256 of all of id, so tests that differ only past the cut stay separate. The result is at
+// most reportMaxName bytes.
+func shortName(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	suffix := " [...sha256:" + hex.EncodeToString(sum[:16]) + "]"
+	s := sys.SanitizeLine(id)
+	n := min(len(s), reportMaxName-len(suffix))
+	for n < len(s) && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + suffix
+}
+
+// refusedLongName reports whether t is a stored report that an older emu refused for a test name over reportMaxName.
+// Such a name is now shortened, so the run that left it is not kept (VerifyResult.reusable).
+func (t *TestReport) refusedLongName() bool {
+	return t != nil && strings.HasSuffix(t.Problem, ": a test name is longer than 512 bytes")
 }
 
 // junitCaseStatus consumes the rest of a <testcase> element and returns its status from its direct children.

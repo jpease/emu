@@ -4451,6 +4451,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `docker cp` after the run (the container is `--rm`, and a path read after exit cannot be bounded the same way);
   comparing only failing names (a deleted failing test would read as fixed); unflagging on a failing exit with an
   unusable report; a host directory mounted for the report (a path the command controls on the host).
+- **Amended (#392):** a test identity over 512 bytes no longer makes the report unusable. It becomes a prefix cut
+  between runes, then ` [...sha256:HEX]` with 32 hex digits of the SHA-256 of the raw identity, 512 bytes at most.
+  A stored result whose report carries the old refusal is not reused, so it runs again once. Reason: one such test
+  kept a repo from ever getting a comparison. The hash keeps tests that share a prefix separate.
 
 ### `emu land` is confirmed in emu-confirm, a signed Swift window gated by LocalAuthentication, and that confirmation is the review (#259, #270) {#D-149}
 

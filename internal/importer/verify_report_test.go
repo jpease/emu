@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -93,7 +94,6 @@ func TestReadReportRefusals(t *testing.T) {
 		{"empty", nil, true, "not valid junit"},
 		{"other root", []byte(`<html><testcase name="a"/></html>`), true, "root element is <html>"},
 		{"too many tests", []byte(many.String()), true, "more than"},
-		{"long name", []byte(`<testsuite><testcase name="` + strings.Repeat("n", reportMaxName+1) + `"/></testsuite>`), true, "longer than"},
 		{"forged line break in the problem", []byte("<a\nb>\x1b[2J"), true, "not valid junit"},
 	} {
 		r := ReadReport(junitSpec, tc.data, tc.found)
@@ -103,6 +103,62 @@ func TestReadReportRefusals(t *testing.T) {
 	}
 	if r := ReadReport(junitSpec, []byte(junit("a")), true); r.Problem != "" || len(r.Tests) != 1 {
 		t.Errorf("a valid report: %+v", r)
+	}
+}
+
+// A test identity over the bound is shortened, not refused: the report still compares, names that differ only past the
+// cut (also only in what sanitizing drops) stay separate tests, and a rune at the cut is not split.
+func TestVerifyBaselineLongNames(t *testing.T) {
+	t.Parallel()
+	for _, long := range []string{
+		strings.Repeat("n", reportMaxName),
+		"x" + strings.Repeat("é", reportMaxName),
+		strings.Repeat("\u202e", reportMaxName),
+	} {
+		base := report(t, junit("!"+long+"a", "ok"))
+		branch := report(t, junit("!"+long+"a", "!"+long+"a&#127;", "!"+long+"b", "ok"))
+		c := VerifyResult{Ran: true, Exit: 1, Report: branch, Base: &VerifyResult{Ran: true, Exit: 1, Report: base}}.baseline()
+		if !c.Made() || len(c.Unchanged) != 1 || len(c.New) != 2 || len(c.Disappeared) != 0 {
+			t.Errorf("%.8q: comparison = %+v", long, c)
+		}
+		for _, x := range branch.Tests {
+			if len(x.Name) > reportMaxName || !utf8.ValidString(x.Name) {
+				t.Errorf("%.8q: identity of %d bytes, valid %v", long, len(x.Name), utf8.ValidString(x.Name))
+			}
+		}
+	}
+}
+
+// A result an older emu stored with its refusal of a long test name runs again once, for the branch and for the base.
+func TestVerifyRerunsAStoredLongNameRefusal(t *testing.T) {
+	host, _, bundle, sha := agentWork(t)
+	base := gitT(t, host, "rev-parse", "HEAD")
+	f := &fakeVerifier{exit: 1, reports: map[string]string{sha: junit("!a"), base: junit("!a")}}
+	v := verification(t, f)
+	v.Report = junitSpec
+	importWith(t, host, bundle, v)
+	refused := &TestReport{Format: "junit", Problem: "the report at build/junit.xml is not valid junit: a test name is longer than 512 bytes"}
+
+	rs, err := loadVerifyResults(v.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rs[sha]
+	r.Report, r.Base.Report = refused, refused
+	cache, err := loadBaseCache(v.BaseStore)
+	if err != nil || len(cache) != 1 {
+		t.Fatalf("base cache = %+v, %v", cache, err)
+	}
+	cache[0].Report = refused
+	if err := errors.Join(saveVerifyResults(v.Store, []VerifyResult{r}), saveVerifyResults(v.BaseStore, cache)); err != nil {
+		t.Fatal(err)
+	}
+
+	runs := len(f.jobs)
+	importWith(t, host, bundle, v)
+	rs, err = loadVerifyResults(v.Store)
+	if len(f.jobs) != runs+2 || err != nil || rs[sha].Flags() {
+		t.Errorf("%d runs after the upgrade, want 2; flagged %v (%v)", len(f.jobs)-runs, rs[sha].Flags(), err)
 	}
 }
 
