@@ -401,21 +401,7 @@ func (x *vmIT) killedLinuxSession(root repo.Path, slug repo.Slug, started bool, 
 	}
 	_ = cmd.Process.Signal(syscall.SIGKILL)
 	_ = cmd.Wait()
-	start := time.Now()
-	for {
-		held, err := lockHeld(clone)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !held {
-			break
-		}
-		if time.Since(start) > 2*time.Minute {
-			t.Fatalf("%s still running %s after emu run was killed", clone, time.Since(start))
-		}
-		time.Sleep(time.Second)
-	}
-	t.Logf("emu-vm stopped %s %s after emu run's SIGKILL", clone, time.Since(start))
+	x.waitStopped(clone)
 	return clone
 }
 

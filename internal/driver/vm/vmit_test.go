@@ -217,6 +217,26 @@ func (x *vmIT) importWork(root repo.Path) error {
 	return importer.ImportBundle(root.String(), slug, job.Bundle(), importer.Acceptance{}, importer.Verification{})
 }
 
+// waitStopped waits until emu-vm has stopped clone, whose emu run was just killed: it does when its parent dies.
+func (x *vmIT) waitStopped(clone string) {
+	x.t.Helper()
+	start := time.Now()
+	for {
+		held, err := lockHeld(clone)
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		if !held {
+			break
+		}
+		if time.Since(start) > 2*time.Minute {
+			x.t.Fatalf("%s still running %s after emu run was killed", clone, time.Since(start))
+		}
+		time.Sleep(time.Second)
+	}
+	x.t.Logf("emu-vm stopped %s %s after emu run's SIGKILL", clone, time.Since(start))
+}
+
 // writeTranscripts is a session's shell lines that leave a transcript of each CLI and links planted among them.
 const writeTranscripts = `mkdir -p "$HOME/.claude/projects/r" "$HOME/.codex/sessions" "$HOME/.gemini/tmp/r/chats" "$HOME/.omp/agent/sessions"
 for f in .claude/projects/r/a.jsonl .codex/sessions/a.jsonl .gemini/tmp/r/chats/a.jsonl .omp/agent/sessions/a.jsonl; do echo said > "$HOME/$f"; done
