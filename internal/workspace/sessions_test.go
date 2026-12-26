@@ -248,6 +248,89 @@ func TestSessionResolverVMSlots(t *testing.T) {
 	}
 }
 
+// A session with no end line (its emu run was killed) ends where its slot or subnet is taken again, or at its
+// deadline, so later traffic there is not credited to it. An end line always wins.
+func TestSessionResolverKilledSession(t *testing.T) {
+	t0 := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	zero, one := 0, 1
+	gw := "172.20.0.1"
+	slot0 := proxy.VMListener(0, proxy.NetDev, proxy.ClassOf("shell", false)).Port
+	slot1 := proxy.VMListener(1, proxy.NetDev, proxy.ClassOf("shell", false)).Port
+	start := func(id string, slot *int, d time.Duration) SessionEvent {
+		return SessionEvent{Event: EventStart, Session: id, Route: string(KindMacOS), VMSlot: slot, Time: at(d)}
+	}
+	box := func(id, addr string, d time.Duration) SessionEvent {
+		return SessionEvent{Event: EventStart, Session: id, Route: string(KindContainer), Addr: addr, Time: at(d)}
+	}
+	end := func(id string, d time.Duration) SessionEvent {
+		return SessionEvent{Event: EventEnd, Session: id, Time: at(d)}
+	}
+	taken := func(slot *int, d time.Duration) SessionEvent {
+		return SessionEvent{Event: EventSlot, VMSlot: slot, Time: at(d)}
+	}
+	until := func(e SessionEvent, d time.Duration) SessionEvent {
+		e.Deadline = at(d)
+		return e
+	}
+	type request struct {
+		client string
+		port   int
+		at     time.Duration
+		want   string
+	}
+	bg := proxy.VMBackground
+	for _, tc := range []struct {
+		name     string
+		evs      []SessionEvent
+		requests []request
+	}{
+		{"slot taken again", []SessionEvent{taken(&zero, 0), start("killed", &zero, 0), taken(&zero, time.Hour)}, []request{
+			{gw, slot0, 30 * time.Minute, "killed"},
+			{gw, slot0, time.Hour, bg},
+			{gw, slot0, 2 * time.Hour, bg},
+		}},
+		{"then a recorded session on the slot", []SessionEvent{start("killed", &zero, 0), taken(&zero, time.Hour),
+			start("next", &zero, time.Hour+5*time.Second), end("next", 2*time.Hour)}, []request{
+			{gw, slot0, time.Hour, bg},
+			{gw, slot0, 90 * time.Minute, "next"},
+			{gw, slot0, 3 * time.Hour, bg},
+		}},
+		{"a start line alone", []SessionEvent{start("killed", &zero, 0), start("next", &zero, time.Hour),
+			end("next", 2*time.Hour)}, []request{{gw, slot0, 3 * time.Hour, bg}}},
+		{"deadline", []SessionEvent{until(start("killed", &zero, 0), 8*time.Hour)}, []request{
+			{gw, slot0, 7 * time.Hour, "killed"},
+			{gw, slot0, 9 * time.Hour, bg},
+		}},
+		{"the other slot", []SessionEvent{taken(&zero, 0), start("a", &zero, 0), taken(&one, time.Minute),
+			start("b", &one, time.Minute)}, []request{
+			{gw, slot0, time.Hour, "a"},
+			{gw, slot1, time.Hour, "b"},
+		}},
+		{"an end line after another's slot line", []SessionEvent{start("a", &zero, 0), taken(&zero, time.Minute),
+			end("a", time.Hour)}, []request{{gw, slot0, 30 * time.Minute, "a"}}},
+		{"a start line with no slot closes nothing", []SessionEvent{start("killed", &zero, 0), start("old", nil, time.Hour),
+			end("old", 2*time.Hour)}, []request{{gw, slot0, 3 * time.Hour, "killed"}}},
+		{"an overlapping subnet", []SessionEvent{box("killed", "172.30.1.0/28", 0), box("aside", "172.30.2.0/28", time.Minute),
+			box("next", "172.30.1.0/24", time.Hour), end("next", 2*time.Hour)}, []request{
+			{"172.30.1.4", 0, 30 * time.Minute, "killed"},
+			{"172.30.1.4", 0, 90 * time.Minute, "next"},
+			{"172.30.1.4", 0, 3 * time.Hour, ""},
+		}},
+		{"a container's deadline", []SessionEvent{until(box("killed", "172.30.1.0/28", 0), time.Hour)}, []request{
+			{"172.30.1.4", 0, 30 * time.Minute, "killed"},
+			{"172.30.1.4", 0, 2 * time.Hour, ""},
+		}},
+	} {
+		who := Resolver(tc.evs, gw)
+		for _, r := range tc.requests {
+			if got := who(r.client, r.port, at(r.at)); got != r.want {
+				t.Errorf("%s: %s port %d at +%s = %q, want %q", tc.name, r.client, r.port, r.at, got, r.want)
+			}
+		}
+	}
+}
+
 func TestFilterSessions(t *testing.T) {
 	a, b := repo.Slug{S: "repo-a"}, repo.Slug{S: "repo-b"}
 	evs := []SessionEvent{

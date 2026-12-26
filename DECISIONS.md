@@ -6149,6 +6149,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   relay's socket for each port, as the Linux slots' are (D-463); their ports in the guest are the container ports
   above, whatever `EMU_PORT_BASE` says. The rules and leases are unchanged, and a slot's repo hosts reach that Squid
   as D-465 says.
+- **Amended (#403, owner's decision):** a killed session no longer holds its slot in the record for ever. Start lines
+  carry `deadline` (emu-vm's `--deadline`, or the container's deadline label), and every take of a session VM slot
+  writes a `slot` line. A session with no end line ends at its deadline, at the next `start` or `slot` line of its slot,
+  or at the next `start` on an overlapping subnet, whichever is first.
+  - **Reason:** a killed `emu run` writes no end line. Verify runs, the doctor, golden commands and `emu vm open` write no
+    session, so `emu denied` credited their requests to the dead one, and did so again after each later session ended.
+  - Sessions write a `slot` line too: their egress self-check reaches the proxy before their start line is written.
+  - **Not covered:** a container session's self-check on a killed session's subnet, before that session's deadline.
+  - **Rejected:** ending the old session only at the next recorded session, which leaves unrecorded runs wrong; an end
+    line written by whoever takes the slot, which would claim to know why and when the session ended.
 
 ### The macOS VM slots and the vm-pf lock and marker are the host's, shared by every emu instance (#32) {#D-189}
 
@@ -10147,7 +10157,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `--admin` makes `agent` an administrator of the clone with a one-time password, printed on a terminal and sent to
     the guest on standard input. Without it the guest is as a session's.
   - `--share` is one read-only host directory.
-  - It takes a session VM slot. It writes no session record and no workspace, so `emu ls` and `emu import` never meet it.
+  - It takes a session VM slot. It is no session in the record, where only its `slot` line shows (D-188, #403), and has no
+    workspace, so `emu ls` and `emu import` never meet it.
   - Closing the window, a signal, the guest's shutdown, the timeout and the disk floor end it. A tunnel that goes while
     the VM still runs a minute later is lost egress, which also covers a guest restart.
 - **Reason:** testing by hand needed a VM, and a VM started outside emu has no network while an emu macOS VM runs:

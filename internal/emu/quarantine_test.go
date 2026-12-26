@@ -55,7 +55,7 @@ func TestSessionRecordStartAndEnd(t *testing.T) {
 }
 
 // emu log --json is the record's events as a JSON array with the agent's names marked untrusted; the text sanitizes
-// them; another repo's events are not shown.
+// them; another repo's events and slot lines are not shown.
 func TestLogJSONAndText(t *testing.T) {
 	t.Parallel()
 	c := &config.Config{StateDir: t.TempDir()}
@@ -68,10 +68,11 @@ func TestLogJSONAndText(t *testing.T) {
 			{Branch: "feat\x1b[31m", Commit: "0123456789abcdef", Blocked: []string{".githooks/pre-commit"}, SecretScan: "clean", Untrusted: true}}},
 		{Event: workspace.EventOutbox, Repo: "/r/app", Slug: slug.String(), Filed: []workspace.FiledDraft{{File: "a.md", Sha256: "ff", Issue: "https://github.com/a/b/issues/1", Untrusted: true}}},
 		{Event: workspace.EventStart, Session: "other", Repo: "/r/other", Slug: repopkg.SlugFor("/r/other").String()},
+		{Event: workspace.EventSlot, VMSlot: new(int), Purpose: "open"},
 	} {
 		workspace.NoteSession(c, e)
 	}
-	evs, err := workspace.ReadSessions(c, slug)
+	evs, err := workspace.ReadRepoSessions(c, slug)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -316,7 +316,8 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 	span.End(nil)
 	// OnStart must return within seconds: the key forwarder and MCP gateway have no session container to belong to until
 	// superviseContainer creates it, and emu reap removes a sidecar in that state after startGrace.
-	s.Notes.Started(driver.SessionStart{ID: p.id.String(), Addr: subnet.String(), Image: id})
+	s.Notes.Started(driver.SessionStart{ID: p.id.String(), Addr: subnet.String(), Image: id,
+		Deadline: time.Unix(int64(p.deadline), 0)})
 	markTranscripts(d.Config, transcripts.SourceOf(d.Config, p.id.String(), s.Slug, d.Kind()))
 	rc, gone = superviseContainer(ctx, p, p.env, dockerDisk(d.Config.Image), o, s.Notes)
 	return rc, gone, nil

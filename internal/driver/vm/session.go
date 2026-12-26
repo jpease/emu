@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/imageext"
@@ -25,6 +26,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 const (
@@ -515,7 +517,8 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 		sys.Info("%s", b)
 	}
 	slotN := s.slot.proxySlot()
-	start := driver.SessionStart{ID: filepath.Base(s.clone), Image: filepath.Base(p.golden), VMSlot: &slotN}
+	start := driver.SessionStart{ID: filepath.Base(s.clone), Image: filepath.Base(p.golden), VMSlot: &slotN,
+		Deadline: s.p.deadline.Add(exportGrace)}
 	if !d.plat.linux {
 		start.Addr = s.g.host
 	}
@@ -676,9 +679,17 @@ func (s *session) takeSlot(ctx context.Context, purpose string, wait bool) error
 	if err != nil {
 		return blocked(err)
 	}
+	noteSlot(d.c, sl, purpose)
 	s.slot, s.hasSlot = sl, true
 	s.startDeadline()
 	return nil
+}
+
+// noteSlot records that purpose took sl, a slot of a session pool: emu denied ends there the record of a session
+// that was killed on that slot. purpose names no repo.
+func noteSlot(c *config.Config, sl slot, purpose string) {
+	n := sl.proxySlot()
+	workspace.NoteSession(c, workspace.SessionEvent{Event: workspace.EventSlot, VMSlot: &n, Purpose: purpose})
 }
 
 // startDeadline sets the deadline --timeout from now (a recovery's timeout is 0), unless a build VM set its own, and

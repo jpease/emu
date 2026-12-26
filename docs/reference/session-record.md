@@ -14,12 +14,14 @@ emu quarantine --lift [repo]         # after asking, at a terminal only
 
 ## The session record
 
-`emu run`, `emu import`, `emu outbox --file` and `emu quarantine` append to `$EMU_STATE/sessions.jsonl` (mode 0600, kept forever, never rotated). It holds one JSON object per line, each written in one `O_APPEND` write, so concurrent lines never interleave.
+`emu run`, `emu import`, `emu outbox --file`, `emu quarantine` and every command that takes a VM slot append to `$EMU_STATE/sessions.jsonl` (mode 0600, kept forever, never rotated). It holds one JSON object per line, each written in one `O_APPEND` write, so concurrent lines never interleave.
 
-Every line has `event` (`start`, `end`, `import`, `outbox`, `quarantine`, `lift`, `task`), `time`, `repo` and `slug`. Each event adds its own fields:
+Every line has `event` (`start`, `end`, `import`, `outbox`, `quarantine`, `lift`, `task`, `slot`), `time`, `repo` and `slug`. Each event adds its own fields:
 
-- `start`, written once the backend starts the tool: `session` (the container's name, or the macOS VM clone's), `tool`, `route` (`container` or `macos`), `net`, `yolo`, `issues`, `prs`, `issue_list`, `publish` (policy and flag ports), `addr` (the session network's subnet, or the guest's address), `vm_slot` (0 or 1), `image` (the image id, or the golden) and `pid` (emu run's).
-- `end`: `session`, `exit` (emu run's status), `reason`, and `error` when the backend failed. A session whose emu run was killed has no end line. `reason` is one of:
+- `start`, written once the backend starts the tool: `session` (the container's name, or the VM clone's), `tool`, `route` (`container`, `macos` or `linux-vm`), `net`, `yolo`, `issues`, `prs`, `issue_list`, `publish` (policy and flag ports), `addr` (the session network's subnet, or the macOS guest's address), `vm_slot` (0 or 1 for a macOS VM, 2 to 5 for a Linux VM), `image` (the image id, or the golden), `pid` (emu run's) and `deadline`.
+  - `deadline` is when the session is stopped even if emu run is dead, in UTC. For a container it is the `--timeout` deadline that its watcher and `emu reap` enforce. For a VM it is 10 minutes later, when emu-vm stops the VM, which leaves time for the export.
+- `slot`: a VM slot was taken. It has `vm_slot` and `purpose` (`session`, `recovery`, `verify`, `open`, `doctor`, `golden create`, `golden provision`, `golden linux` or `linux-builder`). Its `repo` and `slug` are empty. A session writes one before its `start` line. The proxy VM's own slots write none.
+- `end`: `session`, `exit` (emu run's status), `reason`, and `error` when the backend failed. A session whose emu run was killed has no end line; `deadline` and later lines show how long it can have run ([Reading the record](#reading-the-record)). `reason` is one of:
 
   | `reason` | Cause |
   | --- | --- |
@@ -55,9 +57,15 @@ Sessions and imports in a task workspace carry the task's name in `emu log`.
 
 Prompts, keys and draft text are never recorded. Fields that do not apply are left out.
 
-`emu log` prints the repo's events and those of its task workspaces (`<repo slug>.<name>-<hex>`), oldest first, one line per event, with agent-chosen names sanitized. `--json` prints one JSON array (`[]` when there are none).
+`emu log` prints the repo's events and those of its task workspaces (`<repo slug>.<name>-<hex>`), oldest first, one line per event, with agent-chosen names sanitized. `--json` prints one JSON array (`[]` when there are none). `slot` lines belong to no repo, so it shows none.
 
-`emu denied` and `emu allowed` add the session that had each client address at the time, from the `start` and `end` lines. A macOS VM's requests reach the proxy VM's Squid through its relay, from the gateway address of the proxy VM's egress network. While a macOS session's `start` and `end` lines cover the time, those requests are that session's. Otherwise they are the guest's own background traffic (see [Customising the allowlist](allowlist.md)).
+`emu denied` and `emu allowed` add the session that had each client address at the time, from the `start`, `end` and `slot` lines. A session runs from its `start` line to its `end` line. A session with no `end` line runs until the earliest of these:
+
+- its `deadline`.
+- for a VM, the next `start` or `slot` line with its `vm_slot`.
+- for a container, the next `start` line whose subnet overlaps its own.
+
+A VM's requests reach the proxy VM's Squid through its relay, from the gateway address of the proxy VM's egress network. While a VM session in the slot whose listener a request came in on covers the time, the request is that session's. Otherwise it is the guest's own background traffic (see [Customising the allowlist](allowlist.md)).
 
 ## Transcripts
 

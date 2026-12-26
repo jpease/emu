@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
@@ -34,6 +35,7 @@ func newSessionRecord(ctx context.Context, c *config.Config, kind workspace.Kind
 		e.Issues, e.PRs, e.IssueList = o.Issues, o.PRs, o.IssueList
 		e.Publish = slices.Concat(o.RepoPublish, o.Publish)
 		e.Addr, e.VMSlot, e.Image, e.PID = s.Addr, s.VMSlot, s.Image, os.Getpid()
+		e.Deadline = s.Deadline.UTC().Truncate(time.Second)
 		workspace.NoteSession(c, e)
 		r.start = true
 	}}

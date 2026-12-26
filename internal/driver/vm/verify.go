@@ -103,6 +103,7 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 	if busy != "" {
 		return job.NotRun(sys.Refuse("no VM slot: "+busy+"; a verify run does not wait for one", verifyTry(job)).Error())
 	}
+	noteSlot(d.c, sl, verifyPurpose)
 	in, err := d.makeVerifyInputs(ctx, job)
 	if err != nil {
 		sl.release()

@@ -24,7 +24,7 @@ import (
 // `emu vm open` (#383, DECISIONS D-590) is a session a person drives: a scratch clone of the newest macOS golden
 // (open-PID.bundle in vm_dir, which emu reap deletes once its process is gone) in a window, in a session VM slot. It
 // is confined as a dev session of the shell class. No repo, workspace, key or MCP server goes in, nothing comes out,
-// and no session record is written. The clone is deleted however the run ends.
+// and the session record gets only its slot line (noteSlot). The clone is deleted however the run ends.
 
 // openPurpose names an emu vm open run in its slot's holder line and its scratch bundle.
 const openPurpose = "open"
@@ -72,6 +72,7 @@ func (d *Driver) open(ctx context.Context, o OpenCommand, out io.Writer) error {
 	if err != nil {
 		return sys.InterruptOr(s.ctx, err)
 	}
+	noteSlot(d.c, sl, openPurpose)
 	s.slot, s.hasSlot = sl, true
 	s.startDeadline()
 	s.clone = images{dir: p.vmDir}.scratchOf(openPurpose, d.pid)

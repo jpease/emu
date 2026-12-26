@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 )
 
 // The events of the session record (SessionsPath): a session's start and end, written by emu run; what emu import
-// imported or refused; what emu outbox --file sent; emu quarantine and its lift.
+// imported or refused; what emu outbox --file sent; emu quarantine and its lift; a VM slot taken.
 const (
 	EventStart      = "start"
 	EventEnd        = "end"
@@ -29,6 +30,9 @@ const (
 	EventQuarantine = "quarantine"
 	EventLift       = "lift"
 	EventTask       = "task" // a task action: see TaskAction and taskrecord.go
+	// EventSlot is a VM slot of a session pool taken, by a session or by a run that has no record of its own (verify,
+	// emu vm open, a golden command). It belongs to no repo.
+	EventSlot = "slot"
 )
 
 // SessionEvent is one line of the session record. It never holds a prompt, a key or a draft's text. Strings an agent
@@ -54,10 +58,15 @@ type SessionEvent struct {
 	// log's clients are joined on it.
 	Addr string `json:"addr,omitempty"`
 	// VMSlot is a macOS VM session's slot, whose proxy listeners its tunnel reached (D-188): the proxy log's VM
-	// requests are joined on it, as they all come from one address.
+	// requests are joined on it, as they all come from one address. A slot line has the slot taken.
 	VMSlot *int   `json:"vm_slot,omitempty"`
 	Image  string `json:"image,omitempty"` // the image id (container route) or golden (macOS VM route)
 	PID    int    `json:"pid,omitempty"`   // emu run's process
+	// Deadline is when the backend stops what is left of the session even if emu run is dead; zero when unknown.
+	Deadline time.Time `json:"deadline,omitzero"`
+
+	// slot
+	Purpose string `json:"purpose,omitempty"` // what took the slot: session, verify, open, …
 
 	// end
 	Exit   *int   `json:"exit,omitempty"`
@@ -209,25 +218,37 @@ func readSessionLine(br *bufio.Reader, line []byte) (_ []byte, long bool, err er
 }
 
 // sessionSpan is a session's subnet (container route) or marker (vm: macOS route, no subnet) with its VM slot (-1 when
-// its start line has none), and when it ran; end is zero while it runs (or when its end line is missing).
+// its start line has none), and when it ran; end is zero while it runs (or when its end line is missing). next is when
+// a later line showed its slot or subnet taken again, and deadline its start line's; both count only without an end.
 type sessionSpan struct {
-	id         string
-	net        netip.Prefix
-	vm         bool
-	slot       int
-	start, end time.Time
+	id             string
+	net            netip.Prefix
+	vm             bool
+	slot           int
+	start, end     time.Time
+	next, deadline time.Time
 }
 
+// covers allows a second either side, as record times are whole seconds, except at next: from that second on the slot
+// or subnet is its new holder's.
 func (s sessionSpan) covers(at time.Time) bool {
-	return !at.Before(s.start.Add(-time.Second)) && (s.end.IsZero() || !at.After(s.end.Add(time.Second)))
+	switch {
+	case at.Before(s.start.Add(-time.Second)):
+		return false
+	case !s.end.IsZero():
+		return !at.After(s.end.Add(time.Second))
+	case !s.next.IsZero() && !at.Before(s.next):
+		return false
+	}
+	return s.deadline.IsZero() || !at.After(s.deadline.Add(time.Second))
 }
 
 // Resolver returns a proxy.SessionOf that maps a proxy client address at a time to the session that had it, from the
-// start and end lines of evs. A container session has a subnet of its own. A macOS VM's traffic reaches the proxy
-// through its ssh tunnel, from vmClient (the egress network's gateway; "" when unknown): it is the macOS session that
-// ran at the time in the VM slot whose listener the request came in on, and proxy.VMBackground when none did. A
-// request whose listener is no VM slot's (the keys and mcp listeners, or a log line without a port), or a session whose
-// start line has no slot, matches by time alone.
+// start, end and slot lines of evs (sessionSpans). A container session has a subnet of its own. A macOS VM's traffic
+// reaches the proxy through its ssh tunnel, from vmClient (the egress network's gateway; "" when unknown): it is the
+// macOS session that ran at the time in the VM slot whose listener the request came in on, and proxy.VMBackground when
+// none did. A request whose listener is no VM slot's (the keys and mcp listeners, or a log line without a port), or a
+// session whose start line has no slot, matches by time alone.
 func Resolver(evs []SessionEvent, vmClient string) proxy.SessionOf {
 	spans := sessionSpans(evs)
 	return func(client string, port int, at time.Time) string {
@@ -252,20 +273,37 @@ func Resolver(evs []SessionEvent, vmClient string) proxy.SessionOf {
 	}
 }
 
-// sessionSpans is the run of every session in evs that started, from its start and end lines; a container session
-// whose start line has no subnet is left out.
+// sessionSpans is the run of every session in evs that started; a container session whose start line has no subnet is
+// left out. A session whose emu run was killed has no end line: it ran until its deadline, or until a later line shows
+// its VM slot (a start or slot line) or an overlapping subnet (a start line) taken again, whichever is first. "Later"
+// is by place in the file: whoever takes a slot or subnet writes after the start line of the one it had before, while
+// their times may be out of order.
 func sessionSpans(evs []SessionEvent) []sessionSpan {
 	var spans []sessionSpan
 	open := map[string]int{}
+	holder := map[int]int{} // VM slot to the span that has it
+	var nets []int          // the container spans that may still have their subnet
+	takeSlot := func(n int, at time.Time) {
+		if i, ok := holder[n]; ok {
+			spans[i].next = at
+			delete(holder, n)
+		}
+	}
 	for _, e := range evs {
 		switch e.Event {
+		case EventSlot:
+			if e.VMSlot != nil {
+				takeSlot(*e.VMSlot, e.Time)
+			}
 		case EventStart:
 			if e.Session == "" {
 				continue
 			}
-			s := sessionSpan{id: e.Session, vm: Kind(e.Route).VM(), slot: -1, start: e.Time}
+			s := sessionSpan{id: e.Session, vm: Kind(e.Route).VM(), slot: -1, start: e.Time, deadline: e.Deadline}
 			if e.VMSlot != nil {
 				s.slot = *e.VMSlot
+				takeSlot(s.slot, e.Time)
+				holder[s.slot] = len(spans)
 			}
 			if !s.vm {
 				p, err := netip.ParsePrefix(e.Addr)
@@ -273,6 +311,14 @@ func sessionSpans(evs []SessionEvent) []sessionSpan {
 					continue
 				}
 				s.net = p
+				nets = slices.DeleteFunc(nets, func(i int) bool {
+					taken := spans[i].net.Overlaps(p)
+					if taken {
+						spans[i].next = e.Time
+					}
+					return taken || !spans[i].end.IsZero()
+				})
+				nets = append(nets, len(spans))
 			}
 			open[e.Session] = len(spans)
 			spans = append(spans, s)

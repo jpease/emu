@@ -295,8 +295,8 @@ filters apply before the cut.
 
 Attribution of requests from the macOS VM route:
 
-- A request no macOS session's `start` and `end` lines cover is the guest's own background traffic (Apple services, such
-  as `sylvan.apple.com`). It is shown as `vm-background`.
+- A request that no VM session in the record covers ([Reading the record](session-record.md#reading-the-record)) is
+  background traffic, such as the guest's own to Apple services (`sylvan.apple.com`). It is shown as `vm-background`.
 - `emu denied` leaves it out unless `--all`, saying on stderr how many it left out. A `--session` or `--repo` filter
   never includes it.
 - While a macOS session runs, requests from the VM route are attributed to it, background ones included.
@@ -433,7 +433,7 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
 
 A session's tunnel reaches the listener for its slot, profile, tool and key state. At most two macOS VMs run at once,
 counting sessions, verify runs and [`emu vm open`](../apple.md#opening-a-vm-by-hand), which uses its slot's `dev`
-`shell` listener. `emu vm open` writes no session record, so `emu denied` counts its requests as background ones and
+`shell` listener. `emu vm open` is no session in the record, so `emu denied` counts its requests as background ones and
 shows them with `--all`.
 
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port

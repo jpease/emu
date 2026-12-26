@@ -2,6 +2,7 @@ package driver
 
 import (
 	"sync"
+	"time"
 
 	"github.com/jpease/emu/internal/sys"
 )
@@ -36,6 +37,9 @@ type SessionStart struct {
 	// VMSlot is the macOS VM's slot, whose proxy listeners the session's tunnel reaches (D-188); nil on the container
 	// route.
 	VMSlot *int
+	// Deadline is when the backend stops what is left of the session even if emu run is dead: emu-vm's --deadline, or
+	// the container's deadline label.
+	Deadline time.Time
 }
 
 // SessionNotes takes what a backend learns about a session for the host's session record. A nil *SessionNotes

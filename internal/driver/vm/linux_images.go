@@ -294,6 +294,7 @@ func (g linuxGolden) loadImages(ctx context.Context, work, bundle, known string,
 		return err
 	}
 	defer sl.release()
+	noteSlot(g.c, sl, "golden linux")
 	sock, err := newSSHSocket(g.c)
 	if err != nil {
 		return err

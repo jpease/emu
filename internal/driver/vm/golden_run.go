@@ -86,6 +86,15 @@ func exists(p string) bool {
 	return err == nil
 }
 
+// takeMacSlot takes a macOS slot for a golden command or the doctor, and records it (noteSlot).
+func (e *env) takeMacSlot(purpose string) (slot, error) {
+	s, err := macSlots.take(e.c.HostStateDir, purpose)
+	if err == nil {
+		noteSlot(e.c, s, purpose)
+	}
+	return s, err
+}
+
 // create is `emu vm golden create`: install macOS into the partial base, set it up (its admin account, emu's key and the
 // pinned host key) and make it the base. emu sets up a clone by itself (autoSetup) where macOS can take the account from
 // the host. Otherwise, and with manual, the partial base boots for the owner's Setup Assistant step (firstBoot).
@@ -110,7 +119,7 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool, ui UIAutomat
 	if err := e.ensureKey(ctx, e.keys.agent(), "emu-vm-agent"); err != nil {
 		return err
 	}
-	s, err := macSlots.take(e.c.HostStateDir, "golden create")
+	s, err := e.takeMacSlot("golden create")
 	if err != nil {
 		return err
 	}
@@ -540,7 +549,7 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 	}); err != nil {
 		return err
 	}
-	s, err := macSlots.take(e.c.HostStateDir, "golden provision")
+	s, err := e.takeMacSlot("golden provision")
 	if err != nil {
 		return err
 	}
@@ -871,7 +880,7 @@ func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
 	if err != nil {
 		return err
 	}
-	s, err := macSlots.take(e.c.HostStateDir, "doctor")
+	s, err := e.takeMacSlot("doctor")
 	if err != nil {
 		return err
 	}
