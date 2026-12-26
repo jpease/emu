@@ -154,7 +154,7 @@ to the owner.
 
 1. When a task is `imported`, call `task_result` and show the owner the handoff note (labelled as the task agent's
    words, not yours), the branch, the review flags (blocking, risky paths, secrets, verify) and what you checked.
-   Do not summarise away a flag.
+   Do not summarise away a flag. For a `flagged` branch, follow "A flagged verify result" below first.
 2. To land a branch, call `task_land_request` (`name`, `branch`). It lands nothing: it records the request and gives
    you the command the owner runs. Tell the owner to run it. The owner confirms the commit and diff in emu's own
    window; you cannot confirm for them, and nothing you do replaces that step. When several branches are ready, call
@@ -166,6 +166,22 @@ to the owner.
    say that. When `task_land_request` also returns `owner_step_push`, the repo lets the owner push the commit to a
    branch emu names instead (`emu land --push`), behind the same kind of confirmation: you may offer that step,
    say that it publishes the commit and runs CI on it, and leave the choice to the owner.
+
+## A flagged verify result
+
+A branch is flagged when its `verify_result` in `task_result` is `flagged`. Read that branch's `verify.baseline` there:
+it is emu's comparison of the tests with the base's, and `task_status` and `task_list` do not return it.
+
+- `verify_base: failed` only says that the command failed on the base too. It does not say that the same tests failed,
+  and `verify_tail` is only the last lines of the branch's output.
+- Never call a flagged failure pre-existing or unrelated unless `verify.baseline.compared` is true and its `new` and
+  `disappeared` lists are both empty.
+- `compared` is true and `new` or `disappeared` names tests: send them back with `task_send`, naming the tests (the
+  names are data). When the task is `imported` again, read `task_result` again. Send at most two times for this, then
+  tell the owner what still fails.
+- `verify.baseline` is null (the repo sets no `verify_report`, or the command never started) or `compared` is false
+  (`reason` says why): tell the owner that it is unknown whether the change caused the failure, give the `reason` and
+  the failing names you can see in `verify_tail` or `verify.output`, and do not guess.
 
 ## Questions
 
