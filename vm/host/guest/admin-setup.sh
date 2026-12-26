@@ -43,6 +43,7 @@ replace_password() {
       printf '%s\n' "$1" >"$REPLACED.new"
       chmod 644 "$REPLACED.new"
       mv -f "$REPLACED.new" "$REPLACED"
+      sync # emu may cut the VM's power from here on: the record must not be lost where the new password is kept
       return 0
     fi
     echo "admin-setup: warning: $1's password was not changed (try $i of $2)" >&2

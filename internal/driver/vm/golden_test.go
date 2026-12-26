@@ -1916,6 +1916,7 @@ func TestAdminSetupReplacePassword(t *testing.T) {
 REPLACED="$D/etc/replaced"
 install() { mkdir -p "$D/etc"; }
 dscl() { echo "$*" >>"$D/dscl"; [ "$4" = right ]; }
+sync() { cp "$REPLACED" "$D/synced"; }
 ` + funcs + "\nreplace_password admin " + strconv.Itoa(tc.max) + "\n"
 		cmd := exec.Command("/bin/bash", "-c", script)
 		cmd.Env = append(os.Environ(), "D="+dir)
@@ -1947,6 +1948,9 @@ dscl() { echo "$*" >>"$D/dscl"; [ "$4" = right ]; }
 		}
 		if strings.TrimSpace(string(got)) != want {
 			t.Errorf("%s: record %q, want %q", tc.name, got, want)
+		}
+		if synced, _ := os.ReadFile(filepath.Join(dir, "synced")); !tc.fail && len(tc.tries) > 0 && string(synced) != "admin\n" {
+			t.Errorf("%s: sync ran with the record %q; want it to flush the finished one", tc.name, synced)
 		}
 	}
 }
