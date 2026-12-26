@@ -93,21 +93,25 @@ func TestRunKeyCommand(t *testing.T) {
 // The limit holds for a pipeline or a list, whose children outlive the killed shell, and a process left holding the
 // output fails the command with none of the output.
 func TestRunKeyCommandForBoundsChildren(t *testing.T) {
-	const limit = 200 * time.Millisecond
+	// A command whose children must be cut off gets a short grace, and must be back before its sleep ends. One that must
+	// finish by itself gets ample, which no host is too slow for: the call returns as soon as the command is done.
+	const short, ample = 200 * time.Millisecond, time.Minute
 	for _, tc := range []struct {
-		command, out, err string
+		command      string
+		limit, grace time.Duration
+		out, err     string
 	}{
-		{"sleep 5 | cat", "", "timed out after 200ms"},
-		{"sleep 5; true", "", "timed out after 200ms"},
-		{"sleep 5 & echo k", "", "holding its output open"},
-		{"(sleep 0.05; echo k) &", "k\n", ""},
-		{"exit 3", "", "exit status 3"},
+		{"sleep 5 | cat", short, short, "", "timed out after 200ms"},
+		{"sleep 5; true", short, short, "", "timed out after 200ms"},
+		{"sleep 5 & echo k", ample, short, "", "holding its output open"},
+		{"(sleep 0.05; echo k) &", ample, ample, "k\n", ""},
+		{"exit 3", ample, ample, "", "exit status 3"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
-			out, err := runKeyCommandFor(context.Background(), tc.command, limit, limit)
-			if d := time.Since(start); d > 3*time.Second {
+			out, err := runKeyCommandFor(context.Background(), tc.command, tc.limit, tc.grace)
+			if d := time.Since(start); tc.grace == short && d > 3*time.Second {
 				t.Errorf("took %v", d)
 			}
 			if string(out) != tc.out || (err == nil) != (tc.err == "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
