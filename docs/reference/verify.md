@@ -180,6 +180,7 @@ verify_report = "junit:build/junit.xml"
   Each list shows its first 20 names. `--json` carries all under `verify.baseline` (`format`, `compared`, `reason`, `regressed`, `new`, `fixed`, `unchanged`, `disappeared`, `branch_tests`, `base_tests`, `untrusted`), while `verify.state` stays the command's own class.
 - **What it decides.**
   - A failing branch whose comparison was made, and shows no new failure and no disappeared failing test, is not flagged (`failed with exit 1, not flagged`). This is the only way a verify flag goes away, and `emu verify` then exits 0.
+  - Every step that can fail the command must write a testcase to the report (see Limits below).
   - A branch that exited 0 is flagged (`VERIFY FLAGGED`) when the comparison shows a new failure or a failing test of the base gone, so deleting or skipping a failing test does not read as no new failures.
   - A renamed failing test reads as one new failure and one disappeared test, so it flags.
 - **When there is no comparison**, both exit statuses are shown, a failing branch stays flagged and the line says why (`baseline: no comparison with the base: ...`):
@@ -193,5 +194,27 @@ verify_report = "junit:build/junit.xml"
 - **Limits.**
   - The report is written by the command, which runs the branch's files. A branch can write a report that lists only the base's failures. The comparison is as honest as the test code.
   - Test identity is class and name.
+  - Every step that can fail the command must write a testcase to the report. When another step's test fails, the comparison ignores the exit status, so a later step with no testcase of its own can fail without flagging a branch whose base fails a test too.
   - A removed flag is still yours to read: `emu review` shows the lists, and the import still lists changes to scripts for review.
   - The in-session `emu-verify` does not compare.
+
+**A wrapper for two steps.** Set `verify = "sh scripts/verify.sh"` and `verify_report = "junit:build/junit.xml"`.
+The test command writes the file with `</testsuites>` as its last line.
+The wrapper runs every step, since a step it stops before is not in the report.
+
+```sh
+#!/bin/sh
+# scripts/verify.sh: run the tests, then lint, and record lint as a testcase of build/junit.xml.
+just test
+tests=$?
+just lint
+lint=$?
+report=build/junit.xml
+if [ "$lint" -eq 0 ]; then
+  lint_case='  <testcase classname="lint" name="lint"/>'
+else
+  lint_case="  <testcase classname=\"lint\" name=\"lint\"><failure message=\"exit $lint\"/></testcase>"
+fi
+sed '$d' "$report" > "$report.tmp" && printf '%s\n</testsuites>\n' "$lint_case" >> "$report.tmp" && mv "$report.tmp" "$report"
+[ "$tests" -eq 0 ] && [ "$lint" -eq 0 ]
+```
