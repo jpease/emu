@@ -73,6 +73,7 @@ func ParseImport(args []string) (ImportOptions, error) {
 type fileMode uint32
 
 const (
+	modeFile    fileMode = 0o100644
 	modeExec    fileMode = 0o100755
 	modeSymlink fileMode = 0o120000
 	modeGitlink fileMode = 0o160000
@@ -143,6 +144,17 @@ func pathRule(r risk, why, pattern string) rule {
 	return rule{r, why, match, pattern}
 }
 
+// plainChangeset reports whether c leaves a changeset that is a non-executable regular file, or deletes one: release
+// notes run nothing and guard nothing, and a release deletes all of them. The name matches in any ASCII case, as the
+// path rules do.
+func plainChangeset(c change) bool {
+	if c.newMode != modeFile && c.newMode != 0 {
+		return false
+	}
+	p := strings.ToLower(c.path) // not foldpath.Fold, which only ever widens what matches
+	return isChangeset(p) && p != ".changeset/readme.md"
+}
+
 // rules are tried in order; the first match decides. Directory names end in (/|$) so that replacing the
 // directory with a symlink to an unflagged one is caught too. Deletions are classified by path as well:
 // removing a hook or agent setting can disable a guard the owner relies on.
@@ -159,6 +171,7 @@ var rules = []rule{
 	// The files docker build, docker compose and docker buildx bake read by default or by convention: their RUN steps,
 	// build contexts, mounts and commands run on the owner's engine (DECISIONS D-350).
 	pathRule(riskReview, "container build", `(^|/)((Dockerfile|Containerfile)([-._][^/]*)?|[^/]+\.(Dockerfile|Containerfile)|(docker-)?compose([-._][^/]+)?\.ya?ml|docker-bake([-._][^/]+)?\.(hcl|json))$`),
+	{riskNone, "", plainChangeset, ""}, // keeps the next rule from listing changesets
 	pathRule(riskReview, "dotfile", `(^|/)\.`),
 }
 

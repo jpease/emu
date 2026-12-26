@@ -41,7 +41,9 @@ A branch that changes or deletes a blocked path blocks the whole import (exit 1,
 | environment files | a root `.env` or `.env.*` |
 
 Build files, scripts, toolchain files, other dotfiles, symlinks, submodules and newly executable files are listed for
-review. So are container build files, whose steps run on the owner's engine when they build. Names match in any case:
+review. A changeset (`.changeset/*.md` other than `README.md`) is not listed as a dotfile when it is deleted or left a
+non-executable regular file. Container build files are listed too, since their steps run on the owner's engine when
+they build. Names match in any case:
 
 - `Dockerfile` and `Containerfile` at any depth, also `Dockerfile.<name>`, `Dockerfile-<name>`, `Dockerfile_<name>` and
   `<name>.Dockerfile`;

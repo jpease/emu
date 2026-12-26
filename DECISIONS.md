@@ -7175,6 +7175,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** blocking these files like hooks (they run only when the owner builds, as other build files do); only
   the four default names (`Dockerfile.*`, `*.Dockerfile` and compose overrides are passed with `-f` in practice and
   run the same way).
+- **Amended (#395):** the `dotfile` rule no longer lists a changeset (`isChangeset`, D-543) whose new mode is a plain
+  regular file, or one that is deleted. A changeset runs nothing on the host, and on one task branch all five review
+  entries were changesets. It is a riskNone rule before `dotfile`, so every earlier rule still decides first and
+  `rulesDigest` changes. A deletion is judged by its path like any other (no changeset is a guard whose removal
+  matters, and a release deletes them all). The name matches in any ASCII case, as the path rules do, but not by
+  `foldpath.Fold`, which may only widen what is flagged.
 
 ### Repo-only `docker`, `verify_docker` and `docker_mem` parse now and refuse until the engine VM exists (#57) {#D-360}
 

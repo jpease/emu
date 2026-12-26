@@ -76,6 +76,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu import` and `emu review` no longer list changeset notes (`.changeset/*.md` other than `README.md`) under
+  `REVIEW BEFORE BUILDING`. A changeset that is a symlink, executable or a blocked name is still flagged (#395).
 - The "HOME changed" notice now checks watched directories 8 levels down, up from 3, and says which watched path holds
   directories at that limit that it did not look into. The first start after the upgrade counts the newly reached files
   once, one line per watched path.

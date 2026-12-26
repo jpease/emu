@@ -225,6 +225,41 @@ func TestClassifyNone(t *testing.T) {
 	})
 }
 
+// A changeset that is a plain file is not listed; every other path under .changeset, and a changeset with another
+// mode, is.
+func TestClassifyChangeset(t *testing.T) {
+	t.Parallel()
+	checkClassify(t, riskNone, []classifyCase{
+		{mod(".changeset/a.md"), ""},
+		{change{path: ".changeset/a.md", newMode: blob}, ""},
+		{change{path: ".changeset/a.md", oldMode: modeExec, newMode: blob}, ""},
+		{change{path: ".changeset/a.md", oldMode: modeSymlink, newMode: blob}, ""},
+		{change{path: ".changeset/a.md", oldMode: blob}, ""},
+		{mod(".changeset/A.MD"), ""},
+		{mod(".CHANGESET/a.md"), ""},
+	})
+	checkClassify(t, riskReview, []classifyCase{
+		{change{path: ".changeset/a.md", newMode: modeSymlink}, "symlink"},
+		{change{path: ".changeset/a.md", newMode: modeGitlink}, "submodule"},
+		{change{path: ".changeset/a.md", oldMode: blob, newMode: modeExec}, "made executable"},
+		{change{path: ".changeset/a.md", newMode: modeExec}, "made executable"},
+		{change{path: ".changeset/a.md", oldMode: modeExec, newMode: modeExec}, "dotfile"},
+		{change{path: ".changeset/a.md", oldMode: blob, newMode: 0o100664}, "dotfile"},
+		{change{path: ".changeset", newMode: modeSymlink}, "symlink"},
+		{mod(".changeset/config.json"), "dotfile"},
+		{change{path: ".changeset/config.json", oldMode: blob}, "dotfile"},
+		{mod(".changeset/README.md"), "dotfile"},
+		{mod(".changeset/readme.MD"), "dotfile"},
+		{mod(".changeset/x/y.md"), "dotfile"},
+		{mod("pkg/.changeset/a.md"), "dotfile"},
+		{mod(".changeset/Dockerfile.md"), "container build"},
+	})
+	checkClassify(t, riskBlock, []classifyCase{
+		{mod(".changeset/CLAUDE.md"), "agent config"},
+		{mod(".changeset/AGENTS.md"), "agent config"},
+	})
+}
+
 func TestAssess(t *testing.T) {
 	t.Parallel()
 	v := assess([]change{

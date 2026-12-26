@@ -48,7 +48,7 @@ An import report lists three groups of changes per branch. [Import controls](imp
 
 - `HOOKS AND AGENT CONFIG`: changes to hooks, git checkout config, and agent or editor config. They block the import. Git checkout config is `.gitattributes`, `.lfsconfig` and `.gitmodules`, which pick the filters and merge drivers git runs on a merge or checkout.
 - `ACCEPTED BY HOST POLICY`: changes the repo's `accept_risky_paths` lets through, each naming the entry that accepted it. A path declared as context is never here.
-- `REVIEW BEFORE BUILDING`: the files to read before building, each with its reason: `build, CI or toolchain`, `container build`, `dotfile`, `symlink`, `submodule` or `made executable`.
+- `REVIEW BEFORE BUILDING`: the files to read before building, each with its reason: `build, CI or toolchain`, `container build`, `dotfile`, `symlink`, `submodule` or `made executable`. A [changeset](landing.md#the-pull-request-draft-of-a-series) (`.changeset/*.md` other than `README.md`) is not listed as a `dotfile` when it is deleted or left a non-executable regular file.
 
 One blocking change stops the whole import (exit 1, no refs written). The refusal's `try:` line is the `git log -p` review of the first blocked branch. To accept, see [Risky-path acceptance](import-controls.md#risky-path-acceptance).
 

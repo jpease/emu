@@ -99,6 +99,9 @@ func FuzzClassify(f *testing.F) {
 	for _, p := range []string{".Claude/settings.json", ".GITHUB/workflows/x.yml", "A/.husky/pre-commit", "Makefile", "Svc/DOCKERFILE.dev", "Docker-Compose.yml", ".ENV.local", "src/main.go", "x/CLAUDE.md"} {
 		f.Add(p, uint32(0o100644), uint32(0o100755))
 	}
+	for _, p := range []string{".changeset/a.md", ".changeset/A.MD"} {
+		f.Add(p, uint32(0o100644), uint32(0o100644))
+	}
 	f.Fuzz(func(t *testing.T, path string, oldMode, newMode uint32) {
 		a, why := classify(change{path, fileMode(oldMode), fileMode(newMode)})
 		b, whyB := classify(change{swapASCIICase(path), fileMode(oldMode), fileMode(newMode)})
