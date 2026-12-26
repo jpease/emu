@@ -15,20 +15,22 @@
 #      for emu to answer in admin-kept that it holds both, so that a later `golden create` can finish without the
 #      password. After 3 it writes the name to admin-user, which tells emu the step is done;
 #   5. (done before 3, which removes the password it needs) when ui-automation says on, has macOS allow UI automation
-#      without a password from then on (#390). The owner approves that in macOS's dialog; from macOS 27.3 there is no
-#      other way.
+#      without a password from then on (#390). Run by hand, the owner approves that in macOS's dialog. With
+#      --password-stdin macOS has logged the admin in to the desktop at boot, and takes that login as the approval;
+#   6. with --password-stdin, ends that automatic login and deletes the password macOS kept for it.
 # Remote Login stays the owner's switch in System Settings; this script only says when it looks off. Rerunning it
 # changes nothing more and asks for no password. Bash 3.2 compatible.
 set -euo pipefail
 
 REPLACED=/etc/emu/admin-password-replaced
+KCPASSWORD=/etc/kcpassword # the automatic login's password, in an encoding that hides nothing
 
 fail() { echo "admin-setup: error: $*" >&2; exit 1; }
 
 # replace_password ADMIN TRIES: ADMIN's password replaced by 128 random bits, with the old one read from stdin; TRIES
-# failed tries fail. A change given the old password keeps ADMIN's SecureToken. dscl takes both passwords as arguments; at
-# this step the guest has no login account but ADMIN to read them. REPLACED, written last, names ADMIN: a rerun asks
-# nothing.
+# failed tries fail, and so does an old one that still works. A change given the old password keeps ADMIN's SecureToken.
+# dscl takes both passwords as arguments; at this step the guest has no login account but ADMIN to read them. REPLACED,
+# written last, names ADMIN: a rerun asks nothing.
 replace_password() {
   local old new i
   if [ "$(cat "$REPLACED" 2>/dev/null)" = "$1" ]; then return 0; fi
@@ -39,6 +41,7 @@ replace_password() {
     IFS= read -r -s old || fail "no password read"
     [ ! -t 0 ] || echo >&2
     if dscl . -passwd "/Users/$1" "$old" "$new"; then
+      ! dscl . -authonly "$1" "$old" >/dev/null 2>&1 || fail "$1's old password still works"
       install -d -o root -g wheel -m 755 "$(dirname "$REPLACED")"
       printf '%s\n' "$1" >"$REPLACED.new"
       chmod 644 "$REPLACED.new"
@@ -75,10 +78,11 @@ await_host() {
   run emu vm golden create again, then this command in the new window"
 }
 
-# ui_allowed ADMIN: whether UI automation needs no password. automationmodetool refuses to run as root.
+# ui_allowed ADMIN: whether UI automation needs no password. automationmodetool refuses to run as root. Standard input may
+# hold the password replace_password reads next, so the tool does not get it.
 ui_allowed() {
   local state
-  state=$(sudo -u "$1" automationmodetool 2>&1 || true)
+  state=$(sudo -u "$1" automationmodetool 2>&1 </dev/null || true)
   case "$state" in *"DOES NOT REQUIRE user authentication"*) return 0 ;; esac
   return 1
 }
@@ -94,6 +98,36 @@ allow_ui_automation() {
   ui_allowed "$1" || fail "UI automation is not allowed yet; $1's password is unchanged
   run this without sudo, approve the dialog, then start this script again:
     automationmodetool enable-automationmode-without-authentication"
+}
+
+# allow_ui_from_desktop ADMIN SECONDS LOG: see 5, with nobody at the desktop. The password that logged ADMIN in counts as
+# an administrator's approval once, for a few minutes, so in that session the tool opens no dialog. It fails at once until
+# the session is up, and is run again. One that waits has macOS's dialog open: it is stopped after SECONDS.
+allow_ui_from_desktop() {
+  local uid i pid=
+  uid=$(id -u "$1")
+  for ((i = 0; i < $2; i++)); do
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+      if ui_allowed "$1"; then return 0; fi
+      launchctl asuser "$uid" sudo -u "$1" automationmodetool enable-automationmode-without-authentication >"$3" 2>&1 &
+      pid=$!
+    fi
+    sleep 1
+  done
+  kill "$pid" 2>/dev/null || true
+  cat "$3" >&2
+  ui_allowed "$1" || fail "macOS did not take the login as approval of UI automation within $2 seconds
+  a slow start can miss the few minutes it counts for; another run may work"
+}
+
+# forget_auto_login: no account logs in by itself any more, and the password macOS kept for that is gone.
+forget_auto_login() {
+  local prefs=/Library/Preferences/com.apple.loginwindow
+  rm -f "$KCPASSWORD"
+  defaults delete "$prefs" autoLoginUser 2>/dev/null || true
+  if [ -e "$KCPASSWORD" ] || defaults read "$prefs" autoLoginUser >/dev/null 2>&1; then
+    fail "the automatic login could not be turned off"
+  fi
 }
 
 stdin=
@@ -135,11 +169,15 @@ ensure_host_key
 cp /etc/ssh/ssh_host_ed25519_key.pub "$dir/.host_ed25519.pub.new"
 mv -f "$dir/.host_ed25519.pub.new" "$dir/host_ed25519.pub"
 
-ui=$(head -n 1 "$dir/ui-automation")
-[ "$ui" != on ] || allow_ui_automation "$admin"
+if [ "$(head -n 1 "$dir/ui-automation")" = on ]; then
+  if [ -n "$stdin" ]; then allow_ui_from_desktop "$admin" 120 "$dir/ui-automation.log"
+  else allow_ui_automation "$admin"; fi
+fi
 
 # With --password-stdin emu already holds the password and the host key: there is nothing to wait for.
-if [ -n "$stdin" ]; then replace_password "$admin" 1
+if [ -n "$stdin" ]; then
+  replace_password "$admin" 1
+  forget_auto_login
 else
   await_host "$admin" "$dir" 30
   replace_password "$admin" 3 </dev/tty

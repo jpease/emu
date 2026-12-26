@@ -37,6 +37,17 @@ final class ArgumentsTests: XCTestCase {
         XCTAssertEqual(c, .run(want))
     }
 
+    func testRunProvision() throws {
+        guard case .run(let o) = try parse(["run", "b", "--cpus", "1", "--mem-gb", "1", "--provision", "admin"]) else {
+            return XCTFail()
+        }
+        XCTAssertEqual(o.provision, "admin")
+        XCTAssertFalse(o.autoLogin, "a desktop login leaves the password in the guest: only on request")
+        guard case .run(let l) = try parse(["run", "b", "--cpus", "1", "--mem-gb", "1", "--provision", "admin", "--auto-login"])
+        else { return XCTFail() }
+        XCTAssertTrue(l.autoLogin)
+    }
+
     func testRunLinuxFlags() throws {
         let c = try parse(["run", "b", "--cpus", "2", "--mem-gb", "2", "--console", "/l/console.log",
                            "--console-max", "65536", "--balloon", "/l/balloon", "--ssh-socket", "/t/ssh.sock"])
@@ -126,6 +137,7 @@ final class ArgumentsTests: XCTestCase {
                        "--min-free needs a positive integer, got 99999999999999999999999")
         XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--provision", "a", "--restore", "s"]),
                        "--provision is for a first boot; it does not go with --restore")
+        XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--auto-login"]), "--auto-login needs --provision")
         // A flag of another command is unknown here.
         XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--mac", "02:00:00:00:00:01"]),
                        "run: unknown flag --mac")

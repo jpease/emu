@@ -141,7 +141,8 @@ func (h *setupHost) run(ctx context.Context, name string, args []string, c cmdIO
 	case name == "/usr/bin/plutil":
 		b, _ := io.ReadAll(c.stdin)
 		return out(string(b))
-	case name == "/usr/bin/tar":
+	case name == "/usr/bin/tar": // the setup files, on their way into the guest
+		h.asked = readFile(h.t, filepath.Join(args[slices.Index(args, "-C")+1], "ui-automation"))
 		return out("TAR")
 	case name != sshPath:
 		return h.rig.run(ctx, name, args, c)
@@ -179,13 +180,23 @@ func (h *setupHost) run(ctx context.Context, name string, args []string, c cmdIO
 }
 
 // On a host that can, golden create opens no window and asks nothing: macOS makes the account, the pinned key comes from
-// the guest's disk before anything is sent over ssh, and the password shows in no argument, variable or file.
+// the guest's disk before anything is sent over ssh, and the password shows in no argument, variable or file. Only
+// --ui-automation on has macOS log the account in to its desktop.
 func TestCreateWithoutTheManualStep(t *testing.T) {
+	t.Run("default", func(t *testing.T) { createWithoutTheManualStep(t, "", automationOff, "off\n") })
+	t.Run("ui-automation on", func(t *testing.T) { createWithoutTheManualStep(t, UIAutomationOn, automationOn, "on\n") })
+}
+
+func createWithoutTheManualStep(t *testing.T, ui UIAutomation, tool, state string) {
 	h, e := newSetupHost(t)
+	h.automation = tool
 	var err error
-	stderr := captureStderr(t, func() { err = e.create(context.Background(), "", false, "") })
+	stderr := captureStderr(t, func() { err = e.create(context.Background(), "", false, ui) })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if h.asked != state || slices.Contains(h.starts[0].args, "--auto-login") != (ui == UIAutomationOn) {
+		t.Errorf("the script's ui-automation holds %q, emu-vm %q; want %q, and --auto-login only with it on", h.asked, h.starts[0].args, state)
 	}
 	args := h.starts[0].args
 	if len(h.starts) != 1 || slices.Contains(args, "--gui") || slices.Contains(args, "--share") || args[1] == e.img.partial() {
@@ -220,7 +231,7 @@ func TestCreateWithoutTheManualStep(t *testing.T) {
 	}
 	pin, _ := hostKeyLine(baseHostKey)
 	for f, want := range map[string]string{e.keys.known(): pin, e.keys.adminUser(): setupAdmin + "\n", e.keys.guestOSFile(): "27.3.1 26C91\n",
-		e.keys.uiAutomationFile(): "off\n"} {
+		e.keys.uiAutomationFile(): state} {
 		if b, _ := os.ReadFile(f); string(b) != want {
 			t.Errorf("%s holds %q, want %q", f, b, want)
 		}

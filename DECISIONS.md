@@ -9910,6 +9910,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The record is in the partial base. The pins in the keys directory serve the goldens in use until the new base is done.
   - **Rejected:** going on without emu's answer. The password prompt usually gives emu enough time to read the name. A
     miss leaves a guest that only a new install replaces.
+- **Amended (#398):** with `--ui-automation on` the account also logs in to the desktop automatically, once (D-579).
 
 ### `emu down --purge` deletes a named instance's Docker objects, and only what is provably its own (#278) {#D-567}
 
@@ -10101,3 +10102,30 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Creating the tool's approval file as root, or loosening its authorization right: both forge an approval that Apple
     has just made stricter, in places it does not document.
   - On for every golden: it forces the manual step on everyone (against D-566).
+- **Amended (#398):** `on` needs nobody at the Mac where D-566's conditions hold. With `--manual`, or without them, the
+  owner approves the dialog as before.
+  - **How.** macOS logs the temporary admin in to the desktop (`logsInAutomatically`). `admin-setup.sh` runs Apple's
+    tool in that session (`launchctl asuser`) before it replaces the password. macOS takes the login as the
+    administrator's approval, and no dialog opens. The script then ends the automatic login, deletes `/etc/kcpassword`,
+    and checks both and that the old password is refused.
+  - **Why it works.** authd logs `Validating shared credential admin (501) for default`. The right the tool asks for,
+    `authenticate-admin-nonshared`, is the name of a rule and not of a right, so authd falls back to its default rule.
+    That rule accepts a password given in the same login session up to 300 s earlier. The first request used it up.
+  - **Observed** (2026-12-25, host and guest 27.3.1, build 26C91, 4 CPUs, 8 GB):
+    - In 9 of 9 first boots of an installed macOS the tool was accepted with no dialog, 20 to 110 s after boot.
+      The account was logged in 20 to 25 s after boot, and no Setup Assistant screen covered its desktop.
+    - `golden create --ui-automation on IPSW` took 235 s with standard input closed. The setup after the install
+      took 46 to 53 s. No 32-digit hex string of emu's was in a process's arguments or environment, sampled 669 times.
+    - `golden provision` passed on that base, and `vm/host/proof/ui-automation` passed in sessions of the golden, at
+      once and after 1800 s without input.
+    - Before the desktop is up the tool fails at once ("session has no ui access"), also when started over plain ssh.
+      Neither uses the login up, so the script tries again each second.
+    - With the login used up, the tool waited in its dialog. The script stopped it after 120 s, the dialog closed, and
+      the password was unchanged.
+  - **What a new macOS release would break:** the fallback to the default rule looks like an oversight that Apple may
+    correct [INFERENCE]. The tool then asks every time, and `golden create` fails with an error that names `--manual`.
+  - **Rejected:** typing the password into the dialog through the VM's keyboard. It worked in the trial, with key events
+    given to a `VZVirtualMachineView` in a window that was never shown: 7 of 7 times when the dialog's process was the
+    front app in the guest. Once the dialog had opened during the login, Finder was in front and took the password. It
+    needs an AppKit run loop in `emu-vm`, a check of the guest's front app and a key map, for a dialog that 27.3.1 does
+    not open here.

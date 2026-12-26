@@ -1175,6 +1175,11 @@ sections 2 to 5.
      with the password from an `SSH_ASKPASS` program that reads a named pipe. The files in `~/.config/emu/vm` are
      written last. A "no" is printed and leads to the manual step; a failure is an error that names `--manual`.
 
+     With `--ui-automation on`, `emu-vm run` also gets `--auto-login`, so macOS logs the admin in to the desktop. The
+     script runs `automationmodetool` in that session with `launchctl asuser`, before it replaces the password. macOS
+     takes the login as the approval and opens no dialog (D-579). The script then turns the automatic login off,
+     deletes `/etc/kcpassword`, and fails if either is still there.
+
      A new base replaces the pin, so goldens of the old base fail it. The pinned key line and the guest's macOS
      version and build are inputs of the golden's digest, so `golden provision` after a new base builds a new
      golden. For a base made before `guest-macos` existed, it asks the guest once, while it is booted. The manifest's

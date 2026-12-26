@@ -350,8 +350,8 @@ why, and boots the image in a window for the one manual Setup Assistant step. Ta
 
   --manual  do the Setup Assistant step by hand where emu could do it
   --ui-automation on|off
-            whether macOS UI tests (XCUITest) can run in sessions (default: off). 'on' takes the manual step, where you
-            approve one macOS dialog. Every session of the golden can then control its guest's desktop. After a base
+            whether macOS UI tests (XCUITest) can run in sessions (default: off). With 'on', every session of the
+            golden can control its guest's desktop, and in the manual step you approve one macOS dialog. After a base
             made with 'on', the next one needs the flag
 
 Docs: {docs}/apple.md#setup

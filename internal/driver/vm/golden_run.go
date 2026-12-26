@@ -88,8 +88,7 @@ func exists(p string) bool {
 
 // create is `emu vm golden create`: install macOS into the partial base, set it up (its admin account, emu's key and the
 // pinned host key) and make it the base. emu sets up a clone by itself (autoSetup) where macOS can take the account from
-// the host. Otherwise, with manual, and for UI automation, which only a person at the guest's desktop can allow, the
-// partial base boots for the owner's Setup Assistant step (firstBoot).
+// the host. Otherwise, and with manual, the partial base boots for the owner's Setup Assistant step (firstBoot).
 func (e *env) create(ctx context.Context, ipsw string, manual bool, ui UIAutomation) error {
 	// Before the check for the base: two runs would download into one file and replace each other's host key pin.
 	release, err := e.img.lockGolden("create", "emu vm golden create")
@@ -120,7 +119,7 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool, ui UIAutomat
 		return err
 	}
 	if !manual {
-		why, err := e.noAutoSetup(ctx, ui)
+		why, err := e.noAutoSetup(ctx)
 		if err != nil {
 			return err
 		}
@@ -335,18 +334,14 @@ func (e *env) firstBoot(ctx context.Context, s slot, ui UIAutomation) error {
 			return err
 		}
 	}
-	guestOS, err := guestVersion(ctx, g, l)
+	got, err := newBaseUIAutomation(ctx, g, l, ui)
 	if err != nil {
+		if ctx.Err() == nil {
+			err = fmt.Errorf("%w\n  delete %s, then start again\n%s", err, e.img.partial(), sys.TryLine(createCommand(ui)+" IPSW"))
+		}
 		return err
 	}
-	got, err := newBaseUIAutomation(ctx, g, l, ui, e.img.partial())
-	if err != nil {
-		return err
-	}
-	if err := shutdown(ctx, g, l, p); err != nil {
-		return err
-	}
-	return e.recordBase(account.pin, account.name, guestOS, got)
+	return e.finishBase(ctx, p, g, l, account.pin, got)
 }
 
 // resumeSetup asks the guest p boots, which an earlier run set up as a, whether the admin's password was replaced

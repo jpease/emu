@@ -1901,6 +1901,7 @@ func TestAdminSetupReplacePassword(t *testing.T) {
 		{"no input", "", "", 3, nil, true},
 		{"rerun", "admin", "", 3, nil, false},
 		{"record names another", "other", "right\n", 1, []string{"right"}, false},
+		{"old one still works", "", "kept\n", 3, []string{"kept"}, true},
 	} {
 		dir := t.TempDir()
 		record := filepath.Join(dir, "etc", "replaced")
@@ -1915,7 +1916,10 @@ func TestAdminSetupReplacePassword(t *testing.T) {
 		script := `set -euo pipefail
 REPLACED="$D/etc/replaced"
 install() { mkdir -p "$D/etc"; }
-dscl() { echo "$*" >>"$D/dscl"; [ "$4" = right ]; }
+dscl() {
+  if [ "$2" = -authonly ]; then [ "$3 $4" = "admin kept" ]; return; fi
+  echo "$*" >>"$D/dscl"; [ "$4" = right ] || [ "$4" = kept ]
+}
 sync() { cp "$REPLACED" "$D/synced"; }
 ` + funcs + "\nreplace_password admin " + strconv.Itoa(tc.max) + "\n"
 		cmd := exec.Command("/bin/bash", "-c", script)

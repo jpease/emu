@@ -108,7 +108,6 @@ file, log or command line on the host.
 Otherwise emu says why and boots the image in a window for one manual step. Finish Setup Assistant, turn Remote Login
 on and run `admin-setup.sh` in the guest's Terminal with the command emu prints. The script asks once for the password
 you typed in Setup Assistant and reports the host key emu pins. `emu vm golden create --manual` chooses this step.
-`--ui-automation on` ([UI tests](#ui-tests)) always takes it.
 
 The manual step can be interrupted: run `emu vm golden create` again. Before `admin-setup.sh` replaces the password, it
 waits up to 30 seconds for emu to keep the account's name and the guest's host key with the installed image. So if the
@@ -474,19 +473,25 @@ session.
 ### UI tests
 
 A macOS UI test bundle (XCUITest) needs one thing more: macOS's permission to automate the desktop. Without it, the
-test fails before it starts: "Timed out while enabling automation mode." An administrator gives the permission once, in
-a dialog on the guest's own desktop. A session cannot: `agent` is no administrator, and nobody keeps the admin's
-password. So you choose it when you make the base image:
+test fails before it starts: "Timed out while enabling automation mode." An administrator gives the permission once, on
+the guest's own desktop. A session cannot: `agent` is no administrator, and nobody keeps the admin's password. So you
+choose it when you make the base image:
 
 ```sh
-emu vm golden create --ui-automation on IPSW   # one manual step in a window, with one dialog to approve
+emu vm golden create --ui-automation on IPSW
 emu vm golden provision
 emu vm doctor
 ```
 
 - This is off by default. An existing base cannot be changed: delete `base.bundle` in `vm_dir` first. The new base stops
   the current golden from working until `provision` has published the next one.
-- `admin-setup.sh` opens the dialog in the manual step. If none appears, it prints the command to run instead.
+- Where emu [sets the image up by itself](#setting-up-the-base-image), no window opens and you type nothing. macOS logs
+  the new admin in to the desktop and takes that login as the administrator's approval. Before the image is published,
+  emu ends the automatic login and deletes the password macOS stored for it.
+- macOS counts the login for a few minutes only. After a slow start it can ask instead, and `golden create` then fails
+  with the installed macOS kept: run it again, or with `--manual`.
+- In the manual step, `admin-setup.sh` opens macOS's dialog, which you approve with the admin's password. If none
+  appears, it prints the command to run instead.
 - Every golden made from that base allows UI tests. Its display is also kept awake: otherwise the desktop locks after a
   while without input, and a UI test cannot activate its app.
 - After a base that allows UI tests, `golden create` refuses to start until you give `--ui-automation on` or `off`, so

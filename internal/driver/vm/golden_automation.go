@@ -12,7 +12,7 @@ import (
 )
 
 // UIAutomation is whether macOS UI tests may drive a base image's desktop without an administrator's approval each time
-// (#390). An administrator allows it once, in a dialog on the guest's own desktop, so only making a base can set it.
+// (#390). An administrator allows it once, on the guest's own desktop, so only making a base can set it.
 type UIAutomation string
 
 // The values of --ui-automation. The zero value is a choice not made.
@@ -81,8 +81,8 @@ func guestUIAutomation(ctx context.Context, g guest, l login) (UIAutomation, err
 }
 
 // newBaseUIAutomation is the state of the base being made, once admin-setup.sh is done with it. One that differs from
-// the choice made is an error: the admin's password is gone by now, so only a new base can have the other state.
-func newBaseUIAutomation(ctx context.Context, g guest, l login, chosen UIAutomation, partial string) (UIAutomation, error) {
+// the choice made is an error: the admin's password is gone by now, so only a new guest can have the other state.
+func newBaseUIAutomation(ctx context.Context, g guest, l login, chosen UIAutomation) (UIAutomation, error) {
 	got, err := guestUIAutomation(ctx, g, l)
 	switch {
 	case ctx.Err() != nil:
@@ -92,8 +92,7 @@ func newBaseUIAutomation(ctx context.Context, g guest, l login, chosen UIAutomat
 		if err != nil {
 			found = err.Error()
 		}
-		return "", sys.Errorf("the new base image was to have UI automation %s: %s\n  delete %s, then start again\n%s",
-			chosen, found, partial, sys.TryLine(createCommand(chosen)+" IPSW"))
+		return "", sys.Errorf("the new base image was to have UI automation %s: %s", chosen, found)
 	case err != nil:
 		sys.Warn("cannot tell whether the base image allows UI automation; recording off: %v", err)
 		return UIAutomationOff, nil

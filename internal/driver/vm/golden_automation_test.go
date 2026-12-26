@@ -25,11 +25,12 @@ func readFile(t *testing.T, path string) string {
 	return string(b)
 }
 
-// --ui-automation on opens the window even where emu could set the image up alone, tells the script, and records the
-// state the guest reports.
+// Where emu cannot set the image up, --ui-automation on takes the owner's step: it tells the script, names the dialog to
+// approve and records the state the guest reports.
 func TestCreateUIAutomationTakesTheManualStep(t *testing.T) {
 	h, e := newSetupHost(t)
 	h.automation = automationOn
+	h.can = "no: the host runs macOS 26, and provisioning needs macOS 27\n"
 	var err error
 	stderr := captureStderr(t, func() { err = e.create(context.Background(), "", false, UIAutomationOn) })
 	if err != nil {
@@ -41,7 +42,7 @@ func TestCreateUIAutomationTakesTheManualStep(t *testing.T) {
 	if h.asked != "on\n" {
 		t.Errorf("the share's ui-automation holds %q, want on", h.asked)
 	}
-	for _, want := range []string{"an administrator has to allow UI automation", "First macOS asks to allow UI automation", "emu vm golden create --ui-automation on\n"} {
+	for _, want := range []string{"the host runs macOS 26", "First macOS asks to allow UI automation", "emu vm golden create --ui-automation on\n"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("output %q; want %q", stderr, want)
 		}
@@ -58,8 +59,8 @@ func TestCreateUIAutomationFailsWithoutTheState(t *testing.T) {
 		manual     bool
 		asked      UIAutomation
 	}{
-		{"asked on, still off", automationOff, false, UIAutomationOn},
-		{"asked on, unreadable", "Something new.\n", false, UIAutomationOn},
+		{"asked on, still off", automationOff, true, UIAutomationOn},
+		{"asked on, unreadable", "Something new.\n", true, UIAutomationOn},
 		{"asked off, allowed anyway", automationOn, true, UIAutomationOff},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,6 +76,30 @@ func TestCreateUIAutomationFailsWithoutTheState(t *testing.T) {
 			}
 			if pin, admin := readFile(t, e.keys.known()), readFile(t, e.keys.adminUser()); pin != "OLD PIN\n" || admin != "admin\n" || exists(e.keys.uiAutomationFile()) {
 				t.Errorf("pin %q, admin %q; want the old ones and no state recorded", pin, admin)
+			}
+		})
+	}
+}
+
+// Set up with nobody there, a base without the state asked for is not published either. The installed macOS stays, for
+// the same command again or --manual.
+func TestCreateUnattendedUIAutomationFailsWithoutTheState(t *testing.T) {
+	for name, tool := range map[string]string{"still off": automationOff, "unreadable": "Something new.\n"} {
+		t.Run(name, func(t *testing.T) {
+			h, e := newSetupHost(t)
+			h.automation = tool
+			var err error
+			captureStderr(t, func() { err = e.create(context.Background(), "", false, UIAutomationOn) })
+			if err == nil || !strings.Contains(err.Error(), "emu vm golden create --ui-automation on\n") || !strings.Contains(err.Error(), "--ui-automation on --manual") ||
+				strings.Contains(err.Error(), "delete ") {
+				t.Errorf("err %v; want one that names the command again and with --manual", err)
+			}
+			if exists(e.img.base()) || !exists(e.img.partial()) || exists(e.img.scratch(setupPurpose)) {
+				t.Error("want the installed partial base alone")
+			}
+			keysHold(t, e, "OLD PIN\n", "admin\n")
+			if exists(e.keys.uiAutomationFile()) {
+				t.Error("a state was recorded")
 			}
 		})
 	}
@@ -260,9 +285,91 @@ automationmodetool() {
 	}
 	// The order in the script itself: the approval needs the password that replace_password removes.
 	text := readFile(t, filepath.Join("..", "..", "..", guestDir, adminSetup))
-	allow, replace := strings.Index(text, `|| allow_ui_automation "$admin"`), strings.Index(text, `then replace_password "$admin"`)
-	if allow < 0 || replace < allow {
-		t.Errorf("allow_ui_automation at %d, replace_password at %d; want the approval first", allow, replace)
+	desktop, allow, replace := strings.Index(text, `allow_ui_from_desktop "$admin"`), strings.Index(text, `allow_ui_automation "$admin"`), strings.Index(text, `replace_password "$admin"`)
+	if desktop < 0 || allow < 0 || replace < desktop || replace < allow {
+		t.Errorf("allow_ui_from_desktop at %d, allow_ui_automation at %d, replace_password at %d; want the approvals first", desktop, allow, replace)
+	}
+}
+
+// With nobody at the desktop, admin-setup.sh runs the tool in the session macOS logged the admin in to: again while that
+// session is not up, and never past its limit. A tool that waits for the dialog is stopped, before the password is
+// touched.
+func TestAdminSetupUIAutomationFromTheDesktop(t *testing.T) {
+	funcs := guestFuncs(t, adminSetup, "fail", "ui_allowed", "allow_ui_from_desktop")
+	for _, tc := range []struct {
+		name, tool string // tool is what the N-th run of automationmodetool does
+		runs       int
+		fail       bool
+	}{
+		{"accepted", `touch "$D/allowed"`, 1, false},
+		{"no desktop yet", `if [ "$N" -lt 3 ]; then echo "Authentication failed or was cancelled."; return 1; fi; touch "$D/allowed"`, 3, false},
+		{"macOS asks", `exec /bin/sh -c 'echo $$ >"$D/waits"; exec /bin/sleep 60'`, 1, true},
+		{"rerun", `return 1`, 0, false},
+	} {
+		dir := t.TempDir()
+		if tc.name == "rerun" {
+			writeFile(t, filepath.Join(dir, "allowed"), "")
+		}
+		script := `set -euo pipefail
+id() { echo 501; }
+sleep() { /bin/sleep 0.1; }
+launchctl() { [ "$1 $2" = "asuser 501" ] || exit 9; shift 2; "$@"; }
+sudo() { [ "$1 $2" = "-u admin" ] || exit 9; shift 2; "$@"; }
+automationmodetool() {
+  if [ $# -eq 0 ]; then
+    if [ -e "$D/allowed" ]; then printf '%s' "$ON"; else printf '%s' "$OFF"; fi
+    return 0
+  fi
+  echo "$*" >>"$D/enable"
+  N=$(grep -c . "$D/enable")
+  ` + tc.tool + `
+}
+` + funcs + "\nallow_ui_from_desktop admin 10 \"$D/log\"\necho PASSWORD\n"
+		cmd := exec.Command("/bin/bash", "-c", script)
+		cmd.Env = append(os.Environ(), "D="+dir, "ON="+automationOn, "OFF="+automationOff)
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != tc.fail || strings.Contains(string(out), "PASSWORD") == tc.fail {
+			t.Errorf("%s: err %v\n%s", tc.name, err, out)
+		}
+		if tc.fail && !strings.Contains(string(out), "another run may work") {
+			t.Errorf("%s: output %q does not say that another run may work", tc.name, out)
+		}
+		calls, _ := os.ReadFile(filepath.Join(dir, "enable"))
+		if n := strings.Count(string(calls), "enable-automationmode-without-authentication\n"); n != tc.runs {
+			t.Errorf("%s: the tool ran %d times, want %d", tc.name, n, tc.runs)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "waits")); err == nil {
+			if pid := strings.TrimSpace(string(b)); exec.Command("/bin/kill", "-0", pid).Run() == nil {
+				t.Errorf("%s: the waiting tool %s still runs", tc.name, pid)
+			}
+		}
+	}
+}
+
+// admin-setup.sh ends the automatic login emu had macOS set up and fails when anything of it stays.
+func TestAdminSetupForgetAutoLogin(t *testing.T) {
+	funcs := guestFuncs(t, adminSetup, "fail", "forget_auto_login")
+	for _, tc := range []struct {
+		name, deletes string
+		fail          bool
+	}{
+		{"removed", `rm -f "$D/autoLoginUser"`, false},
+		{"stays", `return 1`, true},
+	} {
+		dir := t.TempDir()
+		for _, f := range []string{"kcpassword", "autoLoginUser"} {
+			writeFile(t, filepath.Join(dir, f), "admin\n")
+		}
+		script := `set -euo pipefail
+KCPASSWORD="$D/kcpassword"
+defaults() { case "$1" in delete) ` + tc.deletes + ` ;; read) cat "$D/$3" ;; esac; }
+` + funcs + "\nforget_auto_login\necho DONE\n"
+		cmd := exec.Command("/bin/bash", "-c", script)
+		cmd.Env = append(os.Environ(), "D="+dir)
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != tc.fail || strings.Contains(string(out), "DONE") == tc.fail || exists(filepath.Join(dir, "kcpassword")) {
+			t.Errorf("%s: err %v, kcpassword there: %v\n%s", tc.name, err, exists(filepath.Join(dir, "kcpassword")), out)
+		}
 	}
 }
 

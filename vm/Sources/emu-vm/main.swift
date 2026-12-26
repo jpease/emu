@@ -133,14 +133,15 @@ func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, vso
 #if canImport(Virtualization, _version: 260)
 let builtWithProvisioning = true
 
-/// Start options that have the guest's Setup Assistant make the administrator `user`, with Remote Login on.
-func provisioningOptions(user: String, password: String) throws -> VZMacOSVirtualMachineStartOptions {
+/// Start options that have the guest's Setup Assistant make the administrator `user`, with Remote Login on, and log it in
+/// to the desktop at every boot when `autoLogin` is set.
+func provisioningOptions(user: String, password: String, autoLogin: Bool) throws -> VZMacOSVirtualMachineStartOptions {
     guard #available(macOS 27, *) else { throw Failure("--provision needs macOS 27 on the host") }
     let account = VZMacGuestProvisioningOptions()
     account.fullName = user
     account.username = user
     account.password = password
-    account.logsInAutomatically = false
+    account.logsInAutomatically = autoLogin
     account.enablesRemoteLogin = true
     let options = VZMacOSVirtualMachineStartOptions()
     try options.setGuestProvisioning(account)
@@ -149,7 +150,7 @@ func provisioningOptions(user: String, password: String) throws -> VZMacOSVirtua
 #else
 let builtWithProvisioning = false
 
-func provisioningOptions(user: String, password: String) throws -> VZMacOSVirtualMachineStartOptions {
+func provisioningOptions(user: String, password: String, autoLogin: Bool) throws -> VZMacOSVirtualMachineStartOptions {
     throw Failure("--provision: this emu-vm was built without the macOS 27 SDK")
 }
 #endif
@@ -370,7 +371,7 @@ func run(_ o: RunOptions) -> Never {
             guard let password = readLine(strippingNewline: true), !password.isEmpty else {
                 die("--provision needs the account's password on standard input", ExitCode.usage)
             }
-            provisioning = try provisioningOptions(user: user, password: password)
+            provisioning = try provisioningOptions(user: user, password: password, autoLogin: o.autoLogin)
         } catch {
             die("--provision: \(error)")
         }

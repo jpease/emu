@@ -34,10 +34,7 @@ const (
 )
 
 // noAutoSetup is why emu cannot set up the installed partial base by itself, "" when it can.
-func (e *env) noAutoSetup(ctx context.Context, ui UIAutomation) (why string, err error) {
-	if ui == UIAutomationOn {
-		return "an administrator has to allow UI automation in the guest's window", nil
-	}
+func (e *env) noAutoSetup(ctx context.Context) (why string, err error) {
 	if exists(filepath.Join(e.img.partial(), manualMarker)) {
 		return "an earlier run booted the installed macOS for it", nil
 	}
@@ -56,8 +53,8 @@ func (e *env) noAutoSetup(ctx context.Context, ui UIAutomation) (why string, err
 func (e *env) autoSetup(ctx context.Context, s slot, ui UIAutomation) error {
 	setup := e.img.scratch(setupPurpose)
 	defer func() { _ = os.RemoveAll(setup) }() // renamed to the base on success
-	if err := e.setUpClone(ctx, s, setup); err != nil {
-		return fmt.Errorf("setting up the base image: %w\n  the installed macOS is kept; --manual does the Setup Assistant step in a window\n"+
+	if err := e.setUpClone(ctx, s, setup, ui); err != nil {
+		return fmt.Errorf("setting up the base image: %w\n  the installed macOS is kept: run again, or do the Setup Assistant step in a window (--manual)\n"+
 			sys.TryLine(createCommand(ui))+"\n"+sys.TryLine(createCommand(ui)+" --manual"), err)
 	}
 	if err := os.Rename(setup, e.img.base()); err != nil {
@@ -71,9 +68,10 @@ func (e *env) autoSetup(ctx context.Context, s slot, ui UIAutomation) error {
 
 // setUpClone clones the partial base to setup and boots it with an admin account whose random password only this
 // process and the guest hold. It pins the host key it reads from the guest's own disk before that password goes out
-// over ssh to run admin-setup.sh, which installs emu's key and replaces the password with one nobody keeps. The pin and
-// the names in keys are written last, so a failed attempt leaves those of the goldens in use.
-func (e *env) setUpClone(ctx context.Context, s slot, setup string) error {
+// over ssh to run admin-setup.sh, which installs emu's key and replaces the password with one nobody keeps. With ui on,
+// macOS also logs the account in to the desktop, where the script has it allow UI automation; the script then ends that
+// login. The pin and the names in keys are written last, so a failed attempt leaves those of the goldens in use.
+func (e *env) setUpClone(ctx context.Context, s slot, setup string, ui UIAutomation) error {
 	if err := e.cloneFrom(ctx, e.img.partial(), setup, s); err != nil {
 		return err
 	}
@@ -87,7 +85,11 @@ func (e *env) setUpClone(ctx context.Context, s slot, setup string) error {
 		return err
 	}
 	sys.Info("setting up the base image (account %s); no window opens", setupAdmin)
-	p, err := startVMInput(ctx, e.fx, e.exe, setup, e.size, s, strings.NewReader(password+"\n"), append(floorArgs(), "--provision", setupAdmin)...)
+	args := append(floorArgs(), "--provision", setupAdmin)
+	if ui == UIAutomationOn {
+		args = append(args, "--auto-login")
+	}
+	p, err := startVMInput(ctx, e.fx, e.exe, setup, e.size, s, strings.NewReader(password+"\n"), args...)
 	if err != nil {
 		return err
 	}
@@ -107,20 +109,29 @@ func (e *env) setUpClone(ctx context.Context, s slot, setup string) error {
 	sys.Info("running admin-setup.sh in the guest")
 	g := guest{r: e.fx.r, host: ip, known: known}
 	l := login{user: setupAdmin, key: e.keys.admin()}
-	if err := e.runAdminSetup(ctx, g, l, work, password); err != nil {
+	if err := e.runAdminSetup(ctx, g, l, work, password, ui); err != nil {
 		return err
 	}
-	guestOS, err := guestVersion(ctx, g, l)
+	got, err := newBaseUIAutomation(ctx, g, l, ui)
 	if err != nil {
 		return err
 	}
 	if err := g.ssh(ctx, l, remoteCommand("/bin/rm", "-rf", guestSetupDir), cmdIO{}); err != nil {
 		return err
 	}
+	return e.finishBase(ctx, p, g, l, pin, got)
+}
+
+// finishBase shuts down g, the new base's guest that p boots and l administers, and records it.
+func (e *env) finishBase(ctx context.Context, p *vmProc, g guest, l login, pin string, ui UIAutomation) error {
+	guestOS, err := guestVersion(ctx, g, l)
+	if err != nil {
+		return err
+	}
 	if err := shutdown(ctx, g, l, p); err != nil {
 		return err
 	}
-	return e.recordBase(pin, setupAdmin, guestOS, UIAutomationOff) // nobody was there to allow it
+	return e.recordBase(pin, l.user, guestOS, ui)
 }
 
 // recordBase writes what the later commands need of the new base: its pinned host key, its admin, its macOS and whether
@@ -151,13 +162,13 @@ func randomPassword() (string, error) {
 // guestSetupDir is where runAdminSetup puts admin-setup.sh and the admin key, in the admin's home.
 const guestSetupDir = "emu-setup"
 
-// runAdminSetup copies admin-setup.sh into g and runs it with sudo, logging in as l with password.
-func (e *env) runAdminSetup(ctx context.Context, g guest, l login, work, password string) error {
+// runAdminSetup copies admin-setup.sh into g and runs it with sudo and the choice ui, logging in as l with password.
+func (e *env) runAdminSetup(ctx context.Context, g guest, l login, work, password string, ui UIAutomation) error {
 	share := filepath.Join(work, "share")
 	if err := os.Mkdir(share, 0o700); err != nil {
 		return err
 	}
-	if err := e.fillSetupShare(share, UIAutomationOff); err != nil {
+	if err := e.fillSetupShare(share, ui); err != nil {
 		return err
 	}
 	ask, err := newAskpass(work, password)

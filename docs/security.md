@@ -161,6 +161,9 @@ for `--yolo` runs and schedules, unless:
 screen, keyboard and pointer without asking. It holds for every session and verify run of that golden, whatever the
 repo, and is off by default.
 
+The flag is your consent. macOS has a warning of its own for this step, which says to continue only on a dedicated CI
+device without personal data. It appears in the manual step, and not when emu sets the image up by itself.
+
 - **What a hostile agent gains:** it can operate other apps on the guest's desktop, and click through macOS prompts
   that need no administrator. It already runs as the user of that desktop.
 - **What stays:** a prompt for an administrator needs a password nobody has. The egress proxy and the VM firewall are on

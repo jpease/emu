@@ -467,7 +467,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 				parse: parseGoldenCreate, operands: []valueHint{file("IPSW")},
 				flags: []flagSpec{
 					{"--manual", valueHint{}, "do the Setup Assistant step by hand in a window"},
-					{"--ui-automation", choice("state", string(vm.UIAutomationOn), string(vm.UIAutomationOff)), "let macOS UI tests run in sessions; on needs one approval in a window"},
+					{"--ui-automation", choice("state", string(vm.UIAutomationOn), string(vm.UIAutomationOff)), "let macOS UI tests run in sessions"},
 				},
 			},
 			{
