@@ -9901,6 +9901,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     binaries, which the Go toolchain sets.
   - `macos.yml` runs on `macos-latest` and `xcode-27`, so both sides of the SDK check are compiled and tested. The
     check `macos`, which branch protection requires, stays the `macos-latest` one.
+- **Amended (#391):** an interrupted manual step finishes without the owner once the password is replaced.
+  - Before it replaces the password, `admin-setup.sh` run by hand names the admin in the share and waits up to 30 s for
+    emu to answer. emu answers only after it wrote the name and the guest's host key into the partial base. So the
+    password is never replaced while emu cannot log in later, even if emu has died. `--password-stdin` waits for nothing.
+  - A rerun logs in with that record and reads `/etc/emu/admin-password-replaced`. Where it names the admin, the run
+    finishes. Where it does not, the owner still knows the password and gets the manual step again.
+  - The record is in the partial base. The pins in the keys directory serve the goldens in use until the new base is done.
+  - **Rejected:** going on without emu's answer. The password prompt usually gives emu enough time to read the name. A
+    miss leaves a guest that only a new install replaces.
 
 ### `emu down --purge` deletes a named instance's Docker objects, and only what is provably its own (#278) {#D-567}
 

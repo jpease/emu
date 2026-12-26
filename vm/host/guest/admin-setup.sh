@@ -9,10 +9,11 @@
 #      one, typed by the owner or, with --password-stdin, as the first line of standard input, because the Setup Assistant's account holds the SecureToken and root cannot reset its
 #      password without it. /etc/emu/admin-password-replaced then names the admin, so `emu vm golden provision`
 #      knows; that sudo rule and key are how emu logs in from then on;
-#   4. (done before 3, so a failure leaves the password alone) creates the SSH host keys if sshd has not yet, writes
-#      the guest's ed25519 host key to host_ed25519.pub beside itself, then writes the admin's short name to
-#      admin-user, which tells emu the step is done. emu pins that key: it never trusts a key it first saw over the
-#      network;
+#   4. (done before 3, so a failure leaves the password alone) creates the SSH host keys if sshd has not yet and writes
+#      the guest's ed25519 host key to host_ed25519.pub beside itself. emu pins that key: it never trusts a key it first
+#      saw over the network. Run by hand, it then writes the admin's short name to admin-name and waits up to 30 seconds
+#      for emu to answer in admin-kept that it holds both, so that a later `golden create` can finish without the
+#      password. After 3 it writes the name to admin-user, which tells emu the step is done;
 #   5. (done before 3, which removes the password it needs) when ui-automation says on, has macOS allow UI automation
 #      without a password from then on (#390). The owner approves that in macOS's dialog; from macOS 27.3 there is no
 #      other way.
@@ -57,6 +58,20 @@ ensure_host_key() {
   local pub=/etc/ssh/ssh_host_ed25519_key.pub
   [ -s "$pub" ] || ssh-keygen -A >&2 || fail "could not create the SSH host keys (ssh-keygen -A failed)"
   [ -s "$pub" ] || fail "$pub is missing and ssh-keygen -A did not create it"
+}
+
+# await_host ADMIN DIR TRIES: name ADMIN in DIR/admin-name and wait TRIES seconds for emu to repeat the name in
+# DIR/admin-kept, which it does once it holds it with the host key. No answer fails, with the password untouched.
+await_host() {
+  local i
+  printf '%s\n' "$1" >"$2/.admin-name.new"
+  mv -f "$2/.admin-name.new" "$2/admin-name"
+  for ((i = 0; i < $3; i++)); do
+    if [ "$(cat "$2/admin-kept" 2>/dev/null)" = "$1" ]; then return 0; fi
+    sleep 1
+  done
+  fail "emu did not answer; $1's password is unchanged
+  run emu vm golden create again, then this command in the new window"
 }
 
 # ui_allowed ADMIN: whether UI automation needs no password. automationmodetool refuses to run as root.
@@ -122,7 +137,12 @@ mv -f "$dir/.host_ed25519.pub.new" "$dir/host_ed25519.pub"
 ui=$(head -n 1 "$dir/ui-automation")
 [ "$ui" != on ] || allow_ui_automation "$admin"
 
-if [ -n "$stdin" ]; then replace_password "$admin" 1; else replace_password "$admin" 3 </dev/tty; fi
+# With --password-stdin emu already holds the password and the host key: there is nothing to wait for.
+if [ -n "$stdin" ]; then replace_password "$admin" 1
+else
+  await_host "$admin" "$dir" 30
+  replace_password "$admin" 3 </dev/tty
+fi
 
 printf '%s\n' "$admin" >"$dir/.admin-user.new"
 mv -f "$dir/.admin-user.new" "$dir/admin-user"

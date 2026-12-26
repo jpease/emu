@@ -33,12 +33,20 @@ type setupHost struct {
 	// automation is what the guest's automationmodetool prints, and asked what the share's ui-automation held.
 	automation, asked string
 	noVersion         bool // sw_vers fails
+	noSSH             bool // the guest answers no ssh
+
+	share     string // of the boot whose window the owner has not used yet
+	ownerAway bool   // nobody does the manual step
+	stopAt    string // the VM stops once emu has kept the account: "kept" before the password is replaced, "replaced" after
+	replaced  string // the guest's /etc/emu/admin-password-replaced
+	ticks     int
 }
 
 func newSetupHost(t *testing.T) (*setupHost, *env) {
 	h := &setupHost{rig: newRig(t), can: "yes\n", diskKey: baseHostKey, netKey: baseHostKey, automation: automationOff}
 	e := goldenEnv(h.rig)
 	e.fx.r, e.fx.start = h, h
+	e.fx.clk.(*autoClock).onAdvance = h.adminSetupStep
 	if err := os.RemoveAll(e.img.base()); err != nil {
 		t.Fatal(err)
 	}
@@ -63,14 +71,42 @@ func (h *setupHost) start(s procSpec) (proc, error) {
 	if i := slices.Index(s.args, "--share"); i >= 0 {
 		share := strings.TrimPrefix(s.args[i+1], "emu=")
 		h.asked = readFile(h.t, filepath.Join(share, "ui-automation"))
-		writeFile(h.t, filepath.Join(share, "host_ed25519.pub"), baseHostKey+"\n")
-		writeFile(h.t, filepath.Join(share, "admin-user"), "owner\n")
+		if !h.ownerAway {
+			writeFile(h.t, filepath.Join(share, "host_ed25519.pub"), baseHostKey+"\n")
+			writeFile(h.t, filepath.Join(share, "admin-name"), "owner\n")
+			h.share, h.ticks = share, 0
+		}
 	}
 	p, err := h.rig.start(s)
 	if err == nil {
 		h.vm = p.(*fakeProc)
 	}
 	return p, err
+}
+
+// adminSetupStep is the rest of admin-setup.sh: it replaces the password and writes admin-user only once emu has said
+// it kept the account, and gives up after 30 seconds without that.
+func (h *setupHost) adminSetupStep() {
+	if h.share == "" {
+		return
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.share, "admin-kept")); string(b) != "owner\n" {
+		if h.ticks++; h.ticks > 30 {
+			h.share = ""
+			h.vm.exit(1)
+		}
+		return
+	}
+	share := h.share
+	h.share = ""
+	if h.stopAt != "kept" {
+		h.replaced = "owner\n"
+	}
+	if h.stopAt != "" {
+		h.vm.exit(1)
+		return
+	}
+	writeFile(h.t, filepath.Join(share, "admin-user"), "owner\n")
 }
 
 func (h *setupHost) run(ctx context.Context, name string, args []string, c cmdIO) error {
@@ -126,6 +162,10 @@ func (h *setupHost) run(ctx context.Context, name string, args []string, c cmdIO
 		}
 	}
 	switch {
+	case h.noSSH:
+		return errors.New("exit status 255")
+	case strings.Contains(remote, "admin-password-replaced"):
+		return out(h.replaced)
 	case strings.Contains(remote, "automationmodetool"):
 		return out(h.automation)
 	case strings.Contains(remote, "sw_vers") && h.noVersion:
@@ -261,6 +301,109 @@ func TestCreateNeedsAnAnswerFromEmuVM(t *testing.T) {
 	h.can = ""
 	if err := e.create(context.Background(), "", false, ""); err == nil || errors.Is(err, fs.ErrNotExist) || len(h.starts) > 0 {
 		t.Errorf("err %v after %d boots; want an error before any boot", err, len(h.starts))
+	}
+}
+
+// keysHold checks the pin and the admin name the later commands go by.
+func keysHold(t *testing.T, e *env, pin, admin string) {
+	t.Helper()
+	gotPin, gotAdmin := readFile(t, e.keys.known()), readFile(t, e.keys.adminUser())
+	if gotPin != pin || gotAdmin != admin {
+		t.Errorf("pin %q, admin %q; want %q and %q", gotPin, gotAdmin, pin, admin)
+	}
+}
+
+// interruptedCreate runs a manual golden create that ends early, set up by stop.
+func interruptedCreate(t *testing.T, stop func(*setupHost)) (*setupHost, *env) {
+	t.Helper()
+	h, e := newSetupHost(t)
+	stop(h)
+	var err error
+	captureStderr(t, func() { err = e.create(context.Background(), "", true, "") })
+	if err == nil || exists(e.img.base()) {
+		t.Fatalf("err %v, base %v; want the first run to end early", err, exists(e.img.base()))
+	}
+	keysHold(t, e, "OLD PIN\n", "admin\n")
+	h.noVersion, h.stopAt = false, ""
+	return h, e
+}
+
+// A run that ends after admin-setup.sh replaced the password leaves nobody who knows it: the next one finishes over
+// emu's key with no owner step, whether or not emu had read that the script was done.
+func TestCreateFinishesAfterThePasswordIsReplaced(t *testing.T) {
+	for name, stop := range map[string]func(*setupHost){
+		"after admin-user":  func(h *setupHost) { h.noVersion = true },
+		"before admin-user": func(h *setupHost) { h.stopAt = "replaced" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, e := interruptedCreate(t, stop)
+			h.ownerAway = true
+			var err error
+			stderr := captureStderr(t, func() { err = e.create(context.Background(), "", false, "") })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(stderr, "Finish Setup Assistant") {
+				t.Errorf("output %q; want no owner step", stderr)
+			}
+			pin, _ := hostKeyLine(baseHostKey)
+			keysHold(t, e, pin, "owner\n")
+			if !exists(e.img.base()) || exists(e.img.partial()) {
+				t.Error("want the base alone")
+			}
+		})
+	}
+}
+
+// Before the password is replaced the owner still knows it, so the next run asks for the manual step again.
+func TestCreateRepeatsTheManualStepBeforeThePasswordIsReplaced(t *testing.T) {
+	_, e := interruptedCreate(t, func(h *setupHost) { h.stopAt = "kept" })
+	var err error
+	stderr := captureStderr(t, func() { err = e.create(context.Background(), "", false, "") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr, "Finish Setup Assistant") || !exists(e.img.base()) {
+		t.Errorf("output %q, base %v; want the owner's steps and a base", stderr, exists(e.img.base()))
+	}
+}
+
+// A kept account that cannot finish the base is an error that says to delete the partial base.
+func TestCreateResumedNeedsTheKeptGuest(t *testing.T) {
+	record := func(body string) func(*setupHost, *env) {
+		return func(_ *setupHost, e *env) { writeFile(t, filepath.Join(e.img.partial(), setupRecord), body) }
+	}
+	for name, spoil := range map[string]func(*setupHost, *env){
+		"unreachable": func(h *setupHost, _ *env) { h.noSSH = true },
+		"bad name":    record("no body\n" + baseHostKey + "\n"),
+		"bad key":     record("owner\nssh-rsa AAAA\n"),
+		"no key":      record("owner\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, e := interruptedCreate(t, func(h *setupHost) { h.stopAt = "replaced" })
+			h.ownerAway = true
+			spoil(h, e)
+			var err error
+			captureStderr(t, func() { err = e.create(context.Background(), "", false, "") })
+			if err == nil || !strings.Contains(err.Error(), "delete "+e.img.partial()) || !strings.Contains(err.Error(), "try: emu vm golden create") {
+				t.Errorf("err %v; want one that says to delete the partial base", err)
+			}
+			if exists(e.img.base()) {
+				t.Error("the base was published")
+			}
+			keysHold(t, e, "OLD PIN\n", "admin\n")
+		})
+	}
+}
+
+// A resumed run cannot change what the finished guest allows.
+func TestCreateResumedRefusesAnotherUIAutomation(t *testing.T) {
+	h, e := interruptedCreate(t, func(h *setupHost) { h.stopAt = "replaced" })
+	h.ownerAway = true
+	var err error
+	captureStderr(t, func() { err = e.create(context.Background(), "", false, UIAutomationOn) })
+	if err == nil || !strings.Contains(err.Error(), "was to have UI automation on") || exists(e.img.base()) {
+		t.Errorf("err %v, base %v; want the refusal", err, exists(e.img.base()))
 	}
 }
 

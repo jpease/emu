@@ -110,6 +110,12 @@ on and run `admin-setup.sh` in the guest's Terminal with the command emu prints.
 you typed in Setup Assistant and reports the host key emu pins. `emu vm golden create --manual` chooses this step.
 `--ui-automation on` ([UI tests](#ui-tests)) always takes it.
 
+The manual step can be interrupted: run `emu vm golden create` again. Before `admin-setup.sh` replaces the password, it
+waits up to 30 seconds for emu to keep the account's name and the guest's host key with the installed image. So if the
+password was already replaced, the new run finishes over ssh and asks you for nothing. It boots the window again, and
+you leave it alone. If the password was not replaced, emu prints the manual step again. If emu cannot reach the guest
+or cannot read what it kept, it says which directory to delete before you start again.
+
 The automatic setup runs on a clone of the installed macOS. If it fails (for example the guest does not answer ssh
 within 10 minutes), the install is kept: run the command again without IPSW, or with `--manual`. Once the manual step
 has started, later runs resume it.

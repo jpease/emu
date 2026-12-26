@@ -124,7 +124,8 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool, ui UIAutomat
 		if err != nil {
 			return err
 		}
-		if manual = why != ""; manual {
+		// With a kept account the earlier run may have done the owner's step: firstBoot says whether it is needed.
+		if manual = why != ""; manual && !exists(e.setupRecordFile()) {
 			sys.Note("the base image needs the manual Setup Assistant step: %s", why)
 		}
 	}
@@ -238,6 +239,47 @@ emu then shuts the VM down. If the VM stops first, start again (the installed im
 // takes an account from the host only before that. It holds the UI automation choice, for a run that resumes this one.
 const manualMarker = "emu-manual-setup"
 
+// setupRecord in partialBundle is the account admin-setup.sh set up: the admin's name, then the guest's public host key.
+// It is kept before the script replaces the admin's password, so that a later run can finish with emu's key.
+const setupRecord = "emu-manual-account"
+
+func (e *env) setupRecordFile() string { return filepath.Join(e.img.partial(), setupRecord) }
+
+// setupAccount is the admin admin-setup.sh set up and the guest it did that in.
+type setupAccount struct {
+	name, pub, pin string // pub is the guest's host key as it wrote it, pin the known_hosts line for it
+}
+
+// parseSetupAccount checks an admin's name and public host key, which came from the guest.
+func parseSetupAccount(name, pub string) (setupAccount, error) {
+	a := setupAccount{name: strings.TrimSpace(name), pub: pub}
+	if !ownerName.MatchString(a.name) {
+		return a, sys.Errorf("admin-setup.sh reported a bad user name: %q", a.name)
+	}
+	var err error
+	a.pin, err = hostKeyLine(pub)
+	return a, err
+}
+
+// keptSetupAccount is the account an earlier run kept, zero when none did.
+func (e *env) keptSetupAccount() (setupAccount, error) {
+	s, err := readShared(e.setupRecordFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return setupAccount{}, nil
+	}
+	if err != nil {
+		return setupAccount{}, err
+	}
+	name, pub, _ := strings.Cut(s, "\n")
+	return parseSetupAccount(name, pub)
+}
+
+// unfinishable is the error for a partial base whose kept account cannot finish it: only a new one can.
+func (e *env) unfinishable(ui UIAutomation, why error) error {
+	return sys.Errorf("cannot finish the earlier run's setup: %v\n  delete %s, then start again\n%s",
+		why, e.img.partial(), sys.TryLine(createCommand(ui)+" IPSW"))
+}
+
 // manualSetup makes the partial base the base through the owner's Setup Assistant step.
 func (e *env) manualSetup(ctx context.Context, s slot, ui UIAutomation) error {
 	if err := os.WriteFile(filepath.Join(e.img.partial(), manualMarker), []byte(ui), 0o600); err != nil {
@@ -250,9 +292,14 @@ func (e *env) manualSetup(ctx context.Context, s slot, ui UIAutomation) error {
 }
 
 // firstBoot boots the partial base with a window and a share holding admin-setup.sh and what it reads, waits for the
-// owner's step, checks the guest over ssh with the host key admin-setup.sh wrote back, and shuts it down cleanly. The
-// pin and the names in keys are written last, so a failed attempt leaves those of the goldens in use.
+// owner's step, checks the guest over ssh with the host key admin-setup.sh wrote back, and shuts it down cleanly. With
+// an account kept by an earlier run whose script replaced the password, there is no owner step. The pin and the names
+// in keys are written last, so a failed attempt leaves those of the goldens in use.
 func (e *env) firstBoot(ctx context.Context, s slot, ui UIAutomation) error {
+	account, err := e.keptSetupAccount()
+	if err != nil {
+		return e.unfinishable(ui, err)
+	}
 	share, err := e.c.MkTemp(config.TempVMSetup, 0o700)
 	if err != nil {
 		return err
@@ -271,23 +318,22 @@ func (e *env) firstBoot(ctx context.Context, s slot, ui UIAutomation) error {
 		return err
 	}
 	defer p.forceStop()
-	fmt.Fprint(os.Stderr, setupSteps(ui))
-	admin, pin, err := e.waitSetup(ctx, p, share, ui)
-	if err != nil {
-		return err
+	var g guest
+	var l login
+	done := false
+	if account.name != "" {
+		if g, l, done, err = e.resumeSetup(ctx, p, work, ui, account); err != nil {
+			return err
+		}
 	}
-	known := filepath.Join(work, "known_hosts")
-	if err := os.WriteFile(known, []byte(pin), 0o600); err != nil {
-		return err
-	}
-	mac, err := bundleMAC(e.img.partial())
-	if err != nil {
-		return err
-	}
-	l := login{user: admin, key: e.keys.admin()}
-	g, err := waitSSH(ctx, e.fx, p, mac, known, l, 10*time.Minute)
-	if err != nil {
-		return err
+	if !done {
+		fmt.Fprint(os.Stderr, setupSteps(ui))
+		if account, err = e.waitSetup(ctx, p, share, ui); err != nil {
+			return err
+		}
+		if g, l, err = e.setupSSH(ctx, p, work, account); err != nil {
+			return err
+		}
 	}
 	guestOS, err := guestVersion(ctx, g, l)
 	if err != nil {
@@ -300,7 +346,51 @@ func (e *env) firstBoot(ctx context.Context, s slot, ui UIAutomation) error {
 	if err := shutdown(ctx, g, l, p); err != nil {
 		return err
 	}
-	return e.recordBase(pin, admin, guestOS, got)
+	return e.recordBase(account.pin, account.name, guestOS, got)
+}
+
+// resumeSetup asks the guest p boots, which an earlier run set up as a, whether the admin's password was replaced
+// there: done means the owner has no step left.
+func (e *env) resumeSetup(ctx context.Context, p *vmProc, work string, ui UIAutomation, a setupAccount) (g guest, l login, done bool, err error) {
+	sys.Info("an earlier run's setup may be complete; checking over ssh before asking for anything")
+	g, l, err = e.setupSSH(ctx, p, work, a)
+	if err == nil {
+		done, err = passwordReplaced(ctx, g, l)
+	}
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		err = ctx.Err()
+	case p.exited():
+		err = fmt.Errorf("%w\n%s", err, sys.TryLine(createCommand(ui)))
+	default:
+		err = e.unfinishable(ui, err)
+	}
+	return g, l, done, err
+}
+
+// setupSSH waits for the guest p boots to accept emu's admin key for a, under a's pin, kept in work.
+func (e *env) setupSSH(ctx context.Context, p *vmProc, work string, a setupAccount) (guest, login, error) {
+	l := login{user: a.name, key: e.keys.admin()}
+	known := filepath.Join(work, "known_hosts")
+	if err := os.WriteFile(known, []byte(a.pin), 0o600); err != nil {
+		return guest{}, l, err
+	}
+	mac, err := bundleMAC(e.img.partial())
+	if err != nil {
+		return guest{}, l, err
+	}
+	g, err := waitSSH(ctx, e.fx, p, mac, known, l, 10*time.Minute)
+	return g, l, err
+}
+
+// passwordReplaced is whether admin-setup.sh replaced l's password, which it records in the guest.
+func passwordReplaced(ctx context.Context, g guest, l login) (bool, error) {
+	out, err := g.output(ctx, l, remoteCommand("/bin/sh", "-c", "cat /etc/emu/admin-password-replaced 2>/dev/null || true"))
+	if err != nil {
+		return false, fmt.Errorf("reading whether the admin's password was replaced: %w", err)
+	}
+	return strings.TrimSpace(out) == l.user, nil
 }
 
 // guestVersion is the macOS of the running guest g, as sw_vers reports it.
@@ -336,33 +426,55 @@ func (e *env) fillSetupShare(share string, ui UIAutomation) error {
 	return nil
 }
 
-// waitSetup waits for admin-setup.sh to write admin-user into the share, and returns the admin's name with the pin of
-// the host key the script wrote beside it.
-func (e *env) waitSetup(ctx context.Context, p *vmProc, share string, ui UIAutomation) (name, pin string, err error) {
+// waitSetup follows admin-setup.sh through the share until it writes admin-user, and returns the account it set up.
+// Before the script replaces the admin's password it writes admin-name and waits for admin-kept: emu answers once it
+// holds the account in the partial base.
+func (e *env) waitSetup(ctx context.Context, p *vmProc, share string, ui UIAutomation) (setupAccount, error) {
+	kept := ""
 	for !exists(filepath.Join(share, "admin-user")) {
+		if exists(filepath.Join(share, "admin-name")) {
+			a, err := sharedSetupAccount(share, "admin-name")
+			if err != nil {
+				return setupAccount{}, err
+			}
+			if a.name != kept {
+				if err := e.keepSetupAccount(share, a); err != nil {
+					return setupAccount{}, err
+				}
+				kept = a.name
+			}
+		}
 		if p.exited() {
-			return "", "", sys.Errorf("emu-vm exited (status %d) before admin-setup.sh finished\n%s", p.rc(), sys.TryLine(createCommand(ui)))
+			return setupAccount{}, sys.Errorf("emu-vm exited (status %d) before admin-setup.sh finished\n%s", p.rc(), sys.TryLine(createCommand(ui)))
 		}
 		select {
 		case <-ctx.Done():
-			return "", "", ctx.Err()
+			return setupAccount{}, ctx.Err()
 		case <-e.fx.clk.after(2 * time.Second):
 		}
 	}
-	name, err = readShared(filepath.Join(share, "admin-user"))
+	return sharedSetupAccount(share, "admin-user")
+}
+
+// sharedSetupAccount reads from the share the account nameFile names, with the host key written beside it.
+func sharedSetupAccount(share, nameFile string) (setupAccount, error) {
+	name, err := readShared(filepath.Join(share, nameFile))
 	if err != nil {
-		return "", "", err
-	}
-	name = strings.TrimSpace(name)
-	if !ownerName.MatchString(name) {
-		return "", "", sys.Errorf("admin-setup.sh reported a bad user name: %q", name)
+		return setupAccount{}, err
 	}
 	pub, err := readShared(filepath.Join(share, "host_ed25519.pub"))
 	if err != nil {
-		return "", "", err
+		return setupAccount{}, err
 	}
-	pin, err = hostKeyLine(pub)
-	return name, pin, err
+	return parseSetupAccount(name, pub)
+}
+
+// keepSetupAccount keeps a in the partial base and only then tells admin-setup.sh, which goes on.
+func (e *env) keepSetupAccount(share string, a setupAccount) error {
+	if err := config.WriteAtomic(e.setupRecordFile(), []byte(a.name+"\n"+a.pub), 0o600); err != nil {
+		return err
+	}
+	return config.WriteAtomic(filepath.Join(share, "admin-kept"), []byte(a.name+"\n"), 0o644)
 }
 
 // readShared reads a small regular file the guest wrote into the share; the guest could have put anything there.

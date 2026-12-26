@@ -266,6 +266,35 @@ automationmodetool() {
 	}
 }
 
+// admin-setup.sh names the admin in the share and goes on only once emu answers that it kept the name; without that
+// answer it ends, before the password is touched.
+func TestAdminSetupAwaitHost(t *testing.T) {
+	funcs := guestFuncs(t, adminSetup, "fail", "await_host")
+	for _, tc := range []struct {
+		name, answer string
+		fail         bool
+	}{
+		{"kept", "admin\n", false},
+		{"no answer", "", true},
+		{"kept another", "other\n", true},
+	} {
+		dir := t.TempDir()
+		if tc.answer != "" {
+			writeFile(t, filepath.Join(dir, "admin-kept"), tc.answer)
+		}
+		script := "set -euo pipefail\nsleep() { :; }\n" + funcs + "\nawait_host admin \"$D\" 3\necho PASSWORD\n"
+		cmd := exec.Command("/bin/bash", "-c", script)
+		cmd.Env = append(os.Environ(), "D="+dir)
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != tc.fail || strings.Contains(string(out), "PASSWORD") == tc.fail {
+			t.Errorf("%s: err %v\n%s", tc.name, err, out)
+		}
+		if got := readFile(t, filepath.Join(dir, "admin-name")); got != "admin\n" {
+			t.Errorf("%s: admin-name %q", tc.name, got)
+		}
+	}
+}
+
 // The guest's checks look at UI automation only when the manifest names it, and then need both macOS's permission and a
 // display that stays awake.
 func TestAgentCheckUIAutomation(t *testing.T) {

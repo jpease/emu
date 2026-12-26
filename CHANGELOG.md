@@ -27,6 +27,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- `emu vm golden create` finishes a manual setup that was interrupted after the admin's password was replaced, with no
+  step for you. Before, it asked for a password that no longer existed.
 - The LaunchAgents of schedules and of `com.emu.reap` no longer copy `DOCKER_HOST` or `DOCKER_CONTEXT`, and emu no
   longer reports them as stale. emu uses no Docker on macOS.
 - Refusals, warnings, notes and `emu doctor` lines are much shorter: what happened first, then only what you need to
