@@ -20,7 +20,7 @@ func FuzzParseImagePath(f *testing.F) {
 	} {
 		f.Add(s)
 	}
-	s := &Server{cfg: Config{Images: &url.URL{Scheme: "https", Host: "registry.test:443"}}, cache: newCache("/cache", DefaultCap)}
+	s := &Server{cfg: Config{Images: &url.URL{Scheme: "https", Host: "registry.test:443"}}, cache: newCache("", DefaultCap)}
 	f.Fuzz(func(t *testing.T, p string) {
 		q, ok := parseImagePath(p)
 		if !ok {
@@ -42,7 +42,7 @@ func FuzzParseImagePath(f *testing.F) {
 		}
 		kind := map[imageKind]string{imageManifest: "manifests", imageBlob: "blobs"}[q.kind]
 		c := s.imageCachePath(kind, q.digest)
-		dir := filepath.Join("/cache", "oci", "registry.test_443", kind, q.digest.alg)
+		dir := filepath.Join("oci", "registry.test_443", kind, q.digest.alg)
 		if filepath.Dir(c) != dir || filepath.Base(c) != q.digest.hex {
 			t.Fatalf("%q: cache file %s outside %s", p, c, dir)
 		}

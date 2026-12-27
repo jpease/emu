@@ -166,12 +166,12 @@ func TestFillQueuesForASlot(t *testing.T) {
 // is refused and its temporary file removed.
 func TestStoreCountsTempBytesAgainstCap(t *testing.T) {
 	c := newCache(t.TempDir(), 100)
-	pa := filepath.Join(c.dir, "a.example", "@v", "v1.0.0.zip")
-	pb := filepath.Join(c.dir, "b.example", "@v", "v1.0.0.zip")
+	pa := filepath.Join("a.example", "@v", "v1.0.0.zip")
+	pb := filepath.Join("b.example", "@v", "v1.0.0.zip")
 	if err := c.store(pa, strings.NewReader(strings.Repeat("x", 150)), 1000); !errors.Is(err, errCacheFull) {
 		t.Fatalf("store of 150 bytes under a cap of 100 = %v, want errCacheFull", err)
 	}
-	if exists(pa) || len(tmpFiles(t, c.dir)) != 0 || c.inflight != 0 {
+	if c.has(pa) || len(tmpFiles(t, c.dir)) != 0 || c.inflight != 0 {
 		t.Errorf("a refused download left %v, inflight %d", tmpFiles(t, c.dir), c.inflight)
 	}
 
@@ -194,12 +194,12 @@ func TestStoreCountsTempBytesAgainstCap(t *testing.T) {
 // A download cut short removes its temporary file and gives back its reservation.
 func TestStoreAbortRemovesTemp(t *testing.T) {
 	c := newCache(t.TempDir(), DefaultCap)
-	p := filepath.Join(c.dir, "example.com", "m", "@v", "v1.0.0.zip")
+	p := filepath.Join("example.com", "m", "@v", "v1.0.0.zip")
 	cut := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(errors.New("connection reset")))
 	if err := c.store(p, cut, 1000); err == nil {
 		t.Fatal("store of a cut body succeeded")
 	}
-	if exists(p) || len(tmpFiles(t, c.dir)) != 0 || c.inflight != 0 {
+	if c.has(p) || len(tmpFiles(t, c.dir)) != 0 || c.inflight != 0 {
 		t.Errorf("left %v, inflight %d", tmpFiles(t, c.dir), c.inflight)
 	}
 }

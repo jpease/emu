@@ -1,6 +1,7 @@
 package goproxy
 
 import (
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
@@ -23,6 +24,10 @@ const staleTmp = time.Hour
 
 // cache holds the immutable responses (a complete version's .info, .mod and .zip) under dir, at the request's escaped
 // path, so two module paths that differ only in case never share a file on a case-insensitive file system.
+//
+// Its methods take a file's path relative to dir and reach it through an os.Root, opened for each call since dir may be
+// deleted while the proxy runs. So a path that leaves dir, by ".." or through a symlink, fails even when the route
+// that made it checked nothing (#416).
 type cache struct {
 	dir string
 	cap int64
@@ -37,20 +42,31 @@ type cache struct {
 
 func newCache(dir string, limit int64) *cache { return &cache{dir: dir, cap: limit, size: -1} }
 
-// path is the file of request m, which parseModPath validated: no element is empty, "." or "..".
-func (c *cache) path(m modRequest) string {
-	return filepath.Join(c.dir, filepath.FromSlash(m.module), "@v", m.version+"."+m.kind)
-}
-
 // open opens the cached file p and marks it used now, which is what Prune orders by.
 func (c *cache) open(p string) (*os.File, bool) {
-	f, err := os.Open(p)
+	root, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(p)
 	if err != nil {
 		return nil, false
 	}
 	now := time.Now()
-	_ = os.Chtimes(p, now, now) // best effort: a stale mtime only makes the file an earlier pruning candidate
+	_ = root.Chtimes(p, now, now) // best effort: a stale mtime only makes the file an earlier pruning candidate
 	return f, true
+}
+
+// has reports whether p is cached.
+func (c *cache) has(p string) bool {
+	root, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	_, err = root.Stat(p)
+	return err == nil
 }
 
 // errTooLarge is a response over its kind's size bound; it is never cached.
@@ -70,10 +86,20 @@ func (c *cache) store(p string, body io.Reader, limit int64) error {
 // storeChecked is store with a check, when not nil, that runs once body is read whole and before the file is renamed
 // into place: an error from it removes the temporary file, so nothing that fails it is ever cached.
 func (c *cache) storeChecked(p string, body io.Reader, limit int64, check func() error) error {
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(c.dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), tmpPrefix+"*")
+	root, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	dir := filepath.Dir(p)
+	if err := root.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmpName := filepath.Join(dir, tmpPrefix+rand.Text())
+	tmp, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -89,10 +115,10 @@ func (c *cache) storeChecked(p string, body io.Reader, limit int64, check func()
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), p)
+		err = root.Rename(tmpName, p)
 	}
 	if err != nil {
-		_ = os.Remove(tmp.Name())
+		_ = root.Remove(tmpName)
 		c.release(w.n, 0)
 		return err
 	}

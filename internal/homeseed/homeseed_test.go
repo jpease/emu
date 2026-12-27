@@ -369,6 +369,41 @@ func TestReadRecordDropsInvalidLines(t *testing.T) {
 	}
 }
 
+// Extract writes nothing outside its directory, even for a seed whose symlink leads out and that names a file below it
+// (#416). Check builds no such seed.
+func TestExtractNeverLeavesItsDirectory(t *testing.T) {
+	dir, host, outside := t.TempDir(), t.TempDir(), resolvedDir(t)
+	link, file := filepath.Join(host, "link"), filepath.Join(host, "file")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	write(t, file, "x")
+	fi, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Seed{items: []item{{src: link, dest: "0/link", link: outside, target: outside}, {src: file, dest: "0/link/file", id: idOf(fi)}}}
+	if err := s.Extract(dir); err == nil {
+		t.Error("Extract through a symlink that leaves the directory succeeded")
+	}
+	if left, err := os.ReadDir(outside); err != nil || len(left) != 0 {
+		t.Errorf("outside the directory: %v %v, want nothing", left, err)
+	}
+	if got, err := os.Readlink(filepath.Join(dir, "0/link")); err != nil || got != outside {
+		t.Errorf("the symlink was not extracted first (%q %v), so the test proves nothing", got, err)
+	}
+}
+
+// resolvedDir is a temporary directory by its resolved path.
+func resolvedDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 // The tar names each file by its path in HOME and keeps a symlink inside its source relative.
 func TestWriteTarNames(t *testing.T) {
 	home, team := t.TempDir(), t.TempDir()

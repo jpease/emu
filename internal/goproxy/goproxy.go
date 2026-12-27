@@ -241,7 +241,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if m.kind == kindZip {
 			limit = maxZip
 		}
-		s.cached(w, r, s.cache.path(m), at(s.cfg.Modules, m.urlPath()), contentType(m.kind), limit)
+		s.cached(w, r, m.file(), at(s.cfg.Modules, m.urlPath()), contentType(m.kind), limit)
 	default:
 		s.pass(w, r, at(s.cfg.Modules, m.urlPath()), maxMeta)
 	}
@@ -429,7 +429,7 @@ func (s *Server) fillOnce(ctx context.Context, p string, fill func(context.Conte
 		s.fmu.Unlock()
 		close(fl.done)
 	}()
-	if _, err := os.Stat(p); err == nil {
+	if s.cache.has(p) {
 		return nil // a download that ended after this request looked
 	}
 	release, refused := s.acquire(ctx)

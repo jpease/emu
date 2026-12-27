@@ -2,6 +2,7 @@ package goproxy
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -56,6 +57,11 @@ func parseModPath(p string) (modRequest, bool) {
 		return m, validVersion(m.version)
 	}
 	return modRequest{}, false
+}
+
+// file is the request's file in the cache: its path, which parseModPath validated (no element is empty, "." or "..").
+func (m modRequest) file() string {
+	return filepath.Join(filepath.FromSlash(m.module), "@v", m.version+"."+m.kind)
 }
 
 // urlPath is the request's path on the upstream proxy.

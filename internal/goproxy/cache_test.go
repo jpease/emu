@@ -79,15 +79,45 @@ func TestPruneOnWrite(t *testing.T) {
 // A response over its size bound is refused and never cached.
 func TestStoreRefusesOversize(t *testing.T) {
 	c := newCache(t.TempDir(), DefaultCap)
-	p := filepath.Join(c.dir, "example.com", "m", "@v", "v1.0.0.mod")
+	p := filepath.Join("example.com", "m", "@v", "v1.0.0.mod")
 	if err := c.store(p, strings.NewReader("0123456789"), 9); err != errTooLarge {
 		t.Errorf("store = %v, want errTooLarge", err)
 	}
-	entries, _ := os.ReadDir(filepath.Dir(p))
+	entries, _ := os.ReadDir(filepath.Join(c.dir, filepath.Dir(p)))
 	if len(entries) != 0 {
 		t.Errorf("left behind %v", entries)
 	}
-	if err := c.store(p, strings.NewReader("0123456789"), 10); err != nil || !exists(p) {
+	if err := c.store(p, strings.NewReader("0123456789"), 10); err != nil || !c.has(p) {
 		t.Errorf("store at the bound: %v", err)
+	}
+}
+
+// A name that leaves the cache's directory, by ".." or through a symlink in it, is neither read nor written, even when
+// the route that made the name checked nothing (#416).
+func TestCacheNeverLeavesItsDirectory(t *testing.T) {
+	outside := t.TempDir()
+	c := newCache(filepath.Join(outside, "cache"), DefaultCap)
+	if err := c.store("inside", strings.NewReader("x"), 10); err != nil || !c.has("inside") {
+		t.Fatalf("store inside the cache: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(c.dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"..", "link", filepath.Join("a", "..", "..")} {
+		secret, written := dir+"/secret", dir+"/written"
+		if f, ok := c.open(secret); ok {
+			_ = f.Close()
+			t.Errorf("open(%q) read a file outside the cache", secret)
+		}
+		if c.has(secret) {
+			t.Errorf("has(%q) sees a file outside the cache", secret)
+		}
+		if err := c.store(written, strings.NewReader("x"), 10); err == nil || exists(filepath.Join(outside, "written")) {
+			t.Errorf("store(%q) = %v, want an error and nothing written", written, err)
+		}
+		_ = os.Remove(filepath.Join(outside, "written"))
 	}
 }

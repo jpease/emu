@@ -93,8 +93,8 @@ func caseSafe(s string) string {
 }
 
 // cachePath is the cache file of registry reg's package at elems, each element validated by its caller.
-func (s *Server) cachePath(reg string, elems ...string) string {
-	parts := []string{s.cache.dir, reg}
+func cachePath(reg string, elems ...string) string {
+	parts := []string{reg}
 	for _, e := range elems {
 		parts = append(parts, caseSafe(e))
 	}
@@ -186,7 +186,7 @@ func (s *Server) npm(w http.ResponseWriter, r *http.Request, rest string) {
 		return
 	}
 	if isTarball {
-		s.cached(w, r, s.cachePath("npm", append(strings.Split(name, "/"), "-", file)...),
+		s.cached(w, r, cachePath("npm", append(strings.Split(name, "/"), "-", file)...),
 			at(s.cfg.NPM, "/"+name+"/-/"+file), "application/octet-stream", maxPackage)
 		return
 	}
@@ -222,7 +222,7 @@ func (s *Server) pypi(w http.ResponseWriter, r *http.Request, rest string) {
 			return
 		}
 	}
-	s.cached(w, r, s.cachePath("pypi", elems...), at(s.cfg.PyPIFiles, "/packages/"+file), "application/octet-stream",
+	s.cached(w, r, cachePath("pypi", elems...), at(s.cfg.PyPIFiles, "/packages/"+file), "application/octet-stream",
 		maxPackage)
 }
 
@@ -244,7 +244,7 @@ func (s *Server) crates(w http.ResponseWriter, r *http.Request, rest string) {
 			return
 		}
 		name, ver := parts[0], parts[1]
-		s.cached(w, r, s.cachePath("crates", name, ver+".crate"),
+		s.cached(w, r, cachePath("crates", name, ver+".crate"),
 			at(s.cfg.CratesStatic, "/crates/"+name+"/"+name+"-"+ver+".crate"), "application/octet-stream", maxIndex)
 		return
 	}
@@ -271,7 +271,7 @@ func (s *Server) hex(w http.ResponseWriter, r *http.Request, rest string) {
 		http.NotFound(w, r)
 		return
 	}
-	s.cached(w, r, s.cachePath("hex", file), at(s.cfg.Hex, "/tarballs/"+file), "application/octet-stream", maxIndex)
+	s.cached(w, r, cachePath("hex", file), at(s.cfg.Hex, "/tarballs/"+file), "application/octet-stream", maxIndex)
 }
 
 // rustup serves rustup's dist server to a client whose RUSTUP_DIST_SERVER names /rustup: a channel manifest at
@@ -287,7 +287,7 @@ func (s *Server) rustup(w http.ResponseWriter, r *http.Request, rest string) {
 	case len(parts) == 2 && rustChannel.MatchString(parts[1]):
 		s.pass(w, r, at(s.cfg.Rustup, "/"+rest), maxIndex)
 	case len(parts) == 3 && rustDate.MatchString(parts[1]) && rustFile.MatchString(parts[2]):
-		s.cached(w, r, s.cachePath("rustup", parts[1], parts[2]), at(s.cfg.Rustup, "/"+rest), "application/octet-stream",
+		s.cached(w, r, cachePath("rustup", parts[1], parts[2]), at(s.cfg.Rustup, "/"+rest), "application/octet-stream",
 			maxPackage)
 	default:
 		http.NotFound(w, r)

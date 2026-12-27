@@ -50,9 +50,7 @@ func FuzzCachePathStaysInside(f *testing.F) {
 		if !ok || !m.cacheable() {
 			return
 		}
-		c := &cache{dir: "/cache"}
-		p := c.path(m)
-		if rel, err := filepath.Rel("/cache", p); err != nil || strings.HasPrefix(rel, "..") || filepath.Clean(p) != p {
+		if p := m.file(); !filepath.IsLocal(p) || filepath.Clean(p) != p {
 			t.Errorf("%q caches at %q", path, p)
 		}
 	})

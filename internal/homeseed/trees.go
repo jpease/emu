@@ -57,8 +57,13 @@ func (c *checker) whyIn(root, p string) string {
 
 // Extract writes s's files and symlinks below dir, named by their dest, with the checks of WriteTar: files are
 // readable by every user and keep their execute bits, directories are 0755. Only names WriteTar wrote are
-// created, and none leaves dir.
+// created, each through an os.Root on dir, so none leaves it, not even through a symlink extracted before it (#416).
 func (s Seed) Extract(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	pr, pw := io.Pipe()
 	defer func() { _ = pr.Close() }()
 	go func() { pw.CloseWithError(s.WriteTar(pw)) }()
@@ -71,18 +76,15 @@ func (s Seed) Extract(dir string) error {
 		if err != nil {
 			return err
 		}
-		if !filepath.IsLocal(h.Name) {
-			return sys.Errorf("refusing to extract %q: it leaves the directory", h.Name)
-		}
-		to := filepath.Join(dir, filepath.FromSlash(h.Name))
-		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		to := filepath.FromSlash(h.Name)
+		if err := root.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
 		}
 		switch h.Typeflag {
 		case tar.TypeSymlink:
-			err = os.Symlink(h.Linkname, to)
+			err = root.Symlink(h.Linkname, to)
 		default:
-			err = extractFile(tr, to, os.FileMode(h.Mode)&0o111|0o444)
+			err = extractFile(tr, root, to, os.FileMode(h.Mode)&0o111|0o444)
 		}
 		if err != nil {
 			return err
@@ -90,19 +92,19 @@ func (s Seed) Extract(dir string) error {
 	}
 }
 
-func extractFile(r io.Reader, to string, mode os.FileMode) error {
-	f, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func extractFile(r io.Reader, root *os.Root, to string, mode os.FileMode) error {
+	f, err := root.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, r); err != nil {
-		_ = f.Close()
-		return err
+	_, err = io.Copy(f, r)
+	if err == nil {
+		err = f.Chmod(mode)
 	}
-	if err := f.Close(); err != nil {
-		return err
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-	return os.Chmod(to, mode)
+	return err
 }
 
 // DeniedBelow walks the directory root without following symlinks and returns the first path below it, relative to

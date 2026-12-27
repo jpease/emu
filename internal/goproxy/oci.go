@@ -220,7 +220,7 @@ func (s *Server) serveImage(w http.ResponseWriter, r *http.Request) {
 // imageCachePath is the cache file of the manifest or blob (kind) with digest d. Content is filed by digest alone, not
 // by repository: bytes that match a digest are the same whichever repository served them.
 func (s *Server) imageCachePath(kind string, d digest) string {
-	return filepath.Join(s.cache.dir, "oci", strings.ReplaceAll(s.cfg.Images.Host, ":", "_"), kind, d.alg, d.hex)
+	return filepath.Join("oci", strings.ReplaceAll(s.cfg.Images.Host, ":", "_"), kind, d.alg, d.hex)
 }
 
 // imageBlob serves a blob from the cache, filling it on a GET that misses. A HEAD that misses asks the registry's HEAD
