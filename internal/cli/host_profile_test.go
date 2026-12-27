@@ -430,6 +430,52 @@ printf '%s\n' "$list"
 	}
 }
 
+// A helper whose own parent has exited no longer leads back to the tool. What it starts after the first Ctrl-C must be
+// killed with it all the same (#415): after a third press, and after a second one that the tool exits on.
+func TestRunUnderSRTCtrlCKillsWhatAnOrphanStartsLater(t *testing.T) {
+	for _, tc := range []struct {
+		name, ignore, onTerm string
+		presses              int
+	}{{"third press", "INT TERM", "", 3}, {"second press ends the tool", "INT", "trap 'exit 0' TERM; ", 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			parentFile, helperFile, lateFile := filepath.Join(dir, "parent.pid"), filepath.Join(dir, "helper.pid"), filepath.Join(dir, "late.pid")
+			listed, orphaned := filepath.Join(dir, "listed"), filepath.Join(dir, "orphaned")
+			ps, err := exec.LookPath("ps")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fakePS(t, ps+` "$@" && : > `+listed+"\n")
+			helper := "while [ ! -e " + orphaned + " ]; do sleep 0.05; done; sleep 600 & echo $! > " + lateFile + "; wait"
+			done := startUnderSRT(t, tc.ignore, tc.onTerm+
+				"sh -c '("+helper+") & echo $! > "+helperFile+"; wait' & echo $! > "+parentFile+"; wait; while :; do sleep 0.1; done")
+			parent := waitPID(t, parentFile)
+			waitPID(t, helperFile)
+			ctrlC()
+			if !eventually(func() bool { _, err := os.Stat(listed); return err == nil }) {
+				t.Fatal("the first press never listed the tool's processes")
+			}
+			_ = syscall.Kill(parent, syscall.SIGKILL)
+			if !eventually(func() bool { return !pidAlive(parent) }) {
+				t.Fatal("the helper's parent did not exit")
+			}
+			if err := os.WriteFile(orphaned, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			waitPID(t, lateFile)
+			for range tc.presses - 1 {
+				ctrlC()
+			}
+			select {
+			case err := <-done:
+				_ = err // the tool's exit status
+			case <-time.After(ctrlCWait):
+				t.Fatalf("%d Ctrl-Cs did not end the tool", tc.presses)
+			}
+		})
+	}
+}
+
 // Presses that arrive while an earlier one is still being handled count together, however long that takes: on a loaded
 // host listing the processes can outlast the three seconds.
 func TestRelaySignalsCountsPressesQueuedBehindASlowProcessList(t *testing.T) {

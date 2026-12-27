@@ -816,44 +816,48 @@ func (r *treeRecord) add(ps []proc) {
 	}
 }
 
-// sweep SIGKILLs every recorded process that is still the one recorded: a pid now started at another time belongs to
-// some other process and is left alone.
+// sweep SIGKILLs what is left of the recorded processes once the tool has exited, with all they started.
 func (r *treeRecord) sweep() {
 	r.mu.Lock()
-	recorded := r.procs
-	r.procs = nil
+	recorded := len(r.procs)
 	r.mu.Unlock()
-	if len(recorded) == 0 {
-		return
-	}
-	alive := map[proc]bool{}
-	for _, p := range r.rows() {
-		alive[proc{p.pid, p.start}] = true
-	}
-	for _, p := range recorded {
-		if alive[p] {
-			_ = syscall.Kill(p.pid, syscall.SIGKILL)
-		}
+	if recorded != 0 {
+		r.kill(nil)
 	}
 }
 
-// killTree SIGKILLs p and every process it started. The tool stays in this process's group, because the terminal's
-// Ctrl-C must reach this process too (that is how the presses are counted), so the group cannot be signalled; the
-// descendants are found by parent pid instead, and the sweep kills the recorded ones this no longer finds.
+// left returns the processes in rows to kill, parents first: those below tool (nil once it has exited), and every
+// recorded one with those below it. A recorded process whose parent has exited no longer leads back to the tool, and
+// neither does what it started since (#415). One whose pid now started at another time is some other process.
+func (r *treeRecord) left(tool *os.Process, rows []procRow) []proc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var all []proc
+	if tool != nil {
+		all = treeBelow(tool.Pid, rows)
+	}
+	for _, row := range rows {
+		if slices.Contains(r.procs, row.proc) {
+			all = append(append(all, row.proc), treeBelow(row.pid, rows)...)
+		}
+	}
+	return all
+}
+
+// kill SIGKILLs every process left returns.
 //
-// Every process is stopped (SIGSTOP), parents first, before any is killed. Killed one by one, a process still running
-// could answer a child's death by starting another after the last list was read, and a child outlives its parent as an
-// orphan that no longer leads back to it (#411). A stopped process starts nothing, so the tree is complete once a list
-// shows nothing new; the rounds are bounded, as a tree that grows faster than that must not keep the tool alive.
-func killTree(p *os.Process, rec *treeRecord) {
-	_ = p.Signal(syscall.SIGSTOP)
+// Each is stopped (SIGSTOP), parents first, before any is killed. Killed one by one, a process still running could
+// answer a child's death by starting another after the last list was read, and a child outlives its parent as an orphan
+// that no longer leads back to it (#411). A stopped process starts nothing, so the tree is complete once a list shows
+// nothing new; the rounds are bounded, as a tree that grows faster than that must not keep the tool alive.
+func (r *treeRecord) kill(tool *os.Process) {
 	stopped := map[int]bool{}
 	for range 5 {
 		fresh := false
-		for _, q := range treeBelow(p.Pid, rec.rows()) {
-			if !stopped[q.pid] {
-				_ = syscall.Kill(q.pid, syscall.SIGSTOP)
-				stopped[q.pid], fresh = true, true
+		for _, p := range r.left(tool, r.rows()) {
+			if !stopped[p.pid] {
+				_ = syscall.Kill(p.pid, syscall.SIGSTOP)
+				stopped[p.pid], fresh = true, true
 			}
 		}
 		if !fresh {
@@ -863,6 +867,14 @@ func killTree(p *os.Process, rec *treeRecord) {
 	for pid := range stopped {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
+}
+
+// killTree SIGKILLs p and every process it started. The tool stays in this process's group, because the terminal's
+// Ctrl-C must reach this process too (that is how the presses are counted), so the group cannot be signalled; the
+// processes are found by parent pid and from the record instead. p is stopped first, so that it starts nothing more.
+func killTree(p *os.Process, rec *treeRecord) {
+	_ = p.Signal(syscall.SIGSTOP)
+	rec.kill(p)
 	_ = p.Kill()
 }
 

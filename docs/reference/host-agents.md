@@ -292,9 +292,9 @@ What each profile has:
     restores it at exit. After `kill -9` of `emu lead`, run `reset`. If raw mode fails, it prints a `note:`
     line and starts the tool anyway.
   - Ctrl-C reaches the tool and `emu lead`. A second press within three seconds sends SIGTERM, a third SIGKILL to the
-    tool and every process below it. When the tool exits after a second press, `emu lead` also kills surviving
-    descendants recorded at the first press or before the SIGTERM, matched by pid and start time. It reads `ps` in the C
-    locale; if `ps` gives nothing readable it prints an `emu: note:` line and does less.
+    tool and every process below it. `emu lead` also kills surviving descendants recorded at the first press or before
+    the signal, matched by pid and start time, and every process below them: after a third press, or once the tool has
+    exited after a second. It reads `ps` in the C locale; if `ps` gives nothing readable it prints an `emu: note:` line and does less.
   - Tested with omp 19.8.9 against a local model stand-in. A newer omp, which may add tools, settings or files the
     profile misses, gets a warning from `emu lead` and `emu host check`, never a refusal. They read `omp --version`'s
     stdout, run in an empty temporary HOME with only `PATH`; an omp printing it elsewhere gets no warning.

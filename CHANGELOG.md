@@ -65,6 +65,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A second or third Ctrl-C in `emu lead` also kills what a helper of the tool started after the first press when the
+  helper's own parent had exited by then (#415).
 - When git's time limit ends before git has started, as on a very loaded host, an import now says which git command timed
   out, not only "context deadline exceeded" (#412).
 - A third Ctrl-C in `emu lead` could leave a process running: one that the tool started while its other processes were
