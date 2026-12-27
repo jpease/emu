@@ -65,6 +65,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- When git's time limit ends before git has started, as on a very loaded host, an import now says which git command timed
+  out, not only "context deadline exceeded" (#412).
 - A third Ctrl-C in `emu lead` could leave a process running: one that the tool started while its other processes were
   being killed, as a tool that restarts a dead server does (#411).
 - `emu doctor --task REPO --hooks` stops everything a commit hook started, not only the hook, when the hook reaches its

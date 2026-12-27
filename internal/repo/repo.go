@@ -89,7 +89,8 @@ func GitCapped(ctx context.Context, repo string, limit int, what string, args ..
 }
 
 // GitBounded is git on repo with hooks and fsmonitor off, killed after GitTimeout; the caller calls cancel once the
-// command has finished and passes the error of Run or Wait through Bounded(ctx, err, ...) with the returned context.
+// command has finished and passes the error of Run, Start or Wait through Bounded(ctx, err, ...) with the returned
+// context: Start fails too when the limit is already over.
 func GitBounded(repo string, args ...string) (cmd *exec.Cmd, ctx context.Context, cancel context.CancelFunc) {
 	ctx, cancel = context.WithTimeout(context.Background(), GitTimeout)
 	cmd = exec.CommandContext(ctx, "git", append([]string{"-C", repo, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)

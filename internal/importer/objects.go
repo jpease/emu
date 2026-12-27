@@ -62,12 +62,12 @@ func sizeObjects(repo string, revArgs ...string) (newObjects, error) {
 		return newObjects{}, err
 	}
 	if err := list.Start(); err != nil {
-		return newObjects{}, err
+		return newObjects{}, repopkg.Bounded(ctx, err, "git rev-list --objects")
 	}
 	if err := check.Start(); err != nil {
 		cancel()
 		_ = list.Wait()
-		return newObjects{}, err
+		return newObjects{}, repopkg.Bounded(ctx, err, "git rev-list --objects")
 	}
 	n, scanErr := readObjectSizes(out)
 	if scanErr != nil {

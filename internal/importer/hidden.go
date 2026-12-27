@@ -87,7 +87,7 @@ func scanHidden(repo, revs string) ([]hiddenFile, error) {
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, repopkg.Bounded(ctx, err, "git log -p")
 	}
 	fs, scanErr := scanHiddenPatch(out)
 	_, _ = io.Copy(io.Discard, out)

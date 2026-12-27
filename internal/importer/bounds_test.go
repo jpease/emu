@@ -159,7 +159,8 @@ func TestAcceptedImportKeepsObjects(t *testing.T) {
 	gitT(t, host, "fsck", "--no-dangling")
 }
 
-// A git that never answers is killed after GitTimeout in every host-side path, with a message that says so.
+// A git that never answers is killed after GitTimeout in every host-side path, with a message that says so. The message
+// is the same when the limit is over before git starts, as on a host too loaded to start it in time (#412).
 func TestHungGitTimesOut(t *testing.T) {
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
@@ -167,20 +168,25 @@ func TestHungGitTimesOut(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	old := repo.GitTimeout
-	repo.GitTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { repo.GitTimeout = old })
 	host := t.TempDir()
-	start := time.Now()
-	_, hiddenErr := scanHidden(host, "HEAD")
-	_, sizeErr := sizeObjects(host, "HEAD")
-	_, outErr := reviewOutput(host, "log")
-	for name, err := range map[string]error{"scanHidden": hiddenErr, "sizeObjects": sizeErr, "reviewOutput": outErr} {
-		if err == nil || !strings.Contains(err.Error(), "timed out") {
-			t.Errorf("%s on a hung git: err = %v, want a timeout", name, err)
-		}
-	}
-	if time.Since(start) > 10*time.Second {
-		t.Errorf("hung git took %s to stop", time.Since(start))
+	for _, limit := range []time.Duration{200 * time.Millisecond, time.Nanosecond} {
+		t.Run(limit.String(), func(t *testing.T) {
+			repo.GitTimeout = limit
+			start := time.Now()
+			_, hiddenErr := scanHidden(host, "HEAD")
+			_, sizeErr := sizeObjects(host, "HEAD")
+			_, outErr := reviewOutput(host, "log")
+			for name, err := range map[string]error{"scanHidden": hiddenErr, "sizeObjects": sizeErr, "reviewOutput": outErr,
+				"packSeed": packSeed(host, t.TempDir(), []string{"HEAD"})} {
+				if err == nil || !strings.Contains(err.Error(), "timed out") {
+					t.Errorf("%s on a hung git: err = %v, want a timeout", name, err)
+				}
+			}
+			if time.Since(start) > 10*time.Second {
+				t.Errorf("hung git took %s to stop", time.Since(start))
+			}
+		})
 	}
 }
 

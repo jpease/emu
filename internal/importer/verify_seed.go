@@ -122,12 +122,12 @@ func packSeed(repo, objects string, tips []string) error {
 	defer func() { _ = pr.Close(); _ = pw.Close() }()
 	packer.Stdout, indexer.Stdin = pw, pr
 	if err := indexer.Start(); err != nil {
-		return sys.Errorf("git index-pack of the history to seed verify runs with: %v", err)
+		return sys.Errorf("git index-pack of the history to seed verify runs with: %v", repopkg.Bounded(ictx, err, "git index-pack"))
 	}
 	if err := packer.Start(); err != nil {
 		icancel()
 		_ = indexer.Wait()
-		return sys.Errorf("git pack-objects of the history to seed verify runs with: %v", err)
+		return sys.Errorf("git pack-objects of the history to seed verify runs with: %v", repopkg.Bounded(pctx, err, "git pack-objects"))
 	}
 	// Each child holds its end now; closing the parent's copies lets index-pack see the end of the pack.
 	_ = pw.Close()

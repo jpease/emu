@@ -397,12 +397,12 @@ func LFSPointersIn(ctx context.Context, repo string, revArgs ...string) ([]LFSPo
 		return nil, err
 	}
 	if err := list.Start(); err != nil {
-		return nil, err
+		return nil, Bounded(ctx, err, "git rev-list --objects")
 	}
 	if err := check.Start(); err != nil {
 		cancel()
 		_ = list.Wait()
-		return nil, err
+		return nil, Bounded(ctx, err, "git rev-list --objects")
 	}
 	var blobs []string
 	sc := bufio.NewScanner(out)
@@ -448,7 +448,7 @@ func readLFSPointers(ctx context.Context, repo string, blobs []string) ([]LFSPoi
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, Bounded(ctx, err, "git cat-file")
 	}
 	ps, readErr := scanLFSBatch(bufio.NewReader(out))
 	if readErr != nil {

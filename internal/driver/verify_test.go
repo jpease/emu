@@ -154,6 +154,11 @@ func TestRunVerifyBoundsTheBundle(t *testing.T) {
 	if !r.NotStarted || r.Exit != 4 || !strings.Contains(r.Output, "git bundle timed out after 200ms") {
 		t.Errorf("result = %+v; want the client's exit 4 and a git bundle timeout in its output", r)
 	}
+	repo.GitTimeout = time.Nanosecond // over before git starts (#412)
+	r = RunVerify(job, "emu:latest", "test client", exec.Command("sh", "-c", "exit 4"), func() error { return nil })
+	if !r.NotStarted || r.Exit != -1 || r.Reason != "git bundle timed out after 1ns" {
+		t.Errorf("result = %+v; want a run that never started, for a git bundle timeout", r)
+	}
 }
 
 func TestRetryUntil(t *testing.T) {

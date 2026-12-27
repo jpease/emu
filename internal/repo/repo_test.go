@@ -386,7 +386,8 @@ func TestReadTrackedRefusesDevice(t *testing.T) {
 	}
 }
 
-// A git that never answers is killed after GitTimeout, with an error that says so.
+// A git that never answers is killed after GitTimeout, with an error that says so. The error is the same when the limit
+// is over before git starts (#412).
 func TestGitTimesOut(t *testing.T) {
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
@@ -394,11 +395,20 @@ func TestGitTimesOut(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	old := GitTimeout
-	GitTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { GitTimeout = old })
-	_, err := Git(context.Background(), t.TempDir(), "status")
-	if err == nil || !strings.Contains(err.Error(), "timed out") {
-		t.Errorf("Git on a hung git: err = %v, want a timeout", err)
+	ctx, dir := context.Background(), t.TempDir()
+	for _, limit := range []time.Duration{200 * time.Millisecond, time.Nanosecond} {
+		t.Run(limit.String(), func(t *testing.T) {
+			GitTimeout = limit
+			_, gitErr := Git(ctx, dir, "status")
+			_, listErr := LFSPointersIn(ctx, dir, "HEAD")
+			_, readErr := readLFSPointers(ctx, dir, []string{"HEAD"})
+			for name, err := range map[string]error{"Git": gitErr, "LFSPointersIn": listErr, "readLFSPointers": readErr} {
+				if err == nil || !strings.Contains(err.Error(), "timed out") {
+					t.Errorf("%s on a hung git: err = %v, want a timeout", name, err)
+				}
+			}
+		})
 	}
 }
 

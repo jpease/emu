@@ -202,7 +202,7 @@ func RunVerifyClient(job importer.VerifyJob, image, what string, limit time.Dura
 		bundle.Stderr = &bundleErr
 		var err error
 		if stdin, err = startBundle(bundle); err != nil {
-			r := job.CouldNotStart(err.Error(), -1)
+			r := job.CouldNotStart(repo.Bounded(bundleCtx, err, "git bundle").Error(), -1)
 			r.Image = image
 			return r
 		}
