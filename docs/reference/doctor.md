@@ -80,6 +80,7 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   - Per hook it prints the exit status, duration and last 20 lines of output. It also prints the message, and whether the
     workspace's refs, `HEAD` and status are unchanged.
   - Each hook may run 2 minutes and the whole session 10. A hook still running is stopped and reported.
+    Whatever a hook leaves running is stopped too.
   - It exits 1 naming the key when a hook refuses or times out. It also exits 1 when the policy sets neither key, before
     any session starts.
   - A line of hook output starting with the report's own mark is shown with `| ` in front, so a hook cannot forge the

@@ -839,25 +839,29 @@ func (r *treeRecord) sweep() {
 
 // killTree SIGKILLs p and every process it started. The tool stays in this process's group, because the terminal's
 // Ctrl-C must reach this process too (that is how the presses are counted), so the group cannot be signalled; the
-// descendants are found by parent pid instead, and the sweep kills the recorded ones this no longer finds. The tree is read before anything is killed, since a child outlives its
-// parent as an orphan that no longer leads back to it, and read again until nothing new shows up, for a process that
-// forked while the first round was being killed.
+// descendants are found by parent pid instead, and the sweep kills the recorded ones this no longer finds.
+//
+// Every process is stopped (SIGSTOP), parents first, before any is killed. Killed one by one, a process still running
+// could answer a child's death by starting another after the last list was read, and a child outlives its parent as an
+// orphan that no longer leads back to it (#411). A stopped process starts nothing, so the tree is complete once a list
+// shows nothing new; the rounds are bounded, as a tree that grows faster than that must not keep the tool alive.
 func killTree(p *os.Process, rec *treeRecord) {
-	killed := map[int]bool{}
-	for round := 0; round < 5; round++ {
-		ps := treeBelow(p.Pid, rec.rows())
+	_ = p.Signal(syscall.SIGSTOP)
+	stopped := map[int]bool{}
+	for range 5 {
 		fresh := false
-		for _, q := range ps {
-			if !killed[q.pid] {
-				killed[q.pid], fresh = true, true
+		for _, q := range treeBelow(p.Pid, rec.rows()) {
+			if !stopped[q.pid] {
+				_ = syscall.Kill(q.pid, syscall.SIGSTOP)
+				stopped[q.pid], fresh = true, true
 			}
-		}
-		for _, q := range ps {
-			_ = syscall.Kill(q.pid, syscall.SIGKILL)
 		}
 		if !fresh {
 			break
 		}
+	}
+	for pid := range stopped {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 	_ = p.Kill()
 }

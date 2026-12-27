@@ -11,8 +11,10 @@ const HookTrialMark = "@@emu-hooks@@"
 // message carrying an AI attribution trailer to .git/COMMIT_EDITMSG. It runs each hook as git would (from the work
 // tree's top, commit-msg with the message file as $1, stdin closed), the commit-msg hook even after a pre-commit
 // refusal, and commits with --no-verify only when every hook passed. It compares the workspace's refs, HEAD and
-// status before and after, and deletes the scratch directory on exit. A hook still running after $2 seconds is
-// killed (a watchdog in plain bash, as macOS has no timeout(1)); its report is followed by `timeout NAME`.
+// status before and after, and deletes the scratch directory on exit. A hook runs in a process group of its own (job
+// control). One still running after $2 seconds is killed with all of its group (a watchdog in plain bash, as macOS has
+// no timeout(1)); its report is followed by `timeout NAME`. Whatever a hook leaves running in its group is killed when
+// it ends, with the watchdog, so that it cannot change the clone under the next step.
 //
 // Everything the hooks wrote (their output, the message they leave) is repo code's text: a line of it that starts with
 // HookTrialMark gets "| " in front, so it cannot pass for a report line.
@@ -74,14 +76,17 @@ for h in $want; do
     continue
   fi
   start=$(now)
+  set -m
   "$dir/$h" "$@" </dev/null >"$t/$h.out" 2>&1 &
   pid=$!
-  ( sleep "$limit"; : >"$t/$h.timeout"; kill -TERM "$pid"; sleep 2; kill -KILL "$pid" ) >/dev/null 2>&1 &
+  ( sleep "$limit"; : >"$t/$h.timeout"; kill -TERM -- "-$pid"; sleep 2; kill -KILL -- "-$pid" ) </dev/null >/dev/null 2>&1 &
   dog=$!
+  set +m
   wait "$pid"
   rc=$?
-  kill "$dog" >/dev/null 2>&1
+  kill -- "-$dog" >/dev/null 2>&1
   wait "$dog" >/dev/null 2>&1
+  kill -KILL -- "-$pid" >/dev/null 2>&1
   end=$(now)
   echo "$mark hook $h $rc $start $end"
   tail -n 20 "$t/$h.out" | esc

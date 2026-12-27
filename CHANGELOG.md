@@ -65,6 +65,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A third Ctrl-C in `emu lead` could leave a process running: one that the tool started while its other processes were
+  being killed, as a tool that restarts a dead server does (#411).
+- `emu doctor --task REPO --hooks` stops everything a commit hook started, not only the hook, when the hook reaches its
+  limit or ends. What was left could change the trial's clone under the next step (#411).
 - A test report with a test name over 512 bytes is compared with the base's. The name is shown shortened, with a hash
   of the whole name. A stored result that was refused for this runs again once.
 - A lead can read an epic: an issue with sub-issues was always refused, and now is only when someone other than an

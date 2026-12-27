@@ -197,7 +197,8 @@ func TestHookScriptOf(t *testing.T) {
 
 // localTrial stands in for the session of emu doctor --hooks: it runs the trial's command (what follows -- in its emu
 // run arguments) in a workspace that holds the untracked .raven/git-hooks/commit-msg, which strips trailers, with
-// emu's commit hooks installed for hp the way a session does. It returns the workspace.
+// emu's commit hooks installed for hp the way a session does. It returns the workspace. A process that a trial leaves
+// running fails the test (watchLeft).
 func localTrial(t *testing.T, hp hookPolicy) (string, func(args []string, out io.Writer) (int, error)) {
 	t.Helper()
 	ws := hookRepo(t)
@@ -220,6 +221,7 @@ func localTrial(t *testing.T, hp hookPolicy) (string, func(args []string, out io
 		}
 		cmd := exec.Command(o.Extra[0], o.Extra[1:]...)
 		cmd.Dir, cmd.Stdout, cmd.Stderr = ws, out, out
+		cmd.ExtraFiles = []*os.File{watchLeft(t)}
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+hooks)
 		return 0, cmd.Run()
 	}

@@ -246,12 +246,44 @@ func waitPID(t *testing.T, file string) (pid int) {
 	return pid
 }
 
+// leftWait is how long a killed process may take to be gone before watchLeft calls it left running. It is shorter than
+// any sleep these tests start, so that none ends by itself inside the wait.
+const leftWait = 30 * time.Second
+
+// watchLeft returns the write end of a pipe for a test to hand to what it starts. Every process below that inherits it,
+// so a pipe still open once the test is over means that one still runs, and the test fails. A process that held the test
+// binary's own output instead would fail the whole package and name no test: go test waits for it (#411).
+func watchLeft(t *testing.T) *os.File {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		defer func() { _ = r.Close() }()
+		_ = w.Close()
+		if err := r.SetReadDeadline(time.Now().Add(leftWait)); err != nil {
+			t.Fatal(err)
+		}
+		out, err := io.ReadAll(r)
+		if len(out) != 0 {
+			t.Logf("output of what the test started:\n%s", out)
+		}
+		if err != nil {
+			t.Errorf("a process the test started still runs %s after its end (%v)", leftWait, err)
+		}
+	})
+	return w
+}
+
 // startUnderSRT runs script under runUnderSRT, as a tool that ignores the signals in ignore, and returns once the tool
 // has started: runUnderSRT listens for signals by then, so a press cannot end the test binary. done gets the run's
 // result. However the test ends, the tool is killed and the run is over before the next test starts: one left behind
-// would act on that test's presses.
+// would act on that test's presses. A process of the tool's that outlives the run fails the test (watchLeft).
 func startUnderSRT(t *testing.T, ignore, script string) (done <-chan error) {
 	t.Helper()
+	out, stdout, stderr := watchLeft(t), os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = out, out
 	pidFile := filepath.Join(t.TempDir(), "tool.pid")
 	p := hostprofile.Profile{Argv: []string{"sh", "-c", "trap '' " + ignore + "; echo $$ > " + pidFile + "; " + script}}
 	dir, log := t.TempDir(), filepath.Join(t.TempDir(), "tool.log")
@@ -262,6 +294,7 @@ func startUnderSRT(t *testing.T, ignore, script string) (done <-chan error) {
 	}()
 	var tool int
 	t.Cleanup(func() {
+		defer func() { os.Stdout, os.Stderr = stdout, stderr }()
 		select {
 		case <-over:
 			return
@@ -278,6 +311,12 @@ func startUnderSRT(t *testing.T, ignore, script string) (done <-chan error) {
 	})
 	tool = waitPID(t, pidFile)
 	return res
+}
+
+// ctrlC sends this process a Ctrl-C, and leaves time for it to be counted apart from the next.
+func ctrlC() {
+	_ = syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+	time.Sleep(300 * time.Millisecond)
 }
 
 // A tool that does not act on the terminal's Ctrl-C must not trap the owner: the first press is left to the tool, a
@@ -329,12 +368,7 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 				t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 			}
 			gone := func(pid int) bool { return eventually(func() bool { return !pidAlive(pid) }) }
-			self := syscall.Getpid()
-			press := func() {
-				_ = syscall.Kill(self, syscall.SIGINT)
-				time.Sleep(300 * time.Millisecond)
-			}
-			press()
+			ctrlC()
 			if tc.parentExits {
 				if !eventually(func() bool { _, err := os.Stat(listed); return err == nil }) {
 					t.Fatal("the first press never listed the tool's processes")
@@ -344,8 +378,8 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 					t.Fatal("the child did not exit")
 				}
 			}
-			press()
-			press()
+			ctrlC()
+			ctrlC()
 			select {
 			case err := <-done:
 				_ = err // the killed tool's exit status
@@ -358,6 +392,41 @@ func TestRunUnderSRTThirdCtrlCKillsTheToolsChildren(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A tool that starts another process once its child is killed, as one that restarts a dead server does, must not leave
+// that one running after the third Ctrl-C, even when it starts too late for the list of processes that emu then reads.
+func TestRunUnderSRTThirdCtrlCKillsWhatTheToolStartsMeanwhile(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name string) string { return filepath.Join(dir, name) }
+	ps, err := exec.LookPath("ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// From the third press on, a list that is ready waits half a second for the tool to see its child gone. If it does,
+	// the tool starts its next process only then, and the list, without it, is given once it runs.
+	fakePS(t, `wait_for() { i=0; while [ ! -e "$1" ] && [ $i -lt "$2" ]; do sleep 0.02; i=$((i+1)); done; [ -e "$1" ]; }
+list=$(`+ps+` "$@") || exit 1
+if [ -e `+file("third")+` ] && wait_for `+file("woke")+` 25; then
+  : > `+file("listed")+`
+  wait_for `+file("late")+` 500
+fi
+printf '%s\n' "$list"
+`)
+	done := startUnderSRT(t, "INT TERM", "sleep 600 & wait; : > "+file("woke")+
+		"; while [ ! -e "+file("listed")+" ]; do :; done; sleep 600 & : > "+file("late")+"; wait")
+	ctrlC()
+	ctrlC()
+	if err := os.WriteFile(file("third"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctrlC()
+	select {
+	case err := <-done:
+		_ = err // the killed tool's exit status
+	case <-time.After(ctrlCWait):
+		t.Fatal("three Ctrl-Cs did not end the tool")
 	}
 }
 
