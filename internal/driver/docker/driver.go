@@ -281,6 +281,9 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 		return 0, true, err
 	}
 	defer func() { _ = removeSessionNet(driver.ToolExited(ctx), p.id.Network()) }()
+	// Before the egress check below asks the proxy from the subnet: emu denied ends here the record of a session that
+	// was killed on it.
+	workspace.NoteSession(d.Config, workspace.SessionEvent{Event: workspace.EventSlot, Addr: subnet.String(), Purpose: "session"})
 	endHosts, err := d.startSessionHosts(ctx, p.id.Network(), subnet, o.RepoHosts())
 	if err != nil {
 		return 0, true, err

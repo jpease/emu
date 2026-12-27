@@ -31,7 +31,7 @@ const (
 	EventLift       = "lift"
 	EventTask       = "task" // a task action: see TaskAction and taskrecord.go
 	// EventSlot is a VM slot of a session pool taken, by a session or by a run that has no record of its own (verify,
-	// emu vm open, a golden command). It belongs to no repo.
+	// emu vm open, a golden command), or a container session's subnet taken (Addr). It belongs to no repo.
 	EventSlot = "slot"
 )
 
@@ -55,7 +55,7 @@ type SessionEvent struct {
 	IssueList bool   `json:"issue_list,omitempty"`
 	Publish   []int  `json:"publish,omitempty"`
 	// Addr is the session's subnet (container route) or guest address (macOS VM route; a Linux VM has none); the proxy
-	// log's clients are joined on it.
+	// log's clients are joined on it. A container session's slot line has the subnet taken.
 	Addr string `json:"addr,omitempty"`
 	// VMSlot is a macOS VM session's slot, whose proxy listeners its tunnel reached (D-188): the proxy log's VM
 	// requests are joined on it, as they all come from one address. A slot line has the slot taken.
@@ -274,10 +274,10 @@ func Resolver(evs []SessionEvent, vmClient string) proxy.SessionOf {
 }
 
 // sessionSpans is the run of every session in evs that started; a container session whose start line has no subnet is
-// left out. A session whose emu run was killed has no end line: it ran until its deadline, or until a later line shows
-// its VM slot (a start or slot line) or an overlapping subnet (a start line) taken again, whichever is first. "Later"
-// is by place in the file: whoever takes a slot or subnet writes after the start line of the one it had before, while
-// their times may be out of order.
+// left out. A session whose emu run was killed has no end line: it ran until its deadline, or until a later start or
+// slot line shows its VM slot or an overlapping subnet taken again, whichever is first. "Later" is by place in the
+// file: whoever takes a slot or subnet writes after the start line of the one it had before, while their times may be
+// out of order.
 func sessionSpans(evs []SessionEvent) []sessionSpan {
 	var spans []sessionSpan
 	open := map[string]int{}
@@ -289,11 +289,23 @@ func sessionSpans(evs []SessionEvent) []sessionSpan {
 			delete(holder, n)
 		}
 	}
+	takeNet := func(p netip.Prefix, at time.Time) {
+		nets = slices.DeleteFunc(nets, func(i int) bool {
+			taken := spans[i].net.Overlaps(p)
+			if taken {
+				spans[i].next = at
+			}
+			return taken || !spans[i].end.IsZero()
+		})
+	}
 	for _, e := range evs {
 		switch e.Event {
 		case EventSlot:
 			if e.VMSlot != nil {
 				takeSlot(*e.VMSlot, e.Time)
+			}
+			if p, err := netip.ParsePrefix(e.Addr); err == nil {
+				takeNet(p, e.Time)
 			}
 		case EventStart:
 			if e.Session == "" {
@@ -311,13 +323,7 @@ func sessionSpans(evs []SessionEvent) []sessionSpan {
 					continue
 				}
 				s.net = p
-				nets = slices.DeleteFunc(nets, func(i int) bool {
-					taken := spans[i].net.Overlaps(p)
-					if taken {
-						spans[i].next = e.Time
-					}
-					return taken || !spans[i].end.IsZero()
-				})
+				takeNet(p, e.Time)
 				nets = append(nets, len(spans))
 			}
 			open[e.Session] = len(spans)

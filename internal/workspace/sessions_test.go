@@ -269,6 +269,9 @@ func TestSessionResolverKilledSession(t *testing.T) {
 	taken := func(slot *int, d time.Duration) SessionEvent {
 		return SessionEvent{Event: EventSlot, VMSlot: slot, Time: at(d)}
 	}
+	net := func(addr string, d time.Duration) SessionEvent {
+		return SessionEvent{Event: EventSlot, Addr: addr, Time: at(d)}
+	}
 	until := func(e SessionEvent, d time.Duration) SessionEvent {
 		e.Deadline = at(d)
 		return e
@@ -317,6 +320,16 @@ func TestSessionResolverKilledSession(t *testing.T) {
 			{"172.30.1.4", 0, 90 * time.Minute, "next"},
 			{"172.30.1.4", 0, 3 * time.Hour, ""},
 		}},
+		{"a subnet taken before its session's start line", []SessionEvent{until(box("killed", "172.30.1.0/28", 0), 8*time.Hour),
+			box("aside", "172.30.2.0/28", time.Minute), net("172.30.1.0/28", time.Hour),
+			box("next", "172.30.1.0/28", time.Hour+10*time.Second), end("next", 2*time.Hour)}, []request{
+			{"172.30.1.4", 0, 30 * time.Minute, "killed"},
+			{"172.30.1.4", 0, time.Hour + 2*time.Second, ""},
+			{"172.30.1.4", 0, 90 * time.Minute, "next"},
+			{"172.30.2.4", 0, 90 * time.Minute, "aside"},
+		}},
+		{"a subnet taken by a session that never started", []SessionEvent{until(box("killed", "172.30.1.0/28", 0), 8*time.Hour),
+			net("172.30.1.0/28", time.Hour)}, []request{{"172.30.1.4", 0, 2 * time.Hour, ""}}},
 		{"a container's deadline", []SessionEvent{until(box("killed", "172.30.1.0/28", 0), time.Hour)}, []request{
 			{"172.30.1.4", 0, 30 * time.Minute, "killed"},
 			{"172.30.1.4", 0, 2 * time.Hour, ""},

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,8 +25,10 @@ import (
 	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 // TestMain points EMU_CONFIG at an empty scratch directory for the whole package, so the emu the tests start reads no
@@ -499,6 +502,36 @@ func (s survivor) checkWatcherCleanup(t *testing.T) {
 	}
 }
 
+// checkRecord checks what the session record says of the killed session, for emu denied to end it: a slot line with its
+// subnet before its start line, its deadline, and no end line.
+func (s survivor) checkRecord(t *testing.T, deadline time.Time) {
+	t.Helper()
+	evs, err := workspace.ReadSessions(&config.Config{StateDir: os.Getenv("EMU_STATE")}, repo.Slug{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(evs, func(e workspace.SessionEvent) bool {
+		return e.Event == workspace.EventStart && e.Session == s.name
+	})
+	if at < 0 {
+		t.Fatalf("no start line for %s in %d events", s.name, len(evs))
+	}
+	start := evs[at]
+	if !slices.ContainsFunc(evs[:at], func(e workspace.SessionEvent) bool {
+		return e.Event == workspace.EventSlot && e.Addr == start.Addr
+	}) {
+		t.Errorf("no slot line with the subnet %q before the start line", start.Addr)
+	}
+	if !start.Deadline.Equal(deadline) {
+		t.Errorf("the start line's deadline is %s, the container's %s", start.Deadline, deadline)
+	}
+	if slices.ContainsFunc(evs[at:], func(e workspace.SessionEvent) bool {
+		return e.Event == workspace.EventEnd && e.Session == s.name
+	}) {
+		t.Error("the killed session has an end line")
+	}
+}
+
 // SIGKILLing emu run alone leaves the container running with its docker client attached; the watcher emu run
 // started must stop it within seconds of its deadline, with no `emu reap` to do it.
 func TestContainerDeadlineSurvivesKill(t *testing.T) {
@@ -524,6 +557,7 @@ func TestContainerDeadlineSurvivesKill(t *testing.T) {
 		t.Errorf("container stopped %s after its deadline, want within 3s", late)
 	}
 	s.checkWatcherCleanup(t)
+	s.checkRecord(t, deadline)
 }
 
 // With emu run killed, a container whose floor Docker's free space falls below must be killed within seconds by

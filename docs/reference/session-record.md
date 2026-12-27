@@ -20,7 +20,7 @@ Every line has `event` (`start`, `end`, `import`, `outbox`, `quarantine`, `lift`
 
 - `start`, written once the backend starts the tool: `session` (the container's name, or the VM clone's), `tool`, `route` (`container`, `macos` or `linux-vm`), `net`, `yolo`, `issues`, `prs`, `issue_list`, `publish` (policy and flag ports), `addr` (the session network's subnet, or the macOS guest's address), `vm_slot` (0 or 1 for a macOS VM, 2 to 5 for a Linux VM), `image` (the image id, or the golden), `pid` (emu run's) and `deadline`.
   - `deadline` is when the session is stopped even if emu run is dead, in UTC. For a container it is the `--timeout` deadline that its watcher and `emu reap` enforce. For a VM it is 10 minutes later, when emu-vm stops the VM, which leaves time for the export.
-- `slot`: a VM slot was taken. It has `vm_slot` and `purpose` (`session`, `recovery`, `verify`, `open`, `doctor`, `golden create`, `golden provision`, `golden linux` or `linux-builder`). Its `repo` and `slug` are empty. A session writes one before its `start` line. The proxy VM's own slots write none.
+- `slot`: a VM slot or a container session's subnet was taken. It has `vm_slot`, or `addr` for a subnet, and `purpose` (`session`, `recovery`, `verify`, `open`, `doctor`, `golden create`, `golden provision`, `golden linux` or `linux-builder`; always `session` for a subnet). Its `repo` and `slug` are empty. A session writes one before its `start` line. The proxy VM's own slots write none.
 - `end`: `session`, `exit` (emu run's status), `reason`, and `error` when the backend failed. A session whose emu run was killed has no end line; `deadline` and later lines show how long it can have run ([Reading the record](#reading-the-record)). `reason` is one of:
 
   | `reason` | Cause |
@@ -63,7 +63,7 @@ Prompts, keys and draft text are never recorded. Fields that do not apply are le
 
 - its `deadline`.
 - for a VM, the next `start` or `slot` line with its `vm_slot`.
-- for a container, the next `start` line whose subnet overlaps its own.
+- for a container, the next `start` or `slot` line whose subnet overlaps its own.
 
 A VM's requests reach the proxy VM's Squid through its relay, from the gateway address of the proxy VM's egress network. While a VM session in the slot whose listener a request came in on covers the time, the request is that session's. Otherwise it is the guest's own background traffic (see [Customising the allowlist](allowlist.md)).
 

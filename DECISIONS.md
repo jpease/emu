@@ -6152,11 +6152,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#403, owner's decision):** a killed session no longer holds its slot in the record for ever. Start lines
   carry `deadline` (emu-vm's `--deadline`, or the container's deadline label), and every take of a session VM slot
   writes a `slot` line. A session with no end line ends at its deadline, at the next `start` or `slot` line of its slot,
-  or at the next `start` on an overlapping subnet, whichever is first.
+  or at the next one on an overlapping subnet, whichever is first.
   - **Reason:** a killed `emu run` writes no end line. Verify runs, the doctor, golden commands and `emu vm open` write no
     session, so `emu denied` credited their requests to the dead one, and did so again after each later session ended.
-  - Sessions write a `slot` line too: their egress self-check reaches the proxy before their start line is written.
-  - **Not covered:** a container session's self-check on a killed session's subnet, before that session's deadline.
+  - Sessions write a `slot` line too: their egress self-check reaches the proxy before their start line is written. A
+    container session's has its subnet (`addr`) instead of a slot, written once its network exists. Only sessions take
+    these subnets (verify runs have a slice of the pool of their own, D-181), so no other container run writes one.
   - **Rejected:** ending the old session only at the next recorded session, which leaves unrecorded runs wrong; an end
     line written by whoever takes the slot, which would claim to know why and when the session ended.
 
