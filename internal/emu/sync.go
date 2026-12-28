@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
@@ -20,7 +21,7 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 		return err
 	}
 	repo := root.String()
-	slug, err := repopkg.SlugOf(root)
+	slug, err := workspace.SlugOf(c, root, o.Workspace)
 	if err != nil {
 		return err
 	}
@@ -53,13 +54,13 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 		}
 		return nil
 	})
-	return syncRefusal(err, repo)
+	return syncRefusal(err, repo, o.Workspace)
 }
 
-// syncRefusal is err, the refusal of a repo with no workspace when a sync found none.
-func syncRefusal(err error, repo string) error {
+// syncRefusal is err, the refusal of a repo with no workspace of that name when a sync found none.
+func syncRefusal(err error, repo string, name repopkg.WorkspaceName) error {
 	if errors.Is(err, driver.ErrNoClone) {
-		return sys.Refuse("no workspace for "+repo, "emu run")
+		return sys.Refuse("no workspace"+strings.TrimPrefix(name.Flag(), " --workspace")+" for "+repo, "emu run"+name.Flag())
 	}
 	return err
 }
@@ -113,7 +114,7 @@ func ResetTask(c *config.Config, t workspace.Task, base repopkg.BranchName) (str
 		return "", err
 	}
 	if err := d.Sync(ctx, idle, root, src, commit); err != nil {
-		return "", syncRefusal(err, repo)
+		return "", syncRefusal(err, repo, repopkg.WorkspaceName{})
 	}
 	return commit, nil
 }

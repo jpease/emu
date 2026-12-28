@@ -30,8 +30,8 @@ type QuarantineOptions struct {
 // session exports its clone as it ends.
 const holderWait = 2 * time.Minute
 
-// Quarantine freezes a repo's workspaces after a suspected compromise: it marks them, its task workspaces' included,
-// quarantined first, so nothing new starts and no new task opens, then stops the emu command holding each workspace
+// Quarantine freezes a repo's workspaces after a suspected compromise: it marks them, its task and named workspaces'
+// included, quarantined first, so nothing new starts and no new task opens, then stops the emu command holding each workspace
 // (a session's emu run, an import) and any session container left running, and deletes nothing. With Lift it
 // removes the marks, which needs a person at a terminal.
 func Quarantine(c *config.Config, o QuarantineOptions) error {
@@ -54,8 +54,8 @@ func Quarantine(c *config.Config, o QuarantineOptions) error {
 	return err
 }
 
-// quarantine marks the repo at root (slug) and every task workspace of it (docs/design/host-tasks.md section 4.3),
-// records the quarantine, then stops what uses each of those workspaces with stop. A zero mark means nothing was
+// quarantine marks the repo at root (slug) and every task workspace (docs/design/host-tasks.md section 4.3) and
+// named workspace of it, records the quarantine, then stops what uses each of those workspaces with stop. A zero mark means nothing was
 // marked; otherwise the error holds every task that could not be marked and everything that could not be stopped.
 func quarantine(c *config.Config, root repopkg.Path, slug repopkg.Slug, stop func(*config.Config, repopkg.Slug) error) (workspace.Quarantine, []workspace.Task, error) {
 	q, tasks, markErr := workspace.QuarantineRepo(c, slug, root)
@@ -67,10 +67,13 @@ func quarantine(c *config.Config, root repopkg.Path, slug repopkg.Slug, stop fun
 	for _, t := range tasks {
 		errs = append(errs, stop(c, t.Slug))
 	}
+	for _, s := range workspace.NamedSlugs(c, slug) {
+		errs = append(errs, stop(c, s))
+	}
 	return q, tasks, errors.Join(errs...)
 }
 
-// liftQuarantine removes the marks of slug and its task workspaces once a person at con's terminal agrees. A program
+// liftQuarantine removes the marks of slug and its task and named workspaces once a person at con's terminal agrees. A program
 // driving emu (a lead agent) may quarantine, never lift: the refusal names the session record, not the lift.
 func liftQuarantine(c *config.Config, con sys.Console, root repopkg.Path, slug repopkg.Slug) error {
 	if _, ok := workspace.Quarantined(c, slug); !ok {
@@ -207,6 +210,12 @@ Inspect without running anything from it:
 Lift it: emu quarantine --lift %s (needs a terminal)
 Discard it: emu rm --force %s
 `, root, slug, q.Since.Local().Format(time.RFC3339), container, vmStores(c, slug), r, r, r)
+	if named := workspace.NamedSlugs(c, slug); len(named) > 0 {
+		_, _ = fmt.Fprintf(w, "\nIts named workspaces are quarantined too, and --lift lifts them with it.\nInspect one as above, with its name in place of %s:\n", slug)
+		for _, s := range named {
+			_, _ = fmt.Fprintf(w, "  %s\n    Discard it: emu rm --force %s\n", s, s)
+		}
+	}
 	if len(tasks) == 0 {
 		return
 	}
@@ -217,7 +226,7 @@ Discard it: emu rm --force %s
 }
 
 // Log prints the session record of the repo at repoArg, oldest first: one line per event, or with asJSON the events
-// as a JSON array. The repo's task workspaces are part of it.
+// as a JSON array. The repo's task and named workspaces are part of it.
 func Log(c *config.Config, repoArg string, asJSON bool) error {
 	root, err := repopkg.ResolveRepo(context.Background(), repoArg)
 	if err != nil {
@@ -258,6 +267,9 @@ func LogLine(e workspace.SessionEvent) string {
 	}
 	if e.Task != "" && e.Event != workspace.EventTask {
 		add("task " + e.Task)
+	}
+	if e.WorkspaceName != "" {
+		add("workspace " + e.WorkspaceName)
 	}
 	switch e.Event {
 	case workspace.EventTask:

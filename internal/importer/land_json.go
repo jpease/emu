@@ -35,12 +35,14 @@ type LandDoc struct {
 // LandedDoc is one landing: Mode is merge or apply. Result is the checked-out branch's commit after a merge, null for
 // an apply, which stages the changes and leaves HEAD where it was.
 type LandedDoc struct {
-	Branch    string  `json:"branch"`
-	Task      string  `json:"task"` // "" for the repo's own workspace
-	Commit    string  `json:"commit"`
-	Mode      string  `json:"mode"`
-	Result    *string `json:"result"`
-	Untrusted bool    `json:"untrusted"` // Branch is the session's
+	Branch string `json:"branch"`
+	Task   string `json:"task"` // "" for the repo's own workspace and a named one
+	// WorkspaceName is the named workspace the commit came from; "" for the repo's own and a task's.
+	WorkspaceName string  `json:"workspace_name"`
+	Commit        string  `json:"commit"`
+	Mode          string  `json:"mode"`
+	Result        *string `json:"result"`
+	Untrusted     bool    `json:"untrusted"` // Branch is the session's
 }
 
 // CombinedVerifyDoc is the verify result of a series' combined tree: Tree is the tree the last commit leaves, Result
@@ -86,7 +88,7 @@ func newLandDoc(repo, into string) LandDoc {
 func NewLandDoc(repo string) LandDoc { return newLandDoc(repo, "") }
 
 func landedDoc(j LandJournal) LandedDoc {
-	d := LandedDoc{Branch: sys.SanitizeLine(j.Branch), Task: sys.SanitizeLine(j.Task), Commit: j.Commit, Mode: j.Mode, Untrusted: true}
+	d := LandedDoc{Branch: sys.SanitizeLine(j.Branch), Task: sys.SanitizeLine(j.Task), WorkspaceName: j.target().name().String(), Commit: j.Commit, Mode: j.Mode, Untrusted: true}
 	if j.Mode != workspace.LandApply {
 		r := j.Result
 		d.Result = &r

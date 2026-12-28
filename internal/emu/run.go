@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,6 +75,8 @@ Arguments after -- go to the tool; for shell they are the command to run instead
   --min-free SIZE  stop the session when free space on its disk drops below SIZE (default 10g)
   --max-build SIZE warn when the repo's build output and caches exceed SIZE (default 5g; deletes nothing)
   --max-home SIZE  macOS VM route: warn when the stored HOME is larger than SIZE (default 1g; 0 turns it off)
+  --workspace NAME run in the repo's workspace NAME, made at its first run, with a clone and a HOME of its own, instead
+                   of the repo's own workspace: for a second session at the same time
   --yolo           pass the tool's "skip permission prompts" flag (the sandbox is the permission boundary)
   --branch NAME    seed the workspace from this branch instead of the checked-out one (first run or --fresh only)
   --fresh          discard this repo's workspace and re-clone from the host repo, after asking
@@ -254,6 +257,11 @@ var RunFlags = map[string]runFlag{
 		o.Golden = v
 		return o, driver.CheckTrialName("--golden", v)
 	}),
+	"--workspace": valued(func(o driver.RunOptions, v string) (driver.RunOptions, error) {
+		n, err := repopkg.ParseWorkspaceName(v)
+		o.Workspace = n
+		return o, err
+	}),
 	"--issue":       valued(numberFlag("--issue", func(o *driver.RunOptions) *[]int { return &o.Issues })),
 	"--pr":          valued(numberFlag("--pr", func(o *driver.RunOptions) *[]int { return &o.PRs })),
 	"--issues":      toggle(func(o driver.RunOptions) driver.RunOptions { o.IssueList = true; return o }),
@@ -396,8 +404,9 @@ const (
 	spanOfferLand sys.SpanName = "land.offer"
 )
 
-// LandFlow is emu land --import on the repo repoArg names (ImportAndLand), as emu run's end starts it.
-type LandFlow func(repoArg string) error
+// LandFlow is emu land --import on the workspace name of the repo repoArg names (ImportAndLand), as emu run's end
+// starts it.
+type LandFlow func(repoArg string, name repopkg.WorkspaceName) error
 
 // Run starts an agent session. Apple-platform repos take the macOS VM backend and never fall back to another. ctx is
 // the trace parent of its steps (the run's session.start, driver.StartPhases). land is what a yes at its end runs.
@@ -411,14 +420,14 @@ func Run(ctx context.Context, c *config.Config, o *driver.RunOptions, land LandF
 	return sys.ExitError{Code: rc}
 }
 
-// RunTrial runs o's session in the repo's own workspace as emu run does, without emu run's end: it names no import,
+// RunTrial runs o's session in the workspace o names as emu run does, without emu run's end: it names no import,
 // shows no handoff note and offers nothing, and returns the tool's exit status. `emu doctor --task REPO --hooks` runs
 // its trial commit through it (DECISIONS D-546).
 func RunTrial(ctx context.Context, c *config.Config, o *driver.RunOptions) (int, error) {
 	return runRepo(ctx, c, o, nil)
 }
 
-// runRepo runs a session of the repo o names in its own workspace (runIn) and returns the tool's exit status.
+// runRepo runs a session of the repo o names in the workspace o names (runIn) and returns the tool's exit status.
 func runRepo(ctx context.Context, c *config.Config, o *driver.RunOptions, land LandFlow) (int, error) {
 	ctx = docker.WithFacts(ctx) // the engine's version and the session image are asked of the daemon once per start
 	_, span := sys.StartSpan(ctx, spanTempSweep)
@@ -435,13 +444,25 @@ func runRepo(ctx context.Context, c *config.Config, o *driver.RunOptions, land L
 		return 0, err
 	}
 	_, span = sys.StartSpan(ctx, spanSlug)
-	slug, err := repopkg.SlugOf(root)
+	slug, err := workspace.SlugOf(c, root, o.Workspace)
 	span.End(err)
 	if err != nil {
 		return 0, err
 	}
+	if err := refuseQuarantinedRepo(c, root); err != nil { // before a new workspace gets a record
+		return 0, err
+	}
 	rc, _, err := runIn(ctx, c, o, root, slug, land)
 	return rc, err
+}
+
+// refuseQuarantinedRepo refuses while the repo at root is quarantined, whichever of its workspaces a session names.
+func refuseQuarantinedRepo(c *config.Config, root repopkg.Path) error {
+	own, err := repopkg.SlugOf(root)
+	if err != nil {
+		return err
+	}
+	return workspace.RefuseQuarantined(c, own)
 }
 
 // RunTask runs task t's session in the task's own workspace (docs/design/host-tasks.md section 4.3), seeded from the
@@ -462,7 +483,8 @@ func RunTask(ctx context.Context, c *config.Config, t workspace.Task, o *driver.
 	return runIn(ctx, c, o, root, t.Slug, nil)
 }
 
-// runIn runs a session of the repo at root in the workspace slug: the repo's own, or one of its tasks'. land is set
+// runIn runs a session of the repo at root in the workspace slug: the repo's own, a named one or one of its tasks'.
+// When that one is busy, an emu run may take another (claimOther), which o.Workspace then names. land is set
 // for an emu run, which at its end names emu import and may offer land; nil is an unattended run.
 func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, land LandFlow) (int, string, error) {
 	d, rp, err := pickRun(ctx, c, o, root, slug)
@@ -478,13 +500,12 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 			return 0, "", err
 		}
 	}
-	_, span := sys.StartSpan(ctx, spanLock)
-	lock, err := workspace.LockWorkspace(c, slug)
-	span.End(err)
+	slug, lock, idle, err := claimRun(ctx, c, d, o, root, slug, land != nil)
 	if err != nil {
 		return 0, "", err
 	}
 	defer lock.Release()
+	rp.slug = slug
 	prevHead := workspace.HostHead(c, slug, d.Kind())
 	sctx, span := sys.StartSpan(ctx, spanAdmit)
 	err = workspace.Admit(sctx, c, slug, root, o.Fresh, true)
@@ -492,9 +513,14 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	if err != nil {
 		return 0, "", err
 	}
+	// Again after Admit: a quarantine marks the repo first and then each workspace that has a record, so it either marked
+	// this one or is seen here.
+	if err := refuseQuarantinedRepo(c, root); err != nil {
+		return 0, "", err
+	}
 	w := workspace.Info{Kind: d.Kind(), Slug: slug}
 	sctx, span = sys.StartSpan(ctx, spanPreflight)
-	idle, err := preflight(c, sctx, d, o, root, w, lock)
+	err = preflight(c, sctx, d, o, root, w, idle, lock)
 	span.End(err)
 	if err != nil {
 		return 0, "", err
@@ -512,6 +538,118 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 		endRun(driver.ToolExited(ctx), c, d, w, root, lock, land)
 	}
 	return rc, reason, nil
+}
+
+// claim takes slug's lock without waiting and proves the workspace idle on d. A busy one is a workspace.LiveError.
+func claim(ctx context.Context, c *config.Config, d driver.Driver, slug repopkg.Slug) (*workspace.Lock, workspace.Idle, error) {
+	_, span := sys.StartSpan(ctx, spanLock)
+	lock, err := workspace.LockWorkspace(c, slug)
+	span.End(err)
+	if err != nil {
+		return nil, workspace.Idle{}, err
+	}
+	sctx, span := sys.StartSpan(ctx, spanLive)
+	live, err := d.Live(sctx, slug)
+	span.End(err)
+	if err == nil {
+		_, span = sys.StartSpan(ctx, spanProveIdle)
+		var idle workspace.Idle
+		idle, err = workspace.ProveIdle(lock, live)
+		span.End(err)
+		if err == nil {
+			return lock, idle, nil
+		}
+	}
+	lock.Release()
+	return nil, workspace.Idle{}, err
+}
+
+// claimRun claims the workspace a session of o runs in: slug, or for an emu run that finds it busy the one claimOther
+// gives. An emu run in the repo's own workspace says so when the repo has others.
+func claimRun(ctx context.Context, c *config.Config, d driver.Driver, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, emuRun bool) (
+	repopkg.Slug, *workspace.Lock, workspace.Idle, error) {
+	lock, idle, err := claim(ctx, c, d, slug)
+	if !emuRun {
+		return slug, lock, idle, err
+	}
+	var busy workspace.LiveError
+	if errors.As(err, &busy) {
+		return claimOther(ctx, c, d, o, root, busy)
+	}
+	if err == nil && o.Workspace == (repopkg.WorkspaceName{}) {
+		workspace.NoteOwn(ctx, c, root)
+	}
+	return slug, lock, idle, err
+}
+
+// claimOther is an emu run that found its workspace busy (D-726). It claims the workspace with the lowest number from 2
+// that is free, and takes it once the person at the terminal agrees; o.Workspace then names it. Where it cannot ask, it
+// refuses and names the flag. With --fresh it offers none: the flags that discard the busy workspace would then discard
+// the other one.
+func claimOther(ctx context.Context, c *config.Config, d driver.Driver, o *driver.RunOptions, root repopkg.Path, busy workspace.LiveError) (
+	repopkg.Slug, *workspace.Lock, workspace.Idle, error) {
+	fail := func(err error) (repopkg.Slug, *workspace.Lock, workspace.Idle, error) {
+		return repopkg.Slug{}, nil, workspace.Idle{}, err
+	}
+	if err := refuseQuarantinedRepo(c, root); err != nil {
+		return fail(err)
+	}
+	if o.Fresh {
+		return fail(busy)
+	}
+	name, slug, lock, idle, err := claimFree(ctx, c, d, root)
+	if err != nil {
+		return fail(err)
+	}
+	con := console()
+	if !con.CanAsk() {
+		lock.Release()
+		try := "emu ls"
+		if o.Workspace == (repopkg.WorkspaceName{}) {
+			try = sys.Rerun(name.Args()...)
+		}
+		return fail(sys.Refuse(fmt.Sprintf("workspace %s is in use\n  --workspace %s runs a second session, in a workspace of its own", busy.Slug, name), try))
+	}
+	about := "it has a clone and a HOME of its own"
+	if _, made := workspace.LoadRecords(c)[slug]; !made {
+		about = "it is new: a clone and a HOME of its own, with no logins yet"
+	}
+	sys.Note("workspace %s is in use\n  workspace %s is free; %s", busy.Slug, name, about)
+	yes, err := con.Ask("Start in workspace " + name.String() + "?")
+	if err == nil && !yes {
+		err = busy
+	}
+	if err != nil {
+		lock.Release()
+		return fail(err)
+	}
+	o.Workspace = name
+	return slug, lock, idle, nil
+}
+
+// claimFree claims the repo's workspace with the lowest number from 2 that is free: not busy, not quarantined and not
+// another repo's.
+func claimFree(ctx context.Context, c *config.Config, d driver.Driver, root repopkg.Path) (
+	name repopkg.WorkspaceName, slug repopkg.Slug, lock *workspace.Lock, idle workspace.Idle, err error) {
+	for n := 2; ; n++ {
+		if name, err = repopkg.ParseWorkspaceName(strconv.Itoa(n)); err != nil {
+			return name, slug, nil, idle, err
+		}
+		if slug, err = workspace.SlugOf(c, root, name); err != nil {
+			var foreign sys.Refusal
+			if errors.As(err, &foreign) {
+				continue
+			}
+			return name, slug, nil, idle, err
+		}
+		if _, q := workspace.Quarantined(c, slug); q {
+			continue
+		}
+		var busy workspace.LiveError
+		if lock, idle, err = claim(ctx, c, d, slug); !errors.As(err, &busy) {
+			return name, slug, lock, idle, err
+		}
+	}
 }
 
 // needDocker is pickRun's Docker probe; tests replace it.
@@ -549,7 +687,7 @@ func endRun(ctx context.Context, c *config.Config, d driver.Driver, w workspace.
 	showHandoff(con, func() ([]byte, error) { return ReadHandoff(sctx, c, d, w.Slug) })
 	span.End(nil)
 	_, span = sys.StartSpan(ctx, spanOfferLand)
-	offerLand(root, lock.Release, st, con, land)
+	offerLand(root, repopkg.NameIn(root.String(), w.Slug), lock.Release, st, con, land)
 	span.End(nil)
 }
 
@@ -564,7 +702,7 @@ func noteUse(c *config.Config, slug repopkg.Slug, k workspace.Kind, made bool, o
 	if err := errors.Join(herr, cerr); err != nil {
 		sys.Warn("cannot record how the workspace and HOME are used: %v", err)
 	}
-	if w := workspace.TaintWarning(home.WarnsFor(o.Net), clone.WarnsFor(o.Net)); w != "" {
+	if w := workspace.TaintWarning(home.WarnsFor(o.Net), clone.WarnsFor(o.Net), o.Workspace); w != "" {
 		sys.Warn("%s", w)
 	}
 }
@@ -779,42 +917,30 @@ func checkedIncludes(root repopkg.Path, o *driver.RunOptions, build repopkg.Buil
 	return out, build.RefuseIncludes(out)
 }
 
-// preflight proves the workspace idle, checks the backend, and under --fresh discards the clone (and, when the
+// preflight checks the backend for the workspace w, idle as idle says, and under --fresh discards the clone (and, when the
 // workspace is another repository's, its HOME and those of the other routes).
-func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, lock *workspace.Lock) (workspace.Idle, error) {
-	sctx, span := sys.StartSpan(ctx, spanLive)
-	live, err := d.Live(sctx, w.Slug)
+func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, idle workspace.Idle, lock *workspace.Lock) error {
+	sctx, span := sys.StartSpan(ctx, spanDoctor)
+	err := d.Doctor(sctx, root, o.MinFree)
 	span.End(err)
 	if err != nil {
-		return workspace.Idle{}, err
-	}
-	_, span = sys.StartSpan(ctx, spanProveIdle)
-	idle, err := workspace.ProveIdle(lock, live)
-	span.End(err)
-	if err != nil {
-		return workspace.Idle{}, err
-	}
-	sctx, span = sys.StartSpan(ctx, spanDoctor)
-	err = d.Doctor(sctx, root, o.MinFree)
-	span.End(err)
-	if err != nil {
-		return workspace.Idle{}, err
+		return err
 	}
 	sctx, span = sys.StartSpan(ctx, spanImageCheck)
 	err = checkSessionImage(sctx, c, d.Kind(), root.String(), o.Image)
 	span.End(err)
 	if err != nil {
-		return workspace.Idle{}, err
+		return err
 	}
 	if o.Fresh {
 		sctx, span = sys.StartSpan(ctx, spanFresh)
 		err = freshDiscard(c, sctx, d, o, root, w, idle, lock)
 		span.End(err)
 		if err != nil {
-			return workspace.Idle{}, err
+			return err
 		}
 	}
-	return idle, nil
+	return nil
 }
 
 // freshTarget is a workspace --fresh discards: w on d, proven idle.
@@ -927,7 +1053,8 @@ func discardForFresh(c *config.Config, ctx context.Context, targets []freshTarge
 // sessionEnded tells the user how to bring work back, and warns when the workspace holds work the host lacks. It
 // returns what it measured.
 func sessionEnded(ctx context.Context, c *config.Config, w workspace.Info, root repopkg.Path) workspace.WorkState {
-	sys.Section(os.Stderr, "session ended. To bring its work back:\n%s", sys.TryLine("emu import "+sys.ShellQuote(root.String())))
+	sys.Section(os.Stderr, "session ended. To bring its work back:\n%s",
+		sys.TryLine("emu import"+repopkg.NameIn(root.String(), w.Slug).Flag()+" "+sys.ShellQuote(root.String())))
 	st := workOf(ctx, c, w, &root)
 	if n := unimportedNote(w, st); n != "" {
 		sys.Warn("%s", n)
@@ -939,17 +1066,17 @@ func sessionEnded(ctx context.Context, c *config.Config, w workspace.Info, root 
 // names the command that does it later. A yes confirms no landing: emu's window does. Nothing is asked without work to
 // import, without a terminal on stdin and stdout, or under --no-input. unlock frees the workspace's lock, which land's
 // import takes itself. A failure of land is printed, and the exit status stays the tool's.
-func offerLand(root repopkg.Path, unlock func(), st workspace.WorkState, con sys.Console, land LandFlow) {
+func offerLand(root repopkg.Path, name repopkg.WorkspaceName, unlock func(), st workspace.WorkState, con sys.Console, land LandFlow) {
 	if !st.Importable() || !con.CanAsk() || !con.OutTTY {
 		return
 	}
 	yes, err := con.Ask("Review and land now?")
 	if err != nil || !yes {
-		sys.Note("nothing imported; to review and land later\n%s", sys.TryLine("emu land --import "+sys.ShellQuote(root.String())))
+		sys.Note("nothing imported; to review and land later\n%s", sys.TryLine("emu land --import"+name.Flag()+" "+sys.ShellQuote(root.String())))
 		return
 	}
 	unlock()
-	if err := land(root.String()); err != nil {
+	if err := land(root.String(), name); err != nil {
 		sys.Say(sys.Stderr(), sys.ErrorLine, "%v", err)
 	}
 }

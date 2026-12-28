@@ -56,10 +56,12 @@ type BranchStatus struct {
 }
 
 // scope says which emu command lines the AllowedActions of a branch status carry: the repo's own (commands without
-// --task), a task's (the same with --task NAME), or none, for a workspace emu has no command for.
+// --task), a task's (the same with --task NAME), a named workspace's (--workspace NAME), or none, for a workspace emu
+// has no command for.
 type scope struct {
 	commands  bool
 	task      string
+	name      repopkg.WorkspaceName
 	landed    *landedCache     // answers of inBranch kept across runs; nil keeps none
 	published *publishedRecord // the tips emu land --push pushed; nil: none
 	push      bool             // the land step offered is emu land --push: the repo's policy enables it
@@ -72,35 +74,38 @@ func (sc *scope) records(v Verification) {
 	sc.landed, sc.published, sc.push = loadLanded(v.Landed), loadPublished(v.Published), v.Push
 }
 
-// taskScope is the workspace of task name, or the repo's own for nil.
-func taskScope(name *repopkg.TaskName) scope {
-	if name == nil {
-		return ownScope
+// scopeOf is the workspace slug of the repo at root: that of task, or without one the repo's own, a named one, or one
+// emu has no command for.
+func scopeOf(root string, slug repopkg.Slug, task *repopkg.TaskName) scope {
+	if task != nil {
+		return scope{commands: true, task: task.String()}
 	}
-	return scope{commands: true, task: name.String()}
+	own := repopkg.SlugAt(root)
+	name, named := repopkg.NameOfSlug(slug, own)
+	return scope{commands: named || slug == own, name: name}
 }
 
-// taskArgs is the --task option of a command on scope s's workspace, none for the repo's own.
-func (s scope) taskArgs() []string {
+// args is the option that names scope s's workspace in a command, none for the repo's own.
+func (s scope) args() []string {
 	if s.task == "" {
-		return nil
+		return s.name.Args()
 	}
 	return []string{"--task", s.task}
 }
 
-// importAction is the next step for work no imported ref holds yet: emu import, of the task's workspace for a task.
+// importAction is the next step for work no imported ref holds yet: emu import of scope s's workspace.
 func (s scope) importAction(repo string) sys.Action {
-	return sys.NewOwnerAction("import", append(append([]string{"emu", "import"}, s.taskArgs()...), repo)...)
+	return sys.NewOwnerAction("import", append(append([]string{"emu", "import"}, s.args()...), repo)...)
 }
 
 // reviewAction is emu review of one branch of scope s's workspace.
 func (s scope) reviewAction(branch, repo string) sys.Action {
-	return sys.NewAction("review", append(append([]string{"emu", "review"}, s.taskArgs()...), "--branch", branch, repo)...)
+	return sys.NewAction("review", append(append([]string{"emu", "review"}, s.args()...), "--branch", branch, repo)...)
 }
 
 // verifyAction is emu verify of one branch of scope s's workspace.
 func (s scope) verifyAction(branch, repo string) sys.Action {
-	return sys.NewOwnerAction("verify", append(append([]string{"emu", "verify"}, s.taskArgs()...), "--branch", branch, repo)...)
+	return sys.NewOwnerAction("verify", append(append([]string{"emu", "verify"}, s.args()...), "--branch", branch, repo)...)
 }
 
 // landAction is emu land of one branch of scope s's workspace, with --push when the repo's policy enables it (a
@@ -110,13 +115,13 @@ func (s scope) landAction(branch, repo string) sys.Action {
 	if s.push {
 		argv = append(argv, "--push")
 	}
-	return sys.NewOwnerAction("land", append(append(argv, s.taskArgs()...), "--branch", branch, repo)...)
+	return sys.NewOwnerAction("land", append(append(argv, s.args()...), "--branch", branch, repo)...)
 }
 
 // BranchStates is the status of every branch imported under refs/agent/<slug>/ in the host repo, from the refs, v's
 // verify results and its reviewed record. slug is the repo's own slug, or a task workspace's (a task's branches are
 // imported under the task's slug); task names that task, whose AllowedActions then address it with --task (nil for
-// the repo's own, or for a workspace emu has no command for: it lists none). It is the call `emu ls`, `emu review` and
+// the repo's own, a named one, or a workspace emu has no command for: that lists none). It is the call `emu ls`, `emu review` and
 // `emu task status` share. A branch that has no ref is not listed: BranchStateOf says unimported for it.
 func BranchStates(repo string, slug repopkg.Slug, task *repopkg.TaskName, v Verification) ([]BranchStatus, error) {
 	heads, err := importedHeads(repo, "refs/agent/"+slug.String())
@@ -132,11 +137,7 @@ func BranchStates(repo string, slug repopkg.Slug, task *repopkg.TaskName, v Veri
 
 // branchStates is BranchStates of the heads already read, against tips.
 func branchStates(repo string, slug repopkg.Slug, task *repopkg.TaskName, v Verification, heads []head, tips hostTips) []BranchStatus {
-	sc := taskScope(task)
-	if task == nil {
-		s, err := repopkg.SlugOf(repopkg.Path{Root: repo})
-		sc.commands = err == nil && s == slug
-	}
+	sc := scopeOf(repo, slug, task)
 	sc.records(v)
 	return statuses(repo, tips, withVerify(heads, v), loadReviewed(v.Reviewed), sc)
 }
@@ -153,7 +154,7 @@ func BranchStateOf(repo string, slug repopkg.Slug, task *repopkg.TaskName, branc
 		}
 	}
 	return BranchStatus{Branch: sys.SanitizeLine(branch), Ref: branch, State: StateUnimported, Verify: VerifyNotRun, VerifyState: VerifyNotRun,
-		AllowedActions: []sys.Action{taskScope(task).importAction(repo)}, Untrusted: true}, nil
+		AllowedActions: []sys.Action{scopeOf(repo, slug, task).importAction(repo)}, Untrusted: true}, nil
 }
 
 // hostTips is what the status of a branch is taken against: the checked-out commit and its upstream's ("" for none),

@@ -1,11 +1,13 @@
 package emu
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +36,7 @@ func inventory(c *config.Config, needSizes bool) workspace.Inventory {
 			inv.Notes, inv.Complete = append(inv.Notes, err.Error()), false
 			continue
 		}
-		inv.WS = append(inv.WS, workspace.WithTasks(workspace.WithRecords(ws, recs), tasks)...)
+		inv.WS = append(inv.WS, workspace.WithOwners(workspace.WithRecords(ws, recs), tasks)...)
 		if d.Kind().VM() {
 			inv.OtherDirs = append(inv.OtherDirs, other...)
 		} else {
@@ -46,7 +48,7 @@ func inventory(c *config.Config, needSizes bool) workspace.Inventory {
 }
 
 // sourceOf is the repo to compare w with: the one rm was given, else the recorded one, which must still be a work
-// tree with w's slug, or for a task workspace with the slug of the repo the task belongs to.
+// tree with w's slug, or with the slug of the repo that a task workspace or a named one belongs to.
 func sourceOf(w workspace.Info, given *repopkg.Path) (repopkg.Path, string) {
 	if given != nil {
 		return *given, ""
@@ -58,7 +60,7 @@ func sourceOf(w workspace.Info, given *repopkg.Path) (repopkg.Path, string) {
 	if err != nil {
 		return repopkg.Path{}, "repo moved or deleted"
 	}
-	if slug, err := repopkg.SlugOf(root); err != nil || slug != w.Slug && (w.Task == "" || slug != w.Parent) {
+	if slug, err := repopkg.SlugOf(root); err != nil || slug != w.Slug && slug != w.Parent {
 		return repopkg.Path{}, "repo moved or deleted"
 	}
 	return root, ""
@@ -229,6 +231,38 @@ func sessionsText(ss []SessionDoc) string {
 	return b.String()
 }
 
+// namedTarget is resolveTarget of rm's or clean's target with its --workspace name, which names a workspace of the repo
+// at target: again is then that workspace's slug, the target to resolve again under the lock, and target without a name.
+// It says when the target is a repo's own workspace and the repo has named ones.
+func namedTarget(c *config.Config, target string, name repopkg.WorkspaceName, inv workspace.Inventory) (
+	again string, slug repopkg.Slug, given *repopkg.Path, err error) {
+	if name != (repopkg.WorkspaceName{}) {
+		root, err := repopkg.ResolveRepo(context.Background(), target)
+		if err != nil {
+			return "", slug, nil, err
+		}
+		slug, err = workspace.SlugOf(c, root, name)
+		return slug.String(), slug, nil, err
+	}
+	if slug, given, err = resolveTarget(target, inv); err == nil {
+		noteNamed(slug, inv)
+	}
+	return target, slug, given, err
+}
+
+// noteNamed says that rm or clean of slug, a repo's own workspace, leaves the named ones inv lists.
+func noteNamed(slug repopkg.Slug, inv workspace.Inventory) {
+	var names []repopkg.WorkspaceName
+	for _, w := range inv.WS {
+		if w.Parent == slug && w.Task == "" && !slices.Contains(names, w.Name) {
+			names = append(names, w.Name)
+		}
+	}
+	if len(names) > 0 {
+		workspace.NoteNamed(slug, names)
+	}
+}
+
 // resolveTarget reads a repo target (rm, clean): a directory names its repo (which is then also the repo to compare
 // with); otherwise a workspace name; otherwise the basename of the one repo whose workspaces were seeded from a path
 // ending in it, as for a repo that was moved or deleted. Several repos with that basename are listed, not guessed.
@@ -300,15 +334,13 @@ type repoMatch struct {
 	Repo string
 }
 
-// reposNamed lists each distinct repo among ws whose recorded path ends in name, in ws's order. A task workspace counts as its parent repo.
+// reposNamed lists each distinct repo among ws whose recorded path ends in name, in ws's order. A task workspace and a
+// named one count as their repo.
 func reposNamed(name string, ws []workspace.Info) []repoMatch {
 	seen := map[repopkg.Slug]bool{}
 	var out []repoMatch
 	for _, w := range ws {
-		slug := w.Slug
-		if w.Task != "" {
-			slug = w.Parent // a task workspace counts as its repo
-		}
+		slug := cmp.Or(w.Parent, w.Slug)
 		if w.Repo == "" || filepath.Base(w.Repo) != name || seen[slug] {
 			continue
 		}
@@ -337,7 +369,7 @@ func lockedTarget(target string, slug repopkg.Slug, fresh workspace.Inventory, h
 }
 
 // Remove deletes every workspace of one repo, on both routes, or nothing: each must be idle and, unless forced,
-// hold no work the host lacks. The repo's task workspaces go with them, their quarantine marks included, but not
+// hold no work the host lacks. The repo's named workspaces stay (D-726). Its task workspaces go with them, their quarantine marks included, but not
 // even --force discards a task's unimported work, and a running task stops the removal (D-156). --archive first
 // writes every one of those workspaces' branches into a directory as bundles, and then removes them as --force does,
 // tasks with work included; a path it is given is not checked against the workspace's recorded identity. Once all is
@@ -345,10 +377,11 @@ func lockedTarget(target string, slug repopkg.Slug, fresh workspace.Inventory, h
 func Remove(c *config.Config, o workspace.RmOptions) error {
 	inv := inventory(c, false) // only names the target; the sizes rm prints come from the read under the lock
 	printNotes(inv.Notes)
-	slug, given, err := resolveTarget(o.Target, inv)
+	target, slug, given, err := namedTarget(c, o.Target, o.Workspace, inv)
 	if err != nil {
 		return err
 	}
+	o.Target = target
 	if given != nil && o.Archive == "" {
 		if err := workspace.CheckRecorded(c, slug, *given); err != nil {
 			return err

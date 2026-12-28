@@ -143,6 +143,7 @@ func TestParseAddRefuses(t *testing.T) {
 		{[]string{"n", "--every", "1h", "--", "claude", "/some/repo"}, "name the repo with --repo"},
 		{[]string{"n", "--every", "1h", "--", "/some/repo"}, "name the repo with --repo"},
 		{[]string{"n", "--every", "1h", "--", "--fresh", "--force", "claude"}, "--fresh is refused"},
+		{[]string{"n", "--every", "1h", "--", "--workspace", "two", "claude"}, "--workspace is refused"},
 		{[]string{"n", "--every", "1h", "--", "--accept-risky", "claude"}, "unknown option: --accept-risky"},
 		{[]string{"n", "--every", "1h", "--", "--no-input", "claude"}, "unknown option: --no-input"},
 		{[]string{"n", "--every", "1h", "--", "claude", "a", "b"}, "emu run takes a tool and a repo"},

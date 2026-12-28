@@ -79,7 +79,7 @@ func TestImportRetriesFailedLFSCopy(t *testing.T) {
 		if err != nil {
 			t.Fatalf("import: %v\n%s", err, out)
 		}
-		if i == 0 && !strings.Contains(out, lfsImportAgain) {
+		if i == 0 && !strings.Contains(out, lfsImportAgain(repo.WorkspaceName{})) {
 			t.Errorf("a failed copy does not say to import again:\n%s", out)
 		}
 	}
@@ -103,7 +103,7 @@ func TestImportRetriesLFSCopyOverBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import: %v\n%s", err, out)
 	}
-	if len(asked) != 0 || !strings.Contains(out, lfsImportAgain) {
+	if len(asked) != 0 || !strings.Contains(out, lfsImportAgain(repo.WorkspaceName{})) {
 		t.Errorf("over budget: asked %q, report:\n%s", asked, out)
 	}
 	if out, err := importInto(t, host, bundle, Acceptance{LFS: src}); err != nil {

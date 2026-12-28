@@ -47,27 +47,30 @@ var leftWords = []struct{ reason, words string }{
 // conflicts, the emu task send that asks the task to rebase (ConflictFixes). Branch, Detail and Paths carry the
 // session's names, sanitized: the entry is marked untrusted.
 type LeftOutDoc struct {
-	Task      string      `json:"task"`   // "" for the repo's own workspace
-	Branch    string      `json:"branch"` // "" when its task's branches could not be read
-	Commit    string      `json:"commit"`
-	Reason    string      `json:"reason"`
-	Detail    string      `json:"detail"`
-	Paths     []string    `json:"paths"`
-	Fix       *sys.Action `json:"fix"`
-	Untrusted bool        `json:"untrusted"`
+	Task string `json:"task"` // "" for the repo's own workspace and a named one
+	// WorkspaceName is the named workspace of the branch; "" for the repo's own and a task's.
+	WorkspaceName string      `json:"workspace_name"`
+	Branch        string      `json:"branch"` // "" when its task's branches could not be read
+	Commit        string      `json:"commit"`
+	Reason        string      `json:"reason"`
+	Detail        string      `json:"detail"`
+	Paths         []string    `json:"paths"`
+	Fix           *sys.Action `json:"fix"`
+	Untrusted     bool        `json:"untrusted"`
 }
 
 // LandCandidate is a branch emu land with no --branch may land: Branch (the raw name, BranchStatus.Ref) at Commit,
-// imported from the workspace Slug, the repo's own (Task "") or task Task's. Issues are the issues the task's record
+// imported from the workspace Slug: the repo's own, the named one Workspace, or task Task's. Issues are the issues the task's record
 // holds, for a --new-branch name; Finished is when emu recorded the task's latest state, which orders the series
 // (OrderLand). Every field comes from refs and emu's records.
 type LandCandidate struct {
-	Task     string
-	Slug     repopkg.Slug
-	Branch   string
-	Commit   string
-	Issues   []int
-	Finished time.Time
+	Task      string
+	Workspace repopkg.WorkspaceName
+	Slug      repopkg.Slug
+	Branch    string
+	Commit    string
+	Issues    []int
+	Finished  time.Time
 }
 
 // Landables is what emu land with no --branch reads from one source, the repo's own workspace or its tasks: each
@@ -77,9 +80,14 @@ type Landables struct {
 	LeftOut    []LeftOutDoc
 }
 
-// Leave adds branch s of task ("" for the repo's own workspace) to l's left out, with reason and detail.
+// Leave adds branch s of task to l's left out, with reason and detail.
 func (l *Landables) Leave(task string, s BranchStatus, reason, detail string) {
-	l.LeftOut = append(l.LeftOut, LeftOutDoc{Task: task, Branch: s.Branch, Commit: s.Commit, Reason: reason, Detail: detail, Paths: []string{}, Untrusted: true})
+	l.leave(LandCandidate{Task: task}, s, reason, detail)
+}
+
+// leave adds branch s of c's workspace to l's left out, with reason and detail.
+func (l *Landables) leave(c LandCandidate, s BranchStatus, reason, detail string) {
+	l.LeftOut = append(l.LeftOut, LeftOutDoc{Task: c.Task, WorkspaceName: c.Workspace.String(), Branch: s.Branch, Commit: s.Commit, Reason: reason, Detail: detail, Paths: []string{}, Untrusted: true})
 }
 
 // IsSnapshot reports whether branch (its raw name) is one the export makes from uncommitted or stashed changes rather
@@ -113,21 +121,21 @@ func (l *Landables) Take(c LandCandidate, s BranchStatus) {
 	}
 }
 
-// RefuseFlagged refuses emu land --import when verify flagged a branch of own, the states of the repo's own workspace,
+// RefuseFlagged refuses emu land --import when verify flagged a branch of states, those of the workspace it imported,
 // that could land, whatever its base did. A snapshot of uncommitted changes never lands there, so its flag is passed
-// over. repoArg is the repo as given, for the command the refusal names.
-func RefuseFlagged(own []BranchStatus, repoArg string) error {
-	for _, s := range own {
+// over. t is that workspace and the repo as given, for the command the refusal names.
+func RefuseFlagged(states []BranchStatus, t LandTarget) error {
+	for _, s := range states {
 		if (s.State == StateImported || s.State == StateReviewed) && s.Verify == VerifyFlagged && !IsSnapshot(s.Ref) {
-			return sys.Refuse(fmt.Sprintf("verify flagged %s (%s); nothing landed", s.Branch, short12(s.Commit)),
-				LandTarget{Branch: s.Ref, RepoArg: repoArg}.reviewTry())
+			t.Branch = s.Ref
+			return sys.Refuse(fmt.Sprintf("verify flagged %s (%s); nothing landed", s.Branch, short12(s.Commit)), t.reviewTry())
 		}
 	}
 	return nil
 }
 
 // OrderLand is cs in the order emu land with no --branch lands them (D-536): the repo's own workspace's first, then
-// each task's in the order the tasks finished (Finished, then the task's name), each workspace's in the order given;
+// its named ones' by name, then each task's in the order the tasks finished (Finished, then the task's name), each workspace's in the order given;
 // and a branch built on another of them (whose tip its own tip reaches) after that one. Which tip reaches which is read
 // once per candidate, as the commits it has that the checked-out branch lacks; one git cannot list is built on none.
 func OrderLand(repo string, cs []LandCandidate) []LandCandidate {
@@ -189,7 +197,7 @@ func (e *stepLeftOut) Unwrap() error { return e.err }
 
 // doc is the step of t left out after the kept steps, measured against cur, the checked-out branch into.
 func (e *stepLeftOut) doc(t LandTarget, kept []LandStep, cur, into string) LeftOutDoc {
-	d := LeftOutDoc{Task: t.Task, Branch: sys.SanitizeLine(t.Branch), Commit: e.commit, Reason: e.reason, Paths: []string{}, Untrusted: true}
+	d := LeftOutDoc{Task: t.Task, WorkspaceName: t.name().String(), Branch: sys.SanitizeLine(t.Branch), Commit: e.commit, Reason: e.reason, Paths: []string{}, Untrusted: true}
 	switch e.reason {
 	case LeftLanded:
 		d.Detail = "the checked-out branch holds it"
@@ -233,13 +241,32 @@ func conflictWith(repo, commit string, kept []LandStep, cur, into string) string
 	return "the branches planned before it"
 }
 
-// sideText names t's branch at commit in a line: a task's, or the repo's own workspace's.
-func sideText(t LandTarget, commit string) string {
-	who := "the repo's own workspace"
-	if t.Task != "" {
-		who = "task " + t.Task
+// workspaceText names in a line the workspace of a branch: a task's, a named one, or the repo's own.
+func workspaceText(task, name string) string {
+	switch {
+	case task != "":
+		return "task " + task
+	case name != "":
+		return "workspace " + name
 	}
-	return fmt.Sprintf("%s branch %s (%s)", who, sys.SanitizeLine(t.Branch), short12(commit))
+	return "the repo's own workspace"
+}
+
+// NamedText lists the steps of p that come from a named workspace, one line each; "" for none. The confirmation has no
+// field for the workspace.
+func NamedText(p LandPlan) string {
+	var b strings.Builder
+	for _, s := range p.Steps {
+		if s.Target.name() != (repopkg.WorkspaceName{}) {
+			b.WriteString("From " + sideText(s.Target, s.Commit) + "\n")
+		}
+	}
+	return b.String()
+}
+
+// sideText names t's branch at commit in a line, with its workspace.
+func sideText(t LandTarget, commit string) string {
+	return fmt.Sprintf("%s branch %s (%s)", workspaceText(t.Task, t.name().String()), sys.SanitizeLine(t.Branch), short12(commit))
 }
 
 // ConflictFixes gives each conflict of a task's branch in left its fix: emu task send NAME --base into, which resumes
@@ -292,10 +319,7 @@ func attentionText(left []LeftOutDoc) string {
 		if routineLeftOut(l.Reason) {
 			continue
 		}
-		who := "the repo's own workspace"
-		if l.Task != "" {
-			who = "task " + l.Task
-		}
+		who := workspaceText(l.Task, l.WorkspaceName)
 		if l.Branch != "" || l.Commit != "" {
 			who += fmt.Sprintf(" branch %s (%s)", l.Branch, short12(l.Commit))
 		}

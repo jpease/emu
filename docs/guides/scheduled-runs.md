@@ -39,6 +39,7 @@ emu schedule rm deps
 - **RUN_ARGS:** `emu run`'s options and tool, then `--` and the tool's arguments, checked at add time.
   - The repo comes from `--repo` (default: the one containing the current directory), never from RUN_ARGS.
   - `--fresh` is refused: unattended it needs `--force`, which discards unimported work.
+  - `--workspace` is refused: a schedule runs in the repo's own workspace.
   - Without `--net` the stored line gets `--net llm`.
   - `--yolo` cannot come from policy. Name it in RUN_ARGS for a tool that must not stop at permission prompts;
     without it, `add` warns that the run may wait until `--timeout`.
@@ -46,7 +47,8 @@ emu schedule rm deps
 
 ## When a tick skips
 
-- **Busy repo:** one session per repo. A busy repo is skipped, never queued: the tick logs `emu run exited 1; nothing
+- **Busy repo:** a session in the repo's own workspace skips the tick, which is never queued. A session in a
+  [named workspace](../reference/workspaces.md#named-workspaces) does not. The tick logs `emu run exited 1; nothing
   imported` and exits with that status.
 - **Load:** skips when the 1-minute load average (`sysctl vm.loadavg`) is above the core count, or above `--max-load N`.
   Equal is not above. If the load cannot be read, the tick logs that and runs.

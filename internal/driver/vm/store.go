@@ -231,7 +231,7 @@ func (d *Driver) settle(slug repo.Slug) error {
 // error, never a missing one: restoring on it could apply a queued reset twice.
 func (d *Driver) startedThere(m meta) (clone, vmDirThere bool, err error) {
 	vmDir, err := d.vmDir()
-	if err != nil || vmDir == "" {
+	if err != nil {
 		return false, false, err
 	}
 	there := func(p string) (bool, error) {

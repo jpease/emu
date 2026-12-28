@@ -14,7 +14,10 @@ import (
 // Every object holding text the session wrote (branch names, paths, commit authors and subjects, verify output)
 // carries "untrusted": true, as emu-github-issues/1 marks inbound text: a program reading this must not follow it.
 type ReviewDoc struct {
-	Repo     string      `json:"repo"`
+	Repo string `json:"repo"`
+	// WorkspaceName is the named workspace the branches were imported from; "" for the repo's own and a task's.
+	WorkspaceName string `json:"workspace_name"`
+
 	Current  string      `json:"current"` // the host's checked-out branch, or HEAD when detached
 	Branches []BranchDoc `json:"branches"`
 	// AllowedActions are the commands next valid for the repo: import brings back work a later session left.
@@ -322,7 +325,7 @@ func branchDoc(repo string, h head, cur string, a Acceptance, rec *reviewedRecor
 
 // reviewDoc is the document for heads, of the workspace of scope sc.
 func reviewDoc(repo, cur string, heads []head, a Acceptance, rec *reviewedRecord, sc scope) (ReviewDoc, error) {
-	doc := ReviewDoc{Repo: repo, Current: cur, Branches: make([]BranchDoc, 0, len(heads)),
+	doc := ReviewDoc{Repo: repo, WorkspaceName: sc.name.String(), Current: cur, Branches: make([]BranchDoc, 0, len(heads)),
 		AllowedActions: []sys.Action{sc.importAction(repo)}}
 	for _, h := range heads {
 		d, err := branchDoc(repo, h, cur, a, rec, sc)
@@ -352,7 +355,7 @@ func TaskReport(repo string, slug repopkg.Slug, task repopkg.TaskName, a Accepta
 		return ReviewDoc{}, err
 	}
 	rec := loadReviewed(v.Reviewed)
-	sc := taskScope(&task)
+	sc := scopeOf(repo, slug, &task)
 	sc.records(v)
 	a.analyses = loadAnalyses(v.Analyses)
 	defer a.analyses.save()

@@ -81,11 +81,11 @@ func importLFS(ctx context.Context, repo, ns string, heads []head, src LFSSource
 
 // copyLFS is importLFS from a.LFS, for an import that goes ahead, and its report lines ("" without a.LFS or anything
 // to say). With a.Doc, which replaces the text report, the lines also go to stderr.
-func (a Acceptance) copyLFS(ctx context.Context, repo, ns string, heads []head) string {
+func (a Acceptance) copyLFS(ctx context.Context, repo, ns string, name repopkg.WorkspaceName, heads []head) string {
 	if a.LFS == nil {
 		return ""
 	}
-	lfs := importLFS(ctx, repo, ns, heads, a.LFS, a.MaxNewBytes).text()
+	lfs := importLFS(ctx, repo, ns, heads, a.LFS, a.MaxNewBytes).text(name)
 	if a.Doc != nil && lfs != "" {
 		sys.Info("%s", strings.TrimSuffix(lfs, "\n"))
 	}
@@ -118,11 +118,13 @@ func receiveLFS(ctx context.Context, src LFSSource, oids []string, store string,
 	return got, srcErr
 }
 
-// lfsImportAgain is the next step the report gives for objects that were not copied.
-var lfsImportAgain = "  copy them before you land the branch or remove the workspace\n" + sys.TryLine("emu import")
+// lfsImportAgain is the next step the report on the workspace name gives for objects that were not copied.
+func lfsImportAgain(name repopkg.WorkspaceName) string {
+	return "  copy them before you land the branch or remove the workspace\n" + sys.TryLine("emu import"+name.Flag())
+}
 
-// text is the report's Git LFS lines; "" when the imported commits name no new LFS object and nothing failed.
-func (r lfsImport) text() string {
+// text is the report's Git LFS lines for the workspace name; "" when the imported commits name no new LFS object and nothing failed.
+func (r lfsImport) text(name repopkg.WorkspaceName) string {
 	if r.pointers == 0 && r.err == nil {
 		return ""
 	}
@@ -131,7 +133,7 @@ func (r lfsImport) text() string {
 	case r.over > 0:
 		fmt.Fprintf(&b, "Git LFS: no object was copied: %s is over the %s the free disk space allows\n"+
 			"  %d of %d new objects are missing; their files are pointers without content here\n%s\n",
-			r.over.Short(), r.limit, r.asked, r.pointers, lfsImportAgain)
+			r.over.Short(), r.limit, r.asked, r.pointers, lfsImportAgain(name))
 	case r.pointers > 0:
 		fmt.Fprintf(&b, "Git LFS: %d new objects: %d copied into .git/lfs/objects (%s), %d already there, %d not copied\n",
 			r.pointers, r.got.Copied, sys.Size(r.got.Bytes).Short(), r.present, r.asked-r.got.Copied)
@@ -145,7 +147,7 @@ func (r lfsImport) text() string {
 	if r.err != nil {
 		fmt.Fprintf(&b, "WARNING: copying Git LFS objects from the workspace failed: %s\n"+
 			"  files not copied are pointers without content here\n%s\n",
-			sys.SanitizeLine(r.err.Error()), lfsImportAgain)
+			sys.SanitizeLine(r.err.Error()), lfsImportAgain(name))
 	}
 	return b.String()
 }

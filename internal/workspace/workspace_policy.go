@@ -1,8 +1,10 @@
 package workspace
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -170,13 +172,10 @@ func Removable(w Info, s WorkState, force bool, forceCmd string) error {
 	return sys.Refuse(fmt.Sprintf("%s holds work emu import has not brought back (%s)\n  import it first, or --force deletes it", w, s), importCmd(w))
 }
 
-// importCmd brings w's work back: the repo it was seeded from when known, and for a task workspace the task, whose
-// work a plain import of the repo leaves where it is.
+// importCmd brings w's work back: the repo it was seeded from when known, and the task or workspace name, without which
+// an import takes the repo's own workspace.
 func importCmd(w Info) string {
-	cmd := "emu import"
-	if w.Task != "" {
-		cmd += " --task " + w.Task
-	}
+	cmd := strings.Join(append([]string{"emu import"}, w.Args()...), " ")
 	if w.Repo != "" {
 		cmd += " " + sys.ShellQuote(w.Repo)
 	}
@@ -256,11 +255,17 @@ type RmOptions struct {
 	// Archive is the host directory emu rm --archive writes each workspace's branches into as a bundle before it
 	// removes them; "" without --archive. It sets Force: the workspaces then go as with --force (D-320).
 	Archive string
+
+	Workspace repo.WorkspaceName // --workspace: this named workspace of the repo Target, a path
 }
 
-// ParseRm parses [--force] [--archive DIR] [repo|workspace], flags in any position.
+// ParseRm parses [--force] [--archive DIR] [--workspace NAME] [repo|workspace], flags in any position.
 func ParseRm(args []string) (RmOptions, error) {
-	o := RmOptions{Target: "."}
+	args, name, err := repo.TakeWorkspace(args, nil)
+	if err != nil {
+		return RmOptions{}, err
+	}
+	o := RmOptions{Target: ".", Workspace: name}
 	var pos []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -313,18 +318,25 @@ type ListRow struct {
 func RenderWorkspaces(rows []ListRow, now time.Time) string {
 	var b strings.Builder
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ROUTE\tWORKSPACE\tSIZE\tLAST USED\tUNIMPORTED\tREPO\tTASK")
+	// The NAME column, what --workspace takes, is there only when a workspace has one.
+	named := slices.ContainsFunc(rows, func(r ListRow) bool { return r.W.Name != repo.WorkspaceName{} })
+	header := "ROUTE\tWORKSPACE\tSIZE\tLAST USED\tUNIMPORTED\tREPO\tTASK"
+	if named {
+		header += "\tNAME"
+	}
+	_, _ = fmt.Fprintln(tw, header)
 	for _, r := range rows {
-		repo := r.W.Repo
-		if repo == "" {
-			repo = "-"
-		}
+		from := cmp.Or(r.W.Repo, "-")
 		task := "-"
 		if r.W.Task != "" {
 			task = sys.SanitizeLine(r.W.Task) + " of " + r.W.Parent.String()
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.W.Kind, r.W.Slug, r.W.SizeText(), ago(now, r.W.LastUsed),
-			r.St, sys.SanitizeLine(repo), task)
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", r.W.Kind, r.W.Slug, r.W.SizeText(), ago(now, r.W.LastUsed),
+			r.St, sys.SanitizeLine(from), task)
+		if named {
+			line += "\t" + cmp.Or(r.W.Name.String(), "-")
+		}
+		_, _ = fmt.Fprintln(tw, line)
 	}
 	_ = tw.Flush()
 	return b.String()

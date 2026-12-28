@@ -61,7 +61,7 @@ func importedDoc(repo, ns string, a Acceptance, v Verification) (ImportDoc, erro
 	heads = slices.DeleteFunc(heads, func(h head) bool { return !a.Source.holds(h.branch) })
 	heads = withVerify(heads, v)
 	rec := loadReviewed(v.Reviewed)
-	sc := scope{commands: true, task: v.Task}
+	sc := scope{commands: true, task: v.Task, name: v.Workspace}
 	sc.records(v)
 	heads = withStatus(repo, heads, rec, sc)
 	d, err := reviewDoc(repo, currentBranch(repo), heads, a, rec, sc)

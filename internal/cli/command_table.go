@@ -90,6 +90,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			{"--max-home", text("SIZE"), "macOS VM route: warn at session end when the stored HOME exceeds SIZE (0 is off)"},
 			{"--branch", text("NAME"), "seed the workspace from this branch"},
 			{"--include", file("PATH"), "copy an untracked or ignored path into the workspace"},
+			{"--workspace", text("NAME"), "run in this workspace of the repo, with a clone and a HOME of its own, instead of the repo's own"},
 			{"--yolo", valueHint{}, "skip the tool's permission prompts"},
 			{"--fresh", valueHint{}, "discard the workspace and re-clone"},
 			{"--force", valueHint{}, "with --fresh, discard unimported work too, and do not ask (required without a terminal)"},
@@ -107,6 +108,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		operands: []valueHint{dir("repo")},
 		flags: []flagSpec{
 			{"--accept-risky", valueHint{}, "import despite changes to hooks or agent config (needs a terminal unless policy allows it)"},
+			{"--workspace", text("NAME"), "import this named workspace of the repo instead of the repo's own"},
 			{"--task", text("NAME"), "import the workspace of the repo's task NAME instead of the repo's own"},
 			{"--json", valueHint{}, "print the imported branches as one JSON object instead of the text report"},
 		},
@@ -116,6 +118,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		operands: []valueHint{dir("repo")},
 		flags: []flagSpec{
 			{"--branch", text("NAME"), "show this imported branch's commits and diff"},
+			{"--workspace", text("NAME"), "review the branches imported from this named workspace instead of the repo's own"},
 			{"--task", text("NAME"), "review the branches imported from the repo's task NAME instead of the repo's own"},
 			{"--json", valueHint{}, "print the branches, files and commits as JSON (no patch)"},
 		},
@@ -127,6 +130,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			{"--branch", text("NAME"), "an imported branch whose reviewed tip lands; repeat it to land a series behind one confirmation; " +
 				"without it, every branch that is ready lands as one series"},
 			{"--import", valueHint{}, "import the repo's workspace and print each ready branch's diff first"},
+			{"--workspace", text("NAME"), "the --branch after it, or what --import imports, is this named workspace's instead of the repo's own"},
 			{"--task", text("NAME"), "the --branch after it is one of the repo's task NAME instead of the repo's own"},
 			{"--new-branch", valueHint{}, "land into a new branch land/<issue numbers> made at the checked-out commit"},
 			{"--apply", valueHint{}, "stage the commit's changes for you to commit instead of merging it"},
@@ -139,6 +143,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		name: "outbox", advanced: true, summary: "list, show or file the session's issue drafts", usage: outboxUsage, parse: parseOutboxCommand,
 		operands: []valueHint{dir("repo")},
 		flags: []flagSpec{
+			{"--workspace", text("NAME"), "the drafts of this named workspace instead of the repo's own"},
 			{"--task", text("NAME"), "the drafts of the repo's task NAME instead of the repo's own"},
 			{"--lead", valueHint{}, "the drafts the repo's lead agent wrote, instead of the repo's own"},
 			{"--json", valueHint{}, "list the drafts as a JSON array"},
@@ -153,12 +158,14 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 	{
 		name: "sync", summary: "fetch the host's branch into the workspace", usage: syncUsage, parse: parseSyncCommand,
 		operands: []valueHint{dir("repo")},
-		flags:    []flagSpec{{"--branch", text("NAME"), "fetch NAME instead of the checked-out branch"}},
+		flags: []flagSpec{{"--branch", text("NAME"), "fetch NAME instead of the checked-out branch"},
+			{"--workspace", text("NAME"), "fetch into this named workspace instead of the repo's own"}},
 	},
 	{
 		name: "verify", summary: "run the policy verify command without an import", usage: verifyUsage, parse: parseVerifyCommand,
 		operands: []valueHint{dir("repo")},
 		flags: []flagSpec{{"--branch", text("NAME"), "verify this imported branch instead of HEAD"}, {"--task", text("NAME"), "with --branch: the branch imported from this task"},
+			{"--workspace", text("NAME"), "with --branch: the branch imported from this named workspace"},
 			{"--json", valueHint{}, "print the result as one JSON object; exit 1 when it flags the commit"},
 			{"--suggest", valueHint{}, "run nothing: print a verify line for policy.toml from the repo's justfile"}},
 	},
@@ -203,6 +210,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		name: "rm", summary: "delete a repo's workspaces and HOMEs", usage: rmUsage, parse: parseRmCommand,
 		operands: []valueHint{dir("repo|workspace")},
 		flags: []flagSpec{
+			{"--workspace", text("NAME"), "delete this named workspace of the repo instead of the repo's own"},
 			{"--force", valueHint{}, "delete even if unimported work is lost, and do not ask (required without a terminal)"},
 			{"--archive", dir("DIR"), "first save each workspace's branches, its tasks' too, as a git bundle in DIR; then delete as --force does"},
 		},
@@ -222,6 +230,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		operands: []valueHint{dir("repo|workspace")},
 		flags: []flagSpec{
 			{"--home", valueHint{}, "delete the repo's HOME instead; the clone stays"},
+			{"--workspace", text("NAME"), "clean this named workspace of the repo instead of the repo's own"},
 			{"--caches", valueHint{}, "also delete dependency caches"},
 			{"--lang", text("NAME[,NAME]..."), "languages to clean"},
 			{"--force", valueHint{}, "do not ask before deleting (required without a terminal)"},
@@ -315,27 +324,32 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		{
 			name: "log", summary: "print the gateway's audit log of a repo", usage: mcpLogUsage,
 			parse: parseMCPLog, operands: []valueHint{dir("repo")},
-			flags: []flagSpec{{"--task", text("NAME"), "the log of the repo's task NAME instead of the repo's own"}, {"--json", valueHint{}, "print the entries as a JSON array"}},
+			flags: []flagSpec{{"--workspace", text("NAME"), "the log of this named workspace instead of the repo's own"},
+				{"--task", text("NAME"), "the log of the repo's task NAME instead of the repo's own"}, {"--json", valueHint{}, "print the entries as a JSON array"}},
 		},
 		{
 			name: "queue", summary: "list the write calls sessions queued for you to confirm", usage: mcpQueueUsage,
 			parse: parseMCPQueue, operands: []valueHint{dir("repo")},
-			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}, {"--json", valueHint{}, "print the calls as a JSON array"}},
+			flags: []flagSpec{{"--workspace", text("NAME"), "the queue of this named workspace instead of the repo's own"},
+				{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}, {"--json", valueHint{}, "print the calls as a JSON array"}},
 		},
 		{
 			name: "show", summary: "print one queued call with its arguments as stored", usage: mcpShowUsage,
 			parse: parseMCPShow, operands: []valueHint{text("ID"), dir("repo")},
-			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}},
+			flags: []flagSpec{{"--workspace", text("NAME"), "the queue of this named workspace instead of the repo's own"},
+				{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}},
 		},
 		{
 			name: "file", summary: "run queued calls on the host after confirming each", usage: mcpFileUsage,
 			parse: parseMCPFile, operands: []valueHint{dir("repo")}, // then queued call IDs, which completion cannot offer
-			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}, {"--yes", valueHint{}, "answer yes for queued calls whose tool and definition are unchanged"}},
+			flags: []flagSpec{{"--workspace", text("NAME"), "the queue of this named workspace instead of the repo's own"},
+				{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}, {"--yes", valueHint{}, "answer yes for queued calls whose tool and definition are unchanged"}},
 		},
 		{
 			name: "drop", summary: "delete one queued call without running it", usage: mcpDropUsage,
 			parse: parseMCPDrop, operands: []valueHint{text("ID"), dir("repo")},
-			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}},
+			flags: []flagSpec{{"--workspace", text("NAME"), "the queue of this named workspace instead of the repo's own"},
+				{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}},
 		},
 	}},
 	{name: "schedule", advanced: true, summary: "unattended emu runs on a timer (macOS launchd)", usage: scheduleUsage, sub: []commandSpec{

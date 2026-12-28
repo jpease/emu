@@ -14,9 +14,9 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-const LandUsage = `usage: emu land [--json] [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]
-       emu land --import [--new-branch] [repo]
-       emu land [--json] --push [--task NAME] --branch NAME [repo]
+const LandUsage = `usage: emu land [--json] [--new-branch] [[--workspace NAME | --task NAME] --branch NAME ...] [--apply] [repo]
+       emu land --import [--workspace NAME] [--new-branch] [repo]
+       emu land [--json] --push [--workspace NAME | --task NAME] --branch NAME [repo]
        emu land --abort [repo]
 
 Brings reviewed commits into the checked-out branch, or with --push pushes one to your remote for a pull request,
@@ -25,9 +25,11 @@ once you confirm them in emu's own window (Touch ID or the login password); noth
   repo           the git repository (default: the one containing the current directory)
   --branch NAME  an imported branch to land (refs/agent/<slug>/NAME): its tip, as the window shows it. Given more
                  than once, the tips land in that order behind one confirmation: a series. With no --branch, emu
-                 land plans the series itself from what is ready
-  --import       import the repo's workspace first (as emu import), print the diff of each branch that is ready, then
+                 land plans the series itself from what is ready in every workspace of the repo
+  --import       import the repo's own workspace first (as emu import), or the one --workspace names, print the diff of each branch that is ready, then
                  open the window. Stops at a blocked import and at a verify that flags a branch. Takes no --branch
+  --workspace NAME  the --branch after it is one imported from the workspace emu run --workspace NAME made, not from
+                 the repo's own; with a single --branch it may also come after it
   --task NAME    the --branch after it is a branch of the repo's task NAME (refs/agent/<task workspace>/NAME), not of
                  the repo's own workspace; with a single --branch it may also come after it
   --new-branch   once you confirm, create branch land/<issue numbers> at the checked-out commit, switch to it and
@@ -54,32 +56,43 @@ type LandOptions struct {
 	// (NewBranchName, SwitchNewBranch).
 	NewBranch bool
 	JSON      bool // --json: write a LandDoc instead of text
+
+	Workspace repopkg.WorkspaceName // --workspace with --import: the workspace to import
 }
 
-// LandBranch is one --branch of emu land, with the --task that names its task (nil: the repo's own workspace).
+// LandBranch is one --branch of emu land, with the --task or --workspace that names its workspace (neither: the repo's
+// own).
 type LandBranch struct {
-	Task   *repopkg.TaskName
+	landFrom
 	Branch repopkg.BranchName
 }
 
-// ParseLand parses `emu land [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]`, `emu land --import
-// [--new-branch] [repo]`, `emu land --push [--task NAME] --branch NAME [repo]` and `emu land --abort [repo]`, flags in
-// any position. A --task names the task of the --branch after it; with a single --branch it may come after it too. The
-// branch is a flag, never an operand, so no name a session chose is read as a flag.
+// landFrom is the workspace a --task or --workspace names for the --branch after it.
+type landFrom struct {
+	Task      *repopkg.TaskName
+	Workspace repopkg.WorkspaceName
+}
+
+// Own says that f names the repo's own workspace.
+func (f landFrom) Own() bool { return f == landFrom{} }
+
+// ParseLand parses LandUsage's command lines, flags in any position. A --task or --workspace names the workspace of the
+// --branch after it; with a single --branch it may come after it too. The branch is a flag, never an operand, so no name
+// a session chose is read as a flag.
 func ParseLand(args []string) (LandOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
 	o := LandOptions{RepoArg: ".", JSON: asJSON}
 	switches := map[string]*bool{"--apply": &o.Apply, "--push": &o.Push, "--new-branch": &o.NewBranch, "--abort": &o.Abort, "--import": &o.Import}
 	var pos []string
-	var task *repopkg.TaskName
+	var from landFrom
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case a == "--branch" || a == "--task":
+		case a == "--branch" || a == "--task" || a == "--workspace":
 			if i+1 >= len(args) {
 				return LandOptions{}, sys.UsageError{Msg: a + " needs a value"}
 			}
 			i++
-			if err := o.setValue(a, args[i], &task); err != nil {
+			if err := o.setValue(a, args[i], &from); err != nil {
 				return LandOptions{}, err
 			}
 		case switches[a] != nil:
@@ -92,7 +105,7 @@ func ParseLand(args []string) (LandOptions, error) {
 			pos = append(pos, a)
 		}
 	}
-	if err := o.trailingTask(task); err != nil {
+	if err := o.trailingFrom(from); err != nil {
 		return LandOptions{}, err
 	}
 	if len(pos) > 1 {
@@ -104,17 +117,24 @@ func ParseLand(args []string) (LandOptions, error) {
 	return o, o.check()
 }
 
-// trailingTask gives task, a --task no --branch came after, to the single --branch before it, as emu land took it
-// before a series; in a series it is refused.
-func (o *LandOptions) trailingTask(task *repopkg.TaskName) error {
-	if task == nil {
+// trailingFrom gives from, a --task or --workspace no --branch came after, to the single --branch before it, as emu land
+// took it before a series, and a --workspace to --import; anywhere else it is refused.
+func (o *LandOptions) trailingFrom(from landFrom) error {
+	switch {
+	case from.Own():
 		return nil
+	case o.Import && len(o.Branches) == 0 && from.Task == nil:
+		o.Workspace = from.Workspace
+		return nil
+	case len(o.Branches) != 1 || !o.Branches[0].Own():
+		return misplacedFrom()
 	}
-	if len(o.Branches) != 1 || o.Branches[0].Task != nil {
-		return sys.UsageError{Msg: "--task NAME goes before the --branch it names"}
-	}
-	o.Branches[0].Task = task
+	o.Branches[0].landFrom = from
 	return nil
+}
+
+func misplacedFrom() error {
+	return sys.UsageError{Msg: "--task NAME or --workspace NAME goes before the --branch it names"}
 }
 
 // check refuses a combination of options emu land does not take.
@@ -142,9 +162,9 @@ func (o LandOptions) checkRepeats() error {
 	return nil
 }
 
-// same reports whether c names the same branch of the same workspace (the repo's own, or the same task's) as b.
+// same reports whether c names the same branch of the same workspace as b.
 func (b LandBranch) same(c LandBranch) bool {
-	return c.Branch == b.Branch && (c.Task == nil) == (b.Task == nil) && (c.Task == nil || *c.Task == *b.Task)
+	return c.Branch == b.Branch && c.Workspace == b.Workspace && (c.Task == nil) == (b.Task == nil) && (c.Task == nil || *c.Task == *b.Task)
 }
 
 // checkPush refuses what --push does not take with it: --apply, --new-branch, or other than one --branch.
@@ -158,25 +178,31 @@ func (o LandOptions) checkPush() error {
 	return nil
 }
 
-// setValue takes the value of --branch or --task; a --task waits in *task for the --branch after it.
-func (o *LandOptions) setValue(flag, v string, task **repopkg.TaskName) error {
-	if flag == "--task" {
-		if *task != nil {
-			return sys.UsageError{Msg: "--task NAME goes before the --branch it names"}
+// setValue takes the value of --branch, --task or --workspace; the last two wait in *from for the --branch after them.
+func (o *LandOptions) setValue(flag, v string, from *landFrom) error {
+	if flag != "--branch" {
+		if !from.Own() {
+			return misplacedFrom()
 		}
-		n, err := repopkg.ParseTaskName(v)
+		var err error
+		if flag == "--workspace" {
+			from.Workspace, err = repopkg.ParseWorkspaceName(v)
+		} else {
+			var n repopkg.TaskName
+			n, err = repopkg.ParseTaskName(v)
+			from.Task = &n
+		}
 		if err != nil {
 			return sys.UsageError{Msg: err.Error()}
 		}
-		*task = &n
 		return nil
 	}
 	b, err := repopkg.ParseBranchName(v)
 	if err != nil {
 		return sys.UsageError{Msg: err.Error()}
 	}
-	o.Branches = append(o.Branches, LandBranch{Task: *task, Branch: b})
-	*task = nil
+	o.Branches = append(o.Branches, LandBranch{landFrom: *from, Branch: b})
+	*from = landFrom{}
 	return nil
 }
 
@@ -308,7 +334,7 @@ type ConfirmVerify struct {
 }
 
 // LandTarget is the imported branch a landing takes its commit from: Branch under refs/agent/<Slug>/ in the repo at
-// Root, from the repo's own workspace (Slug is Parent, Task "") or from task Task's.
+// Root, from the repo's own workspace (Slug is Parent, Task ""), a named one (Task "") or task Task's.
 type LandTarget struct {
 	Root    string
 	Parent  repopkg.Slug
@@ -322,6 +348,20 @@ type LandTarget struct {
 
 func (t LandTarget) ref() string { return "refs/agent/" + t.Slug.String() + "/" + t.Branch }
 
+// name is the named workspace t's branch is from, the zero name for the repo's own and a task's.
+func (t LandTarget) name() repopkg.WorkspaceName {
+	n, _ := repopkg.NameOfSlug(t.Slug, t.Parent)
+	return n
+}
+
+// from is the option that names t's workspace in a command line, with its leading space; "" for the repo's own.
+func (t LandTarget) from() string {
+	if t.Task != "" {
+		return " --task " + t.Task
+	}
+	return t.name().Flag()
+}
+
 func (t LandTarget) mode() string {
 	if t.Apply {
 		return workspace.LandApply
@@ -331,20 +371,13 @@ func (t LandTarget) mode() string {
 
 // reviewTry is the emu review command that shows the target branch and records its tip as reviewed.
 func (t LandTarget) reviewTry() string {
-	task := ""
-	if t.Task != "" {
-		task = "--task " + t.Task + " "
-	}
-	return "emu review " + task + "--branch " + sys.ShellQuote(t.Branch) + repoSuffix(t.RepoArg)
+	return "emu review" + t.from() + " --branch " + sys.ShellQuote(t.Branch) + repoSuffix(t.RepoArg)
 }
 
-// landArgs is t as emu land's arguments: --apply if it stages, the --task that names its task, if any, and its
-// --branch.
+// landArgs is t as emu land's arguments: --apply if it stages, the --task or --workspace that names its
+// workspace, if any, and its --branch.
 func (t LandTarget) landArgs() string {
-	args := "--branch " + sys.ShellQuote(t.Branch)
-	if t.Task != "" {
-		args = "--task " + t.Task + " " + args
-	}
+	args := strings.TrimPrefix(t.from()+" --branch "+sys.ShellQuote(t.Branch), " ")
 	if t.Apply {
 		args = "--apply " + args
 	}
@@ -545,11 +578,8 @@ func landHead(t LandTarget, v Verification) (head, bool, error) {
 		}
 		return h, rec.reviewedSHA(h.branch) == h.sha, nil
 	}
-	list := "emu review" + repoSuffix(t.RepoArg)
-	if t.Task != "" {
-		list = "emu review --task " + t.Task + repoSuffix(t.RepoArg)
-	}
-	return head{}, false, sys.Refuse(fmt.Sprintf("no imported branch %s under %s/*", sys.SanitizeLine(t.Branch), ns), list)
+	return head{}, false, sys.Refuse(fmt.Sprintf("no imported branch %s under %s/*", sys.SanitizeLine(t.Branch), ns),
+		"emu review"+t.from()+repoSuffix(t.RepoArg))
 }
 
 // checkHostTree is the checked-out branch of repo and its commit, once the host tree is known to be clean: HEAD on a

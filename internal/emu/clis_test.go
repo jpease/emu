@@ -30,7 +30,7 @@ type stopAtDoctor struct{ withDefaults }
 func (stopAtDoctor) Doctor(context.Context, repo.Path, sys.Size) error { return errStopRun }
 
 // noLand is a LandFlow for a run that never gets to its end.
-func noLand(string) error { return errors.New("landed") }
+func noLand(string, repo.WorkspaceName) error { return errors.New("landed") }
 
 // Only an attended emu run checks its tool's CLI: runIn without a LandFlow (emu task's RunTask, emu doctor's RunTrial)
 // goes on to the session without it.

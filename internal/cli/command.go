@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -217,7 +218,12 @@ func parseLandCommand(args []string) (Command, error) {
 }
 
 func parseSyncCommand(args []string) (Command, error) {
+	args, name, err := repo.TakeWorkspace(args, nil)
+	if err != nil {
+		return nil, err
+	}
 	o, err := repo.ParseSync(args)
+	o.Workspace = name
 	return syncCommand(o), err
 }
 
@@ -355,20 +361,35 @@ func (o runCommand) ExecSession(ctx context.Context, c *config.Config) error {
 	_, span := sys.StartSpan(ctx, spanReapCheck)
 	warnReapNotLoaded(c.StateDir)
 	span.End(nil)
-	err := emu.Run(ctx, c, o.RunOptions, func(repoArg string) error { return landCommand{RepoArg: repoArg, Import: true}.Exec(c) })
+	err := emu.Run(ctx, c, o.RunOptions, func(repoArg string, name repo.WorkspaceName) error {
+		return landCommand{RepoArg: repoArg, Workspace: name, Import: true}.Exec(c)
+	})
 	_, span = sys.StartSpan(driver.ToolExited(ctx), spanOutboxOffer)
-	afterSession(c, o.RepoArg, err, sys.StdConsole())
+	afterSession(c, o.RepoArg, o.Workspace, err, sys.StdConsole())
 	span.End(nil)
 	return err
 }
 
 // resumesSchedules is whether a successful import o ends a schedule's refused-import pause: a schedule imports the
-// repo's own workspace, so a task's import deals with nothing it refused.
-func resumesSchedules(o importCommand) bool { return o.Task == nil }
+// repo's own workspace, so a task's or a named workspace's import deals with nothing it refused.
+func resumesSchedules(o importCommand) bool {
+	return o.Task == nil && o.Workspace == (repo.WorkspaceName{})
+}
+
+// noteOwn says which workspace a command on the repo at arg uses when it names none and the repo has others.
+func noteOwn(c *config.Config, arg string, name repo.WorkspaceName, task *repo.TaskName) {
+	if name != (repo.WorkspaceName{}) || task != nil {
+		return
+	}
+	if root, err := repo.ResolveRepo(context.Background(), arg); err == nil {
+		workspace.NoteOwn(context.Background(), c, root)
+	}
+}
 
 // Exec imports, then, for an import of the repo's own workspace, lets the schedules of that repo that a refused import
 // paused run again: the owner has dealt with what the import refused.
 func (o importCommand) Exec(c *config.Config) error {
+	noteOwn(c, o.RepoArg, o.Workspace, o.Task)
 	if err := emu.Import(c, importer.ImportOptions(o)); err != nil || !resumesSchedules(o) {
 		return err
 	}
@@ -377,9 +398,20 @@ func (o importCommand) Exec(c *config.Config) error {
 	}
 	return nil
 }
-func (o syncCommand) Exec(c *config.Config) error   { return emu.Sync(c, repo.SyncOptions(o)) }
-func (o verifyCommand) Exec(c *config.Config) error { return emu.Verify(c, importer.VerifyOptions(o)) }
+func (o syncCommand) Exec(c *config.Config) error {
+	noteOwn(c, o.RepoArg, o.Workspace, nil)
+	return emu.Sync(c, repo.SyncOptions(o))
+}
+func (o verifyCommand) Exec(c *config.Config) error {
+	if o.Branch != nil { // HEAD is the host's
+		noteOwn(c, o.RepoArg, o.Workspace, o.Task)
+	}
+	return emu.Verify(c, importer.VerifyOptions(o))
+}
 func (o landCommand) Exec(c *config.Config) error {
+	if o.Import || slices.ContainsFunc(o.Branches, importer.LandBranch.Own) {
+		noteOwn(c, o.RepoArg, o.Workspace, nil)
+	}
 	tasks := func(root repo.Path) (importer.Landables, error) {
 		h, err := task.StdHost(c)
 		if err != nil {
@@ -388,7 +420,11 @@ func (o landCommand) Exec(c *config.Config) error {
 		return h.Landable(root, time.Now())
 	}
 	if o.Import {
-		return emu.ImportAndLand(c, importer.LandOptions(o), tasks, func(root repo.Path) { schedule.ClearRefused(c.StateDir, root.String()) })
+		return emu.ImportAndLand(c, importer.LandOptions(o), tasks, func(root repo.Path) {
+			if resumesSchedules(importCommand{Workspace: o.Workspace}) {
+				schedule.ClearRefused(c.StateDir, root.String())
+			}
+		})
 	}
 	return emu.Land(c, importer.LandOptions(o), tasks)
 }

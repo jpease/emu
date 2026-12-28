@@ -278,11 +278,12 @@ func (u Use) WarnsFor(net proxy.NetProfile) bool {
 	return net != proxy.NetLLM && (u.Narrowest == proxy.NetLLM || u.GitHub)
 }
 
-// TaintWarning is what emu run prints when Use.WarnsFor holds for the HOME, the clone or both; "" for neither.
-func TaintWarning(home, clone bool) string {
+// TaintWarning is what emu run in the workspace name prints when Use.WarnsFor holds for the HOME, the clone or both; ""
+// for neither.
+func TaintWarning(home, clone bool, name repo.WorkspaceName) string {
 	const used = " used by a session on untrusted input\n"
 	const kept = "  its git config, hooks and build output are still there\n"
-	dropHome, dropClone := sys.TryLine("emu clean --home"), sys.TryLine("emu run --fresh")
+	dropHome, dropClone := sys.TryLine("emu clean --home"+name.Flag()), sys.TryLine("emu run --fresh"+name.Flag())
 	switch {
 	case home && clone:
 		return "this workspace and its HOME were" + used + kept + dropHome + "\n" + dropClone

@@ -8,6 +8,7 @@ import (
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 // acceptanceOf is what an import of root lets through: the host policy's accept_risky_paths and context paths for
@@ -38,8 +39,8 @@ func precheckPolicy(ctx context.Context, c *config.Config, root repopkg.Path) (*
 }
 
 // Review is emu review, with the paths the host policy accepts shown as emu import showed them, and the result of the
-// repo's verify command for each branch tip. With --task it reviews the branches of that task's workspace; run in a
-// linked worktree, the task is its main checkout's (D-240).
+// repo's verify command for each branch tip. With --workspace it reviews the branches of that named workspace,
+// with --task those of that task's; run in a linked worktree, the task is its main checkout's (D-240).
 func Review(c *config.Config, o importer.ReviewOptions) error {
 	p, err := policy.Load(c)
 	if err != nil {
@@ -47,8 +48,11 @@ func Review(c *config.Config, o importer.ReviewOptions) error {
 	}
 	return importer.Review(o, func(root string) importer.Acceptance { return acceptanceOf(p, root, false) },
 		func(root string, slug repopkg.Slug) importer.Verification { return verificationOf(c, p, root, slug) },
-		func(root repopkg.Path, name repopkg.TaskName) (repopkg.Slug, error) {
-			t, err := findTask(c, root, name)
+		func(root repopkg.Path, o importer.ReviewOptions) (repopkg.Slug, error) {
+			if o.Task == nil {
+				return workspace.SlugOf(c, root, o.Workspace)
+			}
+			t, err := findTask(c, root, *o.Task)
 			return t.Slug, err
 		})
 }

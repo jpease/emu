@@ -6,6 +6,7 @@ any directory inside the repo given as a path. Outside a work tree, or in a bare
 
 Contents:
 
+- [A second session on one repo](#a-second-session-on-one-repo)
 - [Options](#options)
 - [Idle timeout](#idle-timeout)
 - [Sessions at a terminal](#sessions-at-a-terminal)
@@ -21,11 +22,32 @@ A worktree without its own `[repo]` table uses its main repo's (see [Policy file
 `git worktree add ../app-feat feat` gives `feat` its own workspace with the same image and policy. Tasks are recorded
 under the main checkout (see [Linked worktrees](delegated-tasks.md#linked-worktrees)).
 
+## A second session on one repo
+
+One session runs in a workspace at a time. `emu run --workspace NAME` runs another at once, in a workspace of its own:
+
+```sh
+emu run claude                     # the repo's own workspace
+emu run --workspace two claude     # at the same time, in workspace two
+emu import --workspace two         # its work comes back as refs/agent/<its slug>/*
+```
+
+- The first run with a name makes the workspace. It has its own clone, and its own HOME without logins. Later runs with
+  the name resume it. A tool with a [shared login](logging-in.md) needs no login there.
+- NAME is 1 to 32 lowercase letters, digits and single hyphens.
+- At a terminal, `emu run` on a busy workspace offers a free one, named by a number from 2 up. Without a terminal, or
+  with `--no-input`, it refuses and names the flag. With `--fresh` it refuses too.
+- VM slots, the memory caps and the disk floor count the session like any other.
+- A schedule uses the repo's own workspace. `emu schedule add` refuses `--workspace`.
+
+The other commands take the same flag ([Named workspaces](workspaces.md#named-workspaces)). To work on two branches of
+the host repo, use a linked worktree instead: each has a workspace of its own without a flag.
+
 ## Options
 
 Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `--timeout 8h`,
 `--idle-timeout DUR|off`, `--min-free 10g`, `--max-build 5g`, `--max-home 1g`, `--fresh [--force]`,
-`--branch NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
+`--branch NAME`, `--workspace NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
 
 - **`--mem` and `--timeout`** must be above zero. `--mem` takes a whole number with an m, g or t suffix (bare is MiB), `--timeout` one with an s, m
   or h suffix (bare is seconds). On a Mac with less than 16 GB of memory the default `--mem` is
@@ -43,7 +65,7 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
   pins in use offers to rebuild it. Declined, or without a terminal, the session refuses, naming the command. On the
   Linux VM route the rebuild takes many minutes. See [Stale images](images.md#stale-images).
 - **Defaults from policy:** the [policy file](policy-file.md) can set per-user and per-repo defaults for every option
-  except `--branch`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`,
+  except `--branch`, `--workspace`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`,
   `--pr`, `--issues` and `--publish`. A flag always wins. `--include` and `--publish` add to the policy `include` and
   `publish` lists. No policy key sets `--yolo` for `emu run` or a schedule (tasks use `task_yolo`).
 
@@ -280,7 +302,7 @@ tabs in one-line fields show as `\n`, `\r`, `\t`; bidi and invisible characters 
 
 The shapes:
 
-- **`emu import --json`:** `{"imported", "repo", "current", "branches", "allowed_actions"}`. No text report is
+- **`emu import --json`:** `{"imported", "repo", "workspace_name", "current", "branches", "allowed_actions"}`. No text report is
   printed.
   - It is the `emu review --json` document ([Reviewing imported work](review.md)), read right after the refs were
     written: each branch `state` is `imported`, and `verify`/`verify_result` come from this import's run (or a stored
@@ -291,7 +313,7 @@ The shapes:
   - A failure before the branches are known (a bad bundle, no workspace) prints no document.
   - An import from two [routes](#routes) prints one document with the branches of both. `imported` is `false` when
     either failed, and each branch's `state` says whether it was written.
-- **`emu verify --json`:** `{"repo", "branch", "imported", "commit", "flagged", "verify", "allowed_actions", "untrusted"}`.
+- **`emu verify --json`:** `{"repo", "workspace_name", "branch", "imported", "commit", "flagged", "verify", "allowed_actions", "untrusted"}`.
   - `verify` is the object `emu review --json` prints as a branch's `verify`, with `"manual": true`. It holds
     `state` (`passed`, `failed`, `timed_out` or `could_not_start`), `exit`, `duration_ms`, `timed_out`, `reason`,
     the whole kept `output`, `base` and `baseline`. `exit` is the command's own status, or 125 or the client's
@@ -301,7 +323,8 @@ The shapes:
   - `allowed_actions` are the branch's next steps as `emu review --json` lists them (`[]` for HEAD).
   - A command that was not run at all is a refusal, with no document.
 - **`emu land --json`:** `{"repo", "into", "landed", "pushed", "stopped", "recovery", "combined_verify", "left_out", "pr_draft", "pr_draft_error", "allowed_actions", "untrusted"}`.
-  - `landed` lists each commit that landed, in order: `{"branch", "task", "commit", "mode", "result", "untrusted"}`.
+  - `landed` lists each commit that landed, in order: `{"branch", "task", "workspace_name", "commit", "mode", "result", "untrusted"}`.
+    `workspace_name` is the [named workspace](workspaces.md#named-workspaces) it came from, `""` for the repo's own.
     `mode` is `merge` or `apply`. `result` is the checked-out branch's commit after a merge, and `null` for
     `--apply`, which stages the changes and leaves HEAD.
   - `pushed` is `null` unless `emu land --push` pushed the commit (or found it pushed already). Then it is
@@ -319,7 +342,7 @@ The shapes:
     the object `emu review --json` prints for a branch's verify, its base (the checked-out tip) in `verify.base` and
     its output marked untrusted. `verify.commit` is a stand-in commit with that tree, which no ref holds.
   - `left_out` is `[]` unless `emu land` ran with no `--branch`. Then it lists each branch it left out of the series
-    it planned: `{"task", "branch", "commit", "reason", "detail", "paths", "fix", "untrusted"}`. `reason` is
+    it planned: `{"task", "workspace_name", "branch", "commit", "reason", "detail", "paths", "fix", "untrusted"}`. `reason` is
     `landed`, `pushed`, `published`, `unchanged`, `superseded`, `task_queued`, `task_running`,
     `flagged_base_passed`, `quarantined`, `conflict`, `changes_nothing`, `uncommitted_snapshot` or
     `unreadable`; `paths` are a conflict's paths, and `fix` its `emu task send ... --base` action for a task's branch,

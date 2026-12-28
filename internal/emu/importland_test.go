@@ -201,7 +201,7 @@ func TestOfferLand(t *testing.T) {
 		var ran []string
 		tc.con.In, tc.con.Out = strings.NewReader(tc.answer), &out
 		stderr := captureStderr(t, func() {
-			offerLand(root, func() { ran = append(ran, "unlock") }, tc.st, tc.con, func(repoArg string) error {
+			offerLand(root, repopkg.WorkspaceName{}, func() { ran = append(ran, "unlock") }, tc.st, tc.con, func(repoArg string, _ repopkg.WorkspaceName) error {
 				ran = append(ran, "land "+repoArg)
 				return errors.New("boom")
 			})

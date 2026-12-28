@@ -356,10 +356,12 @@ func startBundle(bundle *exec.Cmd) (*os.File, error) {
 
 // VerifyTry is the command that runs job again by hand: emu verify on the same branch of the same repo.
 func VerifyTry(job importer.VerifyJob) string {
-	if own, err := repo.SlugOf(repo.Path{Root: job.Repo}); err != nil || own != job.Slug {
+	own := repo.SlugAt(job.Repo)
+	name, named := repo.NameOfSlug(job.Slug, own)
+	if job.Slug != own && !named {
 		return "emu verify --help" // a task's workspace: its emu verify needs the task's name, which the job lacks
 	}
-	try := "emu verify"
+	try := "emu verify" + name.Flag()
 	if branch, ok := strings.CutPrefix(job.Ref, "refs/agent/"+job.Slug.String()+"/"); ok {
 		try += " --branch " + sys.ShellQuote(branch)
 	}

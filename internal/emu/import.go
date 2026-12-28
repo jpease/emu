@@ -20,7 +20,7 @@ import (
 )
 
 // Import brings an agent workspace's commits back into the host repo as refs/agent/<slug>/*: the repo's own
-// workspace, or with --task one of its tasks', on every route that holds one. It holds the workspace lock, so it is
+// workspace, with --workspace a named one or with --task one of its tasks', on every route that holds one. It holds the workspace lock, so it is
 // refused while another emu command uses the workspace.
 func Import(c *config.Config, o importer.ImportOptions) error {
 	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
@@ -28,7 +28,7 @@ func Import(c *config.Config, o importer.ImportOptions) error {
 		return err
 	}
 	c = tickConfig(c, root)
-	slug, err := repopkg.SlugOf(root)
+	slug, err := workspace.SlugOf(c, root, o.Workspace)
 	if err != nil {
 		return err
 	}
@@ -148,6 +148,7 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 		return err
 	}
 	merged := importer.MergeImportDocs(docs)
+	merged.WorkspaceName = repopkg.NameIn(repo, slug).String()
 	merged.Imported = merged.Imported && err == nil // a route that failed before its branches were known has no document
 	if werr := sys.WriteJSON(doc, merged); err == nil {
 		err = werr
@@ -211,13 +212,14 @@ func (im routeImport) from(d driver.Driver, idle workspace.Idle, own bool) error
 	return err
 }
 
-// withOwner is v for whose workspace slug is: a task's, which it names, or that of the repo at root itself, whose
-// conversation on src's route the owner resumes.
+// withOwner is v for whose workspace slug is: a task's, which it names, or one of the repo at root's own and named ones,
+// whose conversation on src's route the owner resumes.
 func withOwner(c *config.Config, root repopkg.Path, slug repopkg.Slug, src importer.Source, v importer.Verification) importer.Verification {
 	if t, ok := workspace.TaskOf(c, slug); ok {
 		v.Task = t.Name.String()
 		return v
 	}
+	v.Workspace = repopkg.NameIn(root.String(), slug)
 	v.Resume = func(text string) string { return resumeCommand(c, root, slug, src, text) }
 	return v
 }
@@ -229,7 +231,7 @@ func importAcceptance(p *policy.Policy, repo string, slug repopkg.Slug, acceptRi
 	a := acceptanceOf(p, repo, acceptRisky)
 	a.MaxNewBytes = limit
 	if d.Kind().VM() {
-		a.Retry = "importing again cannot fix this: start another session, then import\n" + sys.TryLine("emu run")
+		a.Retry = "importing again cannot fix this: start another session, then import\n" + sys.TryLine("emu run"+repopkg.NameIn(repo, slug).Flag())
 	}
 	a.Override = AcceptRiskyOverride(sys.StdConsole(), p, repo)
 	a.LFS = func(ctx context.Context, oids []string, w io.Writer) error { return d.ExportLFS(ctx, slug, oids, w) }

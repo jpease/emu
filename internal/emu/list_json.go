@@ -43,6 +43,8 @@ type WorkspaceDoc struct {
 	// (docs/design/host-tasks.md section 4.3); both are "" for a repo's own workspace.
 	Task   string `json:"task"`
 	Parent string `json:"parent"`
+	// WorkspaceName is what --workspace takes when the workspace is a named one (Parent is then set too); "" otherwise.
+	WorkspaceName string `json:"workspace_name"`
 	// Branches is where each branch imported from the workspace stands (importer.BranchStates); [] when none is
 	// imported or the repo is unknown or unreadable.
 	Branches []importer.BranchStatus `json:"branches"`
@@ -128,10 +130,10 @@ func buildListDoc(inv workspace.Inventory, states []workspace.WorkState, images 
 		Notes:        append([]string{}, inv.Notes...),
 	}
 	for i, w := range inv.WS {
-		wd := WorkspaceDoc{Route: string(w.Kind), Workspace: w.Slug.String(), Repo: w.Repo, Task: w.Task, Parent: w.Parent.String(),
+		wd := WorkspaceDoc{Route: string(w.Kind), Workspace: w.Slug.String(), Repo: w.Repo, Task: w.Task, Parent: w.Parent.String(), WorkspaceName: w.Name.String(),
 			Branches:   []importer.BranchStatus{},
 			Unimported: UnimportedDoc{states[i].Commits, states[i].Dirty, states[i].Unknown, states[i].Nested}}
-		wd.AllowedActions = workspaceActions(w.Repo, w.Task, states[i])
+		wd.AllowedActions = workspaceActions(w, states[i])
 		if w.Sized {
 			n := int64(w.Size)
 			wd.SizeBytes = &n
@@ -148,20 +150,15 @@ func buildListDoc(inv workspace.Inventory, states []workspace.WorkState, images 
 	return d
 }
 
-// workspaceActions is what a lead agent may run next for the workspace of repo: bring its work back when it holds
+// workspaceActions is what a lead agent may run next for w: bring its work back when it holds
 // work emu import can bring back or that cannot be measured (the command a refusal of rm or --fresh names), and read
-// what was imported. Never an override. A workspace whose repo is unknown has none: no command can name it. A task's
-// workspace (task is its name) is addressed with --task, as the repo's own would be without.
-func workspaceActions(repo, task string, s workspace.WorkState) []sys.Action {
+// what was imported. Never an override. A workspace whose repo is unknown has none: no command can name it.
+func workspaceActions(w workspace.Info, s workspace.WorkState) []sys.Action {
 	acts := []sys.Action{}
-	if repo == "" {
+	if w.Repo == "" {
 		return acts
 	}
-	var opt []string
-	if task != "" {
-		opt = []string{"--task", task}
-	}
-	cmd := func(verb string) []string { return append(append([]string{"emu", verb}, opt...), repo) }
+	cmd := func(verb string) []string { return append(append([]string{"emu", verb}, w.Args()...), w.Repo) }
 	if s.Importable() || s.Unknown != "" {
 		acts = append(acts, sys.NewOwnerAction("import", cmd("import")...))
 	}

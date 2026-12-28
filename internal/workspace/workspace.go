@@ -75,6 +75,8 @@ type Info struct {
 	// slug of the repo it belongs to; both are zero for a repo's own workspace.
 	Task   string
 	Parent repo.Slug
+	// Name is the workspace's name when it is a named one (DECISIONS D-725); Parent is then set too.
+	Name repo.WorkspaceName
 	// HostHead is the host commit the clone was last seeded or synced at, as the record holds it; "" when not recorded.
 	HostHead string
 }
@@ -106,14 +108,31 @@ func WithRecords(ws []Info, recs map[repo.Slug]wsRecord) []Info {
 	return out
 }
 
-// WithTasks marks each of ws that is a task workspace with its task's name and repo.
-func WithTasks(ws []Info, tasks map[repo.Slug]Task) []Info {
+// WithOwners marks each of ws that is a task workspace with its task's name and repo, and each named workspace with its
+// name and repo.
+func WithOwners(ws []Info, tasks map[repo.Slug]Task) []Info {
 	for i, w := range ws {
 		if t, ok := tasks[w.Slug]; ok {
 			ws[i].Task, ws[i].Parent = t.Name.String(), t.Parent
+			continue
+		}
+		if w.Repo == "" {
+			continue
+		}
+		parent := repo.SlugAt(w.Repo)
+		if n, ok := repo.NameOfSlug(w.Slug, parent); ok {
+			ws[i].Name, ws[i].Parent = n, parent
 		}
 	}
 	return ws
+}
+
+// Args are the options that name w in a command on its repo; none for the repo's own workspace.
+func (w Info) Args() []string {
+	if w.Task != "" {
+		return []string{"--task", w.Task}
+	}
+	return w.Name.Args()
 }
 
 func (w Info) SizeText() string {

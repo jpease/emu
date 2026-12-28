@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/foldpath"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -422,10 +423,11 @@ func Changed(prev, now Manifest, seeded []string) []string {
 }
 
 // Unchecked says that the tree could not be read for its manifest, because of err. A session can bring that about, so it
-// reads as a change at every start until the reading succeeds; the stored manifest stays for that comparison.
-func (t *Tree) Unchecked(out io.Writer, err error) {
+// reads as a change at every start until the reading succeeds; the stored manifest stays for that comparison. name is the
+// workspace the tree belongs to.
+func (t *Tree) Unchecked(out io.Writer, name repo.WorkspaceName, err error) {
 	sys.Say(out, sys.WarnLine, "%v", err)
-	sys.Say(out, sys.NoteLine, "%s: %s\n%s", t.name, t.uncheck, sys.TryLine(t.reset))
+	sys.Say(out, sys.NoteLine, "%s: %s\n%s", t.name, t.uncheck, sys.TryLine(t.reset+name.Flag()))
 }
 
 // Report prints one line for each watched file in the tree that changed since the last session start on route kind, and
