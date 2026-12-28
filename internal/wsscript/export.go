@@ -26,7 +26,8 @@ package wsscript
 // prerequisites, which git bundle verify on the host requires the repo to hold; both walks ignore replace refs, so the
 // prerequisites are the parents the packed commits name. The script writes the bundle itself because git bundle create
 // leaves out a branch whose tip the haves reach (import would then delete that branch's ref) and refuses a bundle with
-// nothing new. The pack is not thin: the pack the host keeps from a thin one also holds a copy of every delta base,
+// nothing new. In a clone whose history is cut, the parents left out are prerequisites of a cut commit it packs. The pack
+// is not thin: the pack the host keeps from a thin one also holds a copy of every delta base,
 // which would break sys.ImportBudget's premise that it is the bundle's size.
 const ExportScript = `
 set -e
@@ -116,6 +117,10 @@ emu_bundle() {
   if [ "$f" = sha1 ]; then echo '# v2 git bundle'; else printf '# v3 git bundle\n@object-format=%s\n' "$f"; fi
   GIT_NO_REPLACE_OBJECTS=1 git rev-list --boundary --stdin < "$tmp/revs" | sed -n '/^-/p'
   [ "${PIPESTATUS[0]}" = 0 ] || return
+  if [ -s .git/shallow ]; then
+    GIT_NO_REPLACE_OBJECTS=1 git rev-list --stdin < "$tmp/revs" | grep -Fxf .git/shallow |
+      while read -r f; do git cat-file commit "$f" | sed -n '/^$/q;s/^parent /-/p'; done | LC_ALL=C sort -u
+  fi
   cat "$tmp/heads" && echo &&
     GIT_NO_REPLACE_OBJECTS=1 git pack-objects --stdout -q --delta-base-offset --revs < "$tmp/revs"
 }

@@ -36,12 +36,22 @@ func headFixture(t *testing.T) (c *config.Config, root repopkg.Path, slug repopk
 	return c, root, slug, first, commit
 }
 
+// cloned is the clone a run made of committed work, nil when it made none.
+func cloned(seeded bool) *newClone {
+	if !seeded {
+		return nil
+	}
+	return &newClone{}
+}
+
 func TestNoteHostHead(t *testing.T) {
 	c, root, slug, first, commit := headFixture(t)
 	ctx := context.Background()
 	o := &driver.RunOptions{}
 	note := func(prev string, seeded bool) string {
-		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, workspace.KindMacOS, hostHead(ctx, root), prev, seeded) })
+		return captureStderr(t, func() {
+			noteHostHead(ctx, c, o, root, slug, workspace.KindMacOS, hostHead(ctx, root), prev, cloned(seeded))
+		})
 	}
 	recorded := func() string {
 		head := workspace.HostHead(c, slug, workspace.KindMacOS)
@@ -166,7 +176,7 @@ func (r *landRepo) resumeNote(t *testing.T, prev string) string {
 	ctx := context.Background()
 	root := repopkg.Path{Root: r.host}
 	return captureStderr(t, func() {
-		noteHostHead(ctx, r.c, &driver.RunOptions{}, root, repopkg.SlugFor(r.host), workspace.KindMacOS, hostHead(ctx, root), prev, false)
+		noteHostHead(ctx, r.c, &driver.RunOptions{}, root, repopkg.SlugFor(r.host), workspace.KindMacOS, hostHead(ctx, root), prev, nil)
 	})
 }
 
@@ -239,7 +249,9 @@ func TestNoteHostHeadUncommitted(t *testing.T) {
 		}
 	}
 	note := func(o *driver.RunOptions, seeded bool) string {
-		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, workspace.KindMacOS, hostHead(ctx, root), first, seeded) })
+		return captureStderr(t, func() {
+			noteHostHead(ctx, c, o, root, slug, workspace.KindMacOS, hostHead(ctx, root), first, cloned(seeded))
+		})
 	}
 	const dirty = "uncommitted changes are not in this session"
 	write("a")

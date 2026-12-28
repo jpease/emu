@@ -254,6 +254,47 @@ func TestEmuVerifyHasTheHostsTags(t *testing.T) {
 	}
 }
 
+// The clone has the submodules the host seeded. A commit the session made in one is not there, as in emu import's run.
+func TestEmuVerifyHasTheSeededSubmodules(t *testing.T) {
+	f := newVerifyFixture(t, `echo "lib=$(cat vendor/lib/lib.txt 2>/dev/null)"`, nil)
+	lib := filepath.Join(f.work, "lib")
+	f.git(t, "init", "-q", "-b", "main", lib)
+	writeFile(t, filepath.Join(lib, "lib.txt"), "seeded\n", 0o644)
+	f.git(t, "-C", lib, "add", "-A")
+	f.git(t, "-C", lib, "commit", "-q", "-m", "lib")
+	commit := f.git(t, "-C", lib, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(f.repo, ".gitmodules"), "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = x\n", 0o644)
+	f.git(t, "-C", f.repo, "fetch", "-q", lib, "main")
+	f.git(t, "-C", f.repo, "add", ".gitmodules")
+	f.git(t, "-C", f.repo, "update-index", "--add", "--cacheinfo", "160000,"+commit+",vendor/lib")
+	f.git(t, "-C", f.repo, "commit", "-q", "-m", "submodule")
+	setUp := exec.Command("bash", "-c", SubmoduleFuncs+`emu_submodules HEAD /dev/null 1`)
+	setUp.Dir = f.repo
+	if out, err := setUp.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "lib=seeded\n") {
+		t.Errorf("rc %d:\n%s", rc, out)
+	}
+	sub := filepath.Join(f.repo, "vendor", "lib")
+	f.git(t, "-C", sub, "commit", "-q", "--allow-empty", "-m", "the session's")
+	f.git(t, "-C", f.repo, "commit", "-qam", "point at it")
+	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "lib=\n") {
+		t.Errorf("a commit of the session's: rc %d:\n%s", rc, out)
+	}
+}
+
+// A clone whose history is cut (policy seed_depth) is verified too.
+func TestEmuVerifyInACutClone(t *testing.T) {
+	f := newVerifyFixture(t, `echo "commits=$(git rev-list --count HEAD)"`, nil)
+	f.git(t, "-C", f.repo, "commit", "-q", "--allow-empty", "-m", "two")
+	f.git(t, "-C", f.repo, "commit", "-q", "--allow-empty", "-m", "three")
+	writeFile(t, filepath.Join(f.repo, ".git", "shallow"), f.git(t, "-C", f.repo, "rev-parse", "HEAD~1")+"\n", 0o644)
+	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "commits=2\n") {
+		t.Errorf("rc %d:\n%s", rc, out)
+	}
+}
+
 // One run at a time: a lock held by a live process refuses with 125 (could not start); one left by a process that is
 // gone is taken over.
 func TestEmuVerifyRunsOneAtATime(t *testing.T) {

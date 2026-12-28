@@ -8,6 +8,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu run --uncommitted` (policy `seed_uncommitted`) starts a session from your uncommitted changes to tracked files.
+  Import leaves them out, and `emu land` keeps them (#451).
+- Sessions and verify runs have your submodules' files, read-only, from your own copies (#471).
+- The policy key `seed_depth` gives a new clone only the last N commits (#448).
 - A repo can declare services such as Redis (`[repo."PATH".services.NAME]`). They start in the session's Docker engine
   before the tool, on the Linux VM route with `docker = true`. `dev` Docker sessions pull public `ghcr.io` images (#473).
 - `allow_presets = ["docs"]` lets a repo's `dev` sessions read the Rust and Python documentation sites (#478).

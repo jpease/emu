@@ -513,19 +513,47 @@ func HostHead(c *config.Config, slug repo.Slug, k Kind) string {
 	return r.HostHeads[k]
 }
 
-// SetHostHead records head as the host commit slug's clone on route k holds, "" for unknown. Without a record (Admit
-// could not write one) it records nothing.
+// WorkSeed is the temporary commit of the owner's uncommitted changes that slug's clone on route k was seeded with
+// (DECISIONS D-730); "" for a clone seeded from commits.
+func WorkSeed(c *config.Config, slug repo.Slug, k Kind) string {
+	r, _ := loadRecord(c, slug)
+	return r.WorkSeeds[k]
+}
+
+// SetSeeded records what the seed of slug's clone on route k held: head, the host commit ("" for unknown), and
+// workSeed, the temporary commit on it ("" for none). Without a record (Admit could not write one) it records nothing.
+func SetSeeded(c *config.Config, slug repo.Slug, k Kind, head, workSeed string) error {
+	return updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
+		if !have || r.HostHeads[k] == head && r.WorkSeeds[k] == workSeed {
+			return r, false, nil
+		}
+		r.HostHeads, r.WorkSeeds = with(r.HostHeads, k, head), with(r.WorkSeeds, k, workSeed)
+		return r, true, nil
+	})
+}
+
+// SetHostHead records head as the host commit slug's clone on route k was synced at. Without a record it records
+// nothing.
 func SetHostHead(c *config.Config, slug repo.Slug, k Kind, head string) error {
 	return updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
 		if !have || r.HostHeads[k] == head {
 			return r, false, nil
 		}
-		heads := maps.Clone(r.HostHeads)
-		if heads == nil {
-			heads = map[Kind]string{}
-		}
-		heads[k] = head
-		r.HostHeads = heads
+		r.HostHeads = with(r.HostHeads, k, head)
 		return r, true, nil
 	})
+}
+
+// with is a copy of m that has v for k, and no k for "".
+func with(m map[Kind]string, k Kind, v string) map[Kind]string {
+	m = maps.Clone(m)
+	if v == "" {
+		delete(m, k)
+		return m
+	}
+	if m == nil {
+		m = map[Kind]string{}
+	}
+	m[k] = v
+	return m
 }

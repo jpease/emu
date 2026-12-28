@@ -36,7 +36,8 @@ const StashBranchPrefix = "emu-stash/"
 // emu_staged adds to index $1, which holds HEAD's tree $2, the paths the session's index has staged and $2 lacks, and
 // the unmerged ones, each at one of its stages. A gitlink is left out: emu_tree treats the repository there.
 //
-// emu_report_repo appends path $1, NUL-terminated, to file $2, unless it is a linked worktree of list $3.
+// emu_report_repo appends path $1, NUL-terminated, to file $2, unless it is a linked worktree of list $3 or a
+// submodule the host seeded with nothing of the session's in it (emu_untouched_submodule).
 //
 // emu_commit commits tree $1 with message $2 onto HEAD (no parent when HEAD is unborn) and prints it.
 //
@@ -46,7 +47,7 @@ const StashBranchPrefix = "emu-stash/"
 // one tree's pass. A worktree whose directory is not there or whose files git cannot list is named on stderr and
 // skipped. A path that holds a worktree of the list (one under an ignored directory) is named on stderr and left
 // out, so none of that worktree's tracked files is touched; its own pass covers its output.
-const worktreeFuncs = `
+const worktreeFuncs = SubmoduleFuncs + `
 emu_worktrees() {
   local a p
   for a in "$1"/.git/worktrees/*; do
@@ -74,6 +75,7 @@ emu_report_repo() {
   while IFS=$'\t' read -r _ w; do
     if [ "$w" = "$1" ]; then return 0; fi
   done < "$3"
+  if emu_untouched_submodule "$1"; then return 0; fi
   printf '%s\0' "$1" >> "$2"
 }
 emu_staged() {

@@ -33,7 +33,8 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBase(context.Background(), repo, p.Repo(repo).Base); err != nil {
+	k := p.Repo(repo)
+	if src, err = src.WithBase(context.Background(), repo, k.Base); err != nil {
 		return err
 	}
 	lock, err := workspace.LockWorkspace(c, slug)
@@ -46,7 +47,7 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 	}
 	ctx := context.Background()
 	err = onRoutes(ctx, c, root, slug, lock, "synced", func(d driver.Driver, idle workspace.Idle, _ bool) error {
-		if err := d.Sync(ctx, idle, root, src, ""); err != nil {
+		if err := d.Sync(ctx, idle, root, src.WithDepth(k.SeedDepth, workspace.HostHead(c, slug, d.Kind())), ""); err != nil {
 			return err
 		}
 		if head := hostHead(ctx, root); o.Branch == nil && head != "" {
@@ -90,7 +91,8 @@ func ResetTask(c *config.Config, t workspace.Task, base repopkg.BranchName) (str
 	if err != nil {
 		return "", err
 	}
-	if src, err = src.WithBase(ctx, repo, p.Repo(repo).Base); err != nil {
+	k := p.Repo(repo)
+	if src, err = src.WithBase(ctx, repo, k.Base); err != nil {
 		return "", err
 	}
 	lock, err := workspace.LockWorkspace(c, t.Slug)
@@ -113,6 +115,7 @@ func ResetTask(c *config.Config, t workspace.Task, base repopkg.BranchName) (str
 	if err != nil {
 		return "", err
 	}
+	src = src.WithDepth(k.SeedDepth, workspace.HostHead(c, t.Slug, d.Kind()))
 	if err := d.Sync(ctx, idle, root, src, commit); err != nil {
 		return "", syncRefusal(err, repo, repopkg.WorkspaceName{})
 	}

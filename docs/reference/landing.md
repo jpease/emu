@@ -58,7 +58,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 - **Refusals.** Nothing changes when:
   - the branch is already in the checked-out branch;
   - HEAD is not on a branch;
-  - the host tree has a staged or unstaged change, or a merge, rebase, cherry-pick or revert in progress;
+  - the host tree has a staged or unstaged change (but see [below](#landing-over-uncommitted-changes)), or a merge, rebase, cherry-pick or revert in progress;
   - the work tree already holds a file (untracked or ignored) at a path the landing adds;
   - a file the landing changes is marked `assume-unchanged` or `skip-worktree` (`git update-index`) and differs from the checked-out commit, an edit `git status` does not show;
   - the commit conflicts with the branch (checked with `git merge-tree`, which writes nothing). A file one of your merge drivers would merge counts as a conflict;
@@ -68,7 +68,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 
   - the imported tip is still the commit shown (`error: feat moved to <sha12> after the confirmation, which showed <sha12>; nothing landed`);
   - the checked-out branch has not moved;
-  - the tree is still clean;
+  - the tree is still clean, or your uncommitted changes still go on top;
   - the paths the landing adds are still free;
   - no marked file it changes holds local edits.
 - **Merge and apply.**
@@ -93,6 +93,19 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - In a series, the journal is the commit being landed. `--abort` and a rerun deal with that commit alone, and say which commits landed and which need a new `emu land`.
 - **Lock.** While it works out and does the landing, `emu land` holds the lock every import into the repo's git directory takes, without waiting: `error: an import or a landing into <repo> is running; run emu land again once it has finished`. It is not held while the window waits.
 - **Not done.** A landing pushes nothing. `git push` stays yours, so the repo's pre-push gate runs on the host; `emu land --push` (below) is the one push emu makes. A lead agent with a shell can still run `git merge` itself or replace the helper, so the confirmation binds only an agent confined by the [lock-down profile](host-agents.md#the-lead-agents-lock-down-profile).
+
+### Landing over uncommitted changes
+
+`emu land` lands into a work tree with uncommitted changes when every branch comes from a session
+[seeded with them](session-contents.md#uncommitted-changes). It merges. `--apply` still needs a clean tree.
+
+- A file the landing leaves alone is not touched, in the work tree or the index.
+- In a file you both changed, your change goes on top of the landed version. It stays unstaged or staged as it was.
+- Where the session changed the same lines as you, the landed commit holds the file with both. Your change is then
+  committed, unless you changed the file again since the clone.
+- A change of yours that does not go on top refuses the landing before anything is written. So does a change to a file
+  with a git filter, or to a symlink, that the landing changes too.
+- `emu land --abort` puts the files, their bytes and what was staged back as they were.
 
 ## Landing what is ready
 
@@ -154,7 +167,8 @@ It stops, and no branch of yours changes, when:
 - the import is blocked. No ref is written;
 - verify flags a branch of the workspace it imported, whatever its base did. A snapshot of uncommitted changes does not
   count, since this command never lands one. To land a flagged branch, name it with `emu land --branch`;
-- the host tree has uncommitted changes, or anything else on the list of [refusals](#landing-a-commit) applies;
+- the host tree has uncommitted changes the session [was not seeded with](#landing-over-uncommitted-changes), or anything
+  else on the list of [refusals](#landing-a-commit) applies;
 - you cancel the window.
 
 After the import the refs under `refs/agent/` stay, so `emu review` and `emu land` work on them later. On a Linux host
@@ -210,7 +224,7 @@ push_repo = "me/app"        # the GitHub repository it must reach, on gh_host (g
 - **The base** is the checked-out branch's upstream, which must be on `push_remote` (`branch.<name>.remote` and `.merge`). emu fetches it alone (`git fetch --no-tags <remote> +refs/heads/<base>:refs/remotes/<remote>/<base>`, hooks off) and measures the push against it.
 - **Refusals before the window.** Nothing is pushed and no window opens when:
   - the remote's effective fetch or push URL (`git remote get-url --all` and `--push --all`, after `insteadOf` and `pushInsteadOf`) is not exactly one URL, or does not name `push_repo` on `gh_host` as `https://<host>/<owner>/<name>[.git]`, `ssh://git@<host>/<owner>/<name>[.git]` or `git@<host>:<owner>/<name>[.git]`;
-  - the push would add a commit that a ref of yours outside `refs/agent/` holds (branch, tag, other remote-tracking ref, stash) and the remote base lacks: push the base first, or land locally. Tracking refs for the remote's `emu/` branches do not count, since they hold only what an earlier confirmed push published. So a commit stacked on an earlier push, or the same tip after you deleted its remote branch, can be pushed;
+  - the push would add a commit that a ref of yours outside `refs/agent/` and `refs/emu/` holds (branch, tag, other remote-tracking ref, stash) and the remote base lacks: push the base first, or land locally. Tracking refs for the remote's `emu/` branches do not count, since they hold only what an earlier confirmed push published. So a commit stacked on an earlier push, or the same tip after you deleted its remote branch, can be pushed;
   - a commit changes CI configuration (`.github/workflows`, `.github/actions` or a `ci_paths` path) without `push_allow_ci_changes = true`: an `on: push` workflow comes from the pushed commit. A local action elsewhere, or a script a workflow runs, counts only when `ci_paths` lists it ([Repo-only keys](policy-file.md#repo-only-keys));
   - a commit adds a Git LFS pointer: git-lfs uploads objects from its pre-push hook, which does not run;
   - the commit is already in the base, the branch is not imported, or the repo or task is quarantined.

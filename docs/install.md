@@ -178,8 +178,9 @@ Do these in order: the first need the `emu` binary, and the work in workspaces i
    - `~/.local/state/emu-host-shared` (`EMU_HOST_STATE`): what every instance shares, including the macOS image cache
      (`images/`).
 
-   `emu import`'s branches live in your repos under `refs/agent/`: list them with `git for-each-ref refs/agent`, delete
-   with `git update-ref -d REF`.
+   `emu import`'s branches live in your repos under `refs/agent/`, and what it keeps of a session seeded with
+   uncommitted changes under `refs/emu/`: list them with `git for-each-ref refs/agent refs/emu`, delete with
+   `git update-ref -d REF`.
 
 emu didn't install Docker Desktop, `srt`, `dotenvx`, Go, `just` or Xcode, so they stay.
 

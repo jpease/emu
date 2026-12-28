@@ -69,7 +69,8 @@ const verifyOutputCap = 8 << 10
 // in the seed; empty when there are none), checks out the imported commit in /work/repo under the branch's
 // name, and runs the command there. $5, the ref the policy base branch is given (repo.BaseRefOf), is set to the commit
 // the seed's base file names when set, and the host's tags on the seed's history are created from its tags file
-// (importer.VerifySeedTagsFile). What the host's policy adds to the checkout crosses beside the bundle: the include
+// (importer.VerifySeedTagsFile). The submodules the seed holds are checked out as in a session's clone
+// (importer.VerifySeedSubmodulesFile); one the commit moved elsewhere is an empty directory. What the host's policy adds to the checkout crosses beside the bundle: the include
 // paths as /in/inc.tar, extracted over the checkout as a session's include copy is, and the siblings as read-only
 // mounts. The host's Git LFS objects of the commit's tree cross the same way, as /in/lfs.tar (VerifyLFSTar), set up before the checkout (wsscript.LFSApply) so the
 // checkout gives those files their content. A checkout that is not exactly the commit fails before the command starts.
@@ -87,6 +88,7 @@ const verifyOutputCap = 8 << 10
 // is still content the command wrote, and the host treats it as that (importer.ReadReport). The script then exits
 // with the command's status.
 const VerifyScript = `set -eu
+` + wsscript.SubmoduleFuncs + `
 exec 3>&1 1>&2
 ref=$1 branch=$2 commit=$3
 cat > /work/emu-verify.bundle
@@ -102,6 +104,9 @@ fi
 if [ -f /in/lfs.tar ]; then LFS_TAR=/in/lfs.tar; fi
 ` + wsscript.LFSApply + `
 git checkout -q -B "$branch" "$commit"
+if [ -f /seed/submodules ]; then
+  emu_submodules HEAD /seed/submodules 1 || echo "emu: warning: a submodule is missing from this checkout"
+fi
 if [ -f /in/inc.tar ]; then tar -xf /in/inc.tar -C /work/repo --no-same-owner; fi
 echo emu-verify-started >&3
 if [ -z "${6:-}" ]; then

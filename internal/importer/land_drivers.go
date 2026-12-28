@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,50 +12,6 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// driverKeys matches the git config keys that define a filter or a merge driver: the commands git runs on a file
-// whose attributes name them.
-const driverKeys = `^(filter|merge)\..*\.(smudge|clean|process|driver)$`
-
-// hostDrivers is the git config settings that turn off every filter and merge driver repo's git config defines, in
-// any scope (system, global, the repo's own, and GIT_CONFIG_* in the environment), for each git command that writes
-// or hashes a landed file. A landing's .gitattributes is the session's, so it can name any of them, git-lfs's
-// included: left on, a merge, read-tree -u or checkout-index would run the host's command on the session's files
-// and write bytes nobody reviewed, from a URL the session chose in LFS's case. With them off git writes each file as
-// its blob, and a path a merge driver would merge is a conflict (the driver becomes false). D-007's "not
-// enumerable" is about the session's config; the host's git lists. A name holding "=" is refused: git -c splits a
-// setting at its first "=", so no -c could name it.
-func hostDrivers(repo string) ([]string, error) {
-	out, err := reviewOutput(repo, "config", "--null", "--name-only", "--get-regexp", driverKeys)
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return nil, nil // none defined
-	}
-	if err != nil {
-		return nil, sys.Errorf("cannot list the filters and merge drivers in the git config of %s: %v", repo, err)
-	}
-	var off []string
-	seen := map[string]bool{}
-	for _, key := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
-		section, rest, _ := strings.Cut(key, ".")
-		name := rest[:strings.LastIndexByte(rest, '.')]
-		if seen[section+"."+name] {
-			continue
-		}
-		seen[section+"."+name] = true
-		if strings.Contains(name, "=") {
-			return nil, sys.Errorf("emu cannot turn off %[2]s driver %[3]q in the git config of %[1]s\n  fix: rename it",
-				repo, section, sys.SanitizeLine(name))
-		}
-		if section == "merge" {
-			off = append(off, "merge."+name+".driver=false")
-			continue
-		}
-		p := "filter." + name + "."
-		off = append(off, p+"smudge=", p+"clean=", p+"process=", p+"required=false")
-	}
-	return off, nil
-}
-
 // configArgs is settings as git's -c arguments.
 func configArgs(settings []string) []string {
 	args := make([]string, 0, 2*len(settings))
@@ -66,7 +21,7 @@ func configArgs(settings []string) []string {
 	return args
 }
 
-// landOutput is reviewOutput with drivers (hostDrivers) off too.
+// landOutput is reviewOutput with drivers (repo.DriversOff) off too.
 func landOutput(repo string, drivers []string, args ...string) ([]byte, error) {
 	return gitOutput(repo, nil, append(configArgs(drivers), args...), args[0])
 }
@@ -123,7 +78,7 @@ func checkLandedFiles(j LandJournal, drivers []string) error {
 }
 
 // differingBlobs is those of paths, files in repo's work tree, that are not the blob of the same index in blobs:
-// neither byte for byte nor as git add would store them with drivers (hostDrivers; nil keeps the host's filters on)
+// neither byte for byte nor as git add would store them with drivers (repo.DriversOff; nil keeps the host's filters on)
 // off. The bytes are compared first, since git hash-object converts line endings that git add leaves alone for a file
 // whose indexed blob already holds CRLF.
 func differingBlobs(repo string, paths, blobs, drivers []string) ([]string, error) {
@@ -157,7 +112,7 @@ func differingBlobs(repo string, paths, blobs, drivers []string) ([]string, erro
 func hashFiles(repo string, paths []string, raw bool, drivers []string) ([]string, error) {
 	var in strings.Builder
 	for _, p := range paths {
-		in.WriteString(cQuote(p) + "\n")
+		in.WriteString(repopkg.CQuote(p) + "\n")
 	}
 	args := append(configArgs(drivers), "hash-object", "--stdin-paths")
 	if raw {
@@ -255,23 +210,4 @@ func landedBlobs(out []byte, landedPaths []string) (paths, blobs []string) {
 		}
 	}
 	return paths, blobs
-}
-
-// cQuote is p quoted as git's --stdin-paths unquotes a line starting with '"', so any byte of a path survives.
-func cQuote(p string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for i := range len(p) {
-		switch c := p[i]; {
-		case c == '"' || c == '\\':
-			b.WriteByte('\\')
-			b.WriteByte(c)
-		case c < 0x20 || c >= 0x7f:
-			fmt.Fprintf(&b, `\%03o`, c)
-		default:
-			b.WriteByte(c)
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
 }

@@ -7,7 +7,8 @@ What reaches a session and what stays in it between runs. The summary is in the 
 ### Host files never exposed
 
 The repo is **not mounted**. The agent works on a clone seeded from a `git bundle` into the volume
-`emu-ws-<repo>-<hash>`. Uncommitted changes and untracked data (large outputs, caches) are not cloned.
+`emu-ws-<repo>-<hash>`. Untracked data (large outputs, caches) is not cloned. Uncommitted changes to tracked files are
+cloned only [when you ask](#uncommitted-changes).
 
 The bundle holds one ref: the branch checked out on the host (a detached `HEAD` as `HEAD`), or `--branch NAME`. When the
 repo's policy sets `base = "main"`, that branch is bundled too, so gates that compare a range of commits find a trunk.
@@ -40,11 +41,63 @@ Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.n
 `~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)). So is a
 `home_seed` or `siblings` file in which `gitleaks` finds a secret.
 
+### Uncommitted changes
+
+With `emu run --uncommitted`, or the repo policy key `seed_uncommitted = true`, a new clone also has the changes to
+tracked files that you have not committed. emu puts them in one temporary commit by `emu <emu@localhost>` on top of the
+branch.
+
+**What goes in:**
+
+- Each tracked file as it is in your work tree, whether you staged it or not. A file that is new and staged is tracked.
+- Untracked and ignored files stay out.
+- A changed file with a name on the [credential list](owner-config.md) stops the run, which names it.
+- An unresolved merge conflict stops the run.
+- A submodule is taken at the commit you staged.
+
+**What it leaves alone:** your files, index, refs and reflogs do not change. The temporary commit is made outside your
+repo.
+
+**Git filters:** emu runs no clean filter, since a filter is a program your git configuration names. A changed file with
+a filter is seeded as you staged it, and a note names it. For Git LFS that means:
+
+- After `git add`, the session has the new content.
+- Without it, the session has the content of the last commit or `git add`.
+
+**Import:** `emu import` takes the temporary commit out and makes each commit on top of it anew, on your branch's
+commit. The new commits keep their author, date and message. They have other ids than in the session, and no signature.
+
+- Where a commit changes the same lines as your change, the new commit holds that file as the session has it, with your
+  change in it. A note names the file.
+- A session that amends or squashes the temporary commit makes your changes part of its own work.
+- The host keeps the session's own commits under `refs/emu/session/<slug>/` and the temporary commit under
+  `refs/emu/seed/<slug>/`. They hold your changes, so do not push them.
+
+**Landing:** `emu land` lands these branches into a work tree with uncommitted changes, which stay uncommitted and staged
+as they were ([Landing a commit](landing.md#landing-a-commit)).
+
+Tasks and runs with `--branch` clone commits only.
+
+### History depth
+
+A new clone has the whole history of the seeded branch, so a file deleted long ago is still in it. The repo policy key
+`seed_depth = 50` gives a new clone the last 50 commits only. A depth counts as `git fetch --depth` counts it.
+
+- `git log`, `git blame` and `git bisect` stop at the cut. `git describe` finds only the tags within it.
+- The policy `base` gets as many commits of its own. When the branch left it before the cut, git finds no merge base for
+  the two, so a rebase or a `base..HEAD` range is wrong. Choose a depth that reaches back to where branches start.
+- `emu import` works as with a full clone. The host's own repo joins the new commits to the full history.
+- `emu sync` sends every commit made since the last seed or sync, and nothing older. Only when emu has no record of that
+  commit, as after `--branch`, it sends the last 50 commits. git may then find no common history: run `emu run --fresh`.
+- It applies to the first run and to `--fresh`. An existing clone keeps the history it has.
+- [Submodules](#submodules-in-a-session) come with their whole history. The [verify run](verify.md) of an import has the
+  whole history of the repo too.
+
 ### Commit author
 
 A session's clone commits as `agent <agent@localhost>`. Your `user.name` and `user.email` do not enter its configuration.
 
-- `emu import` keeps each commit as the session made it, so imported commits carry the author `agent`.
+- `emu import` keeps each commit's author, so imported commits carry the author `agent`.
 - `emu land` keeps that author on the commits it brings into your branch. A merge commit it makes has your identity.
 - For commits under your own name, stage the changes with `emu land --apply` and commit them yourself, or rewrite or
   squash the commits.
@@ -185,14 +238,31 @@ The listing leaves out the git config and hooks of submodules, attributes in `.g
 
 ### Submodules and Git LFS
 
-A session clones commits and their tags only.
-
-- **Submodule contents** do not arrive. The clone holds the gitlinks, the directories are empty, and a session has no
-  route to fetch them. `emu run` prints a note naming them.
+- **Submodules** arrive at the commit your repo records, with their history, when your repo has a copy of that commit.
+  See [Submodules in a session](#submodules-in-a-session).
 - **Git LFS files** have their content when your repo has their objects. An object your repo lacks stays a pointer, and
   emu prints a note with the count. The session never fetches or pushes LFS objects, and its commits carry pointers. `emu import` copies the objects the
   imported commits add back into your repo, checked against their pointers. See
   [Git LFS in a session](workspaces.md#git-lfs-in-a-session).
+
+### Submodules in a session
+
+emu takes each submodule from your own copy of it: the checked-out one, or the one git keeps under `.git/modules`. It
+sends the recorded commit and its history. emu does this for the seeded branch, and for the policy `base`.
+
+- **Read-only.** The files have no write permission. `emu import` does not bring back a commit or change made in a
+  submodule. `emu run` prints a note that says so.
+- **No remote.** The session cannot fetch or push one. `git submodule update` works for the commits emu sent.
+- **Left out.** A submodule is an empty directory, and a note names it, when your repo has no copy at the recorded
+  commit. Run `git submodule update --init`, then `emu run --fresh`. The submodules of a submodule are always left out.
+- **Shallow.** A shallow copy arrives with the history it has.
+- **Git LFS** files in a submodule are pointers.
+- **`emu sync`** sends the commits the synced branch records. It leaves the work tree alone, so the agent runs
+  `git submodule update` after it merges.
+- **Verify.** The runs of `emu import`, `emu verify` and `emu-verify` have the submodules your checked-out branch and
+  the `base` record. One that the verified commit points elsewhere is an empty directory.
+- **Unimported work.** An untouched submodule does not count. One with a change, an untracked file or a commit of the
+  session counts as a [nested repository](workspaces.md#unimported-work).
 
 ### Native npm addons
 

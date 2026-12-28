@@ -241,7 +241,7 @@ func prepareReview(repo string, h head, cur string, a Acceptance, land string) (
 	if err != nil {
 		return nil, sys.Errorf("git log %s: %v", sys.SanitizeLine(h.branch), err)
 	}
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return nil, err
 	}

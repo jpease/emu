@@ -155,6 +155,34 @@ func TestSeedQueuesOnceAndBranchIsIgnoredAfter(t *testing.T) {
 	}
 }
 
+// With WorkCommit the queued bundle holds the uncommitted changes of tracked files as a commit on the branch, which Seed
+// names. The host repo has no trace of it.
+func TestSeedQueuesUncommittedChanges(t *testing.T) {
+	r := newRig(t)
+	if err := os.WriteFile(filepath.Join(r.root, "Package.swift"), []byte("// edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	head := hostGit(t, r.root, "rev-parse", "HEAD")
+	var work string
+	if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, WorkCommit: &work}); err != nil {
+		t.Fatal(err)
+	}
+	if work == "" {
+		t.Fatal("no temporary commit")
+	}
+	if exec.Command("git", "-C", r.root, "cat-file", "-e", work).Run() == nil {
+		t.Error("the host repo holds the temporary commit")
+	}
+	clone := filepath.Join(t.TempDir(), "clone")
+	hostGit(t, r.root, "clone", "-q", "-b", "main", r.d.ws(r.slug).pending(seedBundle), clone)
+	if got := hostGit(t, clone, "rev-parse", "HEAD", "HEAD^"); got != work+"\n"+head {
+		t.Errorf("the clone is at %q, want %s on %s", got, work, head)
+	}
+	if got := hostGit(t, clone, "show", "HEAD:Package.swift"); got != "// edited" {
+		t.Errorf("Package.swift = %q", got)
+	}
+}
+
 // The guest's clone commits as agent; with HostIdentity (policy host_git_identity) it commits as the host repo does.
 func TestSeedIdentity(t *testing.T) {
 	for host, want := range map[bool][2]string{false: {"agent", "agent@localhost"}, true: {"Owner", "owner@example.com"}} {
@@ -741,4 +769,14 @@ func TestExportOfUnreadableFilesAndReadOnlyOutput(t *testing.T) {
 	if fi, err := os.Stat(outside); err != nil || fi.Mode().Perm() != 0 {
 		t.Errorf("the symlink's target changed: %v, %v", fi, err)
 	}
+}
+
+// hostGit runs git on dir and returns what it prints.
+func hostGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %q: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
 }

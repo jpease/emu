@@ -111,7 +111,7 @@ Every imported commit is still untrusted code (see [Model](../security.md#model)
 
 The bundle holds only what the host repo lacks:
 
-- emu gives the export host commit ids: the HEAD commit, a sample of its recent history, the workspace's imported `refs/agent/<slug>/` refs and the commit the workspace was last seeded or synced at.
+- emu gives the export host commit ids: the HEAD commit, a sample of its recent history, the workspace's imported `refs/agent/<slug>/` and `refs/emu/session/<slug>/` refs and the commit the workspace was last seeded or synced at.
 - The ids of the host's other branches are not sent, because the workspace's scripts are the session's to control. So work built on such a branch's commits is bundled in full.
 - The bundle packs only the commits on the workspace's branches that none of those ids reach, and names the commits they build on as prerequisites. `git bundle verify` refuses it unless the repository holds each one.
 - Every branch is still listed. One the host already holds is listed without objects.

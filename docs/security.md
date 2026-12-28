@@ -13,7 +13,12 @@ loads a pf firewall filter that accepts inbound traffic only from the host. Desi
 ### Host files never exposed
 
 The repo is **not mounted**. The agent works on a clone of one branch, seeded from a `git bundle`. Untracked files
-reach it only when you name them, and credential files from your home are refused.
+reach it only when you name them, and credential files from your home are refused. Uncommitted changes to tracked files
+reach it only with `emu run --uncommitted` or the policy key `seed_uncommitted`. A changed credential file then stops the
+run, judged by its name. emu does not scan the changes for secrets.
+
+The clone has the whole history of the branch, deleted files included. The policy key `seed_depth` limits it to the last
+commits ([History depth](reference/session-contents.md#history-depth)).
 [What the clone holds](reference/session-contents.md#host-files-never-exposed).
 
 ### No credentials
@@ -157,8 +162,10 @@ CI. One reason is the licence. The other is that a `dev` session can send any fi
 
 ### Submodules and Git LFS
 
-A session clones commits and the tags on them. Submodule contents do not arrive. Git LFS files have their content only when your repo
-has their objects. [Details](reference/session-contents.md#submodules-and-git-lfs).
+A session clones commits and the tags on them. A submodule arrives from your own copy of it, with the history of the
+commit your repo records and no remote. It is read-only: commits made in it are not imported. Submodules inside a
+submodule stay out. Git LFS files have their content only when your repo has their objects.
+[Details](reference/session-contents.md#submodules-and-git-lfs).
 
 ### What the allowlist does not stop
 

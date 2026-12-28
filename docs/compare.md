@@ -101,8 +101,8 @@ docs, as read on the date above, don't say.
 
 ### How the agent gets the repo
 
-- emu seeds a clone from a git bundle of the checked-out branch, without mounting the repo or copying uncommitted changes
-  ([Host files never exposed](security.md#host-files-never-exposed)).
+- emu seeds a clone from a git bundle of the checked-out branch, without mounting the repo. Uncommitted changes to
+  tracked files go in on request ([Host files never exposed](security.md#host-files-never-exposed)).
 - Docker Sandboxes mounts your current directory by default. Clone mode gives a private clone with the host repo mounted
   read-only [\[6\]][6] [\[7\]][7].
 - sandbox-runtime runs on your files, writing only to paths you allow, such as `.` [\[10\]][10].
@@ -158,8 +158,8 @@ docs, as read on the date above, don't say.
   starts a microVM as a child process and can fork or snapshot a running sandbox [\[26\]][26]. emu is a command-line
   tool for agent sessions ([README](../README.md#everyday-use)).
 - **You want the agent to start from your uncommitted work.** sand clones your working directory as it is now
-  [\[36\]][36], and microsandbox can mount your project [\[40\]][40]. emu seeds committed work only
-  ([Host files never exposed](security.md#host-files-never-exposed)).
+  [\[36\]][36], and microsandbox can mount your project [\[40\]][40]. emu seeds committed work, and
+  with `--uncommitted` your changes to tracked files ([Host files never exposed](security.md#host-files-never-exposed)).
 - **You want an OS-level sandbox around one command, without a VM or container.** srt wraps any command or local MCP
   server [\[10\]][10]. emu uses it to confine a lead agent
   ([Delegating from a lead agent](guides/delegating-from-a-host-agent.md)).
@@ -198,7 +198,7 @@ These limits come from emu's own docs.
 - **The allowlist filters by hostname**, so it limits where traffic goes and not which account receives it. A token
   handed over by a prompt injection can send data to the agent's own vendor under another account ([What the allowlist
   does not stop](security.md#what-the-allowlist-does-not-stop)).
-- **It needs a git repo and committed work.** Uncommitted changes are not cloned and submodule contents don't arrive
+- **It needs a git repo.** Untracked files are not cloned, and submodules are read-only
   ([Host files never exposed](security.md#host-files-never-exposed),
   [Submodules and Git LFS](security.md#submodules-and-git-lfs)).
 - **It needs a model key or login**, set up first since a session has no browser

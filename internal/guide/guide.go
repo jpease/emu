@@ -78,8 +78,10 @@ const macOSTools = `- There is no ` + "`gh`, `sudo` or `docker`" + `, no root an
 
 const lfsNote = `- Git LFS files have their content when the owner's repo had their objects; ` + "`git-lfs`" + ` reads them locally and has no
   server, so ` + "`git lfs fetch`, `pull` and `push`" + ` fail, and a file whose object was not copied in stays pointer text.
-  Commit LFS files as usual: commits carry pointers, and emu import copies the new objects. Submodule directories are
-  empty and are not fetched here.
+  Commit LFS files as usual: commits carry pointers, and emu import copies the new objects. Submodules hold the commit the
+  owner's repo records, read-only; one the owner's repo has no copy of, or inside another submodule, is an empty
+  directory. A commit you make in one stays here and is lost, so do the work in the main repo. After a merge or rebase that
+  moves one, run ` + "`git submodule update`" + `.
 `
 
 const linuxMachine = `- /proc/meminfo reports the machine under the sandbox, not your memory cap. ` + "`nproc`" + ` reports your CPU cap

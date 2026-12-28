@@ -101,16 +101,11 @@ func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, er
 // removed again on failure; a pre-existing one is left for the next attempt.
 func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedSpec, create bool) (err error) {
 	repo := s.Root.String()
-	if repopkg.HasUncommitted(ctx, repo) {
-		sys.Note("uncommitted changes are not cloned: %s", repo)
-	}
-	src, err := repopkg.ResolveSeedSource(ctx, repo, s.Branch)
+	src, done, err := driver.SeedSource(ctx, c, s)
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBaseFrom(ctx, repo, s.Base, s.BaseFrom); err != nil {
-		return err
-	}
+	defer done()
 	seed, err := c.MkTemp(config.TempSeed, 0o755)
 	if err != nil {
 		return err
@@ -122,8 +117,8 @@ func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedS
 			_ = dockercli.DockerQuiet(ctx, "volume", "rm", ws)
 		}
 	}()
-	sys.Info("seeding %s from %s (%s, commits only)", ws, repo, src.BundleRef())
-	repopkg.NoteSeedLimits(ctx, repo, src)
+	sys.Info("seeding %s from %s (%s)", ws, repo, src)
+	repopkg.NoteSubmodules(ctx, repo, src, false)
 	bundle := seed + "/seed.bundle"
 	if err := repopkg.MakeBundle(ctx, repo, src, bundle); err != nil {
 		return err
@@ -131,7 +126,7 @@ func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedS
 	if err := os.Chmod(bundle, 0o644); err != nil {
 		return err
 	}
-	lfs := repopkg.StageLFS(ctx, repo, src.Tips(), seed+"/lfs.tar", ws)
+	lfs := repopkg.StageLFS(ctx, repo, src, seed+"/lfs.tar", ws)
 	roots, err := repopkg.RootCommits(ctx, repo)
 	if err != nil {
 		return err
