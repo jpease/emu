@@ -101,7 +101,11 @@ jobs:
             codesign --verify --strict "$f"
           done
           if [ -n "${EMU_SIGN_IDENTITY:-}" ]; then
-            codesign -dv --verbose=2 bin/emu 2>&1 | grep -E 'Authority=Developer ID Application|flags=.*runtime'
+            info="$(codesign -dv --verbose=2 bin/emu 2>&1)"
+            echo "$info"
+            for want in '^Authority=Developer ID Application: ' 'flags=.*runtime'; do
+              grep -q "$want" <<<"$info" || { echo "::error::bin/emu's signature has no match for '$want'"; exit 1; }
+            done
           fi
       - name: Check that emu-vm can set up a macOS base image by itself
         run: |
@@ -128,8 +132,17 @@ jobs:
           cp bin/emu bin/emu-vm bin/emu-confirm bin/emu-taskctl bin/emu-precheck-darwin-arm64 "$RUNNER_TEMP/notarize/$NAME/"
           ditto -c -k --keepParent "$RUNNER_TEMP/notarize/$NAME" "$RUNNER_TEMP/notarize.zip"
           echo "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
-          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m
+          auth=(--key "$RUNNER_TEMP/AuthKey.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+          # The status decides, not notarytool's exit code; a rejection's reasons are only in Apple's log.
+          result="$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" "${auth[@]}" --wait --timeout 30m --output-format json)" || true
+          echo "$result"
+          status="$(jq -r '.status // empty' <<<"$result")" || true
+          id="$(jq -r '.id // empty' <<<"$result")" || true
+          if [ "$status" != Accepted ] && [ -n "$id" ]; then
+            xcrun notarytool log "$id" "${auth[@]}" || true
+          fi
           rm -f "$RUNNER_TEMP/AuthKey.p8"
+          [ "$status" = Accepted ] || { echo "::error::notarization status is '${status:-unknown}', expected Accepted"; exit 1; }
       - name: Package
         run: |
           mkdir -p "dist/$NAME"
