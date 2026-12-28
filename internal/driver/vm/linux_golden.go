@@ -161,7 +161,7 @@ type linuxGolden struct {
 	r      runner
 	fx     effects        // the load boot's (loadImages)
 	c      *config.Config // whose host state the load boot takes a Linux slot in, and whose TmpDir its ssh socket
-	mem    *memCap        // the Linux VMs' memory cap, for the load boot's 2 GB
+	mem    *memCap        // the memory cap, for the load boot's 2 GB
 	assets string         // the binary's asset digest for the image
 	diskGB int
 	images goldenImages   // the session images to load (sessionImages); the guest IDs come from the load

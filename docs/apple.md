@@ -313,7 +313,7 @@ listeners are listed in [Published ports](reference/allowlist.md#published-ports
 | Guest user | Runs the agent as an unprivileged user. |
 | Egress | Limits outbound network traffic to the session's proxy. |
 | Caps | `emu-vm` stops the VM at the `--timeout` deadline (plus an export grace), below `--min-free`, and when `emu run` dies; `--mem` and `--cpus` size the VM. |
-| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions, verify runs and `emu vm open`, across every emu instance on the host. A third session is refused, naming both holders; `emu run --wait` queues it. A verify run is not run, and `emu vm open` is refused. The same holds while the host's [memory pressure](reference/linux-vm-route.md#memory-pressure) is critical. |
+| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions, verify runs and `emu vm open`, across every emu instance on the host. A third session is refused, naming both holders; `emu run --wait` queues it. A verify run is not run, and `emu vm open` is refused. The same holds when the VM would pass the memory budget of all VMs, [`vm_mem`](reference/linux-vm-route.md#slots-and-the-memory-cap), and while the host's [memory pressure](reference/linux-vm-route.md#memory-pressure) is critical. |
 | Signing | Builds sign ad hoc, without a team, and the session has no access to Apple's developer portal. |
 
 #### VM

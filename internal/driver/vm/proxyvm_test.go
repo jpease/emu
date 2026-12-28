@@ -722,7 +722,7 @@ func TestProxyVMEnsureNamesASupervisorThatNeverRan(t *testing.T) {
 	}
 }
 
-// A proxy VM counts against the Linux VMs' memory cap, and holds neither the vm-pf rules up nor a session clone back
+// A proxy VM counts against the memory cap, and holds neither the vm-pf rules up nor a session clone back
 // from the reaper (D-464, D-565).
 func TestProxySlotsAccounting(t *testing.T) {
 	host := t.TempDir()
@@ -757,7 +757,7 @@ func TestProxyVMPaths(t *testing.T) {
 	}
 }
 
-// A Linux VM session counts its proxy VM's memory: one that cannot fit beside it is refused at once, naming the proxy
+// A VM session counts its proxy VM's memory: one that cannot fit beside it is refused at once, naming the proxy
 // VM, and while the proxy VM holds no slot its memory is reserved in every start (D-464).
 func TestMemCapCountsTheProxyVM(t *testing.T) {
 	c := memCap{limit: 6, mine: 5, proxy: proxyVMMemGB, reserve: proxyVMMemGB}

@@ -685,33 +685,23 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	return err
 }
 
-// holder is what a VM of size writes into its slot for purpose: with its memory, which tryMem adds for a Linux VM.
-func (d *Driver) holder(purpose string, size vmSize) string {
-	if d.plat.linux {
-		return purpose
-	}
-	return sizedHolder(purpose, size.memGB)
-}
-
-// takeSlot takes a slot of the platform's pool (a Linux VM's only under the memory cap, D-402) while the host's memory
-// pressure allows it (admit), queuing with wait, and then starts the --timeout clock, so that neither a leftover's
-// recovery nor the queue counts against it.
+// takeSlot takes a slot of the platform's pool under the memory cap (memCap) while the host's memory pressure allows it
+// (admit), queuing with wait, and then starts the --timeout clock, so that neither a leftover's recovery nor the queue
+// counts against it.
 func (s *session) takeSlot(ctx context.Context, purpose string, wait bool) error {
 	d := s.d
 	mem, err := d.memCap(s.p.size, true)
 	if err != nil {
 		return err
 	}
-	if d.plat.linux {
-		if over := linuxMemOverHost(d.c.ConfigDir, d.fx.hostMem); over != "" {
-			sys.Warn("%s", over)
-		}
+	if over := memOverHost(d.c.ConfigDir, d.fx.hostMem); over != "" {
+		sys.Warn("%s", over)
 	}
 	hint := ""
 	if s.p.waitFlag {
 		hint = ", or add --wait to queue"
 	}
-	sl, err := d.plat.slots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, d.holder(s.p.slug.String()+" "+purpose, s.p.size), wait, hint, mem, d.fx.admit)
+	sl, err := d.plat.slots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, s.p.slug.String()+" "+purpose, wait, hint, mem, d.fx.admit)
 	if err != nil {
 		return blocked(err)
 	}

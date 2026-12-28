@@ -179,9 +179,9 @@ emu build base                            # builds emu:latest and the helpers in
 emu vm golden linux                       # the golden, with those images in it
 ```
 
-The build VM counts as a Linux VM against `linux_vm_mem`. Its network is the proxy VM's dev allowlists and the Debian
-archive; the host pulls every image a Dockerfile names. With no golden yet, the proxy VM clones the build bundle. These
-images are in emu's cache, which Docker does not read, so the integration tests below need their own.
+The build VM takes a Linux VM slot and counts against `vm_mem`. Its network is the proxy VM's dev allowlists and the
+Debian archive; the host pulls every image a Dockerfile names. With no golden yet, the proxy VM clones the build bundle.
+These images are in emu's cache, which Docker does not read, so the integration tests below need their own.
 
 ### Your emu stays running
 

@@ -186,9 +186,8 @@ type Policy struct {
 	AllowDev []proxy.Host
 	AllowLLM []proxy.Host
 	VMDir    string // the VM images' directory, cleaned; "" when unset
-	// LinuxVMMem is linux_vm_mem, the memory the Linux VM route's session VMs may be given at once, over every emu
-	// instance (D-402); 0: unset.
-	LinuxVMMem sys.Mem
+	// VMMem is vm_mem, the memory all VMs may be given at once, over every emu instance (D-402); 0: unset.
+	VMMem sys.Mem
 	// Quiet is the daily window in which scheduled runs skip their tick; global only, as one host runs them all.
 	Quiet sys.QuietWindow
 	// KeepCLIs is cli_match = "keep": emu run does not compare the host's agent CLI with the session's. Global only, as
@@ -304,12 +303,21 @@ func decodeRepoTables(name string, md toml.MetaData, tables map[string]toml.Prim
 	return repos, extra, errs
 }
 
+// renamedKeys are the keys that got another name, by the old one.
+var renamedKeys = map[string]string{"linux_vm_mem": "vm_mem"}
+
 // didYouMean is "; did you mean timeout?" for the unknown keys whose last name is one edit or two from a policy key, or
-// "" when none is near. A key that is itself a policy key is in the wrong kind of table: the text says which.
+// "" when none is near. A key that is itself a policy key is in the wrong kind of table: the text says which. A renamed
+// key names the new one.
 func didYouMean(extra []toml.Key) string {
 	var out, misplaced []string
+	var msg string
 	for _, k := range extra {
 		last := k[len(k)-1]
+		if now := renamedKeys[last]; now != "" {
+			msg += "; " + last + " is now " + now
+			continue
+		}
 		switch n := sys.Nearest(last, slices.Sorted(maps.Keys(policyKeyNames))); n {
 		case "":
 		case last:
@@ -322,9 +330,8 @@ func didYouMean(extra []toml.Key) string {
 			out = append(out, n)
 		}
 	}
-	var msg string
 	if len(out) > 0 {
-		msg = "; did you mean " + strings.Join(out, ", ") + "?"
+		msg += "; did you mean " + strings.Join(out, ", ") + "?"
 	}
 	if len(misplaced) > 0 {
 		msg += "; policy keys in the wrong place: " + strings.Join(misplaced, ", ")

@@ -57,7 +57,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   task_notify = true                  # notify (macOS) when a task waits, imports, is refused or ends; global, or [repo], which wins; default false
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
   machine_cap = 2                     # task sessions and schedule ticks running at once (1-16); global only
-  linux_vm_mem = "24g"                # memory the Linux session VMs get at once, every instance's; global only; default half the host's
+  vm_mem = "24g"                      # memory all VMs get at once, every instance's; global only; default half the host's
   unattended_overrides = ["allow"]    # emu denied --allow --yes may run without a terminal; global only
   vm_runtimes = ["27.2", "27.1"]      # simulator runtimes the golden carries ("watchOS 27.2" for watch); global only; default: the newest iOS
   home_seed = [                       # copied into each session's HOME, fresh at every start; global only
@@ -206,7 +206,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem), kind)...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
-		settingsItem(p.VMSettings()...), settingsItem(p.LinuxSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
+		settingsItem(p.VMSettings()...), settingsItem(p.VMMemSetting()), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
 		settingsItem(p.TaskNotifySetting(dir, runtime.GOOS)),
 		settingsItem(p.UnattendedSetting(dir)...))
 }

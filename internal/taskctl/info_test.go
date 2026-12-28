@@ -95,7 +95,7 @@ func TestTaskInfoReportsCapacity(t *testing.T) {
 	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/linux-slots", "0", "emu-aaaaaa session, 6 GiB, pid 1")
 	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/linux-slots", "1", "emu-bbbbbb session, 4 GiB, pid 2")
 	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/proxy-slots", "0", "proxy VM of the default instance, 2 GiB, pid 3")
-	f.writePolicy(t, fmt.Sprintf("machine_cap = 3\nlinux_vm_mem = \"32g\"\n[repo.%q]\ntool = \"claude\"\nmin_free = \"15g\"\n", f.root))
+	f.writePolicy(t, fmt.Sprintf("machine_cap = 3\nvm_mem = \"32g\"\n[repo.%q]\ntool = \"claude\"\nmin_free = \"15g\"\n", f.root))
 	cl := f.dial(t)
 	cl.initialize()
 	doc := cl.ok("task_info", `{}`)
@@ -103,7 +103,7 @@ func TestTaskInfoReportsCapacity(t *testing.T) {
 		"machine_cap":    map[string]any{"limit": 3.0, "in_use": 0.0},
 		"macos_vm_slots": map[string]any{"limit": 2.0, "in_use": 0.0},
 		"linux_vm_slots": map[string]any{"limit": 4.0, "in_use": 2.0},
-		"linux_vm_mem":   map[string]any{"limit_gib": 32.0, "in_use_gib": 12.0},
+		"vm_mem":         map[string]any{"limit_gib": 32.0, "in_use_gib": 12.0},
 		"disks":          []any{map[string]any{"name": "vm_dir", "free_bytes": float64(100 * sys.GiB), "min_free_bytes": float64(15 * sys.GiB)}},
 	}
 	if got := doc["capacity"]; !reflect.DeepEqual(got, want) {

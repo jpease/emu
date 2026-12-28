@@ -19,7 +19,7 @@ func infoTool() tool {
 			"tools/list is asked again): the tool a start without tool runs (the policy tool, else the lead's own; null when neither), task_tools " +
 			"(each tool with the models a start may pick; null when the owner set none, so tool and model are refused), " +
 			"machine_cap and slots_in_use (task sessions and schedule ticks of every repo running now; null when emu " +
-			"cannot count them), capacity (the use of every limit now: machine_cap, the VM slots, linux_vm_mem in GiB and free " +
+			"cannot count them), capacity (the use of every limit now: machine_cap, the VM slots, vm_mem in GiB and free " +
 			"disk; null where the host has no such limit or emu cannot read it), task_net, task_yolo, the caps each task " +
 			"runs under, and whether issues_repo, verify and commit hooks are set. Names and settings only. Call it before " +
 			"you plan a batch: more tasks than machine_cap minus slots_in_use refuse or queue. Takes no arguments and " +

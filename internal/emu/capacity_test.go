@@ -34,10 +34,10 @@ func disk(name string, free sys.Size, err error) sys.DiskProbe {
 	return sys.DiskProbe{Where: name, Free: func() (sys.Size, error) { return free, err }}
 }
 
-// With two Linux VM sessions, their proxy VM, a macOS VM and a task live, ls shows each limit's use, the Linux VMs'
+// With two Linux VM sessions, their proxy VM, a macOS VM and a task live, ls shows each limit's use, every VM's
 // memory with the proxy VM's, the free disk against min_free, and every holder with its size.
 func TestCapacityOfLiveSessions(t *testing.T) {
-	c, p := capacityConfig(t, "machine_cap = 3\nlinux_vm_mem = \"32g\"\nmin_free = \"20g\"\n")
+	c, p := capacityConfig(t, "machine_cap = 3\nvm_mem = \"32g\"\nmin_free = \"20g\"\n")
 	testinstance.HoldSlot(t, c.HostStateDir, "vm/linux-slots", "0", "app-1a2b3c session, 6 GiB, pid 11")
 	testinstance.HoldSlot(t, c.HostStateDir, "vm/linux-slots", "2", "web-4d5e6f session, 4 GiB, pid 12")
 	testinstance.HoldSlot(t, c.HostStateDir, "vm/proxy-slots", "0", "proxy VM of the default instance, 2 GiB, pid 13")
@@ -51,14 +51,14 @@ func TestCapacityOfLiveSessions(t *testing.T) {
   machine_cap       1 of 3 tasks and ticks
   macos_vm_slots    1 of 2 slots
   linux_vm_slots    2 of 4 slots
-  linux_vm_mem      12 of 32 GiB, proxy VMs included
+  vm_mem            28 of 32 GiB, all VMs
   disk              152g free on vm_dir, min_free 20g
 held by:
   machine_cap       app-1a2b3c task fix-login
   macos_vm_slots    ios-7a8b9c session, 16 GiB, pid 14
   linux_vm_slots    app-1a2b3c session, 6 GiB, pid 11
   linux_vm_slots    web-4d5e6f session, 4 GiB, pid 12
-  linux_vm_mem      proxy VM of the default instance, 2 GiB, pid 13
+  vm_mem            proxy VM of the default instance, 2 GiB, pid 13
 `
 	if got := capacityText(doc); got != want {
 		t.Errorf("text:\n%s\nwant:\n%s", got, want)
@@ -66,7 +66,7 @@ held by:
 	list := buildListDoc(workspace.Inventory{Complete: true}, nil, nil, nil, nil)
 	list.Capacity = &doc
 	got := decodeList(t, list).Capacity
-	if *got.LinuxVMSlots != (CountUse{Limit: 4, InUse: 2}) || *got.LinuxVMMem != (MemUse{LimitGiB: 32, InUseGiB: 12}) ||
+	if *got.LinuxVMSlots != (CountUse{Limit: 4, InUse: 2}) || *got.VMMem != (MemUse{LimitGiB: 32, InUseGiB: 28}) ||
 		*got.MachineCap != (CountUse{Limit: 3, InUse: 1}) || *got.Disks[0].FreeBytes != int64(152*sys.GiB) || got.Disks[0].MinFreeBytes != int64(20*sys.GiB) {
 		t.Errorf("--json totals %+v", got.CapacityTotals)
 	}
@@ -85,7 +85,7 @@ func TestCapacityWithoutVMs(t *testing.T) {
 	}
 	c, p := capacityConfig(t, fmt.Sprintf("[repo.%q]\nmin_free = \"15g\"\n", root))
 	doc, notes := ReadCapacity(c, p, root, false, []sys.DiskProbe{disk("Docker's disk", 0, errors.New("no proxy"))})
-	if doc.MacOSVMSlots != nil || doc.LinuxVMSlots != nil || doc.LinuxVMMem != nil {
+	if doc.MacOSVMSlots != nil || doc.LinuxVMSlots != nil || doc.VMMem != nil {
 		t.Errorf("VM limits on a container host: %+v", doc.CapacityTotals)
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "Docker's disk not read: no proxy") {

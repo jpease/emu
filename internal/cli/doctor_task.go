@@ -46,8 +46,7 @@ type taskDoctor struct {
 	// proxy reports whether the shared proxy runs and, when it serves an older allowlist than the policy renders,
 	// policy.StaleProxyWarning's text ("" when current).
 	proxy func() (up bool, stale string, err error)
-	// memCap is the Linux VM route's memory cap in GiB and whether linux_vm_mem set it (vm.LinuxVMMemCapGB); nil when
-	// it cannot be read.
+	// memCap is the VMs' memory cap in GiB and whether vm_mem set it (vm.VMMemCapGB); nil when it cannot be read.
 	memCap func() (gb uint64, fromPolicy bool, err error)
 	// holdsKey reports whether the env file holds a provider key for the tool (tool.WouldHoldKey: names only, no key
 	// command runs; a command-sourced key counts as held); nil when it cannot be read.
@@ -154,9 +153,9 @@ func langChecks(t taskDoctor, net proxy.NetProfile, llmRegistry bool, table stri
 	return out
 }
 
-// memoryCheck warns when the VMs of machine_cap sessions (vm.SessionMemGB), with the proxy VM every Linux session also
-// holds, exceed the Linux VM route's memory cap: the sessions cannot all run at once. A task session does not wait for
-// VM memory, so the extra ones are refused. No line when it fits, when mem or machine_cap is unset or the cap is unknown.
+// memoryCheck warns when the VMs of machine_cap sessions (vm.SessionMemGB), with the proxy VM they all use, exceed the
+// VMs' memory cap: the sessions cannot all run at once. A task session does not wait for VM memory, so the extra ones
+// are refused. No line when it fits, when mem or machine_cap is unset or the cap is unknown.
 func memoryCheck(t taskDoctor) []doctorCheck {
 	mem, ok := effectiveOf(t.settings, "mem")
 	capSetting, ok2 := effectiveOf(t.policy.TaskSettings(t.root), "machine_cap")
@@ -177,7 +176,7 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 	}
 	source := "half the host's memory"
 	if fromPolicy {
-		source = "linux_vm_mem"
+		source = "vm_mem"
 	}
 	sizes, lower := fmt.Sprintf("mem %s (%s)", mem.Value, mem.Source), "mem"
 	if t.docker {
@@ -189,9 +188,9 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 	}
 	return []doctorCheck{{Route: doctorTasks, Name: "memory", State: checkMissing,
 		Brief: "memory: extra task sessions are refused",
-		Detail: fmt.Sprintf("%s x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB Linux VM cap (%s): task sessions over the cap are refused; emu task start --wait does not wait for VM memory",
+		Detail: fmt.Sprintf("%s x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB VM memory cap (%s): task sessions over the cap are refused; emu task start --wait does not wait for VM memory",
 			sizes, capSetting.Value, capSetting.Source, proxyGB, want, limit, source),
-		Fix: fmt.Sprintf("lower %s or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", lower, limit)}}
+		Fix: fmt.Sprintf("lower %s or machine_cap, or raise vm_mem (now %d GiB) in policy.toml", lower, limit)}}
 }
 
 // issuesRepoCheck reports the repo's issues_repo: without it task_start refuses `issues`, a lead's issue_read and
@@ -388,7 +387,7 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 		hooksErr:   hooksErr,
 		logins:     sharedLogins(c.StateDir),
 		holdsKey:   func(name string) (bool, error) { return tool.WouldHoldKey(c, tool.Tool(name)) },
-		memCap:     func() (uint64, bool, error) { return vm.LinuxVMMemCapGB(c.ConfigDir) },
+		memCap:     func() (uint64, bool, error) { return vm.VMMemCapGB(c.ConfigDir) },
 		proxy: func() (bool, string, error) {
 			digest, up := runningProxyDigest(ctx, c)
 			stale, err := policy.StaleProxyWarning(c, func() (string, bool) { return digest, up })

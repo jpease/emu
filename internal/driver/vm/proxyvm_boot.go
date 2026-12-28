@@ -140,14 +140,14 @@ func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, 
 }
 
 // start takes a proxy VM slot and boots the bundle with its ssh socket in the sockets directory. The slot is taken
-// outside the Linux VMs' memory cap (D-464): the sessions that need this proxy VM reserved its memory when they started
+// outside the memory cap (D-464): the sessions that need this proxy VM reserved its memory when they started
 // (memCap), so a session that starts meanwhile never keeps it from booting, or booting again. The slot's holder line
 // still records its GiB, which every later start counts. Memory pressure does not refuse it either: running sessions
 // have no network without it.
 func (b *proxyBoot) start(ctx context.Context) (err error) {
 	d := b.p.d
 	size := vmSize{cpus: proxyVMCPUs, memGB: proxyVMMemGB}
-	purpose := fmt.Sprintf("proxy VM of %s, %d GiB", instanceLabel(), size.memGB)
+	purpose := sizedHolder("proxy VM of "+instanceLabel(), size.memGB)
 	if b.slot, err = proxySlots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, purpose, false, "", nil, nil); err != nil {
 		return err
 	}

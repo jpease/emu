@@ -41,6 +41,15 @@ func (r *rig) runSession(o *driver.RunOptions) (int, error) {
 	return r.d.Run(context.Background(), r.idle(), driver.Session{Opts: o, Slug: r.slug})
 }
 
+// take takes a slot outside the memory cap, for a VM the test stands in for.
+func (p *slotPool) take(hostState, purpose string) (slot, error) {
+	s, holders, err := p.try(hostState, purpose)
+	if err == nil && holders != nil {
+		err = errors.New(p.busy(holders))
+	}
+	return s, err
+}
+
 // slotHolder is what the slot file says while the test's session holds it.
 func (r *rig) slotHolder(n int) string {
 	b, _ := os.ReadFile(macSlots.path(r.c.HostStateDir, n))
@@ -605,11 +614,60 @@ func TestMemoryPressureRefusesOtherVMs(t *testing.T) {
 		t.Errorf("a verify run: %q, %v; want none, naming memory pressure", busy, err)
 	}
 	e := &env{c: r.c, fx: r.d.fx}
-	if _, err := e.takeMacSlot("doctor"); err == nil || !strings.Contains(err.Error(), "memory pressure") {
+	if _, err := e.takeMacSlot(context.Background(), "doctor", false); err == nil || !strings.Contains(err.Error(), "memory pressure") {
 		t.Errorf("a golden command: %v; want a refusal naming memory pressure", err)
 	}
 	if held, _ := macSlots.held(r.c.HostStateDir); len(held) != 0 {
 		t.Errorf("slots still held: %q", held)
+	}
+}
+
+// A macOS session over the memory cap is refused naming the holder, and with --wait queues until one ends (D-650). A
+// verify run and a golden command are refused too. The rig's vm_mem is 32g, its sessions are 16g.
+func TestMacOSVMsOverTheMemoryCap(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	web, err := linuxSlots.take(r.c.HostStateDir, sizedHolder("web-4d5e6f session", 26))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(web.release)
+	refused := func(what, why string) {
+		t.Helper()
+		if !strings.Contains(why, "vm_mem 32 GiB") || !strings.Contains(why, "web-4d5e6f session, 26 GiB") {
+			t.Errorf("%s: %q; want it refused for memory, naming the holder", what, why)
+		}
+		if held, _ := macSlots.held(r.c.HostStateDir); len(held) != 0 || len(r.starts) != 0 {
+			t.Errorf("%s: the refused start holds %q and started %d VMs", what, held, len(r.starts))
+		}
+	}
+	_, err = r.runSession(r.opts())
+	refused("a session", fmt.Sprint(err))
+	if err == nil || !strings.Contains(err.Error(), "--wait") {
+		t.Errorf("a session: %v; want --wait offered", err)
+	}
+	_, busy, err := r.d.verifySlot(importer.VerifyJob{Slug: r.slug, Repo: r.root}, vmSize{cpus: 2, memGB: 8})
+	refused("a verify run", busy)
+	if err != nil {
+		t.Error(err)
+	}
+	_, err = goldenEnv(r).takeMacSlot(context.Background(), "doctor", false)
+	refused("a golden command", fmt.Sprint(err))
+
+	o := r.opts()
+	o.Wait = true
+	polls := 0
+	r.clk.onAdvance = func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if polls++; polls == 3 {
+			web.release()
+		}
+	}
+	var rc int
+	out := captureStderr(t, func() { rc, err = r.runSession(o) })
+	if err != nil || rc != 0 || polls < 3 || strings.Count(out, "waiting until one ends") != 1 {
+		t.Errorf("--wait: rc %d, err %v after %d polls, stderr %q; want one queued line, then the session", rc, err, polls, out)
 	}
 }
 

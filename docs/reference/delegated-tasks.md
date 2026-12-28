@@ -777,7 +777,7 @@ over every repo. It counts no interactive session and no VM.
   or queued with `--wait` ([Queue](#queue)).
 - A tick skips. A send is refused.
 - The cap never refuses an interactive `emu run`.
-- A task's or tick's VM also needs a free VM slot and, on the Linux VM route, room under `linux_vm_mem`
+- A task's or tick's VM also needs a free VM slot and room under `vm_mem`
   ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)).
 
 Slots are locked files under `$EMU_HOST_STATE/machine/slots/`, held by the runner or tick, so a crash frees its slot.

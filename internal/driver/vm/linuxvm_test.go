@@ -37,7 +37,7 @@ func TestLinuxSlotsApartFromMacOS(t *testing.T) {
 	s.release()
 }
 
-// The memory cap (D-402): a slot is held only while every Linux VM's memory and this one's fit; a holder that names
+// The memory cap (D-402): a slot is held only while every VM's memory and this one's fit; a holder that names
 // no memory counts as the VM asking; the refusal names the holders and frees the slot it took.
 func TestLinuxMemoryCap(t *testing.T) {
 	if used, over := (memCap{limit: 8, mine: 4}).over([]string{"a session, 2 GiB, pid 1", "b verify, pid 2"}); used != 6 || !over {
@@ -50,7 +50,7 @@ func TestLinuxMemoryCap(t *testing.T) {
 	}
 	defer a.release()
 	_, why, err := linuxSlots.tryMem(host, "app-2 session", memCap{limit: 6, mine: 4})
-	if err != nil || !strings.Contains(why, "linux_vm_mem 6 GiB") || !strings.Contains(why, "app-1 session") {
+	if err != nil || !strings.Contains(why, "vm_mem 6 GiB") || !strings.Contains(why, "app-1 session") {
 		t.Errorf("over the cap: %q, %v", why, err)
 	}
 	if held, _ := linuxSlots.held(host); len(held) != 1 {
@@ -66,6 +66,35 @@ func TestLinuxMemoryCap(t *testing.T) {
 	}
 }
 
+// The one budget (D-650): macOS, Linux and proxy VMs count against each other, whichever pool the next VM is for, and a
+// refused start keeps no slot.
+func TestMemoryCapCountsEveryPool(t *testing.T) {
+	host := t.TempDir()
+	testinstance.HoldSlot(t, host, "vm/slots", "0", "ios-1a2b3c session, 8 GiB, pid 1")
+	testinstance.HoldSlot(t, host, "vm/linux-slots", "0", "web-4d5e6f session, 6 GiB, pid 2")
+	testinstance.HoldSlot(t, host, "vm/proxy-slots", "0", "proxy VM of the default instance, 2 GiB, pid 3")
+	for _, p := range sessionPools {
+		_, why, err := p.tryMem(host, "app session", memCap{limit: 19, mine: 4})
+		if err != nil || !strings.Contains(why, "VM memory cap reached (vm_mem 19 GiB)") || !strings.Contains(why, "16 GiB in use") {
+			t.Errorf("%s of 4 GiB beside 16 under 19: %q, %v; want it refused", p.what, why, err)
+		}
+		for _, holder := range []string{"ios-1a2b3c session", "web-4d5e6f session", "proxy VM of the default instance"} {
+			if !strings.Contains(why, holder) {
+				t.Errorf("%s: the refusal %q does not name %s", p.what, why, holder)
+			}
+		}
+		if held, err := p.held(host); err != nil || len(held) != 1 {
+			t.Errorf("%s: a refused start kept its slot: %q, %v", p.what, held, err)
+		}
+		s, why, err := p.tryMem(host, "app session", memCap{limit: 20, mine: 4})
+		if err != nil || why != "" {
+			t.Errorf("%s of 4 GiB beside 16 under 20: %q, %v; want it to fit", p.what, why, err)
+			continue
+		}
+		s.release()
+	}
+}
+
 // ReadSlotUse names every held VM slot of the three pools with its memory, takes none and creates nothing.
 func TestReadSlotUse(t *testing.T) {
 	host := t.TempDir()
@@ -76,8 +105,7 @@ func TestReadSlotUse(t *testing.T) {
 	if exists(filepath.Join(host, "vm")) {
 		t.Error("reading made the slot directories")
 	}
-	d := &Driver{plat: &macOS}
-	testinstance.HoldSlot(t, host, "vm/slots", "1", d.holder("app session", vmSize{memGB: 16})+", pid 1")
+	testinstance.HoldSlot(t, host, "vm/slots", "1", sizedHolder("app session", 16)+", pid 1")
 	testinstance.HoldSlot(t, host, "vm/linux-slots", "0", sizedHolder("web session", 6)+", pid 2, instance it")
 	testinstance.HoldSlot(t, host, "vm/proxy-slots", "0", "")
 	u, err := ReadSlotUse(host)
@@ -123,14 +151,14 @@ func TestLinuxVMBiggerThanTheCapNeverQueues(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, err := linuxSlots.sessionSlot(ctx, newAutoClock(), t.TempDir(), "app session", true, "", &memCap{limit: 4, mine: 6}, nil)
-	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "needs 6 GiB, linux_vm_mem allows 4 GiB") {
-		t.Fatalf("err %v (ctx %v); want the size refused at once, naming linux_vm_mem", err, ctx.Err())
+	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "needs 6 GiB, vm_mem allows 4 GiB") {
+		t.Fatalf("err %v (ctx %v); want the size refused at once, naming vm_mem", err, ctx.Err())
 	}
 }
 
-// linux_vm_mem above the host's memory is warned about with both numbers; at or below it, unset, or with a host whose
+// vm_mem above the host's memory is warned about with both numbers; at or below it, unset, or with a host whose
 // memory cannot be read, nothing is said.
-func TestLinuxMemOverHost(t *testing.T) {
+func TestMemOverHost(t *testing.T) {
 	host := func() (uint64, error) { return 36 * uint64(sys.GiB), nil }
 	unread := func() (uint64, error) { return 0, errors.New("no sysctl") }
 	for _, tc := range []struct {
@@ -138,14 +166,14 @@ func TestLinuxMemOverHost(t *testing.T) {
 		host   func() (uint64, error)
 		want   []string
 	}{
-		{"linux_vm_mem = \"64g\"\n", host, []string{"linux_vm_mem is 64g", "36g of memory", "fix: "}},
-		{"linux_vm_mem = \"36g\"\n", host, nil},
+		{"vm_mem = \"64g\"\n", host, []string{"vm_mem is 64g", "36g of memory", "fix: "}},
+		{"vm_mem = \"36g\"\n", host, nil},
 		{"", host, nil},
-		{"linux_vm_mem = \"64g\"\n", unread, nil},
+		{"vm_mem = \"64g\"\n", unread, nil},
 	} {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "policy.toml"), tc.policy)
-		got := linuxMemOverHost(dir, tc.host)
+		got := memOverHost(dir, tc.host)
 		if (got == "") != (tc.want == nil) {
 			t.Errorf("%q: %q; want %q", tc.policy, got, tc.want)
 		}
@@ -157,11 +185,18 @@ func TestLinuxMemOverHost(t *testing.T) {
 	}
 }
 
-// A Linux session's start warns when linux_vm_mem exceeds the host's memory, and goes on.
-func TestLinuxSessionStartWarnsOfMemOverHost(t *testing.T) {
+// A VM session's start, on either route, warns when vm_mem exceeds the host's memory, and goes on.
+func TestSessionStartWarnsOfMemOverHost(t *testing.T) {
+	for _, plat := range []*platform{&macOS, &linux} {
+		t.Run(plat.name, func(t *testing.T) { sessionStartWarnsOfMemOverHost(t, plat) })
+	}
+}
+
+func sessionStartWarnsOfMemOverHost(t *testing.T, plat *platform) {
+	t.Helper()
 	r := newRig(t)
-	r.d.plat = &linux
-	r.d.fx.hostMem = func() (uint64, error) { return 16 * uint64(sys.GiB), nil } // the rig's linux_vm_mem is 32g
+	r.d.plat = plat
+	r.d.fx.hostMem = func() (uint64, error) { return 16 * uint64(sys.GiB), nil } // the rig's vm_mem is 32g
 	s := &session{d: r.d, p: sessionPlan{slug: r.slug, size: vmSize{cpus: 2, memGB: 4}}}
 	var err error
 	out := captureStderr(t, func() { err = s.takeSlot(context.Background(), "session", false) })
@@ -169,7 +204,7 @@ func TestLinuxSessionStartWarnsOfMemOverHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.slot.release()
-	if !strings.Contains(out, "warning: linux_vm_mem is 32g") || !strings.Contains(out, "16g of memory") {
+	if !strings.Contains(out, "warning: vm_mem is 32g") || !strings.Contains(out, "16g of memory") {
 		t.Errorf("stderr %q; want a warning naming both sizes", out)
 	}
 }

@@ -45,8 +45,8 @@ const proxyVMSlots = 4
 // sessionPools are the slot pools of the VMs that run sessions.
 var sessionPools = []*slotPool{&macSlots, &linuxSlots}
 
-// memPools are the pools whose VMs share the Linux VMs' memory cap (D-402, D-464).
-var memPools = []*slotPool{&linuxSlots, &proxySlots}
+// memPools are the pools whose VMs share the memory cap (memCap): every VM of the host.
+var memPools = []*slotPool{&macSlots, &linuxSlots, &proxySlots}
 
 func (p *slotPool) dir(hostState string) string { return filepath.Join(hostState, "vm", p.sub) }
 
@@ -140,7 +140,7 @@ type SlotHolder struct {
 	MemGiB uint64
 }
 
-// SlotUse is the use of the three VM slot pools. The Linux and the proxy VMs share linux_vm_mem (memPools).
+// SlotUse is the use of the three VM slot pools, whose VMs share vm_mem (memPools).
 type SlotUse struct{ MacOS, Linux, Proxy PoolUse }
 
 // ReadSlotUse reads who holds the host's VM slots, for emu ls and task_info. It takes no slot, creates no file and
@@ -170,20 +170,11 @@ func sizedHolder(purpose string, memGB uint64) string {
 	return fmt.Sprintf("%s, %d GiB", purpose, memGB)
 }
 
-// take takes a slot without waiting, or refuses and names the holders.
-func (p *slotPool) take(hostState, purpose string) (slot, error) {
-	s, holders, err := p.try(hostState, purpose)
-	if err == nil && holders != nil {
-		err = sys.Errorf("%s; run again when one ends", p.busy(holders))
-	}
-	return s, err
-}
-
-// memCap is the Linux VM route's memory cap (D-402): the GiB its session VMs may be given at once, over every emu
-// instance, and the size of the VM that asks.
+// memCap is the memory cap over every VM (D-402, D-650): the GiB they may be given at once, over every emu instance,
+// and the size of the VM that asks.
 type memCap struct {
 	limit, mine uint64
-	// proxy is the GiB of the instance's proxy VM a Linux VM session needs beside it (D-464): counted in what can ever
+	// proxy is the GiB of the instance's proxy VM a VM session needs beside it (D-464): counted in what can ever
 	// fit, and, as reserve, in every start while that proxy VM holds no slot of its own, so a session never takes the
 	// memory the proxy VM it depends on boots, or boots again, into.
 	proxy, reserve uint64
@@ -219,13 +210,13 @@ func (c memCap) over(others []string) (uint64, bool) {
 // tooBig refuses a VM that is bigger than the whole cap: it could never start, so it is never queued.
 func (c memCap) tooBig() error {
 	if c.mine+c.proxy > c.limit && c.mine <= c.limit {
-		return sys.Errorf("this VM can never start: over linux_vm_mem's %[3]d GiB\n  it needs %[1]d GiB and its proxy VM %[2]d GiB; lower mem or raise linux_vm_mem",
+		return sys.Errorf("this VM can never start: over vm_mem's %[3]d GiB\n  it needs %[1]d GiB and its proxy VM %[2]d GiB; lower mem or raise vm_mem",
 			c.mine, c.proxy, c.limit)
 	}
 	if c.mine <= c.limit {
 		return nil
 	}
-	return sys.Errorf("this VM can never start: it needs %d GiB, linux_vm_mem allows %d GiB\n  lower mem, or raise linux_vm_mem in policy.toml",
+	return sys.Errorf("this VM can never start: it needs %d GiB, vm_mem allows %d GiB\n  lower mem, or raise vm_mem in policy.toml",
 		c.mine, c.limit)
 }
 
@@ -234,12 +225,12 @@ func (c memCap) full(used uint64, holders []string) string {
 	if c.reserve > 0 {
 		proxyVM = fmt.Sprintf(" and its proxy VM %d GiB", c.reserve)
 	}
-	return fmt.Sprintf("Linux VM memory cap reached (linux_vm_mem %d GiB)\n  %d GiB in use (%s); this VM needs %d GiB%s",
+	return fmt.Sprintf("VM memory cap reached (vm_mem %d GiB)\n  %d GiB in use (%s); this VM needs %d GiB%s",
 		c.limit, used, strings.Join(holders, "; "), c.mine, proxyVM)
 }
 
-// tryMem is try for a pool with a memory cap: a free slot whose holder line records mem GiB, held only while every
-// held slot's VM of the capped pools (memPools) and this one fit under the cap. full is why none was taken ("" when one was).
+// tryMem is try under the memory cap: a free slot whose holder line records the VM's GiB, held only while the VM of
+// every held slot (memPools) and this one fit under the cap. full is why none was taken ("" when one was).
 func (p *slotPool) tryMem(hostState, purpose string, c memCap) (slot, string, error) {
 	s, holders, err := p.try(hostState, sizedHolder(purpose, c.mine))
 	if err != nil || holders != nil {
@@ -289,9 +280,9 @@ func (p *slotPool) othersHeld(hostState string, mine int) ([]string, error) {
 	return held, nil
 }
 
-// tryAdmitted takes a free slot without waiting, or says why none was taken and what ends that (until). With mem set
-// (the Linux pool, D-402) it is taken only while the VMs fit under its cap. With admit set (effects.admit; nil for a
-// proxy VM, which running sessions depend on) it is kept only when admit gives no reason against the VM.
+// tryAdmitted takes a free slot without waiting, or says why none was taken and what ends that (until). It is taken
+// only while the VMs fit under mem, and kept only when admit (effects.admit) gives no reason against the VM. Both are
+// nil for a proxy VM alone, which running sessions depend on.
 func (p *slotPool) tryAdmitted(hostState, purpose string, mem *memCap, admit func() string) (s slot, why, until string, err error) {
 	if mem != nil {
 		s, why, err = p.tryMem(hostState, purpose, *mem)

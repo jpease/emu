@@ -86,16 +86,17 @@ func exists(p string) bool {
 	return err == nil
 }
 
-// takeMacSlot takes a macOS slot for a golden command or the doctor, and records it (noteSlot). It refuses while the
-// host's memory pressure is critical (admit).
-func (e *env) takeMacSlot(purpose string) (slot, error) {
-	s, err := macSlots.take(e.c.HostStateDir, sizedHolder(purpose, e.size.memGB))
+// takeMacSlot takes a macOS slot for a golden command or the doctor under the memory cap, and records it (noteSlot).
+// proxied says that the VM uses the instance's proxy VM (memCap). It refuses while the host's memory pressure is
+// critical (admit).
+func (e *env) takeMacSlot(ctx context.Context, purpose string, proxied bool) (slot, error) {
+	mem, err := New(e.c).memCap(e.size, proxied)
 	if err != nil {
-		return s, err
+		return slot{}, err
 	}
-	if why := e.fx.admit(); why != "" {
-		s.release()
-		return slot{}, sys.Errorf("%s; run again when it eases", why)
+	s, err := macSlots.sessionSlot(ctx, e.fx.clk, e.c.HostStateDir, purpose, false, "", mem, e.fx.admit)
+	if err != nil {
+		return slot{}, err
 	}
 	noteSlot(e.c, s, purpose)
 	return s, nil
@@ -125,7 +126,7 @@ func (e *env) create(ctx context.Context, ipsw string, manual bool, ui UIAutomat
 	if err := e.ensureKey(ctx, e.keys.agent(), "emu-vm-agent"); err != nil {
 		return err
 	}
-	s, err := e.takeMacSlot("golden create")
+	s, err := e.takeMacSlot(ctx, "golden create", false)
 	if err != nil {
 		return err
 	}
@@ -555,7 +556,7 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 	}); err != nil {
 		return err
 	}
-	s, err := e.takeMacSlot("golden provision")
+	s, err := e.takeMacSlot(ctx, "golden provision", true)
 	if err != nil {
 		return err
 	}
@@ -886,7 +887,7 @@ func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
 	if err != nil {
 		return err
 	}
-	s, err := e.takeMacSlot("doctor")
+	s, err := e.takeMacSlot(ctx, "doctor", false)
 	if err != nil {
 		return err
 	}

@@ -134,7 +134,7 @@ func (x *vmIT) noVMLeft(slug repo.Slug) {
 func TestLinuxVMRoundTrip(t *testing.T) {
 	x := newLinuxIT(t)
 	for n := range macSlots.count { // both macOS slots held: the Linux VM needs neither
-		s, err := macSlots.take(x.c.HostStateDir, fmt.Sprintf("held-%d test", n))
+		s, err := macSlots.take(x.c.HostStateDir, sizedHolder(fmt.Sprintf("held-%d test", n), 1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -454,7 +454,7 @@ func TestLinuxVMKilledMidSessionRecovered(t *testing.T) {
 	x.checkTranscripts(slug, 1)
 }
 
-// The Linux VMs' memory cap (D-402): with linux_vm_mem below two sessions' memory and the proxy VM's 2 GiB (D-464), a
+// The memory cap (D-402): with vm_mem below two sessions' memory and the proxy VM's 2 GiB (D-464), a
 // second session is refused while the first runs, naming it and the cap; with --wait it queues until the first ends.
 func TestLinuxVMMemoryCap(t *testing.T) {
 	x := newLinuxIT(t)
@@ -480,7 +480,7 @@ func TestLinuxVMMemoryCap(t *testing.T) {
 	}
 	second, _ := x.linuxRepo("cap-second")
 	_, err := x.run(second, shell(proxy.NetLLM, "true"))
-	if err == nil || !strings.Contains(err.Error(), "memory cap of 5 GiB") || !strings.Contains(err.Error(), firstSlug.String()) ||
+	if err == nil || !strings.Contains(err.Error(), "vm_mem 5 GiB") || !strings.Contains(err.Error(), firstSlug.String()) ||
 		!strings.Contains(err.Error(), "--wait") {
 		t.Errorf("second session over the cap: %v", err)
 	}
@@ -494,12 +494,12 @@ func TestLinuxVMMemoryCap(t *testing.T) {
 	}
 }
 
-// cappedConfig is a config directory like dir with linux_vm_mem set to mem and 2 GiB sessions, whatever dir's policy
+// cappedConfig is a config directory like dir with vm_mem set to mem and 2 GiB sessions, whatever dir's policy
 // gives them (#164): the cap tests count in sessions of that size beside the proxy VM's 2 GiB.
 func cappedConfig(t *testing.T, dir, mem string) string {
 	t.Helper()
 	out := t.TempDir()
-	if err := configWith(dir, out, map[string]string{"linux_vm_mem": mem, "mem": "2g"}); err != nil {
+	if err := configWith(dir, out, map[string]string{"vm_mem": mem, "mem": "2g"}); err != nil {
 		t.Fatal(err)
 	}
 	return out

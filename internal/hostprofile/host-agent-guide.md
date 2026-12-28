@@ -36,6 +36,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   task whose session emu or the machine stopped has an `end_reason` (`deadline`, `idle-timeout`, `disk-floor`, `oom`,
   `signal`, `egress-lost`, `vm-exited`), and `detail` names the limit: report both to the owner; do not guess a cause
   (a smaller job for `oom`, the owner's `mem` or `idle_timeout` setting to raise).
+  When the owner set `task_verify_retries`, a task whose verify failed stays `running` while emu sends the failure back
+  to it, and `detail` names the retry.
 - `task_result` (`name`, optional `wait_seconds`) returns what a subagent would: the task's branches with their review flags and verify
   result (a branch still at the commit the task started from is not the task's work: it is listed in `unchanged`,
   never in `branches`; a branch whose commits another task's branch holds as rebased or squashed copies is listed in
@@ -92,7 +94,7 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 - Call `task_info` before you plan. It returns, from the owner's policy as it is now: `tool` (what a start without
   `tool` runs: the policy tool, else your own), `task_tools` (the only `tool` and `model` values a start accepts;
   null when the owner set none, so both are refused), `machine_cap` and `slots_in_use` (how many tasks and schedule
-  ticks of any repo run now), `capacity` (what is in use of each limit: the VM slots, `linux_vm_mem` in GiB, free disk;
+  ticks of any repo run now), `capacity` (what is in use of each limit: the VM slots, `vm_mem` in GiB, free disk;
   null where there is none), `task_net`, `task_yolo`, `caps` (`mem`, `cpus`, `timeout`, `idle_timeout`, `min_free`),
   and whether `issues_repo`, `verify` and commit hooks are set. Plan with it: no more tasks at once than `machine_cap`
   minus `slots_in_use` start; the rest are refused or, with `wait`, queued. A task that finds no VM slot, memory or

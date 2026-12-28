@@ -75,7 +75,7 @@ func (d *Driver) verifyLimitOr(job importer.VerifyJob) time.Duration {
 }
 
 // Verify runs job on the driver's VM route. It refuses (job.NotRun, with a command to try) when the route is not set
-// up, the base branch is missing, the registry proxy does not start, every VM slot of the route is taken, a Linux VM
+// up, the base branch is missing, the registry proxy does not start, every VM slot of the route is taken, the VM
 // would go over the memory cap or the host's memory pressure is critical (it never waits for one), an input cannot be
 // made, the proxy does not take the policy's verify_allow hosts, or the VM does not come up within verifyStartLimit.
 // Otherwise the result is driver.RunVerifyClient's over ssh, classed as on the container route, with
@@ -121,12 +121,11 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 
 // verifySlot takes a slot of the route's pool for job's run of size without waiting: busy says why none was taken.
 func (d *Driver) verifySlot(job importer.VerifyJob, size vmSize) (slot, string, error) {
-	purpose := d.holder(job.Slug.String()+" "+verifyPurpose, size)
 	mem, err := d.memCap(size, true)
 	if err != nil {
 		return slot{}, "", err
 	}
-	sl, why, _, err := d.plat.slots.tryAdmitted(d.c.HostStateDir, purpose, mem, d.fx.admit)
+	sl, why, _, err := d.plat.slots.tryAdmitted(d.c.HostStateDir, job.Slug.String()+" "+verifyPurpose, mem, d.fx.admit)
 	return sl, why, err
 }
 

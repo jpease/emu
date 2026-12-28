@@ -226,8 +226,8 @@ func TestOpenEndings(t *testing.T) {
 	}
 }
 
-// Both slots taken refuses the run, and so do a --admin without a terminal and a login with no desktop, before any
-// clone is made.
+// Both slots taken refuses the run, and so do a full memory budget, a --admin without a terminal and a login with no
+// desktop, before any clone is made.
 func TestOpenRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -244,6 +244,13 @@ func TestOpenRefusals(t *testing.T) {
 				r.t.Cleanup(s.release)
 			}
 		}, "both macOS VM slots are in use"},
+		{"memory budget full", OpenCommand{}, func(r *rig) {
+			s, err := linuxSlots.take(r.c.HostStateDir, sizedHolder("web session", 26))
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			r.t.Cleanup(s.release)
+		}, "26 GiB in use (web session, 26 GiB"},
 		{"no terminal for the password", OpenCommand{Admin: true}, nil, "terminal"},
 		{"no desktop session", OpenCommand{}, func(r *rig) { r.manager = "Background" }, "desktop session"},
 		{"registry host", OpenCommand{AllowHosts: []string{"registry.npmjs.org"}}, nil, "--allow-host"},
