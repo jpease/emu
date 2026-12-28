@@ -338,13 +338,17 @@ func (t LandTarget) reviewTry() string {
 	return "emu review " + task + "--branch " + sys.ShellQuote(t.Branch) + repoSuffix(t.RepoArg)
 }
 
-// landArgs is t as emu land's arguments: the --task that names its task, if any, and its --branch.
+// landArgs is t as emu land's arguments: --apply if it stages, the --task that names its task, if any, and its
+// --branch.
 func (t LandTarget) landArgs() string {
-	task := ""
+	args := "--branch " + sys.ShellQuote(t.Branch)
 	if t.Task != "" {
-		task = "--task " + t.Task + " "
+		args = "--task " + t.Task + " " + args
 	}
-	return task + "--branch " + sys.ShellQuote(t.Branch)
+	if t.Apply {
+		args = "--apply " + args
+	}
+	return args
 }
 
 // LandPlan is a landing, or a series of them, worked out and not yet done: what the confirmation shows, and what

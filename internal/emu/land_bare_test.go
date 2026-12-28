@@ -540,3 +540,33 @@ func mustTaskName(t *testing.T, s string) repopkg.TaskName {
 	}
 	return n
 }
+
+// With --new-branch the conflict fix, which names the new branch as its base, is printed once that branch exists: a
+// cancelled window prints no command that names it.
+func TestLandBareNewBranchPrintsTheConflictFixOnceTheBranchExists(t *testing.T) {
+	s := newSeriesRepo(t)
+	s.drop(t, "", "feat")
+	gitT(t, s.agent, "checkout", "-q", "c")
+	if err := os.WriteFile(filepath.Join(s.agent, "a.txt"), []byte("not a's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.commit(t, "c")
+	useConfirmer(t, &fakeConfirmer{err: sys.RefuseNoTry("the landing was not confirmed; nothing landed")})
+	out, err := s.bare(t, at("a", "b", "c"), "--new-branch")
+	if err == nil {
+		t.Fatal("a cancelled window landed")
+	}
+	if !strings.Contains(out, "it conflicts with task a") || strings.Contains(out, "task send") {
+		t.Errorf("a cancelled window printed:\n%s", out)
+	}
+
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[:2], Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	out, err = s.bare(t, at("a", "b", "c"), "--new-branch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fix := "fix: emu task send c --base land/a-b --text 'rebase onto land/a-b and resolve the conflicts with it' " + sys.ShellQuote(s.host)
+	if before, after, found := strings.Cut(out, fix); !found || !strings.Contains(before, "Landed ") || strings.Contains(after, "task send") {
+		t.Errorf("want the fix once, after the landing:\n%s", out)
+	}
+}

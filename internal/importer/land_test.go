@@ -1518,3 +1518,17 @@ func TestLandUndoKeepsAFileInTheWay(t *testing.T) {
 		})
 	}
 }
+
+// The retry after a refused --apply landing stages again rather than merging.
+func TestLandApplyRetryKeepsApply(t *testing.T) {
+	t.Parallel()
+	f := newLandFixture(t)
+	p := f.plan(t, true)
+	writeFile(t, f.host, "meanwhile.txt")
+	gitT(t, f.host, "add", "-A")
+	gitT(t, f.host, "commit", "-qm", "while the window was open")
+	want := "emu land --apply --branch feat " + sys.ShellQuote(f.host)
+	if err := f.land(p); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want the try line %q", err, want)
+	}
+}
