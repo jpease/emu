@@ -31,14 +31,14 @@ func hostPf() pfCtl { return pfCtl{r: execRunner{}, helper: helperPath} }
 // run runs `sudo -n vm-pf VERB` and returns its exit status and output.
 func (p pfCtl) run(ctx context.Context, verb string) (int, string) {
 	var b strings.Builder
-	err := p.r.run(ctx, "/usr/bin/sudo", []string{"-n", p.helper, verb}, cmdIO{stdout: &b, stderr: &b})
+	err := p.r.run(ctx, sudoPath, []string{"-n", p.helper, verb}, cmdIO{stdout: &b, stderr: &b})
 	return statusOf(err), b.String()
 }
 
 // pfGrants is what `sudo -n -l` lists for this user, the grants the sudoers rule gives vm-pf among them.
 func pfGrants(ctx context.Context, r runner) (string, error) {
 	var b strings.Builder
-	if err := r.run(ctx, "/usr/bin/sudo", []string{"-n", "-l"}, cmdIO{stdout: &b, stderr: &b}); err != nil {
+	if err := r.run(ctx, sudoPath, []string{"-n", "-l"}, cmdIO{stdout: &b, stderr: &b}); err != nil {
 		return "", fmt.Errorf("sudo -n -l: %v: %s", err, strings.TrimSpace(b.String()))
 	}
 	return b.String(), nil

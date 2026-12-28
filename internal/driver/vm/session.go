@@ -26,6 +26,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/term"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
@@ -364,7 +365,7 @@ type phase int
 
 const (
 	phaseStart phase = iota // booting and preparing: any signal abandons the start
-	phaseTool               // the tool runs: SIGTERM and SIGHUP end it; ^C belongs to the tool
+	phaseTool               // the tool runs: SIGTERM and SIGHUP end it, and ^C does when the tool has no terminal
 	phaseEnd                // export and stop: a second ^C, SIGTERM or SIGHUP abandons the export, keeping the clone
 )
 
@@ -499,7 +500,7 @@ func (s *session) handleSignals() {
 		switch {
 		case ph == phaseStart:
 		case ph == phaseTool:
-			if sig != syscall.SIGINT {
+			if sig != syscall.SIGINT || !s.p.tty { // at a terminal ^C is a key of the tool's
 				s.p.notes.End(driver.EndSignal)
 				s.endTool(t)
 			}
@@ -1031,7 +1032,7 @@ func (s *session) openTunnel(ctx context.Context) error {
 		stderr = s.tunnelStderr
 	}
 	t, err := s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), m, ""),
-		io: cmdIO{stdout: io.Discard, stderr: stderr}})
+		io: cmdIO{stdout: io.Discard, stderr: stderr}, setpgid: true})
 	if err != nil {
 		s.tunnelUp.End(err)
 		return fmt.Errorf("ssh tunnel: %w", err)
@@ -1411,7 +1412,17 @@ func (s *session) sendFileAs(ctx context.Context, l login, file, remote string) 
 func (s *session) runTool(ctx context.Context) (int, error) {
 	fx := s.d.fx
 	idle := driver.NewIdleWatch(s.p.idle, s.p.tty, fx.clk.now)
-	t, err := s.enterTool(func() (proc, error) { return s.spawnTool(ctx, idle) })
+	stdin := os.Stdin
+	if !s.p.tty && sys.IsTTY(os.Stdin) { // the tool's ssh is not in the terminal's foreground group then
+		pipe, stop, err := term.Feed(os.Stdin)
+		if err != nil {
+			return 0, err
+		}
+		defer stop()
+		defer func() { _ = pipe.Close() }()
+		stdin = pipe
+	}
+	t, err := s.enterTool(func() (proc, error) { return s.spawnTool(ctx, stdin, idle) })
 	if err != nil {
 		if s.ctx.Err() != nil {
 			return 0, s.ctx.Err()
@@ -1456,14 +1467,15 @@ func (s *session) runTool(ctx context.Context) (int, error) {
 	}
 }
 
-// spawnTool starts the tool's ssh.
-func (s *session) spawnTool(ctx context.Context, idle *driver.IdleWatch) (proc, error) {
+// spawnTool starts the tool's ssh. Without a terminal it leads a process group of its own, so a ^C to emu's group
+// reaches emu alone, which ends the tool (handleSignals).
+func (s *session) spawnTool(ctx context.Context, stdin *os.File, idle *driver.IdleWatch) (proc, error) {
 	l, remote := s.d.agent(), s.lay().toolCommand(s.p.command)
 	if s.p.image != "" {
 		l, remote = s.p.admin, s.lay().containerToolCommand(s.p.container(), s.p.command)
 	}
 	return s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(l, sshMode{tty: s.p.tty}, remote),
-		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}})
+		io: cmdIO{stdin: stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}, setpgid: !s.p.tty})
 }
 
 // noteVMExit records why emu-vm ended during the tool, and says so.

@@ -1345,8 +1345,9 @@ sections 2 to 5.
      emu-vm's own exit 4 during the tool is treated the same. A breach before the tool starts exits 1 with an error
      that names `--min-free`; nothing ran.
    - **Signals.** Until the tool's process exists, any signal abandons the start: no tool runs and the fresh clone is
-     deleted. While the tool runs, SIGTERM and SIGHUP end it and ^C is the tool's (raw terminal, or its own group).
-     During the export the first ^C only says that a second abandons it, keeping the clone.
+     deleted. While the tool runs, SIGTERM and SIGHUP end it. ^C is the tool's at a terminal; without one it ends the
+     tool too, and the export follows. During the export the first ^C only says that a second abandons it, keeping the
+     clone. emu's ssh and `vm-pf` children run in process groups of their own, so a terminal's ^C reaches emu alone.
    - **Sizes.** `Defaults` is empty and `--cpus` counts only from the flag or policy, so the container default of 3
      does not size a VM. Recovery boots by `emu import` take the policy's size.
    - **Code=6 with an emu slot held** is recognised in emu-vm's stderr and refused as a VM emu does not manage.

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/jpease/emu/internal/sys"
 )
@@ -18,6 +19,9 @@ const hostKeyAlias = "emu-vm-golden"
 
 // sshPath is the system client: a PATH lookup could pick up another build or a wrapper.
 const sshPath = "/usr/bin/ssh"
+
+// sudoPath runs vm-pf as root, always with -n.
+const sudoPath = "/usr/bin/sudo"
 
 // login is a guest account and the host-side private key that opens it.
 type login struct {
@@ -158,12 +162,17 @@ type runner interface {
 	run(ctx context.Context, name string, args []string, io cmdIO) error
 }
 
+// execRunner runs ssh and sudo in a process group of their own, so a terminal's ^C to emu's group does not end an export
+// or a vm-pf call. ctx still ends them.
 type execRunner struct{}
 
 func (execRunner) run(ctx context.Context, name string, args []string, c cmdIO) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if name == sshPath {
 		cmd.Env = append(sshEnv(), c.env...)
+	}
+	if name == sshPath || name == sudoPath {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.stdin, c.stdout, c.stderr
 	// Output goes above a status line when one is showing (sys.Stderr), not through it.

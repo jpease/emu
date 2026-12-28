@@ -29,7 +29,7 @@ Every line has `event` (`start`, `end`, `import`, `outbox`, `quarantine`, `lift`
   | `deadline` | `--timeout` |
   | `idle-timeout` | no output for `--idle-timeout` |
   | `disk-floor`, `oom` | |
-  | `signal` | SIGTERM or SIGHUP to emu run, from `emu quarantine`, `emu schedule rm` or a logout |
+  | `signal` | SIGTERM or SIGHUP to emu run, from `emu quarantine`, `emu schedule rm` or a logout; on a VM route also Ctrl-C in a session without a terminal |
   | `egress-lost`, `vm-exited` | macOS VM route |
 
 - `import`: `branches`, `accept_risky` (`--accept-risky` was given), `imported` (the refs were written) and `error` (why it stopped). Each branch has `branch`, `commit`, `accepted` (blocking paths `accept_risky_paths` let through), `blocked` (blocking paths found), `secret_scan` (`clean`, `findings`, `failed`, `skipped` or `not-run`) and `untrusted`. An import refused before its branches were assessed records only the error.
