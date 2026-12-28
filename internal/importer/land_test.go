@@ -450,6 +450,13 @@ func TestParseLand(t *testing.T) {
 		// No --branch: emu land plans the series itself, which lands locally and merges.
 		{[]string{}, true},
 		{[]string{"--json", "--new-branch", "r"}, true},
+		{[]string{"--import", "r"}, true},
+		{[]string{"--import", "--new-branch"}, true},
+		{[]string{"--import", "--branch", "feat"}, false},
+		{[]string{"--import", "--push", "--branch", "feat"}, false},
+		{[]string{"--import", "--apply", "--branch", "feat"}, false},
+		{[]string{"--import", "--abort"}, false},
+		{[]string{"--import", "--json"}, false},
 		{[]string{"--push"}, false},
 		{[]string{"--apply"}, false},
 		{[]string{"--abort", "--new-branch"}, false},

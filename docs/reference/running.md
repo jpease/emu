@@ -88,15 +88,17 @@ Docker container.
 
 ## When a session ends
 
-`emu run` exits with the tool's status. At a terminal, a started session's end asks up to three questions, each
+`emu run` exits with the tool's status. At a terminal, a started session's end asks up to two questions, each
 defaulting to no:
 
-- `Import it now? [y/N]` if the workspace holds unimported work.
-- `Review BRANCH now? [y/N]` per imported branch; runs `emu review --branch BRANCH`, which runs nothing from the repo.
+- `Review and land now? [y/N]` if the workspace holds unimported work. A yes runs `emu land --import`: it imports the
+  work, prints the diff of each branch that is ready, then opens the confirmation window for them
+  ([Importing and landing in one step](landing.md#importing-and-landing-in-one-step)). A no prints that command for
+  later.
 - `File N outbox draft(s) now? [y/N]` if there are drafts. Without `issues_repo` a note appears instead.
 
-Each runs the ordinary command with no override. Nothing is asked under `--no-input`, in a schedule or without a
-terminal.
+Each runs the ordinary command with no override. The yes to the first confirms no landing: the window does. Nothing is
+asked under `--no-input`, in a schedule or without a terminal.
 
 Status 125 or 127 means the session never started (the container could not be created or started, or the macOS guest
 could not enter the workspace or start the tool). `emu run` then prints no `session ended` notice, and the message above

@@ -25,5 +25,6 @@ A commit you make yourself gives the note. That includes the commit after `emu l
 
 `--branch NAME` applies only to the first run or to `--fresh`. On an existing workspace emu ignores it and says so.
 
-A typical loop: `emu run`, `emu import`, `emu review`, `emu land --branch NAME`, then `emu sync` (or `emu run --fresh`)
-before the next run.
+A typical loop: `emu run`, a yes to `Review and land now?` at its end, then `emu sync` (or `emu run --fresh`) before the
+next run. After a no, `emu land --import` does the same later. `emu import`, `emu review` and `emu land --branch NAME`
+are its separate steps.

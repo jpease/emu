@@ -137,7 +137,7 @@ A session has no remote. Work leaves it through `emu import` and is pushed from 
 1. `emu import` stores the branches as `refs/agent/<slug>/*`.
 2. `emu review` shows them. See [Reviewing](#reviewing) below.
 3. Merge it yourself by the full commit, or let `emu land --branch NAME` do it after you confirm. See
-   [Landing](#landing) below.
+   [Landing](#landing) below. `emu land --import` runs steps 1 to 3 behind that confirmation.
 4. Push from the host, with the host's credentials. Session commits are unsigned; sign on the host if the repo requires
    it.
 

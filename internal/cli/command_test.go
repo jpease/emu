@@ -177,6 +177,7 @@ func TestUsageErrorIsBrief(t *testing.T) {
 	_, err := ParseCommand([]string{"land", "--push"})
 	ue, ok := err.(sys.UsageError)
 	want := "usage: emu land [--json] [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]\n" +
+		"       emu land --import [--new-branch] [repo]\n" +
 		"       emu land [--json] --push [--task NAME] --branch NAME [repo]\n" +
 		"       emu land --abort [repo]\n" +
 		"  try: emu land --help\n"

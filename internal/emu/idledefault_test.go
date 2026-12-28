@@ -75,7 +75,7 @@ func TestRunTickTakesTheIdleDefaultOfThePolicysTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.RepoArg = resolved
-	if _, err := runRepo(context.Background(), c, o, false); err == nil || err.Error() != "not ready" {
+	if _, err := runRepo(context.Background(), c, o, nil); err == nil || err.Error() != "not ready" {
 		t.Fatalf("runRepo = %v; want the doctor's refusal", err)
 	}
 	if o.IdleTimeout != 0 {

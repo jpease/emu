@@ -133,6 +133,27 @@ func TestLandBareRefusesBehindTheUpstream(t *testing.T) {
 	}
 }
 
+// storeFlagged stores a failed run of "make check" for each commit of bases, whose base run exited with its value.
+func storeFlagged(t *testing.T, r *landRepo, slug repopkg.Slug, key string, bases map[string]int) {
+	t.Helper()
+	var rs []importer.VerifyResult
+	for commit, exit := range bases {
+		rs = append(rs, importer.VerifyResult{Commit: commit, Command: "make check", Key: key, Ran: true, Exit: 2, Output: "make: *** [check] Error 2\n",
+			Base: &importer.VerifyResult{Commit: r.head, Command: "make check", Key: key, Ran: true, Exit: exit}})
+	}
+	b, err := json.Marshal(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := importer.VerifyStore(r.c.StateDir, slug)
+	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A flagged branch whose base failed too lands, marked in the window and still flagged; one whose base passed is
 // left out with that reason.
 func TestLandBareFlaggedBranches(t *testing.T) {
@@ -156,22 +177,7 @@ func TestLandBareFlaggedBranches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := verificationOf(r.c, p, r.host, slug).Key()
-	failed := func(commit string, baseExit int) importer.VerifyResult {
-		return importer.VerifyResult{Commit: commit, Command: "make check", Key: key, Ran: true, Exit: 2, Output: "make: *** [check] Error 2\n",
-			Base: &importer.VerifyResult{Commit: r.head, Command: "make check", Key: key, Ran: true, Exit: baseExit}}
-	}
-	b, err := json.Marshal([]importer.VerifyResult{failed(r.tip, 1), failed(mine, 0)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := importer.VerifyStore(r.c.StateDir, slug)
-	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(store, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	storeFlagged(t, r, slug, verificationOf(r.c, p, r.host, slug).Key(), map[string]int{r.tip: 1, mine: 0})
 	f := &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}}
 	useConfirmer(t, f)
 	o, err := importer.ParseLand([]string{"--json", r.host})

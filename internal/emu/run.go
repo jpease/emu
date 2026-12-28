@@ -18,7 +18,6 @@ import (
 	vmdriver "github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/homeseed"
-	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
@@ -389,16 +388,19 @@ const (
 	spanPrecheck      sys.SpanName = "precheck.policy"
 	spanSessionRecord sys.SpanName = "session.record"
 	// Steps of session.end.
-	spanRecordEnd   sys.SpanName = "session.record.end"
-	spanWorkCheck   sys.SpanName = "work.check"
-	spanHandoff     sys.SpanName = "handoff.read"
-	spanOfferImport sys.SpanName = "import.offer"
+	spanRecordEnd sys.SpanName = "session.record.end"
+	spanWorkCheck sys.SpanName = "work.check"
+	spanHandoff   sys.SpanName = "handoff.read"
+	spanOfferLand sys.SpanName = "land.offer"
 )
 
+// LandFlow is emu land --import on the repo repoArg names (ImportAndLand), as emu run's end starts it.
+type LandFlow func(repoArg string) error
+
 // Run starts an agent session. Apple-platform repos take the macOS VM backend and never fall back to another. ctx is
-// the trace parent of its steps (the run's session.start, driver.StartPhases).
-func Run(ctx context.Context, c *config.Config, o *driver.RunOptions) error {
-	rc, err := runRepo(ctx, c, o, true)
+// the trace parent of its steps (the run's session.start, driver.StartPhases). land is what a yes at its end runs.
+func Run(ctx context.Context, c *config.Config, o *driver.RunOptions, land LandFlow) error {
+	rc, err := runRepo(ctx, c, o, land)
 	if err != nil {
 		return err
 	}
@@ -409,11 +411,11 @@ func Run(ctx context.Context, c *config.Config, o *driver.RunOptions) error {
 // shows no handoff note and offers nothing, and returns the tool's exit status. `emu doctor --task REPO --hooks` runs
 // its trial commit through it (DECISIONS D-546).
 func RunTrial(ctx context.Context, c *config.Config, o *driver.RunOptions) (int, error) {
-	return runRepo(ctx, c, o, false)
+	return runRepo(ctx, c, o, nil)
 }
 
 // runRepo runs a session of the repo o names in its own workspace (runIn) and returns the tool's exit status.
-func runRepo(ctx context.Context, c *config.Config, o *driver.RunOptions, attended bool) (int, error) {
+func runRepo(ctx context.Context, c *config.Config, o *driver.RunOptions, land LandFlow) (int, error) {
 	ctx = docker.WithFacts(ctx) // the engine's version and the session image are asked of the daemon once per start
 	_, span := sys.StartSpan(ctx, spanTempSweep)
 	c.SweepTemp()
@@ -434,7 +436,7 @@ func runRepo(ctx context.Context, c *config.Config, o *driver.RunOptions, attend
 	if err != nil {
 		return 0, err
 	}
-	rc, _, err := runIn(ctx, c, o, root, slug, attended)
+	rc, _, err := runIn(ctx, c, o, root, slug, land)
 	return rc, err
 }
 
@@ -453,18 +455,18 @@ func RunTask(ctx context.Context, c *config.Config, t workspace.Task, o *driver.
 		return 0, "", err
 	}
 	o.Branch = &base
-	return runIn(ctx, c, o, root, t.Slug, false)
+	return runIn(ctx, c, o, root, t.Slug, nil)
 }
 
-// runIn runs a session of the repo at root in the workspace slug: the repo's own, or one of its tasks'. attended is
-// an emu run, which at its end names emu import and may offer to run it.
-func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, attended bool) (int, string, error) {
+// runIn runs a session of the repo at root in the workspace slug: the repo's own, or one of its tasks'. land is set
+// for an emu run, which at its end names emu import and may offer land; nil is an unattended run.
+func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, land LandFlow) (int, string, error) {
 	d, rp, err := pickRun(ctx, c, o, root, slug)
 	if err != nil {
 		return 0, "", err
 	}
 	// Before the workspace lock: a prompt, or the rebuild a match makes, must not hold it (D-556).
-	if attended {
+	if land != nil {
 		if err := cliCheck(ctx, c, d, o, root); err != nil {
 			return 0, "", err
 		}
@@ -499,8 +501,8 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	if err != nil {
 		return 0, "", err
 	}
-	if attended && !driver.SessionStartFailed(rc) {
-		endRun(driver.ToolExited(ctx), c, d, w, root, lock)
+	if land != nil && !driver.SessionStartFailed(rc) {
+		endRun(driver.ToolExited(ctx), c, d, w, root, lock, land)
 	}
 	return rc, reason, nil
 }
@@ -530,8 +532,8 @@ func pickRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root r
 }
 
 // endRun is an attended session's end: it says how to bring the work back, shows the agent's handoff note and may
-// offer to import. ctx is the trace parent of its steps (the run's session.end).
-func endRun(ctx context.Context, c *config.Config, d driver.Driver, w workspace.Info, root repopkg.Path, lock *workspace.Lock) {
+// offer to land it. ctx is the trace parent of its steps (the run's session.end).
+func endRun(ctx context.Context, c *config.Config, d driver.Driver, w workspace.Info, root repopkg.Path, lock *workspace.Lock, land LandFlow) {
 	wctx, span := sys.StartSpan(ctx, spanWorkCheck)
 	st := sessionEnded(wctx, c, w, root)
 	span.End(nil)
@@ -539,8 +541,8 @@ func endRun(ctx context.Context, c *config.Config, d driver.Driver, w workspace.
 	sctx, span := sys.StartSpan(ctx, spanHandoff)
 	showHandoff(con, func() ([]byte, error) { return ReadHandoff(sctx, c, d, w.Slug) })
 	span.End(nil)
-	_, span = sys.StartSpan(ctx, spanOfferImport)
-	offerImport(c, root, lock, st, con)
+	_, span = sys.StartSpan(ctx, spanOfferLand)
+	offerLand(root, lock.Release, st, con, land)
 	span.End(nil)
 }
 
@@ -869,54 +871,22 @@ func sessionEnded(ctx context.Context, c *config.Config, w workspace.Info, root 
 	return st
 }
 
-// offerImport asks, at the end of a session run at a terminal, whether to run emu import now, so the owner need not
-// type the command the end-of-session note names. The answer defaults to no. It runs the ordinary import with no
-// override: a branch the import blocks prints its refusal and try: line as emu import would, and --accept-risky stays
-// a deliberate step. Nothing is asked without work to import, without a terminal on stdin and stdout, or under
-// --no-input. A failed import is printed, and the exit status stays the tool's.
-func offerImport(c *config.Config, root repopkg.Path, lock *workspace.Lock, st workspace.WorkState, con sys.Console) {
+// offerLand asks, at the end of a session run at a terminal, whether to run land now. The answer defaults to no, which
+// names the command that does it later. A yes confirms no landing: emu's window does. Nothing is asked without work to
+// import, without a terminal on stdin and stdout, or under --no-input. unlock frees the workspace's lock, which land's
+// import takes itself. A failure of land is printed, and the exit status stays the tool's.
+func offerLand(root repopkg.Path, unlock func(), st workspace.WorkState, con sys.Console, land LandFlow) {
 	if !st.Importable() || !con.CanAsk() || !con.OutTTY {
 		return
 	}
-	yes, err := con.Ask("Import it now?")
+	yes, err := con.Ask("Review and land now?")
 	if err != nil || !yes {
+		sys.Note("nothing imported; to review and land later\n%s", sys.TryLine("emu land --import "+sys.ShellQuote(root.String())))
 		return
 	}
-	lock.Release() // Import takes the workspace lock itself
-	if err := Import(c, importer.ImportOptions{RepoArg: root.String()}); err != nil {
+	unlock()
+	if err := land(root.String()); err != nil {
 		sys.Say(sys.Stderr(), sys.ErrorLine, "%v", err)
-		return
-	}
-	slug, err := repopkg.SlugOf(root)
-	if err != nil {
-		return
-	}
-	branches, err := importer.ImportedBranches(root.String(), slug)
-	if err != nil {
-		sys.Say(sys.Stderr(), sys.ErrorLine, "%v", err)
-		return
-	}
-	offerReviews(con, branches, func(b repopkg.BranchName) error {
-		return Review(c, importer.ReviewOptions{RepoArg: root.String(), Branch: &b})
-	})
-}
-
-// offerReviews asks, for each branch an import just wrote, whether to review it now (default no). A yes runs the
-// ordinary emu review --branch, which shows the commits and diff and runs nothing from the repo. A failed review is
-// printed and the next branch is still offered.
-func offerReviews(con sys.Console, branches []string, review func(repopkg.BranchName) error) {
-	for _, name := range branches {
-		b, err := repopkg.ParseBranchName(name)
-		if err != nil {
-			continue
-		}
-		yes, err := con.Ask("Review " + sys.SanitizeLine(name) + " now?")
-		if err != nil || !yes {
-			continue
-		}
-		if err := review(b); err != nil {
-			sys.Say(sys.Stderr(), sys.ErrorLine, "%v", err)
-		}
 	}
 }
 

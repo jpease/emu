@@ -15,6 +15,7 @@ import (
 )
 
 const LandUsage = `usage: emu land [--json] [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]
+       emu land --import [--new-branch] [repo]
        emu land [--json] --push [--task NAME] --branch NAME [repo]
        emu land --abort [repo]
 
@@ -25,6 +26,8 @@ once you confirm them in emu's own window (Touch ID or the login password); noth
   --branch NAME  an imported branch to land (refs/agent/<slug>/NAME): its tip, as the window shows it. Given more
                  than once, the tips land in that order behind one confirmation: a series. With no --branch, emu
                  land plans the series itself from what is ready
+  --import       import the repo's workspace first (as emu import), print the diff of each branch that is ready, then
+                 open the window. Stops at a blocked import and at a verify that flags a branch. Takes no --branch
   --task NAME    the --branch after it is a branch of the repo's task NAME (refs/agent/<task workspace>/NAME), not of
                  the repo's own workspace; with a single --branch it may also come after it
   --new-branch   once you confirm, create branch land/<issue numbers> at the checked-out commit, switch to it and
@@ -46,6 +49,7 @@ type LandOptions struct {
 	Apply    bool         // --apply: staged changes instead of a merge
 	Push     bool         // --push: push the commit to the policy's remote instead of landing it (land_push.go)
 	Abort    bool         // --abort: undo an interrupted landing
+	Import   bool         // --import: import the workspace and show each ready branch's diff first (emu.ImportAndLand)
 	// NewBranch is --new-branch: land into a new branch made at the checked-out commit once the owner confirmed
 	// (NewBranchName, SwitchNewBranch).
 	NewBranch bool
@@ -58,14 +62,14 @@ type LandBranch struct {
 	Branch repopkg.BranchName
 }
 
-// ParseLand parses `emu land [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]`, `emu land --push
-// [--task NAME] --branch NAME [repo]` and `emu land --abort [repo]`, flags in any position. A --task names the task of
-// the --branch after it; with a single --branch it may come after it too. The branch is a flag, never an operand, so no
-// name a session chose is read as a flag.
+// ParseLand parses `emu land [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]`, `emu land --import
+// [--new-branch] [repo]`, `emu land --push [--task NAME] --branch NAME [repo]` and `emu land --abort [repo]`, flags in
+// any position. A --task names the task of the --branch after it; with a single --branch it may come after it too. The
+// branch is a flag, never an operand, so no name a session chose is read as a flag.
 func ParseLand(args []string) (LandOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
 	o := LandOptions{RepoArg: ".", JSON: asJSON}
-	switches := map[string]*bool{"--apply": &o.Apply, "--push": &o.Push, "--new-branch": &o.NewBranch, "--abort": &o.Abort}
+	switches := map[string]*bool{"--apply": &o.Apply, "--push": &o.Push, "--new-branch": &o.NewBranch, "--abort": &o.Abort, "--import": &o.Import}
 	var pos []string
 	var task *repopkg.TaskName
 	for i := 0; i < len(args); i++ {
@@ -116,8 +120,10 @@ func (o *LandOptions) trailingTask(task *repopkg.TaskName) error {
 // check refuses a combination of options emu land does not take.
 func (o LandOptions) check() error {
 	switch {
-	case o.Abort && (len(o.Branches) > 0 || o.Apply || o.Push || o.NewBranch):
+	case o.Abort && (len(o.Branches) > 0 || o.Apply || o.Push || o.NewBranch || o.Import):
 		return sys.UsageError{Msg: "--abort takes no other option"}
+	case o.Import && (len(o.Branches) > 0 || o.Apply || o.Push || o.JSON):
+		return sys.UsageError{Msg: "--import takes no --branch, --apply, --push or --json"}
 	case o.Push:
 		return o.checkPush()
 	case o.Apply && len(o.Branches) != 1:
@@ -375,6 +381,14 @@ func (p LandPlan) commits() []string {
 		out[i] = s.Commit
 	}
 	return out
+}
+
+// ReadReviewed reads again which steps' commits emu review --branch showed at a terminal, for a plan made before the
+// diffs were shown. record is the reviewed record of a workspace (Verification.Reviewed).
+func (p *LandPlan) ReadReviewed(record func(repopkg.Slug) string) {
+	for i, s := range p.Steps {
+		p.Confirmation.Landings[i].Reviewed = loadReviewed(record(s.Target.Slug)).reviewedSHA(s.Target.Branch) == s.Commit
+	}
 }
 
 // PrepareLand works out the landing of each of ts's tips in turn into the checked-out branch, each on the ones before

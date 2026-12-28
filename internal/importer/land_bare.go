@@ -112,6 +112,19 @@ func (l *Landables) Take(c LandCandidate, s BranchStatus) {
 	}
 }
 
+// RefuseFlagged refuses emu land --import when verify flagged a branch of own, the states of the repo's own workspace,
+// that could land, whatever its base did. A snapshot of uncommitted changes never lands there, so its flag is passed
+// over. repoArg is the repo as given, for the command the refusal names.
+func RefuseFlagged(own []BranchStatus, repoArg string) error {
+	for _, s := range own {
+		if (s.State == StateImported || s.State == StateReviewed) && s.Verify == VerifyFlagged && !isSnapshot(s.Ref) {
+			return sys.Refuse(fmt.Sprintf("verify flagged %s (%s); nothing landed", s.Branch, short12(s.Commit)),
+				LandTarget{Branch: s.Ref, RepoArg: repoArg}.reviewTry())
+		}
+	}
+	return nil
+}
+
 // OrderLand is cs in the order emu land with no --branch lands them (D-536): the repo's own workspace's first, then
 // each task's in the order the tasks finished (Finished, then the task's name), each workspace's in the order given;
 // and a branch built on another of them (whose tip its own tip reaches) after that one. Which tip reaches which is read

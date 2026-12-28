@@ -546,19 +546,6 @@ func PageStream(repo string, write func(io.Writer) error) error {
 	return werr
 }
 
-// ImportedBranches lists the branches under slug's namespace in repo, the ones `emu review --branch` can show.
-func ImportedBranches(repo string, slug repopkg.Slug) ([]string, error) {
-	heads, err := importedHeads(repo, "refs/agent/"+slug.String())
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, len(heads))
-	for i, h := range heads {
-		names[i] = h.branch
-	}
-	return names, nil
-}
-
 // reviewLandLine is the land line under a review, unless h's status withholds the land action (landed, pushed, a
 // flagged verify result), the same rule allowed_actions follows. A head without a status has none to withhold.
 func reviewLandLine(sc scope, repo string, h head) string {

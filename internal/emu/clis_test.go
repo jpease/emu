@@ -29,8 +29,11 @@ type stopAtDoctor struct{ withDefaults }
 
 func (stopAtDoctor) Doctor(context.Context, repo.Path, sys.Size) error { return errStopRun }
 
-// Only an attended emu run checks its tool's CLI: runIn with attended false (emu task's RunTask, emu doctor's
-// RunTrial) goes on to the session without it.
+// noLand is a LandFlow for a run that never gets to its end.
+func noLand(string) error { return errors.New("landed") }
+
+// Only an attended emu run checks its tool's CLI: runIn without a LandFlow (emu task's RunTask, emu doctor's RunTrial)
+// goes on to the session without it.
 func TestCLICheckOnlyForAttendedRuns(t *testing.T) {
 	root := commitRepo(t, "a.go")
 	slug, _ := repo.SlugOf(root)
@@ -40,13 +43,13 @@ func TestCLICheckOnlyForAttendedRuns(t *testing.T) {
 	needDocker = func(context.Context) error { return nil }
 	b := stopAtDoctor{withDefaults{&fakeBackend{kind: workspace.KindContainer}}}
 	hostDrivers = func(*config.Config) driver.Registry { return driver.Registry{Container: b} }
-	for _, attended := range []bool{false, true} {
+	for attended, land := range map[bool]LandFlow{false: nil, true: noLand} {
 		checks := 0
 		cliCheck = func(context.Context, *config.Config, driver.Driver, *driver.RunOptions, repo.Path) error {
 			checks++
 			return errStopRun
 		}
-		_, _, err := runIn(context.Background(), c, &driver.RunOptions{Tool: tool.ToolClaude}, root, slug, attended)
+		_, _, err := runIn(context.Background(), c, &driver.RunOptions{Tool: tool.ToolClaude}, root, slug, land)
 		if want := map[bool]int{false: 0, true: 1}[attended]; checks != want || !errors.Is(err, errStopRun) {
 			t.Errorf("attended %v: %d checks (want %d), err %v", attended, checks, want, err)
 		}
@@ -72,7 +75,7 @@ func TestAScheduleTickIgnoresAnotherReposStaleTable(t *testing.T) {
 	}
 	for _, tick := range []string{"1", ""} {
 		t.Setenv(ScheduleTickEnv, tick)
-		_, err := runRepo(context.Background(), c, &driver.RunOptions{Tool: tool.ToolClaude, RepoArg: root.String()}, true)
+		_, err := runRepo(context.Background(), c, &driver.RunOptions{Tool: tool.ToolClaude, RepoArg: root.String()}, noLand)
 		if tick != "" && !errors.Is(err, errStopRun) {
 			t.Errorf("tick: %v; want the run to reach the session", err)
 		}

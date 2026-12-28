@@ -24,6 +24,7 @@ Contents:
 | `run [tool] [repo]` | Runs an agent on a clone of the repo; the tool may come from `policy.toml`. | [Running sessions](running.md#options) |
 | `import [--json] [--accept-risky] [--task NAME] [repo]` | Brings the agent's or task NAME's work back as refs. | [The import report](review.md#the-import-report) |
 | `land [--json] [--new-branch] [repo]` | Lands all ready branches after confirmation; `--branch NAME [--task NAME]` (repeatable) picks commits, `--apply` stages one, `--push` pushes one for a pull request, `land --abort [repo]` undoes an interrupted landing. | [Landing a commit](landing.md#landing-a-commit) |
+| `land --import [--new-branch] [repo]` | Imports, prints each ready branch's diff, then lands them after confirmation. | [Importing and landing in one step](landing.md#importing-and-landing-in-one-step) |
 | `sync [--branch NAME] [repo]` | Fetches the host's branch into the workspace's `refs/host/`; refused while a session is live. | [Iterating on a repo](../guides/iterating-on-a-repo.md) |
 
 ## Inspect and review

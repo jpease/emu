@@ -126,6 +126,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		flags: []flagSpec{
 			{"--branch", text("NAME"), "an imported branch whose reviewed tip lands; repeat it to land a series behind one confirmation; " +
 				"without it, every branch that is ready lands as one series"},
+			{"--import", valueHint{}, "import the repo's workspace and print each ready branch's diff first"},
 			{"--task", text("NAME"), "the --branch after it is one of the repo's task NAME instead of the repo's own"},
 			{"--new-branch", valueHint{}, "land into a new branch land/<issue numbers> made at the checked-out commit"},
 			{"--apply", valueHint{}, "stage the commit's changes for you to commit instead of merging it"},
