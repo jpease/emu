@@ -10,6 +10,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - Sessions, `emu sync` and the import's verify run have the tags on the seeded history, so `git describe` works. An
   import does not bring them back (#470).
+- The policy key `task_verify_retries` sends a failed verify back to the task's agent, up to that many times. The
+  default is 0. `emu import` prints the command that does the same for your own session (#469).
+- `emu verify --suggest` proposes a `verify` line from the `check` or `test` recipe of the repo's justfile. It writes
+  nothing (#467).
+- The policy key `cli_match = "keep"` stops `emu run` from checking the host's agent CLI version. The prompt's fourth
+  answer sets it (#458).
 - `emu vm open` opens a throwaway clone of the newest golden in a window, to test by hand. It reaches the network as a
   `dev` session does, `--allow-host` adds hosts for the run, `--share` lets it read a directory, and `--admin` makes the
   desktop user an administrator with a printed password
@@ -36,6 +42,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 ### Changed
 
 - On a Linux host, `emu land` still refuses, and now prints the merge command with hooks off for you to run (#446).
+- **Breaking:** a `[credential.NAME]` table must set `paths`; without it the policy does not load. A repo's dev sessions
+  get only the credentials its `credentials` key lists. `emu policy show` prints the line to add (#447).
+- `emu help all`, shell completion and the commands page list the advanced commands in a group of their own (#461).
 - Closing the window of a VM, as in the manual step of `emu vm golden create`, now stops the VM. Before, the VM kept
   running with no window.
 - `emu vm golden create` finishes a manual setup that was interrupted after the admin's password was replaced, with no
