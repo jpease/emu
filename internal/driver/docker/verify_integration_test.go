@@ -33,7 +33,7 @@ func TestContainerVerifyHomeIsAThrowawayVolume(t *testing.T) {
 	}
 	t.Setenv("EMU_CONFIG", cfg)
 
-	r := run(t, repo, "verify")
+	r := run(t, repo, "verify", "--json") // the text report leaves out a passing run's output
 	if r.rc != 0 || !strings.Contains(r.out, "filled=1342177280") {
 		t.Fatalf("a verify run that writes 1.25 GiB into HOME did not pass (%d)\n%s", r.rc, r.out)
 	}
