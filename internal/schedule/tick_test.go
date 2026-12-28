@@ -21,6 +21,7 @@ import (
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -370,6 +371,21 @@ func TestTickSkipsAFullMachine(t *testing.T) {
 	if held {
 		t.Error("the tick kept its slot after it ended")
 	}
+}
+
+// Held VM slots, of sessions of either OS, take no slot of the machine cap from a tick (D-600).
+func TestMachineSlotBesideTwoVMSessions(t *testing.T) {
+	root, state := t.TempDir(), t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", root).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	testinstance.HoldSlot(t, state, "vm/slots", "0", "emu-a session, pid 1")
+	testinstance.HoldSlot(t, state, "vm/linux-slots", "0", "emu-b session, 6 GiB, pid 2")
+	release, err := takeMachineSlot(t.TempDir(), state, root, "nightly")
+	if err != nil {
+		t.Fatalf("a tick beside two VM sessions, cap 2: %v; want a slot", err)
+	}
+	release()
 }
 
 func TestTickUnknownSchedule(t *testing.T) {

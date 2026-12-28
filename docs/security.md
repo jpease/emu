@@ -18,7 +18,8 @@ reach it only when you name them, and credential files from your home are refuse
 
 ### No credentials
 
-The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote. On the
+The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote, and it
+[commits as `agent`](reference/session-contents.md#commit-author) unless the repo's policy says otherwise. On the
 container and macOS VM routes, a per-session key forwarder holds API keys outside the session. A login made inside a
 session stays in that repo's HOME. A `[credential]` table lets the `--net dev` sessions of the repos that list it use a
 host token, read-only, without holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
@@ -49,7 +50,8 @@ The session container has a read-only root filesystem, no added capabilities, an
 ### Disk
 
 Volumes have no size limit. `emu run` keeps a free-space floor (`--min-free`, default 10g) and stops a session that
-drops below it. `emu import` limits what a session's bundle can cost the host.
+drops below it. A start also needs room for the live sessions. `emu import` limits what a session's bundle can cost the
+host.
 [Disk floor and import caps](reference/resource-limits.md#disk).
 
 ### Getting work out

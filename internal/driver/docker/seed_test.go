@@ -12,29 +12,54 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
-// seedInFakeDocker runs ensureSeeded in dir for a new one-commit repository there, and returns its error and the
-// calls the fake docker got.
-func seedInFakeDocker(t *testing.T, ctx context.Context, dir string) (calls string, err error) {
+// seedInFakeDocker runs ensureSeeded in dir for a new one-commit repository there, which commits as Owner, and returns
+// its error and the calls the fake docker got.
+func seedInFakeDocker(t *testing.T, ctx context.Context, dir string, hostIdentity bool) (calls string, err error) {
 	t.Helper()
 	host := filepath.Join(dir, "repo")
 	for _, a := range [][]string{{"init", "-q", "-b", "main", host}, {"-C", host, "-c", "user.name=t", "-c", "user.email=t@t",
-		"-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"}} {
+		"-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"},
+		{"-C", host, "config", "user.name", "Owner"}, {"-C", host, "config", "user.email", "owner@example.com"}} {
 		if out, err := exec.Command("git", a...).CombinedOutput(); err != nil {
 			t.Fatalf("git %q: %v\n%s", a, err, out)
 		}
 	}
 	c := &config.Config{Image: "img", TmpDir: filepath.Join(dir, "tmp"), StateDir: filepath.Join(dir, "state")}
 	slug := repo.SlugFor(host)
-	_, err = ensureSeeded(c, ctx, host, slug, workspaceVolume(slug), nil, nil, "")
+	_, err = ensureSeeded(c, ctx, workspaceVolume(slug), driver.SeedSpec{Root: repo.Path{Root: host}, Slug: slug, HostIdentity: hostIdentity})
 	b, readErr := os.ReadFile(filepath.Join(dir, "calls"))
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
 	return string(b), err
+}
+
+// The clone commits as agent; with HostIdentity (policy host_git_identity) it commits as the host repo does.
+func TestSeedIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		host bool
+		want string
+	}{
+		{"default", false, "GIT_NAME=agent -e GIT_EMAIL=agent@localhost "},
+		{"host", true, "GIT_NAME=Owner -e GIT_EMAIL=owner@example.com "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, child := inFakeDocker(t, "[ \"$1 $2\" != 'volume inspect' ] || exit 1\n[ \"$1\" != run ] || echo \"$*\" >> \"$dir/calls\"\nexit 0\n")
+			if !child {
+				return
+			}
+			calls, err := seedInFakeDocker(t, context.Background(), dir, tc.host)
+			if err != nil || !strings.Contains(calls, tc.want) {
+				t.Errorf("err %v; the seed lacks %q:\n%s", err, tc.want, calls)
+			}
+		})
+	}
 }
 
 func assertWorkspaceUntouched(t *testing.T, calls string) {
@@ -53,7 +78,7 @@ func TestSeedLeavesAWorkspaceItCannotSee(t *testing.T) {
 	}
 	ctx, release := signal.NotifyContext(context.Background(), syscall.SIGINT)
 	defer release()
-	calls, err := seedInFakeDocker(t, ctx, dir)
+	calls, err := seedInFakeDocker(t, ctx, dir, false)
 	var exit sys.ExitError
 	if !errors.As(err, &exit) || exit.Code != 130 {
 		t.Errorf("err = %v, want exit 130", err)
@@ -66,7 +91,7 @@ func TestSeedRefusesWhenTheVolumeCheckFails(t *testing.T) {
 	if !child {
 		return
 	}
-	calls, err := seedInFakeDocker(t, context.Background(), dir)
+	calls, err := seedInFakeDocker(t, context.Background(), dir, false)
 	var exit sys.ExitError
 	if err == nil || errors.As(err, &exit) && exit.Code == 130 {
 		t.Errorf("err = %v, want a failure that is not an interrupt", err)
@@ -79,7 +104,7 @@ func TestSeedRemovesTheVolumeItCreatedWhenSeedingFails(t *testing.T) {
 	if !child {
 		return
 	}
-	calls, err := seedInFakeDocker(t, context.Background(), dir)
+	calls, err := seedInFakeDocker(t, context.Background(), dir, false)
 	if err == nil {
 		t.Error("a failed seed returned no error")
 	}

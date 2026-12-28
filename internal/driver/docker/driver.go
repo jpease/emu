@@ -35,6 +35,7 @@ func (Driver) Kind() workspace.Kind { return workspace.KindContainer }
 func (Driver) Defaults() driver.Defaults {
 	return driver.Defaults{Mem: containerMem, Shm: containerShm}
 }
+func (Driver) RegistryURL() string { return proxy.GoProxyURL }
 
 // Span names of the container route's Doctor, Seed and Run steps.
 const (
@@ -73,8 +74,8 @@ const (
 	spanTranscripts     sys.SpanName = "transcripts" // a step of session.end
 )
 
-// Doctor refuses a session when the image, proxy or Docker's free space is not ready. ctx is the trace parent of its
-// steps.
+// Doctor refuses a session when the image, proxy or Docker's free space (startRoom) is not ready. ctx is the trace
+// parent of its steps.
 func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error {
 	sctx, span := sys.StartSpan(ctx, spanImageEnsure)
 	err := ensureImage(sctx, d.Config)
@@ -98,9 +99,18 @@ func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error
 	noteUnverifiedEngine(sctx, d.Config.StateDir)
 	span.End(nil)
 	sctx, span = sys.StartSpan(ctx, spanDiskProbe)
-	err = tracedDisk(sctx, d.Config.Image).Check(minFree)
+	err = startRoom(sctx, d.Config.Image, minFree)
 	span.End(err)
 	return err
+}
+
+// startRoom refuses a new session unless Docker's disk has room beside the live ones (sys.DiskProbe.CheckStart).
+func startRoom(ctx context.Context, image string, minFree sys.Size) error {
+	live, err := CountLive(ctx)
+	if err != nil {
+		return err
+	}
+	return tracedDisk(ctx, image).CheckStart(minFree, live)
 }
 
 // Inventory lists the container workspaces; sizes are measured only when needSizes (see containerInventory).
@@ -158,7 +168,7 @@ func InspectCommand(image string, slug repo.Slug) string {
 // Seed seeds the workspace volume, creates HOME, copies the include paths and refreshes the context paths and the
 // home_seed copies in HOME. seeded says this call made the clone. ctx is the trace parent of its steps.
 func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (seeded bool, err error) {
-	repo, ws, home := s.Root.String(), workspaceVolume(s.Slug), homeVolume(s.Slug)
+	ws, home := workspaceVolume(s.Slug), homeVolume(s.Slug)
 	// Cover only the steps that write temp files and workspace state. The session itself handles signals in passthrough.
 	ctx, release := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer release()
@@ -167,7 +177,7 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (
 	}
 	archiveTranscripts(ctx, d.Config, s.Slug) // a killed session's, before this one writes to its HOME
 	sctx, span := sys.StartSpan(ctx, spanVolumeEnsure)
-	seeded, err = ensureSeeded(d.Config, sctx, repo, s.Slug, ws, s.Branch, s.Base, s.BaseFrom)
+	seeded, err = ensureSeeded(d.Config, sctx, ws, s)
 	span.End(err)
 	if err != nil {
 		return seeded, err

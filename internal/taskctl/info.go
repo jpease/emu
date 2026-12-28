@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/policy"
 	toolpkg "github.com/jpease/emu/internal/tool"
 )
@@ -17,10 +18,12 @@ func infoTool() tool {
 			"call, so an edit the owner made since shows here at once, which task_start's description may not until " +
 			"tools/list is asked again): the tool a start without tool runs (the policy tool, else the lead's own; null when neither), task_tools " +
 			"(each tool with the models a start may pick; null when the owner set none, so tool and model are refused), " +
-			"machine_cap and slots_in_use (task sessions, schedule ticks and VMs of every repo running now; null when emu " +
-			"cannot count them), task_net, task_yolo, the caps each task runs under, and whether issues_repo, verify and " +
-			"commit hooks are set. Names and settings only. Call it before you plan a batch: more tasks than machine_cap " +
-			"minus slots_in_use refuse or queue. Takes no arguments and changes nothing.",
+			"machine_cap and slots_in_use (task sessions and schedule ticks of every repo running now; null when emu " +
+			"cannot count them), capacity (the use of every limit now: machine_cap, the VM slots, linux_vm_mem in GiB and free " +
+			"disk; null where the host has no such limit or emu cannot read it), task_net, task_yolo, the caps each task " +
+			"runs under, and whether issues_repo, verify and commit hooks are set. Names and settings only. Call it before " +
+			"you plan a batch: more tasks than machine_cap minus slots_in_use refuse or queue. Takes no arguments and " +
+			"changes nothing.",
 		run: (*Server).info,
 	}
 }
@@ -31,7 +34,8 @@ type infoDoc struct {
 	Tool        *string             `json:"tool"`
 	TaskTools   map[string][]string `json:"task_tools"`
 	MachineCap  int                 `json:"machine_cap"`
-	SlotsInUse  *int                `json:"slots_in_use"`
+	SlotsInUse  *int                `json:"slots_in_use"` // Capacity's machine_cap.in_use
+	Capacity    emu.CapacityTotals  `json:"capacity"`     // the totals of emu ls, without the holders
 	TaskNet     string              `json:"task_net"`
 	TaskYolo    bool                `json:"task_yolo"`
 	Caps        map[string]capDoc   `json:"caps"`
@@ -52,13 +56,17 @@ type capDoc struct {
 var infoCaps = []string{"mem", "cpus", "timeout", "idle_timeout", "min_free"}
 
 // infoOf is task_info's answer for the repo at root under p: the settings emu run would apply to the repo's session
-// (policy.Apply on def, the route's defaults), the task keys, lead (the lead's tool, run when the policy names none) and inUse, the machine cap's held units (nil: unknown).
-func infoOf(p *policy.Policy, root string, def driver.Defaults, lead toolpkg.Tool, inUse *int) infoDoc {
+// (policy.Apply on def, the route's defaults), the task keys, lead (the lead's tool, run when the policy names none) and
+// use, what is in use of each limit now.
+func infoOf(p *policy.Policy, root string, def driver.Defaults, lead toolpkg.Tool, use emu.CapacityTotals) infoDoc {
 	o := driver.RunOptions{Given: map[string]bool{}}
 	settings := p.Apply(&o, root, def)
-	d := infoDoc{TaskTools: p.TaskTools(root), MachineCap: p.MachineCap(), SlotsInUse: inUse, TaskNet: string(p.TaskNet(root)),
+	d := infoDoc{TaskTools: p.TaskTools(root), MachineCap: p.MachineCap(), Capacity: use, TaskNet: string(p.TaskNet(root)),
 		TaskYolo: p.TaskYolo(root), Caps: map[string]capDoc{}, IssuesRepo: !o.IssuesRepo.IsZero(), Verify: o.Verify != "",
 		CommitHooks: o.CommitHook != "" || o.CommitMsgHook != ""}
+	if use.MachineCap != nil {
+		d.SlotsInUse = &use.MachineCap.InUse
+	}
 	if o.Tool == "" {
 		o.Tool = lead
 	}
@@ -88,7 +96,7 @@ func sourceName(e policy.Effective) string {
 	return "default"
 }
 
-// info is task_info: infoOf from the policy as it is at this call and the machine cap's held units now.
+// info is task_info: infoOf from the policy as it is at this call and the use of each limit now.
 func (s *Server) info(_ map[string]string, _ *callRecord) (any, error) {
 	p, err := s.host.Policy()
 	if err != nil {
@@ -98,9 +106,5 @@ func (s *Server) info(_ map[string]string, _ *callRecord) (any, error) {
 	if s.host.RouteDefaults != nil {
 		def = s.host.RouteDefaults(s.root)
 	}
-	var inUse *int
-	if n, err := s.host.SlotsInUse(); err == nil {
-		inUse = &n
-	}
-	return infoOf(p, s.root.String(), def, s.LeadTool, inUse), nil
+	return infoOf(p, s.root.String(), def, s.LeadTool, s.host.Capacity(p, s.root)), nil
 }

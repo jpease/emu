@@ -17,7 +17,7 @@ import (
 func TestTaskStartWaitQueuesAndTheWaitsWaitItOut(t *testing.T) {
 	f := newFixture(t, true)
 	for i := range 4 { // the fixture's machine_cap
-		s, err := machinecap.Take(f.c.HostStateDir, 4, "emu-other schedule tick", nil)
+		s, err := machinecap.Take(f.c.HostStateDir, 4, "emu-other schedule tick")
 		if err != nil {
 			t.Fatalf("slot %d: %v", i, err)
 		}

@@ -19,3 +19,9 @@ func hostMemory() (uint64, error) {
 	copy(b[:], s)
 	return binary.LittleEndian.Uint64(b[:]), nil
 }
+
+// hostPressure is the host's memory pressure level.
+func hostPressure() (memPressure, error) {
+	n, err := syscall.SysctlUint32("kern.memorystatus_vm_pressure_level")
+	return memPressure(n), err
+}

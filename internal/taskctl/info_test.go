@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -45,7 +47,7 @@ func TestTaskInfoReadsThePolicyAtEachCall(t *testing.T) {
 		t.Errorf("task_tools = %v", got)
 	}
 
-	slot, err := machinecap.Take(f.c.HostStateDir, 4, "emu-zzzzzz schedule nightly", nil)
+	slot, err := machinecap.Take(f.c.HostStateDir, 4, "emu-zzzzzz schedule nightly")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +85,32 @@ func TestTaskInfoReadsThePolicyAtEachCall(t *testing.T) {
 	}
 	if mem := at(doc, "caps", "mem", "source"); mem != "default" {
 		t.Errorf("caps.mem with no mem key = %v; want the route's default", at(doc, "caps", "mem"))
+	}
+}
+
+// task_info's capacity is emu ls's totals (emu.ReadCapacity) without the holders: with two Linux VM sessions and their
+// proxy VM live, 2 of 4 slots and the GiB of all three.
+func TestTaskInfoReportsCapacity(t *testing.T) {
+	f := newFixture(t, false)
+	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/linux-slots", "0", "emu-aaaaaa session, 6 GiB, pid 1")
+	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/linux-slots", "1", "emu-bbbbbb session, 4 GiB, pid 2")
+	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/proxy-slots", "0", "proxy VM of the default instance, 2 GiB, pid 3")
+	f.writePolicy(t, fmt.Sprintf("machine_cap = 3\nlinux_vm_mem = \"32g\"\n[repo.%q]\ntool = \"claude\"\nmin_free = \"15g\"\n", f.root))
+	cl := f.dial(t)
+	cl.initialize()
+	doc := cl.ok("task_info", `{}`)
+	want := map[string]any{
+		"machine_cap":    map[string]any{"limit": 3.0, "in_use": 0.0},
+		"macos_vm_slots": map[string]any{"limit": 2.0, "in_use": 0.0},
+		"linux_vm_slots": map[string]any{"limit": 4.0, "in_use": 2.0},
+		"linux_vm_mem":   map[string]any{"limit_gib": 32.0, "in_use_gib": 12.0},
+		"disks":          []any{map[string]any{"name": "vm_dir", "free_bytes": float64(100 * sys.GiB), "min_free_bytes": float64(15 * sys.GiB)}},
+	}
+	if got := doc["capacity"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("capacity %v; want %v", got, want)
+	}
+	if doc["slots_in_use"] != 0.0 {
+		t.Errorf("slots_in_use %v; want 0: no VM counts", doc["slots_in_use"])
 	}
 }
 
@@ -125,7 +153,7 @@ func TestInfoOfReportsOnlyItsCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := infoOf(p, "/r/app", driver.Defaults{Mem: sys.Mem(2 * sys.GiB)}, "", nil)
+	d := infoOf(p, "/r/app", driver.Defaults{Mem: sys.Mem(2 * sys.GiB)}, "", emu.CapacityTotals{})
 	if d.Tool != nil || d.SlotsInUse != nil || d.TaskTools != nil {
 		t.Errorf("infoOf = %+v; want no tool, no count, no task_tools", d)
 	}

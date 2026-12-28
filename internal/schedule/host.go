@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
-	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
@@ -660,7 +659,7 @@ func endReason(c *config.Config, root string, since time.Time) (string, error) {
 }
 
 // takeMachineSlot takes a slot of the machine cap (machinecap.Take) for a tick of schedule name on the repo at root,
-// labelled with the repo's slug, which a macOS VM session of the tick's emu run writes into its VM slot too.
+// labelled with the repo's slug.
 func takeMachineSlot(configDir, hostStateDir, root, name string) (func(), error) {
 	r, err := repo.ResolveRepo(context.Background(), root)
 	if err != nil {
@@ -674,11 +673,7 @@ func takeMachineSlot(configDir, hostStateDir, root, name string) (func(), error)
 	if err != nil {
 		return nil, err
 	}
-	vms, err := vm.HeldSlots(hostStateDir)
-	if err != nil {
-		return nil, err
-	}
-	s, err := machinecap.Take(hostStateDir, p.MachineCap(), slug.String()+" schedule "+name, vms)
+	s, err := machinecap.Take(hostStateDir, p.MachineCap(), slug.String()+" schedule "+name)
 	if err != nil {
 		return nil, err
 	}

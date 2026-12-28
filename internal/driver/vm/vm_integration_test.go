@@ -385,7 +385,7 @@ func TestVMDiskFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := shell(proxy.NetLLM, "dd if=/dev/zero of=big bs=1048576 count=8192; sync; sleep 60")
-	o.MinFree = free - 4*sys.GiB
+	o.MinFree = free - sys.SessionHeadroom - sys.GiB // room to start; the 8 GiB write crosses the floor
 	rc, err := x.run(root, o)
 	if err != nil {
 		t.Fatal(err)

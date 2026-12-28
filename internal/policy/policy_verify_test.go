@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jpease/emu/internal/driver"
 )
 
 // verify is per repo: import and review read it through Repo, policy show lists it with its source and the default time
@@ -94,6 +96,11 @@ func TestPolicyVerifyTimeoutAndAllow(t *testing.T) {
 	want := []Effective{{"verify", "just test", FromRepo}, {"verify_timeout", "2h", FromRepo}, {"verify_allow", "playwright.azureedge.net cdn.example.com", FromRepo}}
 	if got := p.VerifySetting("/r"); !slices.Equal(got, want) {
 		t.Errorf("policy show = %+v", got)
+	}
+	var o driver.RunOptions
+	p.Apply(&o, "/r", driver.Defaults{})
+	if !slices.Equal(o.VerifyAllow, keys.VerifyAllow) {
+		t.Errorf("a session's verify_allow = %v, want %v", o.VerifyAllow, keys.VerifyAllow)
 	}
 	if other := p.Repo("/other"); other.VerifyTimeout != 0 || other.VerifyAllow != nil {
 		t.Errorf("verify_timeout or verify_allow leaked to another repo: %+v", other)

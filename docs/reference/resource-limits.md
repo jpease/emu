@@ -65,8 +65,17 @@ on the disk the session writes to:
 
 #### Enforcement
 
-Below the floor a session refuses to start. Once it runs, a 1-second poll kills it when free space drops below the
-floor, whatever filled the disk.
+A session starts only when the disk holds the floor plus 4 GiB for each live session and 4 GiB for itself. With the
+default floor and two live sessions that is 22 GiB. The refusal names the free space, the floor and the number of live
+sessions.
+
+- The live sessions are those of the same route family and emu instance: containers on a Linux host, VMs on macOS.
+  Running provision, doctor and verify VMs count too.
+- On the VM routes both volumes must hold that much.
+- The 4 GiB is checked at the start alone. It is no quota: a session may write more.
+- A verify run and a build VM need only the floor.
+
+Once a session runs, a 1-second poll kills it when free space drops below the floor, whatever filled the disk.
 
 A runaway write overshoots the floor until the kill lands. A 600 MB/s `dd` in a container went about 3 GB past it. A
 write can also finish first, because the kill stalls while the VM flushes a big write. The container session still ends

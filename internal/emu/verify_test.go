@@ -122,11 +122,13 @@ func TestVerificationCarriesSessionInputs(t *testing.T) {
 
 // A session of a repo whose policy sets verify gets emu-verify in its context directory, executable, with the command,
 // its time limit in seconds (the default without verify_timeout, D-191), the policy include paths (not --include,
-// which emu import's run lacks) and the base read-only beside it; one without verify gets none of them.
+// which emu import's run lacks), the base and the command's environment read-only beside it; one without verify gets
+// none of them.
 func TestStageVerify(t *testing.T) {
 	t.Parallel()
+	registry := dockerdriver.Driver{}.RegistryURL()
 	dir := t.TempDir()
-	if err := stageVerify(dir, &driver.RunOptions{RepoInclude: []string{"x"}}); err != nil {
+	if err := stageVerify(dir, registry, &driver.RunOptions{RepoInclude: []string{"x"}}); err != nil {
 		t.Fatal(err)
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
@@ -134,7 +136,7 @@ func TestStageVerify(t *testing.T) {
 	}
 	base := repopkg.BranchName{Name: "main"}
 	o := &driver.RunOptions{Verify: "just test", RepoInclude: []string{"vendor", "a b"}, Include: []string{"flag"}, Base: &base}
-	if err := stageVerify(dir, o); err != nil {
+	if err := stageVerify(dir, registry, o); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]struct {
@@ -143,6 +145,7 @@ func TestStageVerify(t *testing.T) {
 	}{
 		wsscript.VerifyExe: {wsscript.VerifySessionScript, 0o555}, wsscript.VerifyCommandFile: {"just test", 0o444},
 		wsscript.VerifyTimeoutFile: {"1800", 0o444},
+		wsscript.VerifyEnvFile:     {strings.Join(driver.SessionVerifyEnv(o, registry), "\n") + "\n", 0o444},
 		wsscript.VerifyIncludeFile: {"vendor\x00a b\x00", 0o444}, wsscript.VerifyBaseFile: {"main", 0o444},
 	} {
 		p := filepath.Join(dir, name)
@@ -153,7 +156,7 @@ func TestStageVerify(t *testing.T) {
 		}
 	}
 	raised := t.TempDir()
-	if err := stageVerify(raised, &driver.RunOptions{Verify: "just test", VerifyTimeout: 2 * time.Hour}); err != nil {
+	if err := stageVerify(raised, registry, &driver.RunOptions{Verify: "just test", VerifyTimeout: 2 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(raised, wsscript.VerifyTimeoutFile)); err != nil || string(got) != "7200" {

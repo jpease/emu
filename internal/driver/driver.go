@@ -48,8 +48,10 @@ type SeedSpec struct {
 	// BaseFrom is what named Base, which a seed's refusal of a base the host lacks names: "" or repo.BaseFromPolicy
 	// for the policy's base key, repo.BaseFromOriginHead for a task's default trunk (D-330).
 	BaseFrom string
-	Include  []repo.IncludePath // policy include and --include paths, copied after the seed
-	Context  []repo.IncludePath // the policy's context paths, refreshed at every session start (container route)
+	// HostIdentity has a seed give the clone the host repo's git identity (policy host_git_identity, D-631).
+	HostIdentity bool
+	Include      []repo.IncludePath // policy include and --include paths, copied after the seed
+	Context      []repo.IncludePath // the policy's context paths, refreshed at every session start (container route)
 	// HomeSeed is the policy's home_seed, checked on the host: written into HOME fresh at every session start.
 	HomeSeed homeseed.Seed
 	// Siblings is the policy's siblings key, checked on the host: copied read-only outside the workspace and HOME at
@@ -115,6 +117,8 @@ var ErrNoClone = errors.New("no clone")
 type Driver interface {
 	Kind() workspace.Kind
 	Defaults() Defaults
+	// RegistryURL is emu's registry proxy as this backend's sessions and verify runs name it.
+	RegistryURL() string
 
 	// Doctor refuses unless a session on repo can start now, including the --min-free floor on the disk the
 	// session writes to. It never falls back to another backend.

@@ -2,7 +2,11 @@ package docker
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +52,35 @@ func TestProbeWithFallback(t *testing.T) {
 	}
 	if _, err := probeWithFallback(bad, bad); err == nil || !strings.Contains(err.Error(), "proxy restarting") {
 		t.Errorf("both fail: %v", err)
+	}
+}
+
+// A container session starts only with room on Docker's disk for itself and each live session beside the floor. A
+// session's own sidecar network does not count as another session.
+func TestStartRoomReservesForLiveSessions(t *testing.T) {
+	dir, child := inFakeDocker(t, `case "$1 $2" in
+"network ls") printf 'emu-a-net\nemu-a-keysnet\nemu-b-net\n' ;;
+"network inspect") printf 'emu-a-net\t99999999999\t\t\t\nemu-a-keysnet\t99999999999\t\t\t\nemu-b-net\t99999999999\t\t\t\n' ;;
+exec*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/a 1 1 %s 1%% /x\n' "$(cat "$dir/free")" ;;
+*) exit 1 ;;
+esac
+`)
+	if !child {
+		return
+	}
+	free := func(z sys.Size) {
+		if err := os.WriteFile(filepath.Join(dir, "free"), []byte(strconv.FormatInt(int64(z/1024), 10)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	free(21 * sys.GiB)
+	err := startRoom(context.Background(), "image", 10*sys.GiB)
+	if err == nil || !strings.Contains(err.Error(), "Docker's disk has 21g free") || !strings.Contains(err.Error(), "--min-free 10g") || !strings.Contains(err.Error(), "2 live sessions") {
+		t.Errorf("21g free with two live sessions: %v; want a refusal naming free space, floor and sessions", err)
+	}
+	free(22 * sys.GiB)
+	if err := startRoom(context.Background(), "image", 10*sys.GiB); err != nil {
+		t.Errorf("22g free with two live sessions: %v; want room", err)
 	}
 }
 

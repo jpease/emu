@@ -94,7 +94,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			{"--fresh", valueHint{}, "discard the workspace and re-clone"},
 			{"--force", valueHint{}, "with --fresh, discard unimported work too, and do not ask (required without a terminal)"},
 			{"--force-linux", valueHint{}, "run Apple-platform repos in the Linux container instead of a macOS VM"},
-			{"--wait", valueHint{}, "queue for a macOS VM slot while both are in use instead of refusing"},
+			{"--wait", valueHint{}, "on the VM routes, queue instead of refusing when no VM can start now"},
 			{"--golden", text("NAME"), "macOS VM route: clone the trial golden NAME instead of the newest golden"},
 			{"--issue", text("N"), "stage this GitHub issue of the repo's issues_repo, read-only"},
 			{"--pr", text("N"), "stage this pull request of the repo's issues_repo, read-only"},

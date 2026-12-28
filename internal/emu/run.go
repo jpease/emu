@@ -79,7 +79,7 @@ Arguments after -- go to the tool; for shell they are the command to run instead
   --force          with --fresh: discard the workspace even when it holds unimported work, and do not ask
   --include PATH   copy an untracked or ignored path into the workspace (repeatable)
   --force-linux    run an Apple-platform repo on the Linux route instead of a macOS VM
-  --wait           on the VM routes, queue instead of refusing when no slot is free
+  --wait           on the VM routes, queue instead of refusing when no VM can start now
   --golden NAME    macOS VM route: clone the trial golden NAME instead of the newest golden
   --issue N        stage issue N of the policy's issues_repo at $EMU_CONTEXT/issue-N.md, read-only (repeatable)
   --pr N           the same for pull request N, as $EMU_CONTEXT/pr-N.md (repeatable)
@@ -602,7 +602,7 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (size *buildSizeWarn, seeded bool, err error) {
 	slug := rp.slug
 	spec := driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, Base: o.Base, Include: rp.include, Context: rp.context,
-		HomeSeed: rp.homeSeed, Siblings: rp.siblings}
+		HomeSeed: rp.homeSeed, Siblings: rp.siblings, HostIdentity: o.HostGitIdentity}
 	if o.Base == nil && o.Trunk != nil {
 		spec.Base, spec.BaseFrom = o.Trunk, repopkg.BaseFromOriginHead
 	}
@@ -637,7 +637,7 @@ func runTool(c *config.Config, ctx context.Context, d driver.Driver, root repopk
 	}
 	defer unstageGuide()
 	_, span = sys.StartSpan(ctx, spanVerifyStage)
-	err = stageVerify(ghDir, o)
+	err = stageVerify(ghDir, d.RegistryURL(), o)
 	span.End(err)
 	if err != nil {
 		return 0, "", err

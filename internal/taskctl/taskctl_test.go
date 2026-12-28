@@ -157,7 +157,6 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 	f.h = task.Host{
 		C: f.c, Out: io.Discard, Exe: os.Args[0], LogDir: filepath.Join(base, "logs"),
 		Policy:  func() (*policy.Policy, error) { return policy.LoadPolicy(f.c.ConfigDir) },
-		VMSlots: func() ([]string, error) { return nil, nil },
 		Scan:    func(string) importer.TextScan { return importer.TextScan{} },
 		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
 		Spawn:   func(d sys.Detached) (int, error) { return f.spawn(t, d) },
@@ -165,6 +164,11 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 		Import:  func(workspace.Task) error { return nil },
 		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
 			return emu.CheckTaskIssues(context.Background(), f.c, p, root, issues, visGH{f})
+		},
+		Capacity: func(p *policy.Policy, root repo.Path) emu.CapacityTotals {
+			free := func() (sys.Size, error) { return 100 * sys.GiB, nil }
+			d, _ := emu.ReadCapacity(f.c, p, root.String(), true, []sys.DiskProbe{{Where: "vm_dir", Free: free}})
+			return d.CapacityTotals
 		},
 		SessionImages: func() error { return nil },
 		Relay:         func(_ io.Writer, f func()) error { f(); return nil },

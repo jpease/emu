@@ -86,13 +86,19 @@ func exists(p string) bool {
 	return err == nil
 }
 
-// takeMacSlot takes a macOS slot for a golden command or the doctor, and records it (noteSlot).
+// takeMacSlot takes a macOS slot for a golden command or the doctor, and records it (noteSlot). It refuses while the
+// host's memory pressure is critical (admit).
 func (e *env) takeMacSlot(purpose string) (slot, error) {
-	s, err := macSlots.take(e.c.HostStateDir, purpose)
-	if err == nil {
-		noteSlot(e.c, s, purpose)
+	s, err := macSlots.take(e.c.HostStateDir, sizedHolder(purpose, e.size.memGB))
+	if err != nil {
+		return s, err
 	}
-	return s, err
+	if why := e.fx.admit(); why != "" {
+		s.release()
+		return slot{}, sys.Errorf("%s; run again when it eases", why)
+	}
+	noteSlot(e.c, s, purpose)
+	return s, nil
 }
 
 // create is `emu vm golden create`: install macOS into the partial base, set it up (its admin account, emu's key and the

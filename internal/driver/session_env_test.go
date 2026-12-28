@@ -23,6 +23,36 @@ func TestSessionEnv(t *testing.T) {
 	}
 }
 
+// emu-verify's command gets the import gate's registry settings (VerifyRegistryEnv), with GOPROXY's direct dropped, on
+// either profile. It loses the session's web proxy variables unless the repo sets verify_allow. A setting the repo's
+// policy env names is left to it, as at the gate.
+func TestSessionVerifyEnv(t *testing.T) {
+	const url = "http://emu-goproxy:3150"
+	unset := []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"}
+	gate := VerifyRegistryEnv(nil, url)
+	if gate[0] != "GOPROXY="+url+",direct" {
+		t.Fatalf("the gate's settings start with %q", gate[0])
+	}
+	registry := append([]string{"GOPROXY=" + url}, gate[1:]...)
+	for _, n := range []proxy.NetProfile{proxy.NetDev, proxy.NetLLM} {
+		if got, want := SessionVerifyEnv(&RunOptions{Net: n}, url), slices.Concat(unset, registry); !slices.Equal(got, want) {
+			t.Errorf("%s: %q\nwant %q", n, got, want)
+		}
+		if got := SessionVerifyEnv(&RunOptions{Net: n, VerifyAllow: []proxy.Host{"cdn.example.com"}}, url); !slices.Equal(got, registry) {
+			t.Errorf("%s with verify_allow: %q\nwant %q", n, got, registry)
+		}
+	}
+	own := SessionVerifyEnv(&RunOptions{Net: proxy.NetDev, Env: map[string]string{"GOPROXY": "direct", "HEX_MIRROR": "https://hex.example.com"}}, url)
+	for _, kv := range own {
+		if strings.HasPrefix(kv, "GOPROXY") || strings.HasPrefix(kv, "HEX_MIRROR") {
+			t.Errorf("%q replaces the policy env's", kv)
+		}
+	}
+	if !slices.Contains(own, "RUSTUP_DIST_SERVER="+url+"/rustup") {
+		t.Errorf("no rustup mirror beside the policy env: %q", own)
+	}
+}
+
 // A dev session's git stages a uv.lock that uv wrote against the registry proxy as the lock PyPI's URLs make: the
 // image's attributes file and GitConfigEnv's clean filter, on both routes' proxy addresses.
 func TestRegistryCleanFilterRestoresPyPIURLs(t *testing.T) {

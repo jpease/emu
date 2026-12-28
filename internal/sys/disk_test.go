@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,6 +71,35 @@ func TestDiskProbeCheck(t *testing.T) {
 		err := DiskProbe{Where: "disk", Free: c.free}.Check(floor)
 		if (err == nil) != c.ok {
 			t.Errorf("%s: check = %v, want ok=%v", c.name, err, c.ok)
+		}
+	}
+}
+
+// A start needs the floor plus SessionHeadroom for each live session and the new one; the refusal names the free space,
+// the floor and the live sessions.
+func TestDiskProbeCheckStart(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		free func() (Size, error)
+		live int
+		want []string // nil: the start is allowed
+	}{
+		{"none live, enough", fixedFree(14*GiB, nil), 0, nil},
+		{"none live, short", fixedFree(14*GiB-1, nil), 0, []string{"disk has 14335m free", "14g", "--min-free 10g", "no live session"}},
+		{"two live, enough", fixedFree(22*GiB, nil), 2, nil},
+		{"two live, short", fixedFree(21*GiB, nil), 2, []string{"disk has 21g free", "22g", "--min-free 10g", "2 live sessions"}},
+		{"one live, short", fixedFree(17*GiB, nil), 1, []string{"18g", "1 live session\n"}},
+		{"probe fails", fixedFree(0, errors.New("no proxy")), 0, []string{"cannot measure free space on disk: no proxy"}},
+	} {
+		err := DiskProbe{Where: "disk", Free: c.free}.CheckStart(10*GiB, c.live)
+		if (err == nil) != (c.want == nil) {
+			t.Errorf("%s: %v; want allowed %v", c.name, err, c.want == nil)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: %q does not say %q", c.name, err, w)
+			}
 		}
 	}
 }

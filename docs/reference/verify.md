@@ -87,7 +87,7 @@ verify_allow = ["cdn.example.com"]
 **Where it runs (macOS VM route).** The same command runs in a throwaway clone of the newest golden, booted for the run.
 
 - The clone is `vm_dir/verify-PID.bundle`, named after the `emu import` or `emu verify` process. emu stops and deletes it however the run ends. `emu reap` deletes one a killed process left (see [Leftover scratch bundles](../apple.md#leftover-scratch-bundles)).
-- It takes one of the two VM slots and counts against `machine_cap`. With both in use it is not run: `verify not run: no VM slot: both macOS VM slots are in use (...)`, naming the holders and the `emu verify` command that runs it again. `emu import` never waits for a slot.
+- It takes one of the two VM slots. With both in use it is not run: `verify not run: no VM slot: both macOS VM slots are in use (...)`, naming the holders and the `emu verify` command that runs it again. It is not run either while the host's [memory pressure](linux-vm-route.md#memory-pressure) is critical. `emu import` never waits for a slot.
 - The VM gets the repo's `mem` and `cpus`, and emu-vm's 10 GiB free-space floor on `vm_dir`'s volume.
 - The command runs as `agent` in a fresh repository at `~/work/repo` in the guest, with the same script, seed, bundle, Git LFS objects and policy inputs (`siblings` at a session's guest paths, `~/work/NAME` beside the repo included). There is no `/dev/shm` to size. HOME is the golden's: nothing of a session's `home.tar` goes in, and the workspace store is neither read nor written.
 - Its only network is the tunnel's forward of the guest's `127.0.0.1:3131` to emu's registry proxy, with the same registry settings. Nothing listens at the guest's proxy port, and there is no key forwarder and no MCP gateway.
@@ -178,10 +178,21 @@ A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch 
 - It takes no arguments and runs the command written beside it, never one named in the environment or the repo.
 - It fetches HEAD into a clean clone beside the repo (`.emu-verify-repo` on the work volume, not `/tmp`), adds the policy `base` as `origin/<base>`, and copies the `include` paths from the working copy. Uncommitted changes are not in it.
 - It runs the command with `bash -c`, an empty scratch HOME and `EMU_VERIFY=1`, under the session's own caps, in a process group of its own.
+- The command starts with the import run's registry settings, `HEX_MIRROR` and `RUSTUP_DIST_SERVER` included, and with no web proxy. So a fetch from GitHub or another host outside the registries fails here as it does at import. `[repo.env]` overrides the registry settings, as at import.
+- With `verify_allow`, the command keeps the session's web proxy.
+- In an `llm` session it says before the command that the command cannot install dependencies.
 - At the import run's time limit (staged beside it as `verify-timeout`) it sends `SIGTERM` to the group, and `SIGKILL` ten seconds later. Whatever is left in the group is ended when the command ends.
 - It removes the clone and HOME when it ends. It allows one run at a time (a lock names the holder).
-- Unlike import's run, the session's network stays reachable, the include paths are the session's copies, and nothing is stored or reviewed.
-- Its status is the command's. 124: stopped at the time limit. 125: it could not start the command (no verify command or time limit, outside a repo, another run holds the lock, a clone step failed). 2: usage error.
+- These differences from import's run remain:
+  - The session's network stays reachable. A process can set the web proxy again and reach the session's hosts. On the macOS VM route every `zsh` the command starts sets it, from `/etc/zshenv`.
+  - With `verify_allow`, the command reaches every host the session reaches. Import's run reaches the listed hosts only.
+  - An `llm` session reaches neither the registry proxy nor a `verify_allow` host its own allowlist lacks. Import's run reaches both.
+  - `GOPROXY` has no `direct`. With GitHub in `verify_allow`, a Go module the registry proxy lacks fails here and can pass at import.
+  - The session's other variables stay set, such as `CARGO_BUILD_JOBS` and the `GIT_CONFIG_*` that enable its commit hooks.
+  - With `docker` and no `verify_docker`, the command reaches the session's Docker engine.
+  - On the macOS VM route HOME is empty. Import's run has the golden's HOME.
+  - The include paths are the session's copies, and nothing is stored or reviewed.
+- Its status is the command's. 124: stopped at the time limit. 125: it could not start the command (no verify command, time limit or environment file, outside a repo, another run holds the lock, a clone step failed). 2: usage error.
 - In-session checks are feedback. `emu import`'s run is the gate.
 
 ## Comparing with the base's report

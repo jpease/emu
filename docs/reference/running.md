@@ -83,6 +83,8 @@ Docker container.
   unless `--wait` queues it, saying so once. `--wait` also covers exporting an earlier session's unexported clone, which
   needs a slot first. It has no effect on the container route. Linux VM slots: see
   [Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap).
+- On both VM routes a start also depends on the host's
+  [memory pressure](linux-vm-route.md#memory-pressure).
 
 ## When a session ends
 

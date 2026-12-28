@@ -19,3 +19,6 @@ func hostSupport(linux bool) error {
 
 // hostMemory has no answer here: no VM route runs on a Linux host.
 func hostMemory() (uint64, error) { return 0, errors.New("no VM route on a Linux host") }
+
+// hostPressure has no answer here either.
+func hostPressure() (memPressure, error) { return 0, errors.New("no VM route on a Linux host") }

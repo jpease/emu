@@ -17,9 +17,9 @@ import (
 
 // effects are the driver's ways into the host besides its own store: the programs it runs to completion, the
 // processes it keeps running (emu-vm, the tunnel, the key forwarder, the tool), the clock, the DHCP leases file, the
-// neighbour table and vmnet's bridge (a macOS guest's, D-565), free space, deletion of a clone, whether emu runs on a
-// terminal, and the signals sent to emu. The tests replace each, so nothing in them boots a VM, opens a connection or
-// waits in real time.
+// neighbour table and vmnet's bridge (a macOS guest's, D-565), free space, memory size and pressure, deletion of a
+// clone, whether emu runs on a terminal, and the signals sent to emu. The tests replace each, so nothing in them boots
+// a VM, opens a connection or waits in real time.
 type effects struct {
 	r         runner
 	start     starter
@@ -28,6 +28,8 @@ type effects struct {
 	neighbour func(ctx context.Context, ip string) (string, error) // the MAC the host's ARP table holds for ip, normalised; "" for none
 	bridge    func() bool                                          // whether a bridgeN interface carries vmnet's host address, which vm-pf up needs
 	free      func(path string) (sys.Size, error)
+	pressure  func() (memPressure, error)
+	hostMem   func() (uint64, error) // the host's physical memory in bytes
 	removeAll func(path string) error
 	tty       func() bool
 	signals   func(c chan<- os.Signal) (stop func())
@@ -42,6 +44,8 @@ func hostEffects() effects {
 		neighbour: arpMAC,
 		bridge:    vmnetBridgeUp,
 		free:      sys.VolumeFree,
+		pressure:  hostPressure,
+		hostMem:   hostMemory,
 		removeAll: os.RemoveAll,
 		tty:       func() bool { return sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout) },
 		signals: func(c chan<- os.Signal) func() {
@@ -49,6 +53,30 @@ func hostEffects() effects {
 			return func() { signal.Stop(c) }
 		},
 	}
+}
+
+// memPressure is the kernel's memory pressure level, with its values (kern.memorystatus_vm_pressure_level).
+type memPressure uint32
+
+const (
+	pressureNormal   memPressure = 1
+	pressureWarning  memPressure = 2
+	pressureCritical memPressure = 4
+)
+
+// admit reads the host's memory pressure for a VM about to start (D-601): why refuses it at the critical level. At the
+// warning level, or when the reading fails, it warns and lets the VM start.
+func (fx effects) admit() (why string) {
+	level, err := fx.pressure()
+	switch {
+	case err != nil:
+		sys.Warn("cannot read the host's memory pressure: %v", err)
+	case level >= pressureCritical:
+		return "the host's memory pressure is critical"
+	case level >= pressureWarning:
+		sys.Warn("the host's memory pressure is at the warning level")
+	}
+	return ""
 }
 
 // arpMAC is the MAC the host's neighbour table holds for ip, "" when it holds none or the entry is incomplete. The

@@ -31,7 +31,7 @@ tool = "claude"         # lets 'emu run' omit the tool; no default
 allow_dev = ["deb.debian.org"]   # extra hosts for every dev session, the macOS VM route's included; global or [repo]
 allow_llm = []              # extra hosts for every session of both profiles, every tool; global or [repo]
 quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily window; global only
-machine_cap = 2                 # task sessions, schedule ticks and VMs at once; global only
+machine_cap = 2                 # task sessions and schedule ticks at once; global only
 task_notify = true              # notify (macOS) when a task waits, imports, is refused or ends; global or [repo]
 linux_vm_mem = "24g"            # memory the Linux VMs (sessions, builds) get at once, every instance's; global only
 unattended_overrides = ["allow"]   # emu denied --allow --yes may run without a terminal; global only
@@ -55,6 +55,7 @@ siblings = ["../../you/scripts"]      # read-only copies of directories beside t
 provider_tools = ["web_search"]          # provider-side tools the key forwarder lets through; repo only, both routes
 allow_betas = ["name-2026-01-01"]        # extra anthropic-beta values the key forwarder lets through; repo only, both routes
 base = "main"                            # trunk as refs/remotes/origin/main; repo only, container route
+host_git_identity = true                 # a new clone commits with your git identity; default false; repo only
 build_output = ["/output/", "/.venv/"]   # more build output; repo only
 accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through; repo only
 unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky, outbox --file --yes without a terminal
@@ -128,6 +129,9 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `base` is a branch name. The first seed, `--fresh` and `emu sync` bundle it too, as `refs/remotes/origin/<base>` in the clone, with no remote. Without it, a task's seed bundles the branch `origin/HEAD` names (see [the task seed](delegated-tasks.md#what-the-workspace-is-seeded-with)).
   - Export (`--branches`) never carries it, `emu import` writes no ref for it, and `ls`/`rm`/`gc` never count its commits as unimported work.
   - A base the host lacks is an error. A detached seed stays detached.
+- `host_git_identity` (default `false`) gives the clone your `user.name` and `user.email`, as git reads them in the host repo.
+  - Without it a session commits as `agent <agent@localhost>`, and imported commits carry that author ([Commit author](session-contents.md#commit-author)).
+  - It applies at the first seed and with `--fresh`. An existing workspace keeps its identity.
 - `accept_risky_paths` names paths whose changes `emu import` accepts although they would block it: git hooks, git checkout config (`.gitattributes`, `.lfsconfig`, `.gitmodules`), agent config, `.env` files and editor config (see [Reviewing imported work](review.md)).
   - Entries are literal repo-relative paths: no `*`, `?`, `[`, `\`, leading `/`, empty, `.` or `..` component, nothing under `.git`. A trailing `/` is optional.
   - They compare case-insensitively and cover the path and everything below. Another Unicode spelling (a ligature, a decomposed accent) is not accepted by the plain entry, although `block_paths` and `context` match it.
@@ -169,7 +173,7 @@ Each is an error inside a `[repo]` table.
 
 ## Tasks and unattended runs
 
-- `machine_cap` (global, 1 to 16, default 2): see [Machine cap](delegated-tasks.md#machine-cap). VMs in use (macOS and Linux) count.
+- `machine_cap` (global, 1 to 16, default 2): limits tasks and schedule ticks running at once ([Machine cap](delegated-tasks.md#machine-cap)). Interactive sessions and VMs do not count.
 - `linux_vm_mem` (global, at least `1g`, default half the host's memory) caps all Linux VMs' memory at once ([Linux VM route](linux-vm-route.md#slots-and-the-memory-cap)).
 - `task_net` (repo, `llm` or `dev`, default `llm`), `task_yolo` (repo, boolean, **default true**) and `task_tools` (repo): see [What a session runs](delegated-tasks.md#what-a-session-runs) and [Tool and model](delegated-tasks.md#tool-and-model). `net` does not apply to tasks, and no caller can set any of these.
 - `task_verify_retries` (repo, 0 to 5, default 0, needs `verify`): see [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back). No caller of a task can set it.
@@ -211,7 +215,7 @@ Each is an error inside a `[repo]` table.
 
 `emu policy show [repo]` prints the settings `emu run` applies without flags, each with its source: `default`, `policy` (global) or `policy [repo]`. It lists:
 
-- the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set; path lists print as TOML arrays (`include ["My Dir", "vendor"]`), so a path with a space stays one entry;
+- the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `host_git_identity`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set; path lists print as TOML arrays (`include ["My Dir", "vendor"]`), so a path with a space stays one entry;
 - the global `home_seed`, when set (`home_seed ~/.claude/CLAUDE.md, /opt/team/AGENTS.md -> .omp/agent/AGENTS.md # policy`);
 - detected build-output patterns (`build_output [...] # default`);
 - `accept_risky_paths` and `verify`, when set;

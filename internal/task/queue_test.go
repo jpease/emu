@@ -47,7 +47,7 @@ func (f fixture) fullLooks() int64 {
 func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
 	// Serial: the 2s limit on a subprocess start is too short beside parallel tests.
 	f := newFixture(t, 1)
-	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
+	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
 	if s := f.task(t, "fix-login").Status; s.State != workspace.TaskRunning || !s.Live() {
 		t.Errorf("once started the task is %+v; want running", s)
 	}
-	if _, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x", nil); !errors.As(err, &machinecap.Full{}) {
+	if _, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x"); !errors.As(err, &machinecap.Full{}) {
 		t.Fatalf("the runner does not hold the slot it took: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(f.c.StateDir, "go"), nil, 0o600); err != nil {
@@ -78,7 +78,7 @@ func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
 	}
 	waitFor(t, "the task to import", func() bool { return f.task(t, "fix-login").Status.State == workspace.TaskImported })
 	waitFor(t, "the runner to free its slot", func() bool {
-		s, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x", nil)
+		s, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x")
 		s.Release()
 		return err == nil
 	})
@@ -89,7 +89,7 @@ func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
 func TestCancelOfAQueuedTaskLeavesNoRunnerAndFreesNothing(t *testing.T) {
 	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
-	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
+	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestCancelOfAQueuedTaskLeavesNoRunnerAndFreesNothing(t *testing.T) {
 		t.Fatalf("after cancel: %+v; want ended while queued, no exit status", tk.Status)
 	}
 	var full machinecap.Full
-	if _, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x", nil); !errors.As(err, &full) ||
+	if _, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x"); !errors.As(err, &full) ||
 		!slices.ContainsFunc(full.Holders, func(h string) bool { return strings.HasPrefix(h, "emu-other schedule nightly") }) {
 		t.Fatalf("after cancel the cap is %v; want still full, held only by the schedule as before", err)
 	}
@@ -162,7 +162,7 @@ func TestStartWaitSpawnsAWaitingRunnerOnlyWhenTheCapIsFull(t *testing.T) {
 		f.task(t, "first").Status.State != workspace.TaskRunning {
 		t.Fatalf("start --wait on a free cap spawned %+v, task %+v; want a plain start", spawned, f.task(t, "first").Status)
 	}
-	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
+	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestQueuedRunnersNeverPassTheCap(t *testing.T) {
 					return
 				default:
 				}
-				if s, err := machinecap.Take(f.c.HostStateDir, limit, fmt.Sprintf("emu-other schedule tick-%d", i), nil); err == nil {
+				if s, err := machinecap.Take(f.c.HostStateDir, limit, fmt.Sprintf("emu-other schedule tick-%d", i)); err == nil {
 					enter()
 					time.Sleep(3 * time.Millisecond)
 					cur.Add(-1)
@@ -301,7 +301,7 @@ func TestAQueuedRunnerLeavesATaskThatIsNotItsToWaitFor(t *testing.T) {
 		if got := f.task(t, "fix-login").Status; got.State != s.State || got.PID != s.PID {
 			t.Errorf("runner on %+v changed it to %+v", s, got)
 		}
-		slot, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x", nil)
+		slot, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x")
 		if err != nil {
 			t.Errorf("the runner left a slot held: %v", err)
 		}

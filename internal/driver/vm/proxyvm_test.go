@@ -716,8 +716,8 @@ func TestProxyVMEnsureNamesASupervisorThatNeverRan(t *testing.T) {
 	}
 }
 
-// A proxy VM counts against the Linux VMs' memory cap but not the machine cap, and holds neither the vm-pf rules up nor
-// a session clone back from the reaper (D-464, D-565).
+// A proxy VM counts against the Linux VMs' memory cap, and holds neither the vm-pf rules up nor a session clone back
+// from the reaper (D-464, D-565).
 func TestProxySlotsAccounting(t *testing.T) {
 	host := t.TempDir()
 	s, why, err := proxySlots.tryMem(host, "proxy VM of instance t", memCap{limit: 8, mine: 2})
@@ -727,9 +727,6 @@ func TestProxySlotsAccounting(t *testing.T) {
 	defer s.release()
 	if _, why, _ := linuxSlots.tryMem(host, "app session", memCap{limit: 3, mine: 2}); !strings.Contains(why, "proxy VM of instance t, 2 GiB") {
 		t.Errorf("a session over the cap with the proxy VM: %q", why)
-	}
-	if held, err := HeldSlots(host); err != nil || len(held) != 0 {
-		t.Errorf("the machine cap counts the proxy VM: %q, %v", held, err)
 	}
 	if idle, err := othersIdle(host, ""); err != nil || !idle {
 		t.Errorf("vm-pf held up by the proxy VM, which has no network device: idle %v, %v", idle, err)

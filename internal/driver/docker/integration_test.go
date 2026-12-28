@@ -387,20 +387,21 @@ func TestContainerTimeoutAndRepoFromSubdir(t *testing.T) {
 	}
 }
 
-// checkDiskFloor sets --min-free 1 GiB under the free space on the session's disk and appends 8 GiB to a workspace
-// file in 256 MiB steps a second apart: the session must be killed before the last step. A single 8 GiB dd proves
-// nothing about the kill: it lands in the VM's page cache at several GB/s, and `docker kill` stalls for seconds
-// while the VM flushes it, so dd finishes first. A floor above the free space must refuse to start.
+// checkDiskFloor sets --min-free 1 GiB lower than a start allows (sys.SessionHeadroom under the free space on the
+// session's disk) and appends 8 GiB to a workspace file in 256 MiB steps a second apart: the session must be killed
+// before the last step. A single 8 GiB dd proves nothing about the kill: it lands in the VM's page cache at several
+// GB/s, and `docker kill` stalls for seconds while the VM flushes it, so dd finishes first. A floor above the free
+// space must refuse to start.
 func checkDiskFloor(t *testing.T, repo, bash string, free sys.Size) {
 	t.Helper()
 	if free < 16*sys.GiB {
 		t.Fatalf("only %s free on Docker's disk; the test may write 8 GiB and needs 16 GiB free", free)
 	}
 	r := run(t, repo, "run", "--timeout", "4m", "--min-free", (free + 10*sys.GiB).String(), "shell", "--", bash, "-c", "echo STARTED")
-	if r.rc == 0 || strings.Contains(r.out, "STARTED") || !strings.Contains(r.out, "below --min-free") {
+	if r.rc == 0 || strings.Contains(r.out, "STARTED") || !strings.Contains(r.out, "a start needs") {
 		t.Errorf("a session started on a disk below --min-free (rc=%d)\n%s", r.rc, r.out)
 	}
-	r = run(t, repo, "run", "--timeout", "4m", "--min-free", (free - sys.GiB).String(), "shell", "--", bash, "-c",
+	r = run(t, repo, "run", "--timeout", "4m", "--min-free", (free - sys.SessionHeadroom - sys.GiB).String(), "shell", "--", bash, "-c",
 		"for i in $(seq 32); do dd if=/dev/zero of=fill bs=1048576 count=256 oflag=append conv=notrunc 2>/dev/null; sleep 1; done; echo SURVIVED")
 	if strings.Contains(r.out, "SURVIVED") || r.rc == 0 {
 		t.Errorf("an 8 GiB write past --min-free ran its course (rc=%d)\n%s", r.rc, r.out)
@@ -575,11 +576,12 @@ func TestContainerFloorSurvivesKill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("measuring Docker's disk (is the proxy up? emu up): %v", err)
 	}
-	if free < 4*sys.GiB {
-		t.Fatalf("only %s free on Docker's disk; the test needs 4 GiB", free)
+	if free < 8*sys.GiB {
+		t.Fatalf("only %s free on Docker's disk; the test needs 8 GiB", free)
 	}
-	floor := (free - 256*sys.MiB) / sys.MiB * sys.MiB // whole MiB, as --min-free spells it
-	script := "while [ ! -e /tmp/go ]; do sleep 0.2; done; dd if=/dev/zero of=fill bs=1048576 count=640 oflag=dsync 2>/dev/null; sleep 600"
+	// A start needs sys.SessionHeadroom above the floor; the session allocates that much first, without writing it.
+	floor := (free - sys.SessionHeadroom - 256*sys.MiB) / sys.MiB * sys.MiB // whole MiB, as --min-free spells it
+	script := "fallocate -l " + strconv.FormatInt(int64(sys.SessionHeadroom), 10) + " headroom; while [ ! -e /tmp/go ]; do sleep 0.2; done; dd if=/dev/zero of=fill bs=1048576 count=640 oflag=dsync 2>/dev/null; sleep 600"
 	s := startSurvivor(t, repo, "--timeout", "10m", "--min-free", floor.String(), "shell", "--", "bash", "-c", script)
 	s.kill(t)
 	time.Sleep(2 * time.Second)

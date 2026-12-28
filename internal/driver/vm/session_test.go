@@ -57,7 +57,7 @@ func TestSessionOrder(t *testing.T) {
 	r := newRig(t)
 	r.seed()
 	r.onClone = func() {
-		if h := r.slotHolder(0); !strings.Contains(h, r.slug.String()+" session, pid") {
+		if h := r.slotHolder(0); !strings.Contains(h, r.slug.String()+" session, 16 GiB, pid") {
 			t.Errorf("slot 0 holds %q at the clone; the slot comes first", h)
 		}
 	}
@@ -536,6 +536,80 @@ func TestQueuedSessionGetsItsWholeTimeout(t *testing.T) {
 	}
 	if earliest := freed.Add(6*time.Minute + exportGrace).Unix(); got < earliest {
 		t.Errorf("--deadline is %d s earlier than the freed slot plus --timeout and the grace", earliest-got)
+	}
+}
+
+// At the critical memory pressure level a start is refused, naming memory pressure, and holds no slot. At the warning
+// level, or when the reading fails, it warns once and goes on.
+func TestMemoryPressureAtStart(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.pressure = pressureCritical
+	_, err := r.runSession(r.opts())
+	if err == nil || !strings.Contains(err.Error(), "memory pressure") || !strings.Contains(err.Error(), "--wait") {
+		t.Fatalf("a start at critical pressure: %v; want a refusal naming memory pressure and --wait", err)
+	}
+	if held, _ := macSlots.held(r.c.HostStateDir); len(held) != 0 || len(r.starts) != 0 {
+		t.Errorf("the refused start holds %q and started %d VMs", held, len(r.starts))
+	}
+	for _, tc := range []struct {
+		name  string
+		level memPressure
+		err   error
+		want  string
+	}{
+		{"warning", pressureWarning, nil, "warning: the host's memory pressure is at the warning level"},
+		{"unread", 0, errors.New("no sysctl"), "warning: cannot read the host's memory pressure: no sysctl"},
+	} {
+		r := newRig(t)
+		r.seed()
+		r.pressure, r.pressureErr = tc.level, tc.err
+		var rc int
+		var err error
+		out := captureStderr(t, func() { rc, err = r.runSession(r.opts()) })
+		if err != nil || rc != 0 || strings.Count(out, tc.want) != 1 {
+			t.Errorf("%s: rc %d, err %v, stderr %q; want the session run and %q once", tc.name, rc, err, out, tc.want)
+		}
+	}
+}
+
+// --wait queues a start at critical memory pressure until it eases.
+func TestWaitQueuesForMemoryPressure(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.pressure = pressureCritical
+	polls := 0
+	r.clk.onAdvance = func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if polls++; polls == 3 {
+			r.pressure = pressureNormal
+		}
+	}
+	o := r.opts()
+	o.Wait = true
+	var rc int
+	var err error
+	out := captureStderr(t, func() { rc, err = r.runSession(o) })
+	if err != nil || rc != 0 || polls < 3 || strings.Count(out, "waiting until it eases") != 1 {
+		t.Errorf("rc %d, err %v after %d polls, stderr %q; want one queued line, then the session", rc, err, polls, out)
+	}
+}
+
+// A verify run and a golden command are refused at critical memory pressure too.
+func TestMemoryPressureRefusesOtherVMs(t *testing.T) {
+	r := newRig(t)
+	r.pressure = pressureCritical
+	job := importer.VerifyJob{Slug: r.slug, Repo: r.root}
+	if sl, busy, err := r.d.verifySlot(job, vmSize{cpus: 2, memGB: 4}); err != nil || !strings.Contains(busy, "memory pressure") || sl.file != nil {
+		t.Errorf("a verify run: %q, %v; want none, naming memory pressure", busy, err)
+	}
+	e := &env{c: r.c, fx: r.d.fx}
+	if _, err := e.takeMacSlot("doctor"); err == nil || !strings.Contains(err.Error(), "memory pressure") {
+		t.Errorf("a golden command: %v; want a refusal naming memory pressure", err)
+	}
+	if held, _ := macSlots.held(r.c.HostStateDir); len(held) != 0 {
+		t.Errorf("slots still held: %q", held)
 	}
 }
 
@@ -1497,6 +1571,32 @@ func TestDoctorFloorRefusesBeforeTheProxy(t *testing.T) {
 	}
 	if boots != 0 {
 		t.Errorf("the proxy VM booted %d time(s) before the floor refusal", boots)
+	}
+}
+
+// A VM session starts only with room for itself and each live VM beside the floor, on vm_dir's volume.
+func TestDoctorReservesDiskForLiveSessions(t *testing.T) {
+	r := newRig(t)
+	for pid, name := range []string{"/r/a", "/r/b"} {
+		lock := filepath.Join(macOS.clones(r.vmDir).path(repo.SlugFor(name), pid+1), "lock")
+		writeFile(t, lock, "")
+		f, err := os.Open(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() error { return r.d.doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB) }
+	r.vmFree = 21 * sys.GiB
+	if err := check(); err == nil || !strings.Contains(err.Error(), "has 21g free") || !strings.Contains(err.Error(), "--min-free 10g") || !strings.Contains(err.Error(), "2 live sessions") {
+		t.Errorf("21g free with two live VMs: %v; want a refusal naming free space, floor and sessions", err)
+	}
+	r.vmFree = 22 * sys.GiB
+	if err := check(); err != nil && strings.Contains(err.Error(), "free") {
+		t.Errorf("22g free with two live VMs: %v; want room", err)
 	}
 }
 

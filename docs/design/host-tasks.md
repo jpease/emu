@@ -386,18 +386,15 @@ id (pid). emu writes it under the repo's tasks lock (#264, D-137).
 
 ### 4.7 The machine cap
 
-Implemented by #264. One cap for the whole machine counts tasks, schedule ticks and macOS VM slots; at most two VMs
-run at once (D-003). A start beyond the cap is refused at once (owner, #264; D-127), unless the caller asks to queue it
-(`--wait`, #40, D-192).
+Implemented by #264. One cap for the whole machine counts tasks and schedule ticks (D-600). A start beyond the cap is
+refused at once (owner, #264; D-127), unless the caller asks to queue it (`--wait`, #40, D-192).
 
 Disk keeps the global floor: when free space drops below it, every session is ended, so one runaway task ends the
 others. The user docs say so (owner, #264).
 
 Built (D-136): the cap is the global policy key `machine_cap` (default 2). Each task runner and schedule tick holds a
-locked slot file under `$EMU_HOST_STATE/machine/slots/` while it runs, shared by every emu instance (D-189). A macOS
-VM slot in use counts too, unless its session's workspace is one a slot already counts. A tick on a full machine
-skips. The cap does not refuse an
-interactive `emu run`, but that run's VM counts.
+locked slot file under `$EMU_HOST_STATE/machine/slots/` while it runs, shared by every emu instance (D-189). A tick on
+a full machine skips. The cap does not refuse an interactive `emu run`, and that run's VM does not count (D-600).
 
 Queue (#40, D-192, amending D-127): `emu task start --wait` and `task_start` with `wait` `"true"` record a start on a
 full cap as `queued` and return at once. The task's runner starts detached as for any start, but holds no slot: it
@@ -635,8 +632,9 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
 - Every argument is a string the tool names. Anything else refuses the call before it does anything.
 - Results are JSON objects. Any that hold session text, and every refusal, carry `"untrusted": true`.
 - `task_info` (#246, D-557) takes no argument and returns what a task of the repo can run and reach, read from the
-  policy at each call: the default tool, `task_tools`, `machine_cap` with the units held now, `task_net`, `task_yolo`,
-  the caps, and whether `issues_repo`, `verify` and commit hooks are set. Names and settings only.
+  policy at each call: the default tool, `task_tools`, `machine_cap` with the units held now, the use of the other
+  limits (D-603), `task_net`, `task_yolo`, the caps, and whether `issues_repo`, `verify` and commit hooks are set. Names
+  and settings only.
 - `issue_read` (#251, D-558) returns one issue of the repo's `issues_repo` as a session stages it, marked untrusted,
   only when an owner, member or collaborator wrote every part of it (D-524), checked on every call. Issue text then
   reaches the lead agent, which can start tasks and request landings; landing stays behind the owner's confirmation
@@ -873,7 +871,7 @@ lowers a flag (D-130).
   emu mounts read-only at session start (owner, #281).
 - In-session verify (#249): `$EMU_CONTEXT/emu-verify`, which emu stages read-only when the repo sets `verify`. It runs
   the policy command on a clean clone of `HEAD` with an empty HOME, inside the session's caps, one run at a time. It
-  is advisory (owner, #249) and says that it is not the import-time run, which has no network (D-145).
+  is advisory (owner, #249) and says that the import-time run decides (D-145).
 
 ## 9. Reopened decisions
 

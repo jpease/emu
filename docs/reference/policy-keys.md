@@ -37,7 +37,7 @@ Each takes the same value as the `emu run` flag of the same name, checked the sa
 | `cpus` | number | `3` | both | Session CPUs, above zero. | [Options](running.md#options) |
 | `timeout` | duration string | `8h` | both | Session time limit (s, m or h; bare is seconds), above zero. | [Options](running.md#options) |
 | `idle_timeout` | duration string | `off` (`20m` for the run a schedule tick starts) | both | Ends a session with no tool output for this long; `"off"` disables. | [Idle timeout](running.md#idle-timeout) |
-| `min_free` | size string | `10g` | both | Free-disk floor: below it sessions refuse to start or are stopped. | [Disk](../security.md#disk) |
+| `min_free` | size string | `10g` | both | Free-disk floor: below it sessions are stopped. A start also needs 4 GiB for each live session and itself. | [Disk](resource-limits.md#enforcement) |
 | `max_build` | size string | `5g` | both | Warns at start when build output and HOME caches exceed this. | [Size warnings](build-output.md#size-warnings) |
 | `max_home` | size string | `1g` | both | macOS VM route: warns at end when stored HOME is larger; `"0"` is off. | [Size warnings](build-output.md#size-warnings) |
 | `tool` | string | none | both | Default tool: `claude`, `codex`, `gemini`, `omp` or `shell`. | [Defaults for `emu run`](policy-file.md#defaults-for-emu-run) |
@@ -60,6 +60,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `context` | list of strings | none | repo | Untracked context, refreshed each session, git-ignored and never exported. | [`context`](build-output.md#agent-instructions-kept-out-of-git-context) |
 | `siblings` | list of strings | none | repo | Sibling directories, copied read-only to the same relative place. | [`siblings`](build-output.md#sibling-directories-siblings) |
 | `base` | string | none | repo | Trunk, seeded as `refs/remotes/origin/<base>`. | [Repo-only keys](policy-file.md#repo-only-keys) |
+| `host_git_identity` | bool | `false` | repo | A new clone commits with your `user.name` and `user.email` instead of `agent <agent@localhost>`. | [Commit author](session-contents.md#commit-author) |
 | `build_output` | list of strings | none | repo | Extra build-output directory patterns (ending in `/`). | [How the patterns match](build-output.md#how-the-patterns-match) |
 | `publish` | list of integers | none | repo | Published ports (1-65535, each once); `--publish` adds to it. | [Port preview](environment.md#previewing-a-sessions-port) |
 | `home_exclude` | list of strings | none | both | macOS VM route: directories left out of `home.tar`; `[repo]` replaces global. | [macOS VM keys](policy-file.md#macos-vm-keys) |
@@ -108,7 +109,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `task_verify_retries` | integer (0-5) | `0` | repo | Sessions a task may resume to fix a failed `verify`; needs `verify`. | [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back) |
 | `task_tools` | table of lists (`[repo."PATH".task_tools]`, `TOOL = ["model"]`) | none | repo | Tools and models a task start may pick; none without it. `[]` means the default model. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_notify` | bool | `false` | both | macOS notification when a task waits, imports, is refused or ends. | [Notifications](delegated-tasks.md#notifications) |
-| `machine_cap` | integer (1-16) | `2` | global | Concurrent task sessions, ticks and VMs. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
+| `machine_cap` | integer (1-16) | `2` | global | Concurrent task sessions and schedule ticks. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `unattended_overrides` | list of strings | none (every override needs a terminal) | both | Overrides allowed without a terminal: `allow` (global), `accept-risky` and `outbox` (repo). | [Unattended use](../guides/unattended-use.md#unattended-use) |
 | `quiet` | string (`HH:MM-HH:MM`) | none | global | Daily local-time window (may wrap) in which scheduled runs skip. | [Scheduled runs](../guides/scheduled-runs.md#scheduled-runs) |
 
@@ -151,7 +152,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `docker` | bool | `false` | repo | Docker engine for sessions and tasks; Linux VM route only; refused with `route = "macos"`. | [Docker in a session](linux-vm-route.md#docker-in-a-session) |
 | `verify_docker` | bool | `false` | repo | Docker engine for verify runs; needs `verify`; same routes. | [Docker in a session](linux-vm-route.md#docker-in-a-session) |
 | `docker_mem` | size string | the `mem` the repo's sessions get | repo | Engine memory; needs one of those. | [Docker in a session](linux-vm-route.md#docker-in-a-session) |
-| `linux_vm_mem` | size string (at least `1g`) | half the host's memory | global | Memory cap over all Linux VMs and instances. | [Slots](linux-vm-route.md#slots-and-the-memory-cap) |
+| `linux_vm_mem` | size string (at least `1g`) | half the host's memory | global | Memory cap over all Linux VMs and instances. A value above the host's memory gives a warning. | [Slots](linux-vm-route.md#slots-and-the-memory-cap) |
 | `vm_dir` | string (absolute path) | none | global | APFS directory for macOS VM images; VM commands refuse without it. | [Settings](../apple.md#required-settings-and-pre-run-checks) |
 | `vm_runtimes` | list of strings | the host's newest ready iOS runtime | global | Golden simulator runtimes, `"VERSION"` (iOS) or `"PLATFORM VERSION"`. | [Simulator runtimes](../apple.md#simulator-runtimes) |
 | `vm_tools` | list of tables (`[[vm_tools]]`) | none | global | Tools installed root-owned into the macOS VM golden. | [macOS VM keys](policy-file.md#macos-vm-keys) |

@@ -45,6 +45,30 @@ func TestIssuesRepoIsARepoKey(t *testing.T) {
 	}
 }
 
+// host_git_identity is a per-repo opt-in: it reaches that repo's sessions alone, policy show lists it when true, and a
+// global one or a value that is no boolean is refused.
+func TestHostGitIdentityKey(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/r/app\"]\nhost_git_identity = true\n[repo.\"/r/off\"]\nhost_git_identity = false\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for root, want := range map[string]bool{"/r/app": true, "/r/off": false, "/r/other": false} {
+		var o driver.RunOptions
+		es := p.Apply(&o, root, driver.Defaults{})
+		if o.HostGitIdentity != want || slices.Contains(es, Effective{"host_git_identity", "true", FromRepo}) != want {
+			t.Errorf("%s: host identity %v, want %v; %v", root, o.HostGitIdentity, want, es)
+		}
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"global", "host_git_identity = true", "host_git_identity: only allowed inside a [repo"},
+		{"not a boolean", "[repo.\"/r\"]\nhost_git_identity = \"yes\"", "host_git_identity"},
+	} {
+		if _, err := ParsePolicy("p.toml", tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err %v, want it to contain %q", tc.name, err, tc.want)
+		}
+	}
+}
+
 // allow_public_tracker is a per-repo opt-in and gh_host a global pin; each is refused at the other level and when
 // malformed (#211).
 func TestPublicTrackerAndGHHostKeys(t *testing.T) {

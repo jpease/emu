@@ -303,8 +303,18 @@ func HasUncommitted(ctx context.Context, repo string) bool {
 	return err == nil && len(strings.TrimSpace(string(out))) > 0
 }
 
-// GitConfigOr returns a git config value or the fallback.
-func GitConfigOr(ctx context.Context, repo, key, fallback string) string {
+// CloneIdentity is the user.name and user.email a session's clone of repo commits with (D-631): agent and
+// agent@localhost, or with host (policy host_git_identity) those git reads in repo, each agent's when git has none.
+func CloneIdentity(ctx context.Context, repo string, host bool) (name, email string) {
+	name, email = "agent", "agent@localhost"
+	if host {
+		name, email = gitConfigOr(ctx, repo, "user.name", name), gitConfigOr(ctx, repo, "user.email", email)
+	}
+	return name, email
+}
+
+// gitConfigOr returns a git config value or the fallback.
+func gitConfigOr(ctx context.Context, repo, key, fallback string) string {
 	out, err := sys.OutputCmd(ctx, exec.Command("git", "-C", repo, "config", key))
 	if v := strings.TrimSpace(string(out)); err == nil && v != "" {
 		return v

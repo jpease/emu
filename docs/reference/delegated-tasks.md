@@ -769,13 +769,15 @@ Some stops send nothing, or you may not see them:
 
 ### Machine cap
 
-The global policy key `machine_cap` (1 to 16, default 2) limits concurrent task runners, schedule ticks and macOS VM
-slots; a task's or tick's own VM counts once.
+The global policy key `machine_cap` (1 to 16, default 2) limits how many task runners and schedule ticks run at once,
+over every repo. It counts no interactive session and no VM.
 
 - A start beyond it is refused with `error: the machine cap of N is reached (<holders>); not started` and a `try:` line,
   or queued with `--wait` ([Queue](#queue)).
 - A tick skips. A send is refused.
-- The cap never refuses an interactive `emu run`, but its macOS VM counts.
+- The cap never refuses an interactive `emu run`.
+- A task's or tick's VM also needs a free VM slot and, on the Linux VM route, room under `linux_vm_mem`
+  ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)).
 
 Slots are locked files under `$EMU_HOST_STATE/machine/slots/`, held by the runner or tick, so a crash frees its slot.
 
@@ -783,7 +785,7 @@ Slots are locked files under `$EMU_HOST_STATE/machine/slots/`, held by the runne
 
 There is no per-task disk limit. The global floor (`--min-free`, policy `min_free`) still ends a session when its disk
 drops below it. All container sessions share Docker's disk, so one task filling it ends every session, interactive ones
-included.
+included. A start is refused unless the disk also has [room for the live sessions](resource-limits.md#enforcement).
 
 ### Cleanup
 

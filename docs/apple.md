@@ -146,7 +146,8 @@ Before each session, `emu run` checks the following, and a failure names `emu vm
 - a golden exists;
 - the agent key and the pinned host key exist;
 - `sudo -n vm-pf check` answers;
-- `--min-free` holds on `vm_dir`'s volume and on the state directory's volume.
+- `vm_dir`'s volume and the state directory's volume have
+  [room for the session](reference/resource-limits.md#enforcement) above `--min-free`.
 
 ### Protecting `vm_dir`
 
@@ -312,7 +313,7 @@ listeners are listed in [Published ports](reference/allowlist.md#published-ports
 | Guest user | Runs the agent as an unprivileged user. |
 | Egress | Limits outbound network traffic to the session's proxy. |
 | Caps | `emu-vm` stops the VM at the `--timeout` deadline (plus an export grace), below `--min-free`, and when `emu run` dies; `--mem` and `--cpus` size the VM. |
-| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions, verify runs and `emu vm open`, across every emu instance on the host. A third session is refused, naming both holders; `emu run --wait` queues it. A verify run is not run, and `emu vm open` is refused. |
+| Slots | At most two VMs run at once (Virtualization.framework's limit), sessions, verify runs and `emu vm open`, across every emu instance on the host. A third session is refused, naming both holders; `emu run --wait` queues it. A verify run is not run, and `emu vm open` is refused. The same holds while the host's [memory pressure](reference/linux-vm-route.md#memory-pressure) is critical. |
 | Signing | Builds sign ad hoc, without a team, and the session has no access to Apple's developer portal. |
 
 #### VM

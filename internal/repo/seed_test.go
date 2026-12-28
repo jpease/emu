@@ -88,6 +88,23 @@ func TestParseSync(t *testing.T) {
 	}
 }
 
+// A session's clone commits as agent unless the host's identity is asked for; a host value that is unset stays agent's.
+func TestCloneIdentity(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	gitT(t, dir, "init", "-q")
+	gitT(t, dir, "config", "user.name", "Owner Name")
+	if name, email := CloneIdentity(ctx, dir, true); name != "Owner Name" || email != "agent@localhost" {
+		t.Errorf("host identity without an email = %q %q", name, email)
+	}
+	gitT(t, dir, "config", "user.email", "owner@example.com")
+	if name, email := CloneIdentity(ctx, dir, true); name != "Owner Name" || email != "owner@example.com" {
+		t.Errorf("host identity = %q %q", name, email)
+	}
+	if name, email := CloneIdentity(ctx, dir, false); name != "agent" || email != "agent@localhost" {
+		t.Errorf("default identity = %q %q", name, email)
+	}
+}
+
 func limitsRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

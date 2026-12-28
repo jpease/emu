@@ -7,6 +7,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	dockercli "github.com/jpease/emu/internal/docker"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/instance"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -28,17 +29,17 @@ func seededFromStatus(code int) (bool, error) {
 	return false, sys.Errorf("cannot inspect workspace (exit status %d)", code)
 }
 
-// ensureSeeded leaves ws holding a complete clone of repo. An existing volume is trusted only if the probe
-// finds the finished clone; otherwise it is seeded in place. base (the policy's base key, or a task's trunk; baseFrom
-// names which) is applied by a seed only; emu sync refreshes the policy's in a seeded workspace. seeded says this
-// call made the clone.
-func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repopkg.Slug, ws string, branch, base *repopkg.BranchName, baseFrom string) (seeded bool, err error) {
+// ensureSeeded leaves ws holding a complete clone of s.Root. An existing volume is trusted only if the probe
+// finds the finished clone; otherwise it is seeded in place. s.Base (the policy's base key, or a task's trunk;
+// s.BaseFrom names which) and s.HostIdentity are applied by a seed only; emu sync refreshes the policy's base in a
+// seeded workspace. seeded says this call made the clone.
+func ensureSeeded(c *config.Config, ctx context.Context, ws string, s driver.SeedSpec) (seeded bool, err error) {
 	exists, err := dockercli.VolumeExists(ctx, ws)
 	if err != nil {
 		return false, sys.InterruptOr(ctx, err)
 	}
 	if exists {
-		if err := checkVolumeRepo(ctx, repo, slug, ws); err != nil {
+		if err := checkVolumeRepo(ctx, s.Root.String(), s.Slug, ws); err != nil {
 			return false, err
 		}
 		complete, err := workspaceSeeded(c, ctx, ws)
@@ -46,14 +47,14 @@ func ensureSeeded(c *config.Config, ctx context.Context, repo string, slug repop
 			return false, sys.InterruptOr(ctx, err)
 		}
 		if complete {
-			if branch != nil {
-				sys.Note("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", branch, ws)
+			if s.Branch != nil {
+				sys.Note("--branch %s ignored: %s is already seeded (emu sync refreshes it, --fresh re-clones)", s.Branch, ws)
 			}
 			return false, nil
 		}
 		sys.Info("workspace %s was not fully seeded; seeding again", ws)
 	}
-	err = seedVolume(c, ctx, repo, ws, branch, base, baseFrom, !exists)
+	err = seedVolume(c, ctx, ws, s, !exists)
 	return err == nil, sys.InterruptOr(ctx, err)
 }
 
@@ -96,17 +97,18 @@ func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, er
 	return seededFromStatus(sys.StatusOf(newHelper(ctx, dargs).Run()))
 }
 
-// seedVolume clones repo's commits into ws; with create it makes the volume first. A volume this call made is
+// seedVolume clones s.Root's commits into ws; with create it makes the volume first. A volume this call made is
 // removed again on failure; a pre-existing one is left for the next attempt.
-func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, base *repopkg.BranchName, baseFrom string, create bool) (err error) {
+func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedSpec, create bool) (err error) {
+	repo := s.Root.String()
 	if repopkg.HasUncommitted(ctx, repo) {
 		sys.Note("uncommitted changes are not cloned: %s", repo)
 	}
-	src, err := repopkg.ResolveSeedSource(ctx, repo, branch)
+	src, err := repopkg.ResolveSeedSource(ctx, repo, s.Branch)
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBaseFrom(ctx, repo, base, baseFrom); err != nil {
+	if src, err = src.WithBaseFrom(ctx, repo, s.Base, s.BaseFrom); err != nil {
 		return err
 	}
 	seed, err := c.MkTemp(config.TempSeed, 0o755)
@@ -141,11 +143,10 @@ func seedVolume(c *config.Config, ctx context.Context, repo, ws string, branch, 
 		}
 		created = true
 	}
+	name, email := repopkg.CloneIdentity(ctx, repo, s.HostIdentity)
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", seed+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp",
-		"-e", "GIT_NAME="+repopkg.GitConfigOr(ctx, repo, "user.name", "agent"),
-		"-e", "GIT_EMAIL="+repopkg.GitConfigOr(ctx, repo, "user.email", "agent@localhost"),
-		"-e", "BRANCH="+src.Branch(), "-e", "BASE="+src.Base())
+		"-e", "GIT_NAME="+name, "-e", "GIT_EMAIL="+email, "-e", "BRANCH="+src.Branch(), "-e", "BASE="+src.Base())
 	dargs = append(dargs, lfsTarArgs(lfs)...)
 	dargs = append(dargs, c.Image, "bash", "-c", wsscript.SeedScript)
 	return runHelper(ctx, "seeding", dargs)

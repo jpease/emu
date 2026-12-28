@@ -42,10 +42,13 @@ func (o *RunOptions) ShmOr(def sys.Mem) sys.Mem {
 	return *o.Shm
 }
 
+// webProxyEnv are the variables that point a session's programs at its web proxy.
+var webProxyEnv = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+	"NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"}
+
 // reservedEnv are the variables a container session sets itself. The EMU_ prefix is reserved as a whole.
-var reservedEnv = []string{"TERM", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
-	"all_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "CARGO_BUILD_JOBS", "DISABLE_AUTOUPDATER",
-	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", tool.TrustWorkspaceEnv, "PI_CONFIG_FILES", "PI_CODEX_WEBSOCKET"}
+var reservedEnv = append([]string{"TERM", "LANG", "CARGO_BUILD_JOBS", "DISABLE_AUTOUPDATER",
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", tool.TrustWorkspaceEnv, "PI_CONFIG_FILES", "PI_CODEX_WEBSOCKET"}, webProxyEnv...)
 
 // ReservedEnv reports whether name is one emu sets in every session, so policy env cannot set it.
 func ReservedEnv(name string) bool {
@@ -81,7 +84,7 @@ type RunOptions struct {
 	Force       bool             // --fresh discards unimported work
 	Branch      *repo.BranchName // nil: the branch the host repo has checked out
 	ForceLinux  bool
-	Wait        bool             // --wait: queue for a macOS VM slot instead of being refused
+	Wait        bool             // --wait: queue for a VM slot instead of being refused
 	Golden      string           // --golden: the trial golden a macOS VM session clones (emu vm golden provision --trial); "" is the newest golden
 	Include     []string         // --include paths
 	RepoInclude []string         // the repo's policy include, copied before the --include paths
@@ -93,10 +96,12 @@ type RunOptions struct {
 	Base        *repo.BranchName // the repo's policy base: trunk seeded as refs/remotes/origin/<base>
 	// Trunk is a task's default trunk (D-330): the branch origin/HEAD names (repo.DefaultTrunk), which its seed bundles
 	// when the repo's policy sets no Base. nil for any other session, and for a task with no such branch.
-	Trunk       *repo.BranchName
-	BuildOutput []string      // the repo's policy build_output patterns
-	Image       imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
-	IssuesRepo  ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
+	Trunk *repo.BranchName
+	// HostGitIdentity is the repo's policy host_git_identity: a new clone commits as the host repo does (D-631).
+	HostGitIdentity bool
+	BuildOutput     []string      // the repo's policy build_output patterns
+	Image           imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
+	IssuesRepo      ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
 	// AllowPublicTracker is the repo's policy allow_public_tracker; GHHost the global gh_host ("" is github.com).
 	AllowPublicTracker bool
 	GHHost             string
@@ -120,9 +125,10 @@ type RunOptions struct {
 	CommitMsgHook string
 	// Verify is the repo's policy verify command, which the session's emu-verify runs on a clean clone of HEAD
 	// (D-145); "" when unset. VerifyTimeout is its policy verify_timeout, the limit emu-verify stops it at (D-191);
-	// 0 when unset, which is VerifyTimeout's default.
+	// 0 when unset, which is VerifyTimeout's default. VerifyAllow is its policy verify_allow (SessionVerifyEnv).
 	Verify        string
 	VerifyTimeout time.Duration
+	VerifyAllow   []proxy.Host
 	// ClaudeSettings is the --settings JSON a claude session gets: the host's commit-attribution keys
 	// (tool.ClaudeAttribution, #214); "" when the host sets none, and for every other tool.
 	ClaudeSettings string
