@@ -42,6 +42,7 @@ type wsRecord struct {
 	LastUsed   time.Time       `json:"lastUsed"`
 	Home       Use             `json:"home"`
 	Clones     map[Kind]Use    `json:"clones,omitempty"`
+	WorkSeeds  map[Kind]string `json:"workSeeds,omitempty"` // the temporary commit of uncommitted changes each route's clone was seeded with
 	HostHeads  map[Kind]string `json:"hostHeads,omitempty"` // the host HEAD each route's clone was last seeded or synced at, where recorded
 	Quarantine *Quarantine     `json:"quarantine,omitempty"`
 }
@@ -79,6 +80,8 @@ type Info struct {
 	Name repo.WorkspaceName
 	// HostHead is the host commit the clone was last seeded or synced at, as the record holds it; "" when not recorded.
 	HostHead string
+	// WorkSeed is the temporary commit of the owner's uncommitted changes the clone was seeded with (D-730); "" for none.
+	WorkSeed string
 }
 
 func (w Info) String() string { return string(w.Kind) + " workspace " + w.Slug.String() }
@@ -88,7 +91,7 @@ func (w Info) withRecord(r wsRecord, ok bool) Info {
 	if !ok {
 		return w
 	}
-	w.Repo, w.Quarantined, w.HostHead = r.Repo, r.Quarantine != nil, r.HostHeads[w.Kind]
+	w.Repo, w.Quarantined, w.HostHead, w.WorkSeed = r.Repo, r.Quarantine != nil, r.HostHeads[w.Kind], r.WorkSeeds[w.Kind]
 	if r.LastUsed.After(w.LastUsed) {
 		w.LastUsed = r.LastUsed
 	}

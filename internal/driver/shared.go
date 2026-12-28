@@ -107,3 +107,58 @@ func RetryUntil(done <-chan struct{}, every time.Duration, f func() error) {
 func MemKilledMessage(mem sys.Mem, raise string) string {
 	return fmt.Sprintf("session killed: over its memory cap (--mem %s, swap included)\n  raise it with %s", mem, raise)
 }
+
+// SeedSource is what a seed of s clones from its repo, with a note of the uncommitted changes and untracked files that
+// stay out. done removes the temporary commit of the uncommitted changes (SeedSpec.WorkCommit) once the seed is
+// bundled.
+func SeedSource(ctx context.Context, c *config.Config, s SeedSpec) (src repo.SeedSource, done func(), err error) {
+	root := s.Root.String()
+	fail := func(err error) (repo.SeedSource, func(), error) { return repo.SeedSource{}, nil, err }
+	if src, err = repo.ResolveSeedSource(ctx, root, s.Branch); err != nil {
+		return fail(err)
+	}
+	if src, err = src.WithBaseFrom(ctx, root, s.Base, s.BaseFrom); err != nil {
+		return fail(err)
+	}
+	if s.WorkCommit == nil {
+		if repo.HasUncommitted(ctx, root) {
+			hint := ""
+			if s.Branch == nil { // --uncommitted takes no --branch, and a task always has one
+				hint = "\n  --uncommitted seeds those to tracked files"
+			}
+			sys.Note("uncommitted changes are not cloned: %s%s", root, hint)
+		}
+		return src, func() {}, nil
+	}
+	dir, err := c.MkTemp(config.TempSeed, 0o700)
+	if err != nil {
+		return fail(err)
+	}
+	done = func() { _ = os.RemoveAll(dir) }
+	src, u, err := src.WithUncommitted(ctx, root, dir)
+	if err != nil {
+		done()
+		return fail(err)
+	}
+	*s.WorkCommit = u.Commit
+	if len(u.Staged) > 0 {
+		sys.Note("files with a git filter are seeded as staged; edits not staged are not cloned\n%s", pathLines(u.Staged))
+	}
+	if len(u.Untracked) > 0 {
+		sys.Note("untracked files are not cloned; git add one, or name it with --include\n%s", pathLines(u.Untracked))
+	}
+	return src, done, nil
+}
+
+// pathLines is the first of paths, a line each, and how many more there are.
+func pathLines(paths []string) string {
+	const most = 5
+	var b strings.Builder
+	for _, p := range paths[:min(len(paths), most)] {
+		b.WriteString("  " + sys.SanitizeLine(p) + "\n")
+	}
+	if n := len(paths) - most; n > 0 {
+		fmt.Fprintf(&b, "  and %d more\n", n)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}

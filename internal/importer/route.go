@@ -34,7 +34,7 @@ func SplitRoute(branch string) (workspace.Kind, string) {
 	return "", branch
 }
 
-// WipRefs are the refs under ns, a refs/agent/<slug>/, that hold imported uncommitted work, on every route: each a ref
+// WipRefs are the refs under ns, a refs/agent/<slug>/ or workspace.SessionTips, that hold imported uncommitted work, on every route: each a ref
 // or, for the linked worktrees, a directory of refs.
 func WipRefs(ns string) []string {
 	out := []string{ns + workspace.WipBranch, ns + wsscript.WorktreeBranchPrefix}

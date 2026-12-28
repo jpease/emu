@@ -53,8 +53,11 @@ type SeedSpec struct {
 	BaseFrom string
 	// HostIdentity has a seed give the clone the host repo's git identity (policy host_git_identity, D-631).
 	HostIdentity bool
-	Include      []repo.IncludePath // policy include and --include paths, copied after the seed
-	Context      []repo.IncludePath // the policy's context paths, refreshed at every session start (container route)
+	// WorkCommit, when set, has a seed take the uncommitted changes of the checked-out branch too (emu run --uncommitted,
+	// policy seed_uncommitted, D-730). The seed writes the temporary commit it made of them there, "" for none.
+	WorkCommit *string
+	Include    []repo.IncludePath // policy include and --include paths, copied after the seed
+	Context    []repo.IncludePath // the policy's context paths, refreshed at every session start (container route)
 	// HomeSeed is the policy's home_seed, checked on the host: written into HOME fresh at every session start.
 	HomeSeed homeseed.Seed
 	// Siblings is the policy's siblings key, checked on the host: copied read-only outside the workspace and HOME at

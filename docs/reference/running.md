@@ -47,13 +47,15 @@ the host repo, use a linked worktree instead: each has a workspace of its own wi
 
 Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `--timeout 8h`,
 `--idle-timeout DUR|off`, `--min-free 10g`, `--max-build 5g`, `--max-home 1g`, `--fresh [--force]`,
-`--branch NAME`, `--workspace NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
+`--branch NAME`, `--uncommitted`, `--workspace NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
 
 - **`--mem` and `--timeout`** must be above zero. `--mem` takes a whole number with an m, g or t suffix (bare is MiB), `--timeout` one with an s, m
   or h suffix (bare is seconds). On a Mac with less than 16 GB of memory the default `--mem` is
   [smaller](linux-vm-route.md#slots-and-the-memory-cap). On the VM routes the timeout counts from when the session has its VM slot.
 - **`--branch NAME`** seeds the workspace from that branch instead of the checked-out one, on the first run or with
   `--fresh` only.
+- **`--uncommitted`** seeds your uncommitted changes to tracked files too, on the first run or with `--fresh` only. It takes
+  no `--branch`. See [Uncommitted changes](session-contents.md#uncommitted-changes).
 - **`--fresh`** refuses while a session of the repo is live. Like `rm`, it refuses when the workspace holds unimported
   work or cannot be measured, and asks before discarding the clone. `--force` overrides both, and is required without a
   terminal or with `--no-input` (see [Unattended use](../guides/unattended-use.md)). For another repository's workspace

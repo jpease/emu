@@ -32,17 +32,17 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726, D-730, D-731
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-730
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
@@ -223,6 +223,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   and the import's verify run get them the same way. They add no commit, so a private branch stays private, but their
   names and annotated messages reach the session. A tag on an unrelated branch stays out. There is no opt-out key. D-610
   says how export leaves them out.
+- **Amended (#451, owner):** on request the ref holds a temporary commit of the host's uncommitted changes on top of the
+  branch (D-730).
 
 ### One session per repo {#D-009}
 
@@ -2892,7 +2894,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#49):** it also drops the git config in the environment: `GIT_CONFIG_COUNT` with its
   `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`, and `GIT_CONFIG_PARAMETERS`. An emu session sets them for the registry
   filter and the commit hooks. Inside a session that filter cleaned a test repo's `uv.lock` on `git add`, so
-  `TestGitleaksFindsRegistryProxyURL` saw no proxy URL in it. `hostDrivers` listed the filter, so the merge line of
+  `TestGitleaksFindsRegistryProxyURL` saw no proxy URL in it. `repo.DriversOff` listed the filter, so the merge line of
   `TestReviewTextPinsMergeToTip` carried its `-c` overrides. The gitleaks version was not a cause. A third failure,
   `TestAnalysisCacheKeyCoversTheInputs/git_environment`, set `LC_ALL` to `C.UTF-8`, which a session already has; it now
   picks a value that differs from the current one.
@@ -4659,6 +4661,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#290):** a tracked file, symlink or directory that the landing itself removes does not count as the work
   tree already holding something at an added path. A directory counts only when it holds an untracked or ignored file.
   `os.SameFile` decides what is the same file, so case-only renames land on case-insensitive volumes.
+- **Amended (#451):** a branch of a session seeded with the host's uncommitted changes lands over them (D-731).
 
 ### `emu task send` resumes the tool's conversation by id; a question leaves the task waiting, holding nothing (#259, #262, #271) {#D-151}
 
@@ -6457,7 +6460,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     **Amended (#70):** the record also keeps `trunk_seed`, the policy `base` branch's commit at the same moment, and
     a branch at either seed is left out (D-220).
   - **How.** `importer.Merger` runs the merge `emu land` works out (`git merge-tree --write-tree`, the host's filters
-    and merge drivers off, `hostDrivers`), now shared with the landing's `mergeResult` and the landed check
+    and merge drivers off, `repo.DriversOff`), now shared with the landing's `mergeResult` and the landed check
     (`mergeTree`). The task branch is merged into the checked-out branch, and a later branch into an earlier one
     (tasks by name, branches by ref). Commits with no common history are a note, not a conflict.
   - **Output.** `--json` is `{repo, host, branches, seeds, conflicts, untrusted, notes}`; a side is `{host, task, branch,
@@ -11050,3 +11053,50 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   opens.
 - **Rejected:** offering a free workspace with a name the owner chose, which may be kept for other work. Offering one
   with `--fresh --force`, which would then discard that workspace's work instead.
+
+### A seed takes uncommitted changes as a temporary commit, which import takes out again (#451) {#D-730}
+
+- **Decision (owner):** `emu run --uncommitted` and the repo-only key `seed_uncommitted`, both off by default, seed the
+  tracked files as they are in the work tree. The host's files, index, refs and reflogs stay as they are. Clean filters
+  do not run.
+- **Decision (implementer):**
+  - The commit is made in a bare repository under emu's temp directory that borrows the host's objects
+    (`repo.InitBorrowing`), and is bundled from there. The host's object store gets nothing either.
+  - A changed file with a filter attribute is seeded as the index has it, and named. Its raw bytes would undo what the
+    filter is for: LFS content in a git blob, or the plain text of an encrypted file.
+  - A changed path on the deny list (D-093) refuses. With `--fresh` this is checked before the old clone goes. gitleaks
+    does not scan the changes.
+  - The host's record names the commit, never the session. Only that commit is taken out.
+  - `emu import` makes the commits on top of it anew, on its parent. `refs/agent/<slug>/` then holds the session's work
+    alone, and review, verify, land and push need no rule of their own. Dates, author and message stay, so the same work
+    gives the same ids at every import.
+  - Where a commit changes the same lines as the owner did, git cannot tell the two apart. The new commit holds that file
+    whole, and the import names it.
+  - `refs/emu/session/<slug>/` keeps the session's own commits. They are haves for the next export, and they show that the
+    workspace has nothing unimported. `refs/emu/seed/<slug>/` keeps the temporary commit for D-731.
+  - `--branch` and tasks seed commits only. A delegated agent does not get the owner's unfinished work through a policy
+    key.
+- **Reason:** a user had to commit half-done work before an agent could see it.
+- **Consequence:** imported commits have other ids than in the session, and no signature. A session that rewrites the
+  temporary commit imports the owner's changes as its own. `refs/emu/` holds the owner's changes, so `git push --mirror`
+  would publish them, as it does `refs/agent/`.
+- **Rejected:**
+  - A patch applied in the session: import could not tell its lines from the session's.
+  - The temporary commit left in the imported history: a landing or push would publish the owner's changes.
+  - Refusing an import that cannot tell the two apart: the session's work would be stuck.
+
+### `emu land` lands over the uncommitted changes a session was seeded with (#451) {#D-731}
+
+- **Decision (implementer):** a branch with a ref under `refs/emu/session/` lands into a work tree with uncommitted changes.
+  Other branches, and `--apply`, still need a clean tree (D-150).
+  - emu works out each uncommitted change to a landed file on top of the landing, as a three-way merge, before it writes
+    anything. A conflict refuses.
+  - A file that still is what the seed held, landing as the session left it, becomes the session's version. It has the
+    owner's change in it already.
+  - The journal holds each such file's bytes, permissions and index entry. An abort or a failure puts them back.
+  - emu does the merge's steps itself (`read-tree -m -u`, then the branch's move), since `git merge` refuses a changed
+    file and any staged change.
+- **Reason:** the owner's changes are still uncommitted when the session ends. That is what the flag is for.
+- **Consequence:** a landing killed before its journal says `landed` is undone and not completed, because an uncommitted
+  change can still be set aside then.
+- **Rejected:** `git merge --autostash`: a conflict leaves the owner's changes in a stash entry and markers in files.

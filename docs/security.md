@@ -13,7 +13,9 @@ loads a pf firewall filter that accepts inbound traffic only from the host. Desi
 ### Host files never exposed
 
 The repo is **not mounted**. The agent works on a clone of one branch, seeded from a `git bundle`. Untracked files
-reach it only when you name them, and credential files from your home are refused.
+reach it only when you name them, and credential files from your home are refused. Uncommitted changes to tracked files
+reach it only with `emu run --uncommitted` or the policy key `seed_uncommitted`. A changed credential file then stops the
+run, judged by its name. emu does not scan the changes for secrets.
 [What the clone holds](reference/session-contents.md#host-files-never-exposed).
 
 ### No credentials

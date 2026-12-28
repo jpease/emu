@@ -491,17 +491,17 @@ func scanLFSBatch(r *bufio.Reader) ([]LFSPointer, error) {
 	}
 }
 
-// StageLFS writes file, a tar of the host repo's LFS objects that the pointers in the trees of revs name
-// (WriteLFSTar), for into, the workspace or run that gets it, and says what it copied: a note naming how many
+// StageLFS writes file, a tar of the host repo's LFS objects that the pointers in the trees of src's
+// tips name (WriteLFSTar), for into, the workspace or run that gets it, and says what it copied: a note naming how many
 // objects the host's store lacks or holds damaged (those files stay pointers), and a warning above LFSSeedWarn. It
 // reports whether it wrote file, which it leaves absent (an earlier one removed) when those trees hold no pointer.
 // Any failure is a warning: the files then stay pointers, and nothing else of the seed changes.
-func StageLFS(ctx context.Context, repo string, revs []string, file, into string) bool {
+func StageLFS(ctx context.Context, repo string, src SeedSource, file, into string) bool {
 	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		sys.Warn("cannot remove %s: %v\n  Git LFS files stay pointer text in %s", file, err, into)
 		return false
 	}
-	ps, err := LFSTreePointers(ctx, repo, revs...)
+	ps, err := LFSTreePointers(ctx, src.gitDir(repo), src.Tips()...)
 	if err == nil && len(ps) == 0 {
 		return false
 	}

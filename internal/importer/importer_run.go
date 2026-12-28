@@ -120,6 +120,9 @@ func assessBundle(out io.Writer, repo, bundle string, a Acceptance) ([]head, []h
 	if err := checkNewObjects(repo, heads, a.MaxNewBytes); err != nil {
 		return nil, nil, blockCause{}, nil, err
 	}
+	if heads, err = withoutSeed(repo, heads, a.Seed); err != nil {
+		return nil, nil, blockCause{}, nil, err
+	}
 	blocked, cause, reports, err := reportBranches(out, repo, heads, a)
 	return heads, blocked, cause, reports, err
 }
@@ -146,7 +149,7 @@ func refuseBlocked(out io.Writer, repo string, q *quarantine, blocked []head, ca
 // out, lfs (the Git LFS lines, importLFS) first, and gives a.Doc, if set, the ImportDoc. ctx ending cuts verify short.
 func writeAndReport(ctx context.Context, out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification, lfs string) error {
 	ns := "refs/agent/" + slug.String()
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return err
 	}
@@ -155,6 +158,9 @@ func writeAndReport(ctx context.Context, out io.Writer, repo string, slug repopk
 		return err
 	}
 	if err := writeRefs(repo, ns, heads, a.Source); err != nil {
+		return err
+	}
+	if err := writeSessionTips(repo, slug, heads, a.Source, a.Seed); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprint(out, lfs)

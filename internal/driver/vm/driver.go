@@ -500,16 +500,11 @@ func (d *Driver) recordIdentity(ctx context.Context, w wsDir, m *meta, s driver.
 
 func (d *Driver) queueSeed(ctx context.Context, w wsDir, s driver.SeedSpec) error {
 	root := s.Root.String()
-	if repo.HasUncommitted(ctx, root) {
-		sys.Note("%s has uncommitted changes; only commits are cloned", root)
-	}
-	src, err := repo.ResolveSeedSource(ctx, root, s.Branch)
+	src, done, err := driver.SeedSource(ctx, d.c, s)
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBaseFrom(ctx, root, s.Base, s.BaseFrom); err != nil {
-		return err
-	}
+	defer done()
 	info := seedInfo{Branch: src.Branch(), Base: src.Base()}
 	info.Name, info.Email = repo.CloneIdentity(ctx, root, s.HostIdentity)
 	b, err := jsonLine(info)
@@ -519,9 +514,9 @@ func (d *Driver) queueSeed(ctx context.Context, w wsDir, s driver.SeedSpec) erro
 	if err := config.WriteAtomic(w.pending(seedFile), b, 0o600); err != nil {
 		return err
 	}
-	sys.Info("seeding %s from %s (%s, commits only) at the session's start", filepath.Base(string(w)), root, src.BundleRef())
+	sys.Info("seeding %s from %s (%s) at the session's start", filepath.Base(string(w)), root, src)
 	repo.NoteSeedLimits(ctx, root, src)
-	repo.StageLFS(ctx, root, src.Tips(), w.pending(lfsTar), filepath.Base(string(w)))
+	repo.StageLFS(ctx, root, src, w.pending(lfsTar), filepath.Base(string(w)))
 	tmp := w.pending(seedBundle + ".tmp")
 	if err := repo.MakeBundle(ctx, root, src, tmp); err != nil {
 		_ = os.Remove(tmp)
@@ -600,7 +595,7 @@ func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, 
 		return sys.InterruptOr(ctx, err)
 	}
 	// The objects are in place before the bundle that names them, whose presence queues the sync.
-	repo.StageLFS(ctx, root.String(), src.Tips(), syncLFS(w.pending(name)), idle.Slug.String())
+	repo.StageLFS(ctx, root.String(), src, syncLFS(w.pending(name)), idle.Slug.String())
 	spec := w.pending(strings.TrimSuffix(name, syncSuffix) + ".refspec")
 	specs := src.Refspec() + "\n"
 	if src.Base() != "" {

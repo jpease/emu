@@ -398,6 +398,8 @@ type LandPlan struct {
 	// CombinedVerify is the verify result of that tree (VerifyCombined); nil for a single landing or before it ran.
 	CombinedVerify *VerifyResult
 
+	// overEdits says that the landing may go into a work tree with uncommitted changes (landsOverEdits).
+	overEdits bool
 	// interrupt, set only by tests, stops a landing at the point it returns an error for, with no cleanup, as a kill
 	// would.
 	interrupt func(point string) error
@@ -432,7 +434,7 @@ func (p *LandPlan) ReadReviewed(record func(repopkg.Slug) string) {
 // it, and the confirmation that shows them; ts share one Root, and verification gives the verify settings of a
 // workspace. It writes nothing but objects no ref holds: the merge results, and for a series the stand-in each next
 // step is worked out on and the one for the whole series (Combined). It refuses a branch already landed, a host tree
-// that is not clean, HEAD off a branch, a merge with a conflict, a commit that changes nothing once the ones before it
+// that is not clean (but see landsOverEdits), HEAD off a branch, a merge with a conflict, a commit that changes nothing once the ones before it
 // landed, and a path a landing adds that the work tree already holds. A tip need not have been shown by emu review
 // --branch: the confirmation is the review the landing needs, and it says whether that one happened.
 func PrepareLand(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) Verification) (LandPlan, error) {
@@ -453,12 +455,13 @@ func PrepareLandable(ts []LandTarget, a Acceptance, verification func(repopkg.Sl
 func prepareSeries(ts []LandTarget, a Acceptance, verification func(repopkg.Slug) Verification, leave bool) (LandPlan, []LeftOutDoc, error) {
 	left := []LeftOutDoc{}
 	repo := ts[0].Root
-	ref, cur, err := checkHostTree(repo, false)
+	over := landsOverEdits(ts)
+	ref, cur, err := checkHostTree(repo, false, over)
 	if err != nil {
 		return LandPlan{}, nil, err
 	}
 	into := strings.TrimPrefix(ref, "refs/heads/")
-	p := LandPlan{Ref: ref, Head: cur, Confirmation: Confirmation{Format: ConfirmationFormat, Repo: repo, Target: TargetLocal, Into: into, Head: cur, Mode: ts[0].mode()}}
+	p := LandPlan{Ref: ref, Head: cur, overEdits: over, Confirmation: Confirmation{Format: ConfirmationFormat, Repo: repo, Target: TargetLocal, Into: into, Head: cur, Mode: ts[0].mode()}}
 	// base stands for the checked-out branch once the first folded steps landed: cur, then a stand-in per step.
 	base, folded := cur, 0
 	for _, t := range ts {
@@ -469,7 +472,7 @@ func prepareSeries(ts []LandTarget, a Acceptance, verification func(repopkg.Slug
 			}
 			folded++
 		}
-		s, l, err := prepareStep(t, a, verification(t.Slug), cur, base, into, len(p.Steps) > 0)
+		s, l, err := prepareStep(t, a, verification(t.Slug), cur, base, into, len(p.Steps) > 0, over)
 		var lo *stepLeftOut
 		if leave && errors.As(err, &lo) {
 			left = append(left, lo.doc(t, p.Steps, cur, into))
@@ -500,8 +503,9 @@ func prepareSeries(ts []LandTarget, a Acceptance, verification func(repopkg.Slug
 }
 
 // prepareStep works out t's landing on base and what the confirmation shows of it. base is cur, the checked-out
-// branch's commit, for the first step, and later a stand-in for that branch once the steps before landed.
-func prepareStep(t LandTarget, a Acceptance, v Verification, cur, base, into string, later bool) (LandStep, ConfirmLanding, error) {
+// branch's commit, for the first step, and later a stand-in for that branch once the steps before landed. over is
+// LandPlan.overEdits.
+func prepareStep(t LandTarget, a Acceptance, v Verification, cur, base, into string, later, over bool) (LandStep, ConfirmLanding, error) {
 	repo := t.Root
 	h, reviewed, err := landHead(t, v)
 	if err != nil {
@@ -524,7 +528,13 @@ func prepareStep(t LandTarget, a Acceptance, v Verification, cur, base, into str
 			"%s (%s) changes nothing in the checked-out branch of %s%s; nothing to land", sys.SanitizeLine(t.Branch), short12(h.sha), repo, after))}
 	}
 	// The work tree is still cur's, so the step is checked against cur.
-	if err := checkWorkTree(repo, cur, tree, paths); err != nil {
+	var edits []LandEdit
+	if over {
+		if edits, _, err = ownerEdits(t, cur, tree); err != nil {
+			return LandStep{}, ConfirmLanding{}, err
+		}
+	}
+	if err := checkWorkTree(repo, cur, tree, paths, edits); err != nil {
 		return LandStep{}, ConfirmLanding{}, err
 	}
 	r, err := readBranch(repo, h, into, a)
@@ -585,9 +595,9 @@ func landHead(t LandTarget, v Verification) (head, bool, error) {
 // checkHostTree is the checked-out branch of repo and its commit, once the host tree is known to be clean: HEAD on a
 // branch with a commit, no staged or unstaged change to a tracked file, no operation in progress. With later, a
 // commit of the same landing came before, so submodules are left out: a landing moves a submodule's pointer and never
-// its checkout. Its git status runs the host's own filters over the files the session chose: an accepted read-only
+// its checkout. With over (LandPlan.overEdits) changes to tracked files are no refusal. Its git status runs the host's own filters over the files the session chose: an accepted read-only
 // limit (D-175).
-func checkHostTree(repo string, later bool) (ref, cur string, err error) {
+func checkHostTree(repo string, later, over bool) (ref, cur string, err error) {
 	out, err := reviewOutput(repo, "symbolic-ref", "-q", "HEAD")
 	ref = strings.TrimSpace(string(out))
 	if err != nil || !strings.HasPrefix(ref, "refs/heads/") {
@@ -602,6 +612,9 @@ func checkHostTree(repo string, later bool) (ref, cur string, err error) {
 			return "", "", sys.Refuse(fmt.Sprintf("%s has a merge, rebase, cherry-pick or revert in progress (%s)", repo, name),
 				"git -C "+sys.ShellQuote(repo)+" status")
 		}
+	}
+	if over {
+		return ref, cur, nil
 	}
 	status := []string{"status", "--porcelain=v1", "-z", "--untracked-files=no"}
 	if later {
@@ -632,10 +645,10 @@ func exists(p string) bool {
 }
 
 // mergeResult is the tree a merge of commit into cur leaves, worked out in the object store alone (git merge-tree)
-// with drivers off as the landing's merge has them (hostDrivers); a conflict is a refusal naming the conflicting paths,
+// with drivers off as the landing's merge has them (repo.DriversOff); a conflict is a refusal naming the conflicting paths,
 // with after saying on what the merge was worked out.
 func mergeResult(repo, cur, commit string, t LandTarget, after string) (string, error) {
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return "", err
 	}
@@ -676,12 +689,14 @@ func landedPaths(repo, cur, tree string) (paths, added, removed []string, err er
 }
 
 // checkWorkTree refuses unless the work tree of repo, at the commit head, can take the landing of tree, which changes
-// paths: every path it adds is free (checkAddedFree) and no changed path hides a local edit (checkFlagged).
-func checkWorkTree(repo, head, tree string, paths []string) error {
+// paths: every path it adds is free (checkAddedFree) and no changed path hides a local edit (checkFlagged). edits are
+// the owner's uncommitted changes the landing sets aside, whose files are not in its way.
+func checkWorkTree(repo, head, tree string, paths []string, edits []LandEdit) error {
 	_, added, removed, err := landedPaths(repo, head, tree)
 	if err != nil {
 		return err
 	}
+	added = slices.DeleteFunc(added, func(p string) bool { return slices.ContainsFunc(edits, func(e LandEdit) bool { return e.Path == p }) })
 	if err := checkAddedFree(repo, added, removed); err != nil {
 		return err
 	}

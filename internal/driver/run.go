@@ -113,9 +113,12 @@ type RunOptions struct {
 	Trunk *repo.BranchName
 	// HostGitIdentity is the repo's policy host_git_identity: a new clone commits as the host repo does (D-631).
 	HostGitIdentity bool
-	BuildOutput     []string      // the repo's policy build_output patterns
-	Image           imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
-	IssuesRepo      ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
+	// Uncommitted is --uncommitted or the repo's policy seed_uncommitted: a new clone also gets the uncommitted changes to
+	// tracked files (D-730). With Branch set it is false.
+	Uncommitted bool
+	BuildOutput []string      // the repo's policy build_output patterns
+	Image       imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
+	IssuesRepo  ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
 	// LLMRegistry is the repo's policy llm_registry: its llm sessions reach emu's registry proxy (HasRegistry).
 	LLMRegistry bool
 	// AllowPublicTracker is the repo's policy allow_public_tracker; GHHost the global gh_host ("" is github.com).
@@ -164,7 +167,7 @@ type RunOptions struct {
 	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the
 	// conversation's id from the tool's structured output (tool.Capture), relaying the rest to its log.
 	Stdout io.Writer
-	Given  map[string]bool // valued flags given on the command line, and "tool" for the tool positional
+	Given  map[string]bool // valued flags and --uncommitted given on the command line, and "tool" for the tool positional
 }
 
 // RepoHosts are the repo's own hosts this session reaches (D-182): its allow_llm on either profile, and its allow_dev

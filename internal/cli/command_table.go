@@ -89,6 +89,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			{"--max-build", text("SIZE"), "warn when build output and caches exceed SIZE"},
 			{"--max-home", text("SIZE"), "macOS VM route: warn at session end when the stored HOME exceeds SIZE (0 is off)"},
 			{"--branch", text("NAME"), "seed the workspace from this branch"},
+			{"--uncommitted", valueHint{}, "seed the workspace with the uncommitted changes to tracked files too"},
 			{"--include", file("PATH"), "copy an untracked or ignored path into the workspace"},
 			{"--workspace", text("NAME"), "run in this workspace of the repo, with a clone and a HOME of its own, instead of the repo's own"},
 			{"--yolo", valueHint{}, "skip the tool's permission prompts"},

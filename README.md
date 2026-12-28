@@ -14,7 +14,7 @@ steps.
 - A Mac with Apple silicon. Linux hosts run a subset, and Intel Macs are untested ([Platform support](#platform-support)).
 - 8 GB of memory and 25 GB of free disk. A session gets 6 GiB by default, 2 GiB on an 8 GB Mac
   ([what the host needs](docs/reference/linux-vm-route.md#what-the-host-needs)).
-- A git repo. The agent gets committed work only.
+- A git repo. The agent gets committed work, and with `--uncommitted` your changes to tracked files.
 - A model key or login ([Credentials](docs/guides/credentials.md)).
 
 The release tarball needs nothing else on macOS. Building from source needs Go, `just` and Xcode, and a Linux host also

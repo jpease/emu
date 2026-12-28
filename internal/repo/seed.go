@@ -83,7 +83,10 @@ var remoteName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // SeedSource is the ref a workspace is seeded from and synced with, and the optional base: the host's trunk
 // (policy key base), bundled alongside it and written in the clone as BaseRef only. The zero value is a detached HEAD
 // with no base.
-type SeedSource struct{ branch, base string }
+type SeedSource struct {
+	branch, base string
+	work         *workCommit // the temporary commit of the host's uncommitted changes; nil seeds commits only
+}
 
 // chooseSeedSource picks the requested branch, else the branch HEAD is on; current is "" when HEAD is detached.
 func chooseSeedSource(requested *BranchName, current string) SeedSource {
@@ -95,6 +98,14 @@ func chooseSeedSource(requested *BranchName, current string) SeedSource {
 
 // Branch is the branch to check out in the clone; empty when the source is a detached HEAD.
 func (s SeedSource) Branch() string { return s.branch }
+
+// String is what is seeded, for a message.
+func (s SeedSource) String() string {
+	if s.work != nil {
+		return s.BundleRef() + " with uncommitted changes"
+	}
+	return s.BundleRef() + ", commits only"
+}
 
 // BundleRef is the ref to bundle on the host.
 func (s SeedSource) BundleRef() string {
@@ -244,6 +255,7 @@ func TagsMergedInto(ctx context.Context, repo string, tips []string) ([]Tag, err
 // MakeBundle writes src's history from repo to path: its Tips and the tags merged into them. git reads the refs from
 // stdin, since a repo can have more tags than an argument list holds.
 func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) error {
+	repo = src.gitDir(repo)
 	tips := src.Tips()
 	tags, err := TagsMergedInto(ctx, repo, tips)
 	if err != nil {
@@ -312,7 +324,7 @@ type SyncOptions struct {
 // note names any object the host lacks.
 func SeedLimits(ctx context.Context, repo string, src SeedSource) []string {
 	var out []string
-	if tree, err := Git(ctx, repo, "ls-tree", "-r", src.BundleRef()); err == nil {
+	if tree, err := Git(ctx, src.gitDir(repo), "ls-tree", "-r", src.BundleRef()); err == nil {
 		var links []string
 		for _, l := range strings.Split(tree, "\n") {
 			if meta, path, ok := strings.Cut(l, "\t"); ok && strings.HasPrefix(meta, "160000 ") {

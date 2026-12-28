@@ -226,7 +226,7 @@ func (e *stepLeftOut) doc(t LandTarget, kept []LandStep, cur, into string) LeftO
 // the kept steps together.
 func conflictWith(repo, commit string, kept []LandStep, cur, into string) string {
 	host := "the checked-out branch " + into
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if len(kept) == 0 || err != nil {
 		return host
 	}
@@ -435,14 +435,14 @@ func branchInTheWay(repo, other, name string) error {
 }
 
 // SwitchNewBranch creates branch name at p's head and checks it out, for emu land --new-branch once the owner
-// confirmed p and under the import lock (D-539). HEAD must still be on p.Ref at p.Head with a clean tree, so the
+// confirmed p and under the import lock (D-539). HEAD must still be on p.Ref at p.Head with a tree p can land into, so the
 // index and the work tree stay as they are: git update-ref creates the branch (refusing one that exists) and git
 // symbolic-ref moves HEAD, and no hook runs. p then lands into the new branch. undo puts HEAD back on the branch it was
 // on and deletes the new one, for a landing that landed nothing; it does nothing while journal holds a landing, or
 // once the new branch is no longer checked out at p's head.
 func SwitchNewBranch(p *LandPlan, name, journal string) (undo func() error, err error) {
 	repo := p.Steps[0].Target.Root
-	ref, cur, err := checkHostTree(repo, false)
+	ref, cur, err := checkHostTree(repo, false, p.overEdits)
 	if err != nil {
 		return nil, err
 	}

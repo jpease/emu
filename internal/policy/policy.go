@@ -67,6 +67,8 @@ type policySettings struct {
 	BuildOutput []string          `toml:"build_output"` // extra gitignore directory patterns of build output
 	// HostGitIdentity gives a new clone the host repo's user.name and user.email (D-631).
 	HostGitIdentity *bool `toml:"host_git_identity"`
+	// SeedUncommitted gives a new clone the uncommitted changes to tracked files (D-730).
+	SeedUncommitted *bool `toml:"seed_uncommitted"`
 	// LLMRegistry lets the repo's llm sessions reach emu's registry proxy (D-641).
 	LLMRegistry *bool `toml:"llm_registry"`
 
@@ -143,6 +145,7 @@ func repoOnlyKeys(s policySettings) []string {
 		name string
 		set  bool
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
+		{"seed_uncommitted", s.SeedUncommitted != nil},
 		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"publish", s.Publish != nil},
@@ -231,6 +234,7 @@ type settings struct {
 	context       []string
 	base          *repo.BranchName
 	hostIdentity  bool // host_git_identity
+	uncommitted   bool // seed_uncommitted
 	llmRegistry   bool // llm_registry
 	rawTerminal   bool // raw_terminal
 	buildOut      []string
@@ -559,6 +563,7 @@ func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 // resolveRepoOnly validates the repo-only keys with their own checks into r.
 func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
 	r.hostIdentity = s.HostGitIdentity != nil && *s.HostGitIdentity
+	r.uncommitted = s.SeedUncommitted != nil && *s.SeedUncommitted
 	r.llmRegistry = s.LLMRegistry != nil && *s.LLMRegistry
 	r.rawTerminal = s.RawTerminal != nil && *s.RawTerminal
 	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
@@ -985,7 +990,7 @@ func switchEffective(o *driver.RunOptions) []Effective {
 	return out
 }
 
-// seedEffective lists what shapes a new clone, base and host_git_identity, as `emu policy show` prints it.
+// seedEffective lists what shapes a new clone, base, host_git_identity and seed_uncommitted, as `emu policy show` prints it.
 func seedEffective(o *driver.RunOptions) []Effective {
 	var out []Effective
 	if o.Base != nil {
@@ -994,12 +999,20 @@ func seedEffective(o *driver.RunOptions) []Effective {
 	if o.HostGitIdentity {
 		out = append(out, Effective{"host_git_identity", "true", FromRepo})
 	}
+	if o.Uncommitted {
+		src := FromRepo
+		if o.Given["--uncommitted"] {
+			src = FromFlag
+		}
+		out = append(out, Effective{"seed_uncommitted", "true", src})
+	}
 	return out
 }
 
 // applyRepoTable sets o's repo-only settings from the repo's table and returns its env as applyEnv lists it.
 func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.RepoInclude, o.Context, o.Base, o.BuildOutput = table.include, table.context, table.base, table.buildOut
+	o.Uncommitted = o.Uncommitted || table.uncommitted && o.Branch == nil
 	o.HostGitIdentity, o.LLMRegistry, o.RawTerminal = table.hostIdentity, table.llmRegistry, table.rawTerminal
 	o.IssuesRepo = table.issues
 	o.AllowPublicTracker = table.publicTracker

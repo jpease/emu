@@ -3,7 +3,9 @@
 package docker
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -37,6 +39,45 @@ if touch "$(readlink -f /usr/local/bin/claude)" 2>/dev/null; then echo cli=writa
 		`if [ -e ~/planted ] || [ -e ~/.npm-global/bin/claude ]; then echo home=shared; else echo home=own; fi`)
 	if got := line(r.out, "home="); got != "own" {
 		t.Errorf("repo B's session sees repo A's HOME: %q\n%s", got, r.out)
+	}
+}
+
+// emu run --uncommitted gives a session the uncommitted changes of tracked files, and nothing git does not track. The
+// import has the session's commit alone, and the host's changes stay as they were. A staged credential file stops the
+// run.
+func TestContainerSeedsUncommittedChanges(t *testing.T) {
+	needContainerRoute(t)
+	repo := newRepo(t, "go.mod")
+	for f, body := range map[string]string{"go.mod": "edited\n", "untracked": "x\n", ".env": "K=v\n"} {
+		if err := os.WriteFile(filepath.Join(repo, f), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, repo, "add", ".env")
+	if r := run(t, repo, "run", "--uncommitted", "--timeout", "5m", "shell", "--", "true"); r.rc == 0 || !strings.Contains(r.out, ".env") {
+		t.Fatalf("a staged .env: rc=%d\n%s", r.rc, r.out)
+	}
+	gitIn(t, repo, "rm", "-q", "--cached", ".env")
+	r := run(t, repo, "run", "--uncommitted", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo "mod=$(cat go.mod)"; echo "files=$(ls -A | grep -v '^.git$' | tr '\n' ' ')"; echo work > work.txt; git add -A; git commit -qm "from the session"`)
+	if mod, files := line(r.out, "mod="), line(r.out, "files="); r.rc != 0 || mod != "edited" || files != "go.mod" {
+		t.Fatalf("rc=%d go.mod=%q files=%q\n%s", r.rc, mod, files, r.out)
+	}
+	if r = run(t, repo, "import"); r.rc != 0 {
+		t.Fatalf("import: rc=%d\n%s", r.rc, r.out)
+	}
+	slug, err := slugString(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, repo, "diff", "--name-only", "HEAD", "refs/agent/"+slug+"/main"); got != "work.txt" {
+		t.Errorf("imported changes = %q, want work.txt alone", got)
+	}
+	if got := gitIn(t, repo, "status", "--porcelain", "--untracked-files=no"); got != "M go.mod" {
+		t.Errorf("host status = %q", got)
+	}
+	if r = run(t, repo, "rm"); r.rc != 0 {
+		t.Errorf("emu rm after the import: rc=%d\n%s", r.rc, r.out)
 	}
 }
 

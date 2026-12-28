@@ -7,6 +7,7 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/repo"
 )
 
 // issues_repo names the tracker --issue, --pr, --issues and emu outbox use; it comes only from the host's policy
@@ -84,6 +85,35 @@ func TestHostGitIdentityKey(t *testing.T) {
 		if _, err := ParsePolicy("p.toml", tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err %v, want it to contain %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+// seed_uncommitted is a per-repo opt-in for the checked-out branch: a run with --branch seeds commits only.
+func TestSeedUncommittedKey(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/r/app\"]\nseed_uncommitted = true\n[repo.\"/r/off\"]\nseed_uncommitted = false\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		root string
+		o    driver.RunOptions
+		want policySource // "" when only commits are seeded
+	}{
+		{"/r/app", driver.RunOptions{}, FromRepo},
+		{"/r/app", driver.RunOptions{Uncommitted: true, Given: map[string]bool{"--uncommitted": true}}, FromFlag},
+		{"/r/app", driver.RunOptions{Branch: &repo.BranchName{Name: "x"}}, ""},
+		{"/r/off", driver.RunOptions{}, ""},
+		{"/r/off", driver.RunOptions{Uncommitted: true, Given: map[string]bool{"--uncommitted": true}}, FromFlag},
+		{"/r/other", driver.RunOptions{}, ""},
+	} {
+		es := p.Apply(&tc.o, tc.root, driver.Defaults{})
+		shown := slices.Contains(es, Effective{"seed_uncommitted", "true", tc.want})
+		if tc.o.Uncommitted != (tc.want != "") || shown != (tc.want != "") {
+			t.Errorf("%s %+v: uncommitted %v, shown %v; want it from %q", tc.root, tc.o.Branch, tc.o.Uncommitted, shown, tc.want)
+		}
+	}
+	if _, err := ParsePolicy("p.toml", "seed_uncommitted = true"); err == nil || !strings.Contains(err.Error(), "seed_uncommitted: only allowed inside a [repo") {
+		t.Errorf("global: err %v", err)
 	}
 }
 

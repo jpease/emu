@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jpease/emu/internal/repo"
 )
 
 // The command that stands in for a landing a host cannot confirm lands what the confirmation lists, in its order and
@@ -46,7 +48,7 @@ func TestMergeByHandLandsTheConfirmedCommits(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(c.Landings) == 1 {
-				drivers, err := hostDrivers(host)
+				drivers, err := repo.DriversOff(host)
 				if err != nil {
 					t.Fatal(err)
 				}

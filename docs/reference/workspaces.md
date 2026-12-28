@@ -135,7 +135,7 @@ The `capacity:` block of `emu ls` shows how much of each limit is in use now, ov
 
 Unimported work is what `emu import` has not brought back to the host repo:
 
-- commits that no ref of the host repo reaches, on the workspace's branches, the tags the agent made or moved, stash entries, HEAD and linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`.
+- commits that no ref of the host repo reaches, on the workspace's branches, the tags the agent made or moved, stash entries, HEAD and linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`. The commit of your own [uncommitted changes](session-contents.md#uncommitted-changes) does not count.
 - a seeded commit the host has since dropped from every ref.
 - uncommitted changes, in the clone or a linked worktree. A file of an ignored name counts once the session stages it (`git add -f`).
 - git repositories nested in the clone or a linked worktree (a test fixture made with `git init`, a scaffolder's output, a cloned dependency).

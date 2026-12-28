@@ -7,7 +7,8 @@ What reaches a session and what stays in it between runs. The summary is in the 
 ### Host files never exposed
 
 The repo is **not mounted**. The agent works on a clone seeded from a `git bundle` into the volume
-`emu-ws-<repo>-<hash>`. Uncommitted changes and untracked data (large outputs, caches) are not cloned.
+`emu-ws-<repo>-<hash>`. Untracked data (large outputs, caches) is not cloned. Uncommitted changes to tracked files are
+cloned only [when you ask](#uncommitted-changes).
 
 The bundle holds one ref: the branch checked out on the host (a detached `HEAD` as `HEAD`), or `--branch NAME`. When the
 repo's policy sets `base = "main"`, that branch is bundled too, so gates that compare a range of commits find a trunk.
@@ -40,11 +41,48 @@ Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.n
 `~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)). So is a
 `home_seed` or `siblings` file in which `gitleaks` finds a secret.
 
+### Uncommitted changes
+
+With `emu run --uncommitted`, or the repo policy key `seed_uncommitted = true`, a new clone also has the changes to
+tracked files that you have not committed. emu puts them in one temporary commit by `emu <emu@localhost>` on top of the
+branch.
+
+**What goes in:**
+
+- Each tracked file as it is in your work tree, whether you staged it or not. A file that is new and staged is tracked.
+- Untracked and ignored files stay out.
+- A changed file with a name on the [credential list](owner-config.md) stops the run, which names it.
+- An unresolved merge conflict stops the run.
+- A submodule is taken at the commit you staged.
+
+**What it leaves alone:** your files, index, refs and reflogs do not change. The temporary commit is made outside your
+repo.
+
+**Git filters:** emu runs no clean filter, since a filter is a program your git configuration names. A changed file with
+a filter is seeded as you staged it, and a note names it. For Git LFS that means:
+
+- After `git add`, the session has the new content.
+- Without it, the session has the content of the last commit or `git add`.
+
+**Import:** `emu import` takes the temporary commit out and makes each commit on top of it anew, on your branch's
+commit. The new commits keep their author, date and message. They have other ids than in the session, and no signature.
+
+- Where a commit changes the same lines as your change, the new commit holds that file as the session has it, with your
+  change in it. A note names the file.
+- A session that amends or squashes the temporary commit makes your changes part of its own work.
+- The host keeps the session's own commits under `refs/emu/session/<slug>/` and the temporary commit under
+  `refs/emu/seed/<slug>/`. They hold your changes, so do not push them.
+
+**Landing:** `emu land` lands these branches into a work tree with uncommitted changes, which stay uncommitted and staged
+as they were ([Landing a commit](landing.md#landing-a-commit)).
+
+Tasks and runs with `--branch` clone commits only.
+
 ### Commit author
 
 A session's clone commits as `agent <agent@localhost>`. Your `user.name` and `user.email` do not enter its configuration.
 
-- `emu import` keeps each commit as the session made it, so imported commits carry the author `agent`.
+- `emu import` keeps each commit's author, so imported commits carry the author `agent`.
 - `emu land` keeps that author on the commits it brings into your branch. A merge commit it makes has your identity.
 - For commits under your own name, stage the changes with `emu land --apply` and commit them yourself, or rewrite or
   squash the commits.

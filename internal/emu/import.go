@@ -199,7 +199,7 @@ func (im routeImport) from(d driver.Driver, idle workspace.Idle, own bool) error
 	}
 	v = withOwner(c, root, slug, src, v)
 	a := importAcceptance(p, repo, slug, im.acceptRisky, job.Limit, d)
-	a.Doc, a.Source = im.doc, src
+	a.Doc, a.Source, a.Seed = im.doc, src, workspace.WorkSeed(c, slug, d.Kind())
 	rec := &importRecord{c: c, e: workspace.SessionEvent{Event: workspace.EventImport, Repo: repo, Slug: slug.String(), AcceptRisky: im.acceptRisky}}
 	a.Record = rec.branches
 	gitDir, err := workspace.LockGitDir(c, root)
