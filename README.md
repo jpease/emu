@@ -38,7 +38,7 @@ macOS blocks a binary that your browser downloaded, run `xattr -dr com.apple.qua
 
 ```sh
 emu doctor                                # lists what is missing and the command that fixes it
-emu vm golden linux                       # the Linux VM image that sessions clone
+emu vm golden linux                       # the Linux VM image that sessions clone, in ~/.local/share/emu/vm
 emu build refresh                         # the session image and helper images
 ```
 

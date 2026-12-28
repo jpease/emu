@@ -102,6 +102,7 @@ it.
 | Images | `emu-NAME.emu:latest` (default `EMU_IMAGE`), `emu-NAME.emu-keyproxy`, `.emu-mcpgw`, `.emu-goproxy`, `.emu-<extension>:latest` |
 | Label on everything it creates | `emu.instance.name=NAME`; its reap, network sweep, `emu ls`, workspace list and live-session counts see only these |
 | `EMU_STATE`, `EMU_CONFIG`, `EMU_TMP` | default `~/.local/state/emu-NAME`, `~/.config/emu-NAME`, `~/.cache/emu-NAME` |
+| VM images (`vm_dir`) | default `~/.local/share/emu-NAME/vm` |
 
 - `EMU_HOST_STATE` (default `~/.local/state/emu-host-shared`) is shared by every instance, because its limits are the
   host's: the two macOS VM slots, four Linux VM slots (`vm/linux-slots/`), vm-pf lock and loaded marker (`vm/`), the
@@ -133,7 +134,7 @@ of the port and pool settings above.
   the instance's image gone), and a quarantined one, each with its HOME volume and the image that reads it. The output
   names them with the reason and the `docker volume rm` that deletes them anyway.
 - **Directories:** `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` are named and left in place. They hold VM workspaces, session
-  records and transcripts.
+  records and transcripts. The VM images in `vm_dir` stay too.
 - An unreadable policy (such as a key a newer emu dropped) does not stop the purge. The instance's VMs are then neither
   checked nor stopped, and the output says so.
 

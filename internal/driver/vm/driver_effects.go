@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -43,7 +44,7 @@ func hostEffects() effects {
 		leases:    func() ([]byte, error) { return os.ReadFile(leasesFile) },
 		neighbour: arpMAC,
 		bridge:    vmnetBridgeUp,
-		free:      sys.VolumeFree,
+		free:      volumeFree,
 		pressure:  hostPressure,
 		hostMem:   hostMemory,
 		removeAll: os.RemoveAll,
@@ -53,6 +54,17 @@ func hostEffects() effects {
 			return func() { signal.Stop(c) }
 		},
 	}
+}
+
+// volumeFree is the free space of the volume path is on. vm_dir's default does not exist before the first golden: the
+// answer is then its nearest existing parent's, where emu will make it.
+func volumeFree(path string) (sys.Size, error) {
+	if isDefaultVMDir(path) {
+		for !exists(path) && path != filepath.Dir(path) {
+			path = filepath.Dir(path)
+		}
+	}
+	return sys.VolumeFree(path)
 }
 
 // memPressure is the kernel's memory pressure level, with its values (kern.memorystatus_vm_pressure_level).

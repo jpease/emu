@@ -156,7 +156,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `verify_docker` | bool | `false` | repo | Docker engine for verify runs; needs `verify`; same routes. | [Docker in a session](linux-vm-route.md#docker-in-a-session) |
 | `docker_mem` | size string | the `mem` the repo's sessions get | repo | Engine memory; needs one of those. | [Docker in a session](linux-vm-route.md#docker-in-a-session) |
 | `vm_mem` | size string (at least `1g`) | half the host's memory | global | Memory cap over all macOS, Linux and proxy VMs of every instance. A value above the host's memory gives a warning. | [Slots](linux-vm-route.md#slots-and-the-memory-cap) |
-| `vm_dir` | string (absolute path) | none | global | APFS directory for macOS VM images; VM commands refuse without it. | [Settings](../apple.md#required-settings-and-pre-run-checks) |
+| `vm_dir` | string (absolute path) | `~/.local/share/emu/vm` (`emu-NAME` for an instance NAME) | global | APFS directory for the VM images. emu makes the default itself, mode 700. | [Settings](../apple.md#required-settings-and-pre-run-checks) |
 | `vm_runtimes` | list of strings | the host's newest ready iOS runtime | global | Golden simulator runtimes, `"VERSION"` (iOS) or `"PLATFORM VERSION"`. | [Simulator runtimes](../apple.md#simulator-runtimes) |
 | `vm_tools` | list of tables (`[[vm_tools]]`) | none | global | Tools installed root-owned into the macOS VM golden. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.name` | string | none (required) | global | The tool's name: lower-case for an archive, a package name for `npm` or `pip`, a package path for `go`; listed once. | [macOS VM keys](policy-file.md#macos-vm-keys) |

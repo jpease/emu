@@ -439,8 +439,7 @@ func TestVMDirProblems(t *testing.T) {
 		fs        func(string) (fsInfo, error)
 		want      string
 	}{
-		{"unset", "", apfs, "vm_dir is not set"},
-		{"missing", filepath.Join(dir, "nope"), apfs, "no such file"},
+		{"missing", filepath.Join(dir, "nope"), apfs, "does not exist"},
 		{"file", file, apfs, "not a directory"},
 		{"hfs", dir, func(string) (fsInfo, error) { return fsInfo{typ: "hfs"}, nil }, "on hfs, not APFS"},
 		{"statfs fails", dir, func(string) (fsInfo, error) { return fsInfo{}, errors.New("boom") }, "boom"},

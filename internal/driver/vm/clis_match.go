@@ -123,7 +123,7 @@ func (ib *imageBuilds) checkCLIs(ctx context.Context, image registry.Tagged, wan
 // or vm_dir cannot be read, reports true: the session's own checks name what is missing.
 func LinuxGoldenCurrent(c *config.Config) bool {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
-	if err != nil || p.VMDir == "" {
+	if err != nil {
 		return true
 	}
 	m := images{dir: p.VMDir}
@@ -138,7 +138,7 @@ func LinuxGoldenCurrent(c *config.Config) bool {
 // MacGoldenCLIs is GoldenCLIs of the newest macOS golden in the policy's vm_dir (or the trial golden trial).
 func MacGoldenCLIs(c *config.Config, trial string) (map[tool.Tool]string, bool) {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
-	if err != nil || p.VMDir == "" {
+	if err != nil {
 		return nil, false
 	}
 	return GoldenCLIs(p.VMDir, trial)

@@ -53,7 +53,7 @@ func (p proxyVM) statusLines() []string {
 	if !up && p.isDown() {
 		out = append(out, "  stopped by emu down: running sessions have no proxy until the next emu run")
 	}
-	if vmDir, err := p.d.vmDir(); err == nil && vmDir != "" {
+	if vmDir, err := p.d.vmDir(); err == nil {
 		b := p.bundle(vmDir)
 		rec, err := readProxyRecord(b)
 		switch {

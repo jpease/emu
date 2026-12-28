@@ -1756,9 +1756,10 @@ func TestDoctorRefusesAnUnsetUpRouteBeforeTheProxy(t *testing.T) {
 	if proxied {
 		t.Error("the proxy started before the refusal")
 	}
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default, under it, is not there yet
 	writeFile(t, filepath.Join(r.c.ConfigDir, "policy.toml"), "mem = \"16g\"\ncpus = 4\n")
-	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "vm_dir is not set") || !strings.Contains(err.Error(), "--force-linux") || proxied {
-		t.Errorf("vm_dir unset: %v (proxied %v)", err, proxied)
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "no golden image in "+os.Getenv("HOME")) || !strings.Contains(err.Error(), "--force-linux") || proxied {
+		t.Errorf("no vm_dir yet: %v (proxied %v)", err, proxied)
 	}
 }
 

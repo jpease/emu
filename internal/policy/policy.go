@@ -24,6 +24,7 @@ import (
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -185,7 +186,8 @@ type Policy struct {
 	wtMatch  map[string]string   // repo root -> the table key it matched as a linked worktree, "" for none (policy_worktree.go)
 	AllowDev []proxy.Host
 	AllowLLM []proxy.Host
-	VMDir    string // the VM images' directory, cleaned; "" when unset
+	VMDir    string // the VM images' directory, cleaned; DefaultVMDir when unset
+	vmDirSet bool   // the file sets vm_dir
 	// VMMem is vm_mem, the memory all VMs may be given at once, over every emu instance (D-402); 0: unset.
 	VMMem sys.Mem
 	// Quiet is the daily window in which scheduled runs skip their tick; global only, as one host runs them all.
@@ -390,7 +392,9 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 		if !filepath.IsAbs(*doc.VMDir) {
 			errs = append(errs, fmt.Errorf("%s: vm_dir: must be an absolute path, got %q", name, *doc.VMDir))
 		}
-		p.VMDir = filepath.Clean(*doc.VMDir)
+		p.VMDir, p.vmDirSet = filepath.Clean(*doc.VMDir), true
+	} else if p.VMDir, err = DefaultVMDir(); err != nil {
+		errs = append(errs, fmt.Errorf("%s: vm_dir: %w", name, err))
 	}
 	errs = append(append(append(errs, p.parseVM(name, doc.vmDoc)...), p.parseHomeSeed(name, doc.HomeSeed)...), p.parseQuiet(name, doc.Quiet)...)
 	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
@@ -631,10 +635,7 @@ func resolveLimits(s policySettings, r *settings, check func(key string, err err
 func LoadGlobalPolicy(dir string) (*Policy, error) {
 	path := filepath.Join(dir, PolicyFile)
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return &Policy{repos: map[string]settings{}, file: path}, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	return parsePolicy(path, string(b), false, concernsRepo(""))
@@ -738,10 +739,7 @@ func diskName(dir, name string) string {
 func loadPolicy(dir, only string) (*Policy, error) {
 	path := filepath.Join(dir, PolicyFile)
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return &Policy{repos: map[string]settings{}, file: path}, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	concerns := concernsRepo(only)
@@ -1059,11 +1057,20 @@ func (p *Policy) Repo(root string) RepoKeys {
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
 
-// VMDirSetting is vm_dir as `emu policy show` prints it. It has no built-in default: the macOS VM commands refuse
-// while it is unset.
+// DefaultVMDir is vm_dir when the file does not set it. Each instance has its own, since a golden admits only the keys
+// in the config directory of the instance that made it (D-705).
+func DefaultVMDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "share", strings.TrimSuffix(instance.Object(""), "-"), "vm"), nil
+}
+
+// VMDirSetting is vm_dir as `emu policy show` prints it.
 func (p *Policy) VMDirSetting() Effective {
-	if p.VMDir == "" {
-		return Effective{"vm_dir", "(unset: emu vm golden refuses)", FromDefault}
+	if !p.vmDirSet {
+		return Effective{"vm_dir", p.VMDir, FromDefault}
 	}
 	return Effective{"vm_dir", p.VMDir, FromGlobal}
 }

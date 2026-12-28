@@ -53,6 +53,10 @@ func starterPolicy() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	vmDir, err := policy.DefaultVMDir()
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.WriteString("# emu policy: the defaults of emu run. emu reads this file only from the config directory, never from a repo.\n")
 	b.WriteString("# Every line below is commented out at its built-in default; uncomment one to change it.\n")
@@ -62,6 +66,7 @@ func starterPolicy() (string, error) {
 	for _, r := range rows {
 		fmt.Fprintf(&b, "# %s = %s # %s\n", r.key, r.literal, r.note)
 	}
+	fmt.Fprintf(&b, "# vm_dir = %q # macOS hosts: the VM images' directory, on an APFS volume\n", vmDir)
 	b.WriteString("\n# allow_dev = []        # extra hosts for every dev session; 'emu denied --allow HOST' adds one\n")
 	b.WriteString("# allow_llm = []        # extra hosts for every session of both profiles\n")
 	b.WriteString("\n# Per-repo values; the repo's table wins over the keys above, and the repo path is absolute:\n")

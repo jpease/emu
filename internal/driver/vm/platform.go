@@ -50,9 +50,6 @@ func (s *session) lay() *layout { return &s.d.plat.lay }
 
 // clones is the directory of the platform's session clones in vmDir.
 func (p *platform) clones(vmDir string) clones {
-	if vmDir == "" {
-		return clones{}
-	}
 	return clones{dir: filepath.Join(vmDir, p.clonesDir)}
 }
 
@@ -153,16 +150,13 @@ func (d *Driver) hasGolden(vmDir string) bool {
 		return err == nil && g != ""
 	}
 	gs, err := m.goldens()
-	return err != nil || newest(gs) != ""
+	return err != nil && !os.IsNotExist(err) || newest(gs) != ""
 }
 
-// notSetUp says why this platform's VM route does not exist yet: vm_dir is unset or holds no golden image. It is
+// notSetUp says why this platform's VM route does not exist yet: vm_dir holds no golden image. It is
 // checked before the proxy starts, so a repo that only needs another route does not wait for compose first. Empty when
 // the route is set up.
 func (d *Driver) notSetUp(vmDir string) string {
-	if vmDir == "" {
-		return "vm_dir is not set in policy.toml (a directory on an APFS volume)"
-	}
 	if d.hasGolden(vmDir) {
 		return ""
 	}

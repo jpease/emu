@@ -210,7 +210,7 @@ func sessionStartWarnsOfMemOverHost(t *testing.T, plat *platform) {
 	}
 }
 
-// emu vm doctor's Linux part names each thing a Linux VM would lack: vm_dir, a golden, its host key pin, image sources
+// emu vm doctor's Linux part names each thing a Linux VM would lack: a golden, its host key pin, image sources
 // matching this emu's, the keys. A macOS golden is no Linux one: every session of a macOS host leaves through the
 // proxy VM, which clones the Linux golden (D-511, D-512).
 func TestLinuxDoctor(t *testing.T) {
@@ -266,10 +266,9 @@ func TestLinuxDoctor(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, pin, assets, image string
-		keys, noVMDir            bool
+		keys                     bool
 		want                     string
 	}{
-		{name: "no vm_dir", keys: true, noVMDir: true, want: "vm_dir is unset"},
 		{name: "no golden", keys: true, want: "vm_dir holds no Linux golden (run: emu vm golden linux)"},
 		{name: "no pin", pin: "\n", assets: want, image: wantImage, keys: true, want: "pins no host key for " + hostKeyAlias},
 		{name: "no image sources", pin: good, image: wantImage, keys: true, want: "records no image sources"},
@@ -280,9 +279,6 @@ func TestLinuxDoctor(t *testing.T) {
 		{name: "no keys", pin: good, assets: want, image: wantImage, want: "admin_ed25519 is missing"},
 	} {
 		k, vmDir := setup(t, tc.pin, tc.assets, tc.keys, tc.image)
-		if tc.noVMDir {
-			vmDir = ""
-		}
 		if p := linuxRouteProblems(k, vmDir, want, wantImage); !strings.Contains(strings.Join(p, "\n"), tc.want) {
 			t.Errorf("%s: problems %q; want %q", tc.name, p, tc.want)
 		}

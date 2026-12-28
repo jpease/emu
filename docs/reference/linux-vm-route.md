@@ -319,8 +319,8 @@ It prints `Linux golden: OK`, or each problem with `emu vm golden linux` to fix 
 image sources or loaded the session image fails the check. Make a new one.
 
 **Tests.** `just integration`, or `go test -tags vm ./internal/driver/vm/` with `-run '^TestLinuxVM'` or `'^TestVM'`,
-boots real VMs as the instance `it` (or `EMU_IT_INSTANCE`), never the default one. They need no sudo. The instance's
-config directory (`EMU_CONFIG`, default `~/.config/emu-it`) must set `vm_dir`; the Linux tests skip unless it holds a
-Linux golden, and the macOS tests skip unless it holds a macOS golden (they also need the Linux one, for the proxy VM).
+boots real VMs as the instance `it` (or `EMU_IT_INSTANCE`), never the default one. They need no sudo. The Linux tests
+skip unless the instance's `vm_dir` (default `~/.local/share/emu-it/vm`) holds a Linux golden, and the macOS tests skip
+unless it holds a macOS golden (they also need the Linux one, for the proxy VM).
 The rest of the setup, including reusing the default instance's macOS golden, is at the top of
 `internal/driver/vm/linux_integration_test.go` and `vm_integration_test.go`.

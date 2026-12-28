@@ -61,8 +61,9 @@ Two things are shared by the whole machine, so by two clones of emu:
 - `emu build refresh` works on the shared image cache (macOS) or Docker daemon (Linux). It can replace an image another
   install uses, which then rebuilds it on its next session.
 
-On macOS, run `emu vm golden linux` next, because both VM routes need a Linux golden. The macOS VM route also needs
-`emu vm install` once.
+On macOS, run `emu vm golden linux` next, because both VM routes need a Linux golden. It goes in `~/.local/share/emu/vm`
+unless the policy key [`vm_dir`](reference/policy-keys.md#vm-and-linux-route) names another directory. The macOS VM
+route also needs `emu vm install` once.
 
 ### Images
 
@@ -129,8 +130,8 @@ Do these in order: the first need the `emu` binary, and the work in workspaces i
 
 2. If you ran `emu vm install`, run `emu vm uninstall` (it asks for sudo). It removes `/etc/sudoers.d/emu-vm` and
    `/usr/local/libexec/emu-vm/vm-pf`, and is refused while vm-pf's pf rules are loaded (a macOS VM of emu's runs). Then
-   delete the directory that `vm_dir` names in `~/.config/emu/policy.toml` (`base.bundle`, goldens, the Linux build
-   bundle, trials). `emu vm golden rm` never deletes the newest golden, so remove the directory itself.
+   delete the VM images' directory (`base.bundle`, goldens, the Linux build bundle, trials). It is
+   `~/.local/share/emu/vm`, or what `vm_dir` names in `~/.config/emu/policy.toml`. `emu vm golden rm` never deletes the newest golden, so remove the directory itself.
 
 3. Remove the LaunchAgent and the seven binaries (`emu`, `emu-vm`, `emu-confirm`, `emu-taskctl` and the three
    `emu-precheck-*`), plus the `emu-keyproxy` and `emu-mcpgw` an older emu installed:
@@ -189,8 +190,10 @@ emu didn't install Docker Desktop, `srt`, `dotenvx`, Go, `just` or Xcode, so the
   `emu build refresh` (on macOS then `emu vm golden linux`).
 - **`pulling ghcr.io/jpease/emu@sha256:... failed`.** Check your network, or build locally with
   `emu build base --local`.
-- **`vm_dir is not set in policy.toml`, or another `vm_dir` problem.** The macOS VM route needs `vm_dir`, `mem` and
-  `cpus` as global keys ([Required settings](apple.md#required-settings-and-pre-run-checks); `emu policy init` writes a
-  starter file). `chmod 700 DIR` fixes a wrong mode. `emu vm doctor` names each problem.
+- **A `vm_dir` problem.** `vm_dir` holds the VM images, by default in `~/.local/share/emu/vm`. It must be yours, mode
+  700 and on an APFS volume that keeps ownership. `chmod 700 DIR` fixes a wrong mode. When your home directory's volume
+  does not qualify, set `vm_dir` in `policy.toml` to a directory on one that does.
+- **`set the global mem and cpus in policy.toml`.** The macOS VM route needs both as global keys
+  ([Required settings](apple.md#required-settings-and-pre-run-checks)). `emu policy init` writes a starter file.
 - **A warning that `com.emu.reap` is not loaded, or no longer matches.** Run `emu install` (or `just install`). The
   reaper's log is `~/Library/Logs/emu-reap.log`.

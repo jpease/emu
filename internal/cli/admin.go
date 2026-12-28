@@ -362,7 +362,8 @@ Docs: {docs}/apple.md#setup
 `
 	vmGoldenUsage = `usage: emu vm golden <create|provision|ls|rm|linux>
 
-The golden image every macOS VM session clones, under vm_dir in policy.toml (an APFS directory; no default).
+The golden image every macOS VM session clones, under vm_dir in policy.toml (an APFS directory;
+default ~/.local/share/emu/vm, made by the first golden command).
 The global mem and cpus in policy.toml size the VMs create and provision boot. 'emu vm golden <command> --help'
 describes one.
 `
