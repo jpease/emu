@@ -23,6 +23,18 @@ const claudeAsk = "AskUserQuestion"
 // claudeDenied are the tools settings.json denies in addition to leaving them out of --tools.
 var claudeDenied = []string{"Bash", "Edit", "Write", "NotebookEdit", "WebFetch"}
 
+// claudeStateDirs are the directories of claude's own state under the home directory, which the profile writes.
+func claudeStateDirs(home string) []string {
+	return []string{filepath.Join(home, ".claude"), filepath.Join(home, ".cache", "claude"),
+		filepath.Join(home, "Library", "Caches", "claude-cli-nodejs")}
+}
+
+// holdsAny reports whether dir is one of paths or holds one.
+func holdsAny(dir string, paths []string) bool {
+	under := strings.TrimSuffix(dir, string(filepath.Separator)) + string(filepath.Separator)
+	return slices.ContainsFunc(paths, func(p string) bool { return p == dir || strings.HasPrefix(p, under) })
+}
+
 // claudeState adds to f claude's own state under the home directory: its configuration, caches and the login's
 // keychain, which are the allowances claude needed to start under srt (design section 12.1), and what stays out of its
 // reach. The names under ~/.claude are the ones Claude Code's documentation of that directory gives.
@@ -32,7 +44,7 @@ func claudeState(f *srtFilesystem, e Env) error {
 	scratch := "/private/tmp/claude-" + strconv.Itoa(e.UID)
 	f.AllowRead = append(f.AllowRead, h(".claude"), h(".local", "share", "claude"), h(".local", "bin", "claude"), h(".cache", "claude"),
 		h("Library", "Caches", "claude-cli-nodejs"), h("Library", "Keychains"), scratch)
-	f.AllowWrite = append(f.AllowWrite, h(".claude"), h(".cache", "claude"), h("Library", "Caches", "claude-cli-nodejs"), scratch)
+	f.AllowWrite = append(append(f.AllowWrite, claudeStateDirs(e.Home)...), scratch)
 	// What claude keeps about the owner's other work and sessions, and the owner's own settings (which can hold tokens,
 	// and which claude does not load under the profile), are not for the agent to read. todos, ide and statsig are on
 	// homeseed's never-seeded list too.
@@ -48,7 +60,12 @@ func claudeState(f *srtFilesystem, e Env) error {
 		"output-styles", "workflows", "agent-memory", "scripts", "statusline-script.sh"} {
 		f.DenyWrite = append(f.DenyWrite, h(".claude", n))
 	}
-	f.DenyWrite = append(f.DenyWrite, e.ClaudeImports...)
+	// An import that holds a path the profile writes is left writable: prose such as "use @/ for imports" names one.
+	for _, p := range e.ClaudeImports {
+		if !holdsAny(p, f.AllowWrite) {
+			f.DenyWrite = append(f.DenyWrite, p)
+		}
+	}
 	return f.addPattern(&f.DenyWrite, h(".claude", "projects"), filepath.Join("*", "memory"))
 }
 
@@ -66,7 +83,8 @@ var claudeImport = regexp.MustCompile(`(?:^|\s)@((?:\\ |\S)+)`)
 // both as written and as resolved. A file that is not there is listed, so the sandbox cannot create it; a symbolic
 // link is listed with where it leads, and a path with symbolic links in its directories as resolved too, because srt
 // applies a rule where the path really is. Only a regular file is read for further imports. What the imports are is
-// read at each launch, so an import added later is not covered until the next one.
+// read at each launch, so an import added later is not covered until the next one. A directory that holds claude's own
+// state, such as /, is left out.
 func ClaudeImports(home string) []string {
 	var out []string
 	read := map[string]bool{}
@@ -95,7 +113,11 @@ func ClaudeImports(home string) []string {
 		}
 	}
 	walk(filepath.Join(home, ".claude", "CLAUDE.md"), 0)
-	return uniqSorted(out)
+	var state []string
+	for _, d := range claudeStateDirs(home) {
+		state = append(state, withLinks(d, 8)...)
+	}
+	return uniqSorted(slices.DeleteFunc(out, func(p string) bool { return holdsAny(p, state) }))
 }
 
 // claudeImportPaths are the absolute paths an @path import may name: as written, without a #fragment, and without

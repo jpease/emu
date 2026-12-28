@@ -319,6 +319,7 @@ What srt allows, for every tool:
 - Writes go only to the tool's own state: for codex and omp the named state in their private home (nothing loaded as
   configuration or instructions); for claude `~/.claude` minus the configuration and instruction files the profile names
   and those `~/.claude/CLAUDE.md` imports with `@path`, read at each launch.
+  An import of a directory that holds a path the sandbox writes, such as `@/`, is not denied.
 - A path holding `*`, `?`, `[` or `]` is passed to srt as a path. Setup refuses when a directory the profile puts a
   pattern under holds one (`EMU_TMP`, or the home directory for claude).
 - Network: the only host is the provider's domain (`api.anthropic.com`, or codex's `chatgpt.com`); the only Unix socket, the repo's control
