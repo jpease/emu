@@ -83,7 +83,7 @@ func TestWarnHomeLogin(t *testing.T) {
 			}
 			holds := func(rel string) (bool, error) { return rel == tc.held, tc.fail }
 			got := captureStderr(t, func() { warnHomeLogin(c, tc.tool, slug, tc.st, holds) })
-			if (got != "") != (tc.want != nil) || strings.Count(got, "warning:") > 1 {
+			if (got != "") != (tc.want != nil) || strings.Count(got, "HOME holds") > 1 {
 				t.Errorf("output %q", got)
 			}
 			for _, w := range tc.want {

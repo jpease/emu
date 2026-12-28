@@ -46,7 +46,7 @@ var testVendors = map[tool.Tool]string{
 }
 
 // startTestSquid runs a throwaway Squid with the repo's real squid.conf and shipped lists, the vendor lists replaced
-// by testVendors, and returns its container name. Sessions reach it on their networks.
+// by testVendors and dns.google as the owner's allow_llm, and returns its container name. Sessions reach it on their networks.
 func startTestSquid(t *testing.T) string {
 	t.Helper()
 	return startTestSquidWith(t)
@@ -72,6 +72,7 @@ func startTestSquidWith(t *testing.T, runFlags ...string) string {
 	}
 	in.Pools = defaultPoolsForTest(t)
 	maps.Copy(in.Vendors, testVendors)
+	in.ExtraLLM = []proxypkg.Host{"dns.google"} // the owner's allow_llm
 	files, err := proxypkg.RenderProxy(in)
 	if err != nil {
 		t.Fatal(err)
