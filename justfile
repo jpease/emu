@@ -38,13 +38,14 @@ check-checkout checkout:
 # refused first (check-checkout), so `build` fails there too.
 bins checkout="": (check-checkout checkout) emu-vm emu-confirm (go-bins checkout)
 
-# What `bins` builds without emu-vm and emu-confirm, which need Swift; the integration recipes of a Linux host use it.
+# What `bins` builds without emu-vm and emu-confirm, which need Swift: all a Linux host needs, where `bin/emu install`
+# then copies them into ~/.local/bin. The Linux release tarballs and the integration recipes of a Linux host use it.
 # Build the Go binaries alone, on any host.
 go-bins checkout="": (check-checkout checkout)
     checkout={{quote(checkout)}}; ld=""; [ -z "$checkout" ] || ld="-X 'github.com/jpease/emu/internal/cli.sourceCheckout=$checkout'"; go build -ldflags "$ld" -o bin/emu ./cmd/emu
     [ "{{sign_id}}" = "-" ] || codesign -f -s "{{sign_id}}" {{sign_opts}} bin/emu
     go build -o bin/emu-taskctl ./cmd/emu-taskctl
-    for p in linux-arm64 linux-amd64 darwin-arm64; do CGO_ENABLED=0 GOOS="${p%-*}" GOARCH="${p#*-}" go build -ldflags "-X main.emu=$(shasum -a 256 bin/emu | cut -d' ' -f1)" -o "bin/emu-precheck-$p" ./cmd/emu-precheck; done
+    sum="$({ sha256sum bin/emu 2>/dev/null || shasum -a 256 bin/emu; } | cut -d' ' -f1)"; for p in linux-arm64 linux-amd64 darwin-arm64; do CGO_ENABLED=0 GOOS="${p%-*}" GOARCH="${p#*-}" go build -ldflags "-X main.emu=$sum" -o "bin/emu-precheck-$p" ./cmd/emu-precheck; done
     [ "{{sign_id}}" = "-" ] || for f in emu-taskctl emu-precheck-darwin-arm64; do codesign -f -s "{{sign_id}}" {{sign_opts}} "bin/$f"; done
 
 # Check go, just, Swift/Xcode, docker and ~/.local/bin on PATH, and say what is missing, before anything compiles.

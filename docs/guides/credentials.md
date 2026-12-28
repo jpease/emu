@@ -1,8 +1,10 @@
 # Credentials
 
 A session with no key or login stops at the tool's login prompt, and it has no browser to finish one. So put a key or
-token in `~/.config/emu/env` (mode 600, one `NAME=VALUE` per line), which emu reads at every session start. This example is for Claude Code; other tools' keys are in
-[Logging in](../reference/logging-in.md).
+token in `~/.config/emu/env` (mode 600, one `NAME=VALUE` per line), which emu reads at every session start.
+
+[`emu setup`](../install.md#setting-up-emu-setup) asks for a Claude token or Anthropic API key and writes the file. By
+hand, this example is for Claude Code; other tools' keys are in [Logging in](../reference/logging-in.md).
 
 ```sh
 mkdir -p ~/.config/emu && touch ~/.config/emu/env && chmod 600 ~/.config/emu/env

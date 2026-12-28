@@ -8,6 +8,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu setup` takes a host from an unpacked release to a first session. After a failure it goes on where it stopped (#425).
+- `emu upgrade`, run from a new build, does every step an upgrade needs on this host. It stops first at live sessions and
+  unexported work (#426).
+- Releases have Linux tarballs (x86-64 and arm64), and `emu install` works on Linux: it copies the files and prints how
+  to schedule `emu reap` (#428).
 - `emu diff` shows what a running session has changed so far, committed or not, without stopping it (#453).
 - On a Linux host, `container_runtime` in `policy.toml` runs sessions, verify runs and helpers in a Docker runtime you
   installed, such as gVisor's `runsc` (#445).
