@@ -114,7 +114,7 @@ type policySettings struct {
 	MCPDev  *bool                          `toml:"mcp_dev"`  // also for --net dev sessions
 	MCPPins map[string]map[string][]string `toml:"mcp_pins"` // per server: argument name -> allowed values
 
-	// Credentials narrows the [credential] tables to a subset ([] for none); CredentialPaths narrows one's paths
+	// Credentials lists the [credential] tables the repo's sessions get; CredentialPaths narrows one's paths
 	// (policy_credential.go).
 	Credentials     *[]string           `toml:"credentials"`
 	CredentialPaths map[string][]string `toml:"credential_paths"`
@@ -192,8 +192,7 @@ type Policy struct {
 	HomeSeed []homeseed.Entry
 	// MCPServers are the [mcp_server.NAME] tables by name; a repo's mcp key picks from them (MCP).
 	MCPServers map[string]MCPServer
-	// credentials are the [credential.NAME] tables by name; every repo gets them unless its table narrows them
-	// (Credentials).
+	// credentials are the [credential.NAME] tables by name; a repo gets those its credentials key lists (Credentials).
 	credentials map[string]driver.Credential
 	machineCap  int // machine_cap; 0: unset (policy_task.go)
 }
@@ -239,7 +238,7 @@ type settings struct {
 	mcp           []string                       // mcp: server names, checked against [mcp_server] tables
 	mcpDev        bool                           // mcp_dev
 	mcpPins       map[string]map[string][]string // mcp_pins
-	creds         []string                       // credentials; nil: not set, every [credential] table
+	creds         []string                       // credentials; nil: not set
 	credPaths     map[string][]string            // credential_paths
 	taskNet       *proxy.NetProfile              // task_net; nil: llm
 	taskYolo      *bool                          // task_yolo; nil: true

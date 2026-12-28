@@ -111,8 +111,8 @@ type RunOptions struct {
 	ProviderTools []keyproxy.ProviderTool
 	// AllowBetas is the repo's policy allow_betas: anthropic-beta values the forwarder lets through beyond its built-in list.
 	AllowBetas []string
-	// Credentials are the policy's [credential] tables, narrowed by the repo's table: the host credentials a dev
-	// session's forwarder holds (SessionCredentials).
+	// Credentials are the policy's [credential] tables the repo's table lists: the host credentials a dev session's
+	// forwarder holds (SessionCredentials).
 	Credentials []Credential
 	// CommitHook and CommitMsgHook are the repo's policy commit_hook and commit_msg_hook: the commands emu's git hooks
 	// run in the session at pre-commit and commit-msg (CommitHooks); "" when unset.

@@ -301,20 +301,24 @@ an earlier emu.
 
 ## Host credentials (`[credential]`)
 
-A `[credential.NAME]` table in the policy (global only) declares a token for one HTTPS host. `--net dev` sessions use
-the token without ever holding it. The session's key forwarder holds the value: the same `<session>-keys` container or
-proxy VM container as for provider keys, started for a credential alone too. The session gets a base URL at the
-forwarder and a placeholder. `llm` sessions get no credential.
+A `[credential.NAME]` table in the policy (global only) declares a token for one HTTPS host. The `--net dev` sessions
+of a repo that lists NAME in `credentials` use the token without ever holding it. Without that key a repo gets none.
+The session's key forwarder holds the value: the same `<session>-keys` container or proxy VM container as for provider
+keys, started for a credential alone too. The session gets a base URL at the forwarder and a placeholder. `llm`
+sessions get no credential.
 
 ```toml
 [credential.github]
 host = "api.github.com"                # the one host the forwarder sends to (exact; not a provider's API host)
 source = "EMU_GITHUB_READ_TOKEN"       # the env-file variable holding the value: literal, NAME!=COMMAND or encrypted
-paths = ["/repos/jpease/", "/search/"] # default ["/"]; ending in / is a prefix, otherwise one exact path
+paths = ["/repos/jpease/", "/search/"] # required; ending in / is a prefix, otherwise one exact path
 headers = ["X-GitHub-Api-Version"]     # client headers forwarded beyond the built-in read set
 url_env = ["GITHUB_API_URL"]           # session variables set to the base URL; at least one
 token_env = ["GH_TOKEN", "GITHUB_TOKEN"]   # session variables set to emu-proxy-held
 # header = "Authorization" and scheme = "Bearer " are the defaults; scheme defaults to "" for another header
+
+[repo."/abs/path/to/repo"]
+credentials = ["github"]               # this repo's dev sessions get it
 ```
 
 - **Session.** The session gets `GITHUB_API_URL=http://<session>-keys:8080/cred/github` (macOS VM:
@@ -334,12 +338,14 @@ token_env = ["GH_TOKEN", "GITHUB_TOKEN"]   # session variables set to emu-proxy-
 - **Egress.** The forwarder reaches HOST through Squid's `keys` listener, whose list (`allow-keys.txt`) gets every
   `[credential]` host. No session's own listener gains it. `api.github.com` stays off `allow-dev.txt`, so the forwarder
   is a dev session's one route there.
-- **Per repo.** Every repo's dev sessions get every table. A `[repo]` table narrows this, and cannot declare a
-  credential:
-  - `credentials = ["github"]` keeps a subset (`[]` for none).
+- **Per repo.** A `[repo]` table cannot declare a credential. It takes declared ones:
+  - `credentials = ["github"]` names the tables the repo's dev sessions get. The default is none.
   - `[repo."...".credential_paths]` `github = ["/repos/jpease/emu/"]` replaces a table's paths with narrower ones. Each
-    must equal or lie under one of the table's prefixes.
+    must equal or lie under one of the table's prefixes. It has no effect on a repo without `credentials`.
+  - `emu policy show` prints the line to add for a repo without `credentials`:
+    `credentials (none; to use them, add credentials = ["github"] to [repo."/abs/path/to/repo"]) # default`.
 - **Refused declarations.** emu refuses:
+  - a table without `paths`. `["/"]` allows every path of the host.
   - a provider key or forwarder variable as `source`.
   - `url_env`/`token_env` names that emu sets (`EMU_*`, the proxy variables, `GOPROXY`, …) or that a provider
     forwarding sets.

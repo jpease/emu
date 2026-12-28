@@ -71,10 +71,10 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   write = ["create_comment"]          # queued for emu mcp file
   # issuer, scopes, client_id, auto_budget, unattended_writes = true: optional
 
-  [credential.github]                 # a read-only host credential --net dev sessions use via the key forwarder; global only
+  [credential.github]                 # a read-only host credential, for --net dev sessions of the repos that list it; global only
   host = "api.github.com"
   source = "EMU_GITHUB_READ_TOKEN"    # env-file variable holding the token
-  paths = ["/repos/owner/"]           # default ["/"]; GET and HEAD only
+  paths = ["/repos/owner/"]           # required; GET and HEAD only
   url_env = ["GITHUB_API_URL"]        # set to the forwarder's base URL; token_env gets emu-proxy-held
 
   [[vm_tools]]                  # the golden's pinned guest tool set, root-owned; global only; one table per tool
@@ -114,7 +114,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   provider_tools = ["web_search"]      # provider-side tools the key forwarder lets through for this repo
   allow_betas = ["name-2026-01-01"]    # extra anthropic-beta values the key forwarder lets through for this repo
   mcp = ["tracker"]                    # the [mcp_server] tables this repo's sessions get; mcp_dev = true: --net dev too
-  credentials = ["github"]             # narrows the [credential] tables (default all; [] none); credential_paths narrows paths
+  credentials = ["github"]             # the [credential] tables this repo's sessions get (default none); credential_paths narrows paths
   task_net = "dev"                     # the profile the repo's tasks (emu task start) run on; default llm
   task_yolo = false                    # the repo's tasks run the tool without its no-prompt mode; default true
   push_remote = "origin"               # the remote emu land --push pushes to (with push_repo; --push is off unless both are set)

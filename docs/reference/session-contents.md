@@ -46,8 +46,8 @@ Provider API keys come only from `~/.config/emu/env` (mode 600), and each tool g
 macOS VM routes a per-session key forwarder holds them outside the session. The shared codex and omp logins stay on the
 host. [Logging in](logging-in.md) has the details, including encrypting the file.
 
-A `[credential]` table lets `--net dev` sessions use a host token, read-only, without holding it
-([Host credentials](logging-in.md#host-credentials-credential)).
+A `[credential]` table lets the `--net dev` sessions of the repos that list it use a host token, read-only, without
+holding it ([Host credentials](logging-in.md#host-credentials-credential)).
 
 ### Per-repo state
 

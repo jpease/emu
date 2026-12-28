@@ -205,8 +205,8 @@ regenerated on the host, on the imported SHA.
 ### GitHub access
 
 `api.github.com` stays denied in `--net dev`, and a session has no `gh` and no GitHub token. The one exception to the
-denial is a `[credential]` table you declare for that host: dev sessions then read it through the key forwarder, and
-still hold no token ([Host credentials](logging-in.md#host-credentials-credential)).
+denial is a `[credential]` table you declare for that host: the dev sessions of a repo that lists it read the host
+through the key forwarder, and still hold no token ([Host credentials](logging-in.md#host-credentials-credential)).
 
 On the container and macOS VM routes, the host reads issues and PRs for the session with its own `gh`, and files the
 session's drafts after the owner confirms each (see [GitHub issues and the outbox](github-outbox.md)).

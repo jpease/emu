@@ -8,6 +8,7 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -63,6 +64,35 @@ func TestPlanContainerCredentialOnly(t *testing.T) {
 	}
 	if !strings.Contains(p.banner, "credentials github (api.github.com) held by "+p.keys.name+", read-only") {
 		t.Errorf("banner %q", p.banner)
+	}
+}
+
+// A dev session of a repo whose policy table has no credentials key gets no forwarder, no variable and no banner line
+// for a declared credential.
+func TestPlanContainerUnlistedCredential(t *testing.T) {
+	p, err := policy.ParsePolicy("p.toml", "[credential.github]\nhost = \"api.github.com\"\nsource = \"EMU_GITHUB_READ_TOKEN\"\n"+
+		"paths = [\"/repos/jpease/\"]\nurl_env = [\"GITHUB_API_URL\"]\ntoken_env = [\"GH_TOKEN\"]\n[repo.\"/listed\"]\ncredentials = [\"github\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for root, held := range map[string]bool{"/listed": true, "/r/s": false} {
+		o := driver.RunOptions{Tool: tool.ToolShell, CPUs: "2", Net: proxy.NetDev, Timeout: sys.Timeout(time.Hour)}
+		p.Apply(&o, root, driver.Defaults{})
+		h := containerHost{creds: driver.SessionCredentials(&o), keyImage: "emu-keyproxy:0123", term: "xterm", pid: 7, now: time.Unix(1795000000, 0)}
+		plan, err := planContainer(&o, repo.SlugFor(root), "img", h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := envValues(plan.args)
+		if got := len(env["GITHUB_API_URL"])+len(env["GH_TOKEN"]) > 0; got != held {
+			t.Errorf("%s: credential variables in the session = %v, want %v", root, got, held)
+		}
+		if got := strings.Contains(plan.banner, "credentials"); got != held {
+			t.Errorf("%s: banner names a credential = %v, want %v: %q", root, got, held, plan.banner)
+		}
+		if got := plan.keys != nil; got != held {
+			t.Errorf("%s: forwarder planned = %v, want %v", root, got, held)
+		}
 	}
 }
 
