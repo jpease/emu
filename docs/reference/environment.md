@@ -159,6 +159,9 @@ Every container session sets these variables. Neither the host environment nor p
 | `EMU_CONTEXT` | `/emu-context` (`/private/var/emu-context` on the macOS VM driver) |
 | `EMU_PRECHECK` | the import pre-check helper: `/emu-precheck/emu-precheck` (`/private/var/emu-precheck/emu-precheck` on the macOS VM driver) |
 
+A `dev` session also has `EMU_GITHUB_URL`, the address that stands in for `https://github.com` in a download
+([GitHub](allowlist.md#github)).
+
 On every route a session also gets the host's `COLORTERM` when it is `truecolor` or `24bit`, so a tool shows true colour
 as it does on the host. Any other value is left out. A `COLORTERM` in the repo's policy `env` replaces it.
 

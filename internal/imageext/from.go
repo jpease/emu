@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// PassedArgs are the build arguments a build VM passes every build besides Docker's predefined proxy ones (D-512): a
-// dev session's settings for emu's registry proxy, which a Dockerfile takes by declaring them as ARG, without a
+// PassedArgs are the build arguments a build VM passes every build besides Docker's predefined proxy ones (D-512):
+// the package managers' settings for emu's registry proxy, which a Dockerfile takes by declaring them as ARG, without a
 // default. A test in internal/driver keeps the list in step with the driver's registry settings.
 var PassedArgs = []string{"GOPROXY", "npm_config_registry", "pnpm_config_registry", "npm_config_audit",
 	"YARN_NPM_REGISTRY_SERVER", "YARN_UNSAFE_HTTP_WHITELIST", "BUN_CONFIG_REGISTRY", "PIP_INDEX_URL", "PIP_TRUSTED_HOST",

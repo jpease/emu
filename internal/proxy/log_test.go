@@ -77,14 +77,15 @@ func sh(script string) func() ([]byte, error) {
 
 // printOne is printProxyLog of the log read by read, its sessions named by who.
 func printOne(w *bytes.Buffer, read func() ([]byte, error), who SessionOf, q LogQuery, now time.Time) (int, error) {
-	return printProxyLog(w, LogSource{Read: read, Who: who, Fix: DockerLogFix}, q, now)
+	hidden, _, err := printProxyLog(w, LogSource{Read: read, Who: who, Fix: DockerLogFix}, q, now)
+	return hidden, err
 }
 
 // A macOS proxy VM log that cannot be read names the VM's restart, not `emu up` alone, which finds the VM running.
 func TestUnreadableVMProxyLogNamesTheVMRestart(t *testing.T) {
 	var b bytes.Buffer
 	read := func() ([]byte, error) { return nil, errors.New("ssh: connection reset") }
-	_, err := printProxyLog(&b, LogSource{Read: read, Fix: VMLogFix}, LogQuery{Count: 40}, logNow)
+	_, _, err := printProxyLog(&b, LogSource{Read: read, Fix: VMLogFix}, LogQuery{Count: 40}, logNow)
 	var r sys.Refusal
 	if !errors.As(err, &r) || r.Try != VMLogFix || !strings.Contains(r.What, "connection reset") {
 		t.Errorf("err = %v, want a sys.Refusal with the ssh error and try %q", err, VMLogFix)
@@ -108,6 +109,19 @@ func TestUnreadableProxyLogFailsWithNothingOnStdout(t *testing.T) {
 		}
 		if _, err := printOne(&b, func() ([]byte, error) { return nil, errors.New("docker: not found") }, nil, LogQuery{Count: 40, JSON: asJSON}, logNow); err == nil || b.Len() != 0 {
 			t.Errorf("json=%v: start failure: err = %v, stdout %q", asJSON, err, b.String())
+		}
+	}
+}
+
+// The caller learns that a listed request names a GitHub host, to say that dev reads GitHub through the proxy.
+func TestProxyLogReportsGitHub(t *testing.T) {
+	for host, want := range map[string]bool{"github.com": true, "codeload.github.com": true, "gist.github.com": false, "example.com": false} {
+		line := "1700000000.000      1 172.18.0.3 TCP_DENIED/403 3900 CONNECT " + host + ":443 - HIER_NONE/- text/html\n"
+		var b bytes.Buffer
+		read := func() ([]byte, error) { return []byte(line), nil }
+		_, got, err := printProxyLog(&b, LogSource{Read: read}, LogQuery{Count: 40}, logNow)
+		if err != nil || got != want || !strings.Contains(b.String(), host) {
+			t.Errorf("%s: %v, %v, %q", host, got, err, b.String())
 		}
 	}
 }

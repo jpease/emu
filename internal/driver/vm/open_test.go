@@ -141,7 +141,7 @@ func TestOpenOrderAndAdmin(t *testing.T) {
 	}
 	listener := proxy.VMListener(0, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false))
 	args := strings.Join(r.tunnelArgs(), " ")
-	if !strings.Contains(args, r.d.proxyVM().sock(listener.Port)) || !strings.Contains(args, r.d.proxyVM().sock(goproxy.Port)) {
+	if !strings.Contains(args, r.d.proxyVM().sock(listener.Port)) || !strings.Contains(args, r.d.proxyVM().sock(goproxy.GitHubPort)) {
 		t.Errorf("tunnel %s: want the slot's dev shell listener and the Go module proxy", args)
 	}
 	vm := r.starts[0].args

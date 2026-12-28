@@ -175,7 +175,8 @@ func TestContainerRegistryEnv(t *testing.T) {
 	dev := args(driver.RunOptions{Net: proxy.NetDev})
 	for _, want := range []string{" GOPROXY=http://emu-goproxy:3150,direct ", ",emu-goproxy ",
 		" npm_config_registry=http://emu-goproxy:3150/npm/ ", " pnpm_config_registry=http://emu-goproxy:3150/npm/ ", " PIP_INDEX_URL=http://emu-goproxy:3150/pypi/simple/ ",
-		" PIP_TRUSTED_HOST=emu-goproxy:3150 ", " UV_DEFAULT_INDEX=http://emu-goproxy:3150/pypi/simple/ "} {
+		" PIP_TRUSTED_HOST=emu-goproxy:3150 ", " UV_DEFAULT_INDEX=http://emu-goproxy:3150/pypi/simple/ ",
+		"=url.http://emu-goproxy:3150/github/.insteadOf ", " CARGO_NET_GIT_FETCH_WITH_CLI=true "} {
 		if !strings.Contains(dev, want) {
 			t.Errorf("dev args lack %q: %s", want, dev)
 		}

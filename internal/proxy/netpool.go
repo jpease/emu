@@ -185,6 +185,16 @@ func (ps Pools) GoProxy() netip.Prefix { return ps.Dev.slice(goproxySlice).Slot(
 // (Squid) never joins one.
 func (ps Pools) Verify() Pool { return ps.Dev.slice(verifySlice) }
 
+// GitHubClients are the slices of the dev pool that sessions' networks come from, separated by commas: the clients the
+// registry proxy serves GitHub to (D-711). The verify runs' slice and the llm pool are not among them.
+func (ps Pools) GitHubClients() string {
+	out := make([]string, len(classes))
+	for i, c := range classes {
+		out[i] = ps.Session(NetDev, c).String()
+	}
+	return strings.Join(out, ",")
+}
+
 // parseSubnets reads whitespace-separated CIDRs, as printed by subnetsFormat.
 func parseSubnets(out string) ([]netip.Prefix, error) {
 	var ps []netip.Prefix

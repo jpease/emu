@@ -1110,9 +1110,10 @@ sections 2 to 5.
        `127.0.0.1:3128` to the dev profile's VM listener of a shell session and its `127.0.0.1:3131` to emu's
        registry proxy, as a dev session's tunnel does (#424). npm and pip reach npm and PyPI only through the
        registry proxy (D-117): `golden provision` starts it with the proxy, and `provision.sh tool-npm`, `tool-pip`
-       and `agent-clis` get a dev session's registry settings (`driver.RegistryEnv` at `127.0.0.1:3131`) as `--env`
+       and `agent-clis` get the package managers' settings (`driver.PackageEnv` at `127.0.0.1:3131`) as `--env`
        arguments. Those go into `_emu-build`'s environment for that command only; none of them is written into the
-       golden. The web proxy carries the rest (a git dependency, an allowed install script's download).
+       golden. The web proxy carries the rest (an allowed install script's download). GitHub is on neither
+       (D-711, D-713).
      - The tunnel is a step of its own, after the `guest-pf` step: the guest's filter keeps state only for a
        connection it saw open, so a tunnel opened earlier is dropped. `golden provision` (and `emu vm doctor`'s
        throwaway clone) loads the vm-pf anchor once emu-vm has started and vmnet's bridge is up, before the first

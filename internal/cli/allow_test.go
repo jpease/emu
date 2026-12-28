@@ -67,6 +67,8 @@ func TestPolicyCheck(t *testing.T) {
 		{[]string{"policy", "check", "mine.example", "--tool", "shell"}, []string{"llm  shell  denied",
 			"dev  shell  allowed  " + conf + " allow_dev: mine.example"}},
 		{[]string{"policy", "check", "Nope.example", "--net", "dev", "--tool", "codex"}, []string{"dev  codex  denied   no entry in the dev allowlists of codex sessions"}},
+		{[]string{"policy", "check", "github.com", "--tool", "shell"}, []string{"llm  shell  denied   no entry in the llm allowlists of shell sessions",
+			"dev  shell  denied   no entry in the dev allowlists of shell sessions; dev reads GitHub through emu's registry proxy, which forwards no push"}},
 	} {
 		cmd, err := ParseCommand(tt.args)
 		if err != nil {
@@ -431,5 +433,39 @@ func TestDeniedAllowNoInputRefuses(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(c.ConfigDir, policy.PolicyFile)); string(b) != commentedPolicy {
 		t.Error("a refused add must not change policy.toml")
+	}
+}
+
+// Adding GitHub to a list says what it opens: the proxy sees the host of a tunnel, so a push passes too.
+func TestAllowWordingNamesThePush(t *testing.T) {
+	for _, table := range []string{"", "/r/app"} {
+		for host, want := range map[proxy.Host]bool{"github.com": true, "cdn.example": false} {
+			q, _, _ := deniedAllowCommand{host: host, net: proxy.NetDev}.wording("allow_dev", "policy.toml", table)
+			if strings.Contains(q, "push there") != want {
+				t.Errorf("%s in table %q: %q", host, table, q)
+			}
+		}
+	}
+}
+
+// The shipped lists give no session of either profile a GitHub host.
+func TestNoShippedListHoldsGitHub(t *testing.T) {
+	c := allowConfig(t)
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Root = root
+	p := &policy.Policy{}
+	for _, host := range []string{"github.com", "codeload.github.com", "raw.githubusercontent.com"} {
+		_, rows, err := policyCheckCommand{host: host}.rows(c, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if r.Allowed {
+				t.Errorf("%s: %s %s sessions reach it: %s", host, r.Profile, r.Tool, r.Detail)
+			}
+		}
 	}
 }

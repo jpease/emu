@@ -305,9 +305,10 @@ It needs a desktop session on the Mac, so it does not work from an ssh login. It
 is refused while both are taken. `--mem` and `--cpus` default to the policy's global keys.
 
 **Network.** The VM reaches it as a `dev` session of the `shell` tool does: HTTPS to the dev allowlist, through emu's
-proxy, which the golden's system proxy settings point at. An app that ignores the system proxy stays offline.
-`--allow-host HOST` also allows HOST, for this run only. It takes what a `[repo]` table's `allow_dev` takes, and may be
-repeated. `emu denied --all` lists what the proxy refused.
+proxy, which the golden's system proxy settings point at. GitHub is not on that list; `--allow-host github.com` adds it
+for the run. An app that ignores the system proxy stays offline. `--allow-host HOST` also allows HOST, for this run
+only. It takes what a `[repo]` table's `allow_dev` takes, and may be repeated. `emu denied --all` lists what the proxy
+refused.
 
 **Administrator.** The desktop user `agent` is not an administrator, and its password is random and kept by nobody. So
 an installer that asks for an administrator fails, and a locked screen stays locked. `--admin` makes `agent` an
@@ -386,7 +387,8 @@ never gets them.
 A verify run's way out is described in [Verifying imported branches](reference/verify.md#verifying-imported-branches).
 
 `emu vm golden provision`'s guest gets the same kind of tunnel to install npm and pip packages, opened once its pf
-filter is loaded: to the `dev` listener of a shell session and to emu's registry proxy.
+filter is loaded: to the `dev` listener of a shell session and to emu's registry proxy. It
+gets no GitHub: a package with a git dependency there, or an install script that downloads from it, fails.
 
 The vm-pf anchor blocks every other packet from the VMs' subnet, the host's own services included. It is loaded only
 while a macOS VM of emu's runs (sessions, verify runs, provisioning and doctor's clone). Otherwise, and while only Linux

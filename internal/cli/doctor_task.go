@@ -65,7 +65,7 @@ var langReach = map[repo.Lang]struct{ name, dev, llm string }{
 	repo.LangRust: {"rust crates", "cargo uses emu's registry proxy; rustup reaches static.rust-lang.org",
 		"cargo and rustup use emu's registry proxy"},
 	repo.LangElixir: {"hex packages", "mix reaches hex.pm and repo.hex.pm", "mix uses emu's registry proxy (HEX_MIRROR)"},
-	repo.LangSwift:  {"swift packages", "SwiftPM reaches GitHub, and CocoaPods its CDN on the macOS VM route", ""},
+	repo.LangSwift:  {"swift packages", "SwiftPM fetches from GitHub through emu's registry proxy, and CocoaPods its CDN on the macOS VM route", ""},
 }
 
 // taskChecks are the checks of `emu doctor --task`: whether a task of the repo can start, what its worker reaches for
@@ -90,7 +90,7 @@ func taskChecks(t taskDoctor) []doctorCheck {
 	reach := "the model API and allow_llm hosts only"
 	switch {
 	case net == proxy.NetDev:
-		reach = "model API, GitHub, registry proxy, allow_dev hosts"
+		reach = "model API, registry proxy, GitHub read-only through it, allow_dev hosts"
 	case llmRegistry:
 		reach = "the model API, allow_llm hosts and, with llm_registry, the registry proxy"
 	}

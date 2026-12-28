@@ -213,7 +213,7 @@ func squidEgressLines(extraLLM, mcp bool) string {
 			l = append(l, allowLine(src, "extra_llm_hosts"))
 		}
 	}
-	l = append(l, "# dev: registries and GitHub (with allow_dev); the macOS VM route's dev listeners add Swift's hosts.",
+	l = append(l, "# dev: allow-dev.txt (with allow_dev); the macOS VM route's dev listeners add Swift's hosts.",
 		allowLine("net_dev", "dev_hosts"),
 		allowLine("on_vm_dev", "dev_hosts"),
 		allowLine("on_vm_swift", "swift_hosts"))

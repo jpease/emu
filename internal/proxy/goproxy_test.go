@@ -41,13 +41,15 @@ func TestRenderSquidConfGoProxy(t *testing.T) {
 	if got := goproxyList(); got != "# The Go module proxy's upstream hosts (internal/goproxy); emu writes this file.\n"+
 		"proxy.golang.org\nsum.golang.org\nstorage.googleapis.com\nregistry.npmjs.org\npypi.org\nfiles.pythonhosted.org\nindex.crates.io\nstatic.crates.io\n"+
 		"repo.hex.pm\nstatic.rust-lang.org\nregistry-1.docker.io\nauth.docker.io\nproduction.cloudflare.docker.com\nproduction.cloudfront.docker.com\n"+
-		"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com\n" {
+		"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com\n"+
+		"github.com\ncodeload.github.com\nraw.githubusercontent.com\nobjects.githubusercontent.com\nrelease-assets.githubusercontent.com\n"+
+		"media.githubusercontent.com\ngithub-cloud.githubusercontent.com\ngithub-cloud.s3.amazonaws.com\n" {
 		t.Errorf("allow-goproxy.txt = %q", got)
 	}
 }
 
-// The Go module and registry hosts left the dev list: sessions reach them through the proxy only, and the zip host,
-// which takes uploads, was never on it (#237, #243). Hex's repository and rustup's dist server stay on it: the proxy
+// The Go module, registry and GitHub hosts left the dev list: sessions reach them through the proxy only, and the zip
+// host, which takes uploads, was never on it (#237, #243, #442). Hex's repository and rustup's dist server stay on it: the proxy
 // serves them for verify runs, and sessions still reach them directly (D-181).
 func TestAllowDevHasNoGoHosts(t *testing.T) {
 	b, err := os.ReadFile("../../proxy/allow-dev.txt")
@@ -59,6 +61,36 @@ func TestAllowDevHasNoGoHosts(t *testing.T) {
 		if direct := h == goproxy.HexHost || h == goproxy.RustupHost; direct != covered(set, Host(h)) {
 			t.Errorf("allow-dev.txt allows %s: %v, want %v", h, !direct, direct)
 		}
+	}
+}
+
+// The registry proxy serves GitHub to the dev sessions' networks alone: not to the llm pool, whose sessions may have the
+// registries (D-641), and not to the verify runs' slice. compose.yaml's default names no client.
+func TestGitHubClients(t *testing.T) {
+	ps := defaultTestPools(t)
+	var nets []netip.Prefix
+	for _, s := range strings.Split(ps.GitHubClients(), ",") {
+		nets = append(nets, netip.MustParsePrefix(s))
+	}
+	served := func(p Pool) bool {
+		return slices.ContainsFunc(nets, func(n netip.Prefix) bool { return n.Overlaps(p.prefix) })
+	}
+	for _, c := range classes {
+		if !served(ps.Session(NetDev, c)) {
+			t.Errorf("a dev %s session has no GitHub", c)
+		}
+	}
+	for name, p := range map[string]Pool{"llm": ps.LLM, "verify": ps.Verify(), "dev key forwarders": ps.Keys(NetDev), "MCP": ps.MCP} {
+		if served(p) {
+			t.Errorf("the %s networks have GitHub", name)
+		}
+	}
+	compose, err := os.ReadFile("../../compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := goProxyGitHubEnv + ": ${" + goProxyGitHubEnv + ":-}\n"; !strings.Contains(string(compose), want) {
+		t.Errorf("compose.yaml lacks %q", want)
 	}
 }
 

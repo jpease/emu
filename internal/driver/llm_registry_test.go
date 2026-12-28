@@ -24,6 +24,9 @@ func TestLLMRegistryEnv(t *testing.T) {
 	if git := GitConfigEnv(llm, url, "/hooks", nil); !slices.Contains(git, "GIT_CONFIG_VALUE_0="+RegistryAttributes) {
 		t.Errorf("no uv.lock filter on llm with the key: %q", git)
 	}
+	if all := strings.Join(append(env, GitConfigEnv(llm, url, "/hooks", nil)...), " "); strings.Contains(all, "/github/") {
+		t.Errorf("llm with the key names the GitHub route, which refuses it: %s", all)
+	}
 	own := RegistryEnv(&RunOptions{Net: proxy.NetLLM, LLMRegistry: true, Env: map[string]string{"GOPROXY": "off"}}, url)
 	if slices.ContainsFunc(own, func(kv string) bool { return strings.HasPrefix(kv, "GOPROXY=") }) {
 		t.Errorf("GOPROXY replaces the policy env's: %q", own)

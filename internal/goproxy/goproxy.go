@@ -11,7 +11,8 @@
 // The same server is emu's read-only package registry proxy (D-117, registry.go): npm under /npm/, PyPI under
 // /pypi/ and crates.io's sparse index under /crates/, so a dev session installs packages without reaching a registry
 // host it could publish to. It also serves Hex's repository under /hex/ and rustup's dist server under /rustup/ (D-181),
-// for the verify run, whose network reaches this proxy and nothing else.
+// for the verify run, whose network reaches this proxy and nothing else. For dev sessions it serves GitHub read-only
+// under /github/ (D-710, github.go), so none reaches a host it could push to.
 package goproxy
 
 import (
@@ -29,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jpease/emu/internal/keyproxy"
 )
 
 // Port is the proxy's TCP port in its container, which emu also publishes on the host's loopback (shifted with
@@ -46,7 +49,9 @@ const (
 // Hosts are the hosts the proxy reaches: the goproxy listener's allowlist.
 func Hosts() []string {
 	return []string{ModuleHost, SumDBHost, ZipHost, NPMHost, PyPIHost, PyPIFilesHost, CratesIndexHost, CratesStaticHost,
-		HexHost, RustupHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageCloudFrontHost, ImageR2Host}
+		HexHost, RustupHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageCloudFrontHost, ImageR2Host,
+		GitHubHost, GitHubArchiveHost, GitHubRawHost, GitHubObjectsHost, GitHubReleaseAssetsHost, GitHubMediaHost,
+		GitHubCloudHost, GitHubCloudS3Host}
 }
 
 // sumDBName is the one checksum database served at /sumdb/NAME/: the go command's default GOSUMDB.
@@ -63,25 +68,31 @@ const maxRedirects = 3
 
 // Config is where the proxy fetches from and caches to. A nil registry URL turns that registry off (404).
 type Config struct {
-	Modules        *url.URL          // the module proxy: https://proxy.golang.org
-	SumDB          *url.URL          // the checksum database: https://sum.golang.org
-	Redirects      []string          // the origins (scheme://host) Modules may redirect to besides its own
-	NPM            *url.URL          // https://registry.npmjs.org
-	PyPI           *url.URL          // https://pypi.org
-	PyPIFiles      *url.URL          // https://files.pythonhosted.org
-	CratesIndex    *url.URL          // https://index.crates.io
-	CratesStatic   *url.URL          // https://static.crates.io
-	Hex            *url.URL          // https://repo.hex.pm
-	Rustup         *url.URL          // https://static.rust-lang.org
-	Images         *url.URL          // the image registry's API, served by Images(): https://registry-1.docker.io
-	ImageToken     *url.URL          // its anonymous token service: https://auth.docker.io/token
-	ImageService   string            // the service a token is asked for: registry.docker.io
-	ImageRedirects []string          // the origins Images may redirect a blob download to
-	NoImages       netip.Prefix      // clients Images() refuses: the sessions that get the package registries alone
-	Transport      http.RoundTripper // nil: http.DefaultTransport
-	CacheDir       string
-	CacheCap       int64
-	Log            io.Writer
+	Modules        *url.URL // the module proxy: https://proxy.golang.org
+	SumDB          *url.URL // the checksum database: https://sum.golang.org
+	Redirects      []string // the origins (scheme://host) Modules may redirect to besides its own
+	NPM            *url.URL // https://registry.npmjs.org
+	PyPI           *url.URL // https://pypi.org
+	PyPIFiles      *url.URL // https://files.pythonhosted.org
+	CratesIndex    *url.URL // https://index.crates.io
+	CratesStatic   *url.URL // https://static.crates.io
+	Hex            *url.URL // https://repo.hex.pm
+	Rustup         *url.URL // https://static.rust-lang.org
+	Images         *url.URL // the image registry's API, served by Images(): https://registry-1.docker.io
+	ImageToken     *url.URL // its anonymous token service: https://auth.docker.io/token
+	ImageService   string   // the service a token is asked for: registry.docker.io
+	ImageRedirects []string // the origins Images may redirect a blob download to
+	GitHub         *url.URL // https://github.com
+	// GitHubRedirects are the origins GitHub may redirect a download to besides its own, GitHubLFS those it may name as
+	// the store of an LFS object.
+	GitHubRedirects, GitHubLFS []string
+	// GitHubClients are the clients ServeHTTP serves GitHub to; none by default.
+	GitHubClients []netip.Prefix
+	NoImages      netip.Prefix      // clients Images() refuses: the sessions that get the package registries alone
+	Transport     http.RoundTripper // nil: http.DefaultTransport
+	CacheDir      string
+	CacheCap      int64
+	Log           io.Writer
 }
 
 // Default is the production configuration: the public proxy and checksum database, reached only through the HTTP
@@ -102,6 +113,10 @@ func Default(dir string, egress *url.URL) Config {
 		ImageToken:     &url.URL{Scheme: "https", Host: ImageTokenHost, Path: "/token"},
 		ImageService:   ImageService,
 		ImageRedirects: []string{"https://" + ImageCDNHost, "https://" + ImageCloudFrontHost, "https://" + ImageR2Host},
+		GitHub:         &url.URL{Scheme: "https", Host: GitHubHost},
+		GitHubRedirects: []string{"https://" + GitHubArchiveHost, "https://" + GitHubRawHost, "https://" + GitHubObjectsHost,
+			"https://" + GitHubReleaseAssetsHost, "https://" + GitHubMediaHost},
+		GitHubLFS: []string{"https://" + GitHubCloudHost, "https://" + GitHubCloudS3Host},
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyURL(egress),
 			ForceAttemptHTTP2:     true,
@@ -133,6 +148,10 @@ type Server struct {
 	// tokens are the image registry's anonymous pull tokens by repository name, kept until they expire.
 	tmu    sync.Mutex
 	tokens map[string]pullToken
+	// The GitHub route's side: its fetches, the client of its downloads, and the slots those take (github.go).
+	gitHubFetch *keyproxy.GitFetcher
+	gitHubFiles *http.Client
+	downloads   chan struct{}
 }
 
 // maxFills is how many downloads and index rewrites run at once; the rest queue.
@@ -176,6 +195,9 @@ func New(cfg Config) *Server {
 			return nil
 		},
 	}
+	if cfg.GitHub != nil {
+		s.newGitHub()
+	}
 	return s
 }
 
@@ -201,8 +223,14 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// ServeHTTP serves one request of the module proxy and the package registries, and logs it (logged).
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.logged(w, r, s.serve) }
+// Unwrap lets http.ResponseController reach the connection's flush and deadlines.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// ServeHTTP serves one request of the module proxy and the package registries, and of the GitHub route for
+// Config.GitHubClients, and logs it (logged).
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.logged(w, r, func(w http.ResponseWriter, r *http.Request) { s.serve(w, r, s.readsGitHub(r)) })
+}
 
 // logged serves one request with serve and logs its client's address, method, path (escaped, so it holds no control
 // character) and status. The client chooses the method and the path, so each is cut. The address tells one client's
@@ -231,8 +259,17 @@ func cut(s string, n int) string {
 	return s
 }
 
-// serve refuses every method but GET and HEAD (405) and every path outside the protocol (404).
-func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+// serve serves the GitHub route, to a client that has it (gitHub), and the registries. Outside the route it refuses
+// every method but GET and HEAD (405) and every path outside the protocols (404).
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, gitHub bool) {
+	if rest, ok := strings.CutPrefix(r.URL.EscapedPath(), gitHubPrefix); ok {
+		if !gitHub {
+			refuseGitHub(w, http.StatusForbidden, noGitHub)
+			return
+		}
+		s.gitHub(w, r, rest)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -291,15 +328,23 @@ func at(base *url.URL, path string) *url.URL {
 
 // fetch asks u with method, following the allowed redirects; accept, when set, is the request's Accept header.
 func (s *Server) fetch(ctx context.Context, method string, u *url.URL, accept string) (*http.Response, error) {
+	return fetchWith(ctx, s.client, method, u, accept)
+}
+
+// userAgent is what every request of the proxy's own names itself.
+const userAgent = "emu-goproxy"
+
+// fetchWith is fetch through c, whose redirect rule applies.
+func fetchWith(ctx context.Context, c *http.Client, method string, u *url.URL, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "emu-goproxy")
+	req.Header.Set("User-Agent", userAgent)
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	return s.client.Do(req)
+	return c.Do(req)
 }
 
 // failure is the answer to a request whose upstream fetch failed.
@@ -333,19 +378,24 @@ func upstreamError(w http.ResponseWriter, resp *http.Response, err error) {
 	upstreamFailure(resp, err).write(w)
 }
 
-// acquire takes one of the maxFills slots, waiting up to queueWait; the caller calls the returned func to free it.
-// nil means the request was refused (503) or its client left, and the failure is the answer.
+// acquire takes one of the maxFills slots, waiting up to queueWait (see the function acquire).
 func (s *Server) acquire(ctx context.Context) (release func(), refused *failure) {
-	free := func() { <-s.slots }
+	return acquire(ctx, s.slots, s.queueWait)
+}
+
+// acquire takes one of slots, waiting up to wait; the caller calls the returned func to free it. nil means the request
+// was refused (503) or its client left, and the failure is the answer.
+func acquire(ctx context.Context, slots chan struct{}, wait time.Duration) (release func(), refused *failure) {
+	free := func() { <-slots }
 	select {
-	case s.slots <- struct{}{}:
+	case slots <- struct{}{}:
 		return free, nil
 	default:
 	}
-	t := time.NewTimer(s.queueWait)
+	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
-	case s.slots <- struct{}{}:
+	case slots <- struct{}{}:
 		return free, nil
 	case <-t.C:
 	case <-ctx.Done():
@@ -353,10 +403,15 @@ func (s *Server) acquire(ctx context.Context) (release func(), refused *failure)
 	return nil, &failure{http.StatusServiceUnavailable, "proxy busy"}
 }
 
-// pass streams u's answer, at most limit bytes, without caching it. An upstream that fails after the headers went out,
-// or an answer over limit, aborts the connection, as rewritten does.
+// pass streams u's answer, at most limit bytes, without caching it.
 func (s *Server) pass(w http.ResponseWriter, r *http.Request, u *url.URL, limit int64) {
 	resp, err := s.fetch(r.Context(), r.Method, u, "")
+	relay(w, resp, err, limit)
+}
+
+// relay streams an upstream's answer, at most limit bytes, and closes it. An upstream that fails after the headers went
+// out, or an answer over limit, aborts the connection, as rewritten does.
+func relay(w http.ResponseWriter, resp *http.Response, err error, limit int64) {
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()
 	}
@@ -396,7 +451,12 @@ func contentType(kind string) string {
 
 // cached serves the cache file p, fetching it from u first on a miss (at most limit bytes), as ctype.
 func (s *Server) cached(w http.ResponseWriter, r *http.Request, p string, u *url.URL, ctype string, limit int64) {
-	f, ok := s.openFilled(w, r, p, func(ctx context.Context) *failure { return s.fill(ctx, u, p, limit) })
+	s.serveCached(w, r, p, ctype, func(ctx context.Context) *failure { return s.fill(ctx, u, p, limit) })
+}
+
+// serveCached serves the cache file p, having fill fill it first on a miss, as ctype.
+func (s *Server) serveCached(w http.ResponseWriter, r *http.Request, p, ctype string, fill func(context.Context) *failure) {
+	f, ok := s.openFilled(w, r, p, fill)
 	if !ok {
 		return
 	}

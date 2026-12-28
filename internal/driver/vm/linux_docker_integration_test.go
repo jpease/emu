@@ -73,7 +73,7 @@ func (x *vmIT) dockerRepo(name string) (repo.Path, repo.Slug) {
 
 // dockerEgressScript is what a nested container checks, with busybox: a compose service's name ($1, when given)
 // resolves, but no external name does; no direct connection; and the proxy the docker CLI's proxies setting names
-// answers CONNECT github.com with 200 (a dev session's list).
+// answers CONNECT static.rust-lang.org with 200 (a dev session's list).
 const dockerEgressScript = `set -u
 if [ -n "${1:-}" ]; then nslookup "$1" >/dev/null 2>&1 || { echo "nested: no service DNS for $1"; exit 1; }; fi
 if timeout 5 nslookup example.com >/dev/null 2>&1; then echo "nested: external DNS"; exit 1; fi
@@ -82,8 +82,8 @@ hp=${HTTPS_PROXY:-}
 hp=${hp#http://}
 hp=${hp%/}
 [ -n "$hp" ] || { echo "nested: no proxy setting"; exit 1; }
-line=$(printf 'CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n' | nc -w 5 "${hp%:*}" "${hp##*:}" | head -1)
-case "$line" in *" 200 "*) ;; *) echo "nested: CONNECT github.com through $hp: $line"; exit 1 ;; esac
+line=$(printf 'CONNECT static.rust-lang.org:443 HTTP/1.1\r\nHost: static.rust-lang.org:443\r\n\r\n' | nc -w 5 "${hp%:*}" "${hp##*:}" | head -1)
+case "$line" in *" 200 "*) ;; *) echo "nested: CONNECT static.rust-lang.org through $hp: $line"; exit 1 ;; esac
 echo nested-egress-ok
 `
 
@@ -216,7 +216,8 @@ docker build -q -t emu-it-scratch /tmp/b >/dev/null`))
 // dockerRouteScript runs in a dev session with Docker, whose loopback holds the tunnel to the proxy VM's image route
 // (guestImageMirror): the route answers the registry API's root and a manifest by tag, refuses every method but GET
 // and HEAD (405), and every path but manifests and blobs (404): nothing pushes through it or lists the registry. A
-// CONNECT to the registry host through the session's proxy gets 403 (D-430), one to GitHub, on the dev list, 200.
+// CONNECT to the registry host through the session's proxy gets 403 (D-430), one to static.rust-lang.org, on the dev list, 200,
+// and one to GitHub 403.
 var dockerRouteScript = `set -u
 base=http://` + guestImageMirror + `
 code() { curl -s -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 30 "$@"; }
@@ -230,7 +231,8 @@ want "DELETE manifest" "$(code -X DELETE $base/v2/library/busybox/manifests/emu-
 want "GET catalog" "$(code $base/v2/_catalog)" 404
 want "GET tag list" "$(code $base/v2/library/busybox/tags/list)" 404
 want "CONNECT registry" "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://registry-1.docker.io/v2/ || true)" 403
-want "CONNECT github.com" "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com/ || true)" 200
+want "CONNECT static.rust-lang.org" "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://static.rust-lang.org/ || true)" 200
+want "CONNECT github.com" "$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com/ || true)" 403
 exit $bad
 `
 

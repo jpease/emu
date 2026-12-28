@@ -1,4 +1,5 @@
 *
 !cmd/emu-goproxy/
 !internal/goproxy/
+!internal/keyproxy/
 **/*_test.go

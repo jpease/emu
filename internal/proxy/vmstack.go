@@ -21,7 +21,7 @@ import (
 // in a Linux VM of its own for both VM routes' sessions: the same squid.conf, allowlists and per-session files, the
 // same Go module proxy, with an override file (VMComposeOverride) and variables (VMComposeEnv) for the guest. Inside
 // the guest every listener is published on the guest's loopback at its container port (the default port base), and
-// the host reaches every VM slot's listeners and the Go module proxy's two ports through the proxy VM's relay.
+// the host reaches every VM slot's listeners and the Go module proxy's three ports through the proxy VM's relay.
 
 // SquidImage is the image the proxy service of compose names, which carries its pinned digest: the line `image: REF`
 // of the service `proxy` under `services:`.
@@ -50,8 +50,8 @@ func SquidImage(compose string) (string, error) {
 
 // VMRelayPorts are the guest loopback ports the proxy VM's relay forwards to the host (container ports, published at
 // the default base inside the guest): every VM slot's VM listeners and its verify listener, the macOS slots' and the
-// Linux slots' (D-511), the Go module proxy's port and its image route's. The keys and mcp listeners are not among
-// them: only the forwarders in the proxy VM leave through those.
+// Linux slots' (D-511), the Go module proxy's ports without and with GitHub (D-711), and its image route's. The keys
+// and mcp listeners are not among them: only the forwarders in the proxy VM leave through those.
 func VMRelayPorts() []int {
 	var ports []int
 	for s := range VMSlots {
@@ -62,7 +62,7 @@ func VMRelayPorts() []int {
 		}
 		ports = append(ports, VMVerifyListener(s).Port)
 	}
-	return append(ports, goproxy.Port, goproxy.ImagePort)
+	return append(ports, goproxy.Port, goproxy.GitHubPort, goproxy.ImagePort)
 }
 
 // VMEgressSubnet is the proxy VM's egress network (compose's egress) inside the guest, and VMSquidAddress the proxy
@@ -103,8 +103,8 @@ func CheckVMEgress(ps Pools) error {
 // VMComposeOverride is the proxy VM's override of compose.yaml: the proxy runs the guest's copy of its image (squid, a
 // local tag: the guest's Docker holds no registry digest for it) and is never pulled, resolves names through the
 // egress network's gateway (the guest's filter sends that DNS to emu's relay, D-462) and has the fixed VMSquidAddress
-// on the egress network, whose subnet is VMEgressSubnet; the Go module proxy's image route is published on the guest's loopback too,
-// for the relay.
+// on the egress network, whose subnet is VMEgressSubnet; the Go module proxy also listens on
+// goproxy.GitHubPort, and that port and its image route's are published on the guest's loopback for the relay.
 func VMComposeOverride(squid string) string {
 	return "# Written by emu for its proxy VM (DECISIONS D-462); compose.yaml is emu's own, unchanged.\n" +
 		"services:\n" +
@@ -117,7 +117,9 @@ func VMComposeOverride(squid string) string {
 		"      egress:\n" +
 		"        ipv4_address: " + VMSquidAddress.String() + "\n" +
 		"  goproxy:\n" +
+		"    command: [\"--github-port\", \"" + strconv.Itoa(goproxy.GitHubPort) + "\"]\n" +
 		"    ports:\n" +
+		"      - \"127.0.0.1:" + strconv.Itoa(goproxy.GitHubPort) + ":" + strconv.Itoa(goproxy.GitHubPort) + "\"\n" +
 		"      - \"127.0.0.1:" + strconv.Itoa(goproxy.ImagePort) + ":" + strconv.Itoa(goproxy.ImagePort) + "\"\n" +
 		"networks:\n" +
 		"  egress:\n" +

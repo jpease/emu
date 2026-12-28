@@ -48,9 +48,10 @@ On a Linux host `emu build` pulls and builds in the host's Docker. On macOS it n
 - It builds any other image (`--local`, changed sources, an extension) in a throwaway build VM cloned from the build
   bundle `emu vm golden linux` keeps, one per `emu build`.
 - The build VM reaches the network only through the proxy VM: the dev profile's allowlists, plus the Debian archive
-  (`deb.debian.org`, `security.debian.org`). An extension adds the hosts its own build needs in a `build-hosts` file
-  beside its Dockerfile, one exact hostname per line, `#` for comments; a registry host is refused. `emu build` names
-  them. Sessions never get the Debian archive or a build host from emu.
+  (`deb.debian.org`, `security.debian.org`) and GitHub's download hosts (`github.com`, `codeload.github.com`,
+  `raw.githubusercontent.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`). An extension
+  adds the hosts its own build needs in a `build-hosts` file beside its Dockerfile, one exact hostname per line, `#` for
+  comments; a registry host is refused. `emu build` names them. Sessions never get any of these hosts from emu.
 - Every image a `FROM` or `--from` names is pulled on the host by digest and loaded into the build VM, which pulls none.
   One with no digest is refused.
 - The helper images build first with no network at all, because the proxy VM runs them. So any `emu build` first makes

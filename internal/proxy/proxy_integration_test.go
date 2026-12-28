@@ -245,7 +245,8 @@ func TestVMListenersPerTool(t *testing.T) {
 		{"vm0-llm-claude", ports[0], "github.com", "403"},
 		{"vm0-llm-claude-held", ports[1], "api.anthropic.com", "403"},
 		{"vm0-llm-claude-held", ports[1], "platform.claude.com", "200"},
-		{"vm0-dev-shell", ports[2], "github.com", "200"},
+		{"vm0-dev-shell", ports[2], "static.rust-lang.org", "200"},
+		{"vm0-dev-shell", ports[2], "github.com", "403"},
 		{"vm0-dev-shell", ports[2], "api.anthropic.com", "403"},
 		{"vm0-dev-shell", ports[2], "chatgpt.com", "403"},
 		{"keys", ports[3], "api.anthropic.com", "200"},
@@ -280,8 +281,8 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+port, "https://"+host+"/").Output()
 		return strings.TrimSpace(string(out))
 	}
-	if got := connectCode("github.com"); got != "200" {
-		t.Fatalf("control failed (offline?): CONNECT github.com through vm0-dev-shell got %q", got)
+	if got := connectCode("static.rust-lang.org"); got != "200" {
+		t.Fatalf("control failed (offline?): CONNECT static.rust-lang.org through vm0-dev-shell got %q", got)
 	}
 	out, err := exec.Command("docker", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}", name).Output()
 	gw, perr := netip.ParseAddr(strings.TrimSpace(strings.SplitN(strings.TrimSpace(string(out)), " ", 2)[0]))
@@ -295,7 +296,7 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
-	if _, err := conn.Write([]byte("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n")); err != nil {
+	if _, err := conn.Write([]byte("CONNECT static.rust-lang.org:443 HTTP/1.1\r\nHost: static.rust-lang.org:443\r\n\r\n")); err != nil {
 		t.Fatal(err)
 	}
 	br := bufio.NewReader(conn)
@@ -303,7 +304,7 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("CONNECT: %v %v", resp, err)
 	}
-	tlsConn := tls.Client(&bufferedConn{Conn: conn, r: br}, &tls.Config{ServerName: "github.com"})
+	tlsConn := tls.Client(&bufferedConn{Conn: conn, r: br}, &tls.Config{ServerName: "static.rust-lang.org"})
 	if err := tlsConn.Handshake(); err != nil {
 		t.Fatalf("TLS through the tunnel: %v", err)
 	}
@@ -332,7 +333,7 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 	}
 	waitFor("example.com", "200")
 	// The old tunnel still carries a request and its answer.
-	if _, err := tlsConn.Write([]byte("HEAD / HTTP/1.1\r\nHost: github.com\r\nConnection: close\r\n\r\n")); err != nil {
+	if _, err := tlsConn.Write([]byte("HEAD / HTTP/1.1\r\nHost: static.rust-lang.org\r\nConnection: close\r\n\r\n")); err != nil {
 		t.Fatalf("writing through the tunnel after the reconfigure: %v", err)
 	}
 	if resp, err := http.ReadResponse(bufio.NewReader(tlsConn), &http.Request{Method: http.MethodHead}); err != nil {
@@ -359,8 +360,8 @@ func TestSlotHostsPerSlot(t *testing.T) {
 		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+port, "https://"+host+"/").Output()
 		return strings.TrimSpace(string(out))
 	}
-	if got := connectCode(ports[1], "github.com"); got != "200" {
-		t.Fatalf("control failed (offline?): CONNECT github.com through vm1-dev-shell got %q", got)
+	if got := connectCode(ports[1], "static.rust-lang.org"); got != "200" {
+		t.Fatalf("control failed (offline?): CONNECT static.rust-lang.org through vm1-dev-shell got %q", got)
 	}
 	h := slotHosts{dir: sessionsDirOf(dir), lock: func(context.Context) (func(), error) { return func() {}, nil },
 		reconfigure: func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }}
@@ -410,7 +411,7 @@ type bufferedConn struct {
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // A macOS VM verify run's verify_allow hosts (D-191) reach its slot's verify listener alone: the listed host passes
-// there, an unlisted one (GitHub, which every dev listener allows) is refused there, and the slot's session listeners do
+// there, an unlisted one (static.rust-lang.org, which every dev listener allows) is refused there, and the slot's session listeners do
 // not get the listed host. Without an entry the verify listener allows nothing.
 func TestVerifyListenerAllowsItsHostsAlone(t *testing.T) {
 	shell := ClassOf(tool.ToolShell, false)
@@ -419,11 +420,11 @@ func TestVerifyListenerAllowsItsHostsAlone(t *testing.T) {
 		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+port, "https://"+host+"/").Output()
 		return strings.TrimSpace(string(out))
 	}
-	if got := connectCode(ports[1], "github.com"); got != "200" {
-		t.Fatalf("control failed (offline?): CONNECT github.com through vm0-dev-shell got %q", got)
+	if got := connectCode(ports[1], "static.rust-lang.org"); got != "200" {
+		t.Fatalf("control failed (offline?): CONNECT static.rust-lang.org through vm0-dev-shell got %q", got)
 	}
-	if got := connectCode(ports[0], "github.com"); got != "403" {
-		t.Errorf("the verify listener without an entry: CONNECT github.com got %q, want 403", got)
+	if got := connectCode(ports[0], "static.rust-lang.org"); got != "403" {
+		t.Errorf("the verify listener without an entry: CONNECT static.rust-lang.org got %q, want 403", got)
 	}
 	h := slotHosts{dir: sessionsDirOf(dir), lock: func(context.Context) (func(), error) { return func() {}, nil },
 		reconfigure: func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }}
@@ -431,7 +432,7 @@ func TestVerifyListenerAllowsItsHostsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ port, host, want string }{
-		{ports[0], "example.com", "200"}, {ports[0], "github.com", "403"}, {ports[1], "example.com", "403"},
+		{ports[0], "example.com", "200"}, {ports[0], "static.rust-lang.org", "403"}, {ports[1], "example.com", "403"},
 	} {
 		got := connectCode(tc.port, tc.host)
 		for deadline := time.Now().Add(20 * time.Second); got != tc.want && time.Now().Before(deadline); got = connectCode(tc.port, tc.host) {

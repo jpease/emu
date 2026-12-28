@@ -290,8 +290,8 @@ type provisionForwards struct{ proxy, registry string }
 // proxy VM ready (D-511). Through them the package installs, the agent CLIs' among them, reach npm, PyPI and the Go
 // module proxy only via emu's registry proxy, as a dev session does (D-117): the guest has no DNS. One goes to the
 // relay's socket for the slot's dev profile VM listener for a tool-less (shell) session, which reaches the dev hosts
-// and no registry or vendor host, for anything else an install fetches (a git dependency, an allowed install script's
-// download). The other goes to the registry proxy's, as a dev session's tunnel has them. A repo's hosts that a killed
+// and no registry or vendor host, for anything else an install fetches (an allowed install script's download). The
+// other goes to the registry proxy's port without GitHub (goproxy.PortFor), so an install that needs GitHub fails. A repo's hosts that a killed
 // session left on the slot's listeners are dropped first (D-188).
 func (e *env) packageForwards(ctx context.Context, slot int) (provisionForwards, error) {
 	d := New(e.c)
@@ -306,16 +306,21 @@ func (e *env) packageForwards(ctx context.Context, slot int) (provisionForwards,
 	if err := proxy.EndSlotHosts(ctx, e.c, slot, pv.reconfigure); err != nil {
 		return provisionForwards{}, err
 	}
-	web := proxy.VMListener(slot, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)).Port
-	return provisionForwards{proxy: guestPort + ":" + pv.sock(web), registry: guestGoProxy + ":" + pv.sock(goproxy.Port)}, nil
+	return pv.provisionForwards(slot), nil
 }
 
-// provisionRegistry is the registry settings provisioning's npm and pip installs run with, as NAME=VALUE: a dev
-// session's (driver.RegistryEnv), pointing at the guest's end of the tunnel's forward to the registry proxy, so they
+// provisionForwards are packageForwards' forwards to p's relay from VM slot slot.
+func (p proxyVM) provisionForwards(slot int) provisionForwards {
+	web := proxy.VMListener(slot, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)).Port
+	return provisionForwards{proxy: guestPort + ":" + p.sock(web), registry: guestGoProxy + ":" + p.sock(goproxy.PortFor(false))}
+}
+
+// provisionRegistry is the registry settings provisioning's npm and pip installs run with, as NAME=VALUE:
+// driver.PackageEnv, pointing at the guest's end of the tunnel's forward to the registry proxy, so they
 // never name the host's port. provision.sh takes them as --env words into _emu-build's environment only: none is
 // written into the golden.
 func provisionRegistry() []string {
-	return driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL)
+	return driver.PackageEnv(goproxyURL)
 }
 
 // envArgs are provision.sh's --env NAME=VALUE words for settings.

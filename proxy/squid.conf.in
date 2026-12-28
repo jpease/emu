@@ -11,8 +11,8 @@
 #   3170 "vm0-verify", 3171 "vm1-verify": a macOS VM verify run's tunnel, one per VM slot, published only, for a repo
 #        whose policy sets verify_allow (D-191). No class rule names them: they allow the slot's own verify hosts alone.
 #   3151 "goproxy": emu's Go module proxy (emu-goproxy, #237), from its own network (the first /28 of the dev pool's
-#        second-to-last slice), never published. Its allowlist is proxy.golang.org, sum.golang.org and
-#        storage.googleapis.com (allow-goproxy.txt); no session may use it, and that network may use no other listener.
+#        second-to-last slice), never published. Its allowlist is that proxy's upstream hosts: the
+#        module proxy's, the registries' and GitHub's (allow-goproxy.txt); no session may use it, and that network may use no other listener.
 #        Dev sessions reach the Go modules through emu-goproxy, so storage.googleapis.com, which takes uploads, is on no
 #        session's list.
 # A session's class is its tool, and whether the key forwarder holds its key (#186): it reaches its own vendor's hosts

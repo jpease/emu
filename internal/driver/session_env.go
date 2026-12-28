@@ -71,9 +71,9 @@ func RegistryBanner(n proxy.NetProfile, llmRegistry bool) string {
 }
 
 // RegistryEnv is a dev session's package-manager settings, pointing each at emu's proxy at url (the Go module proxy,
-// which also serves npm, PyPI and crates.io read-only): GOPROXY (then direct, which reaches GitHub through
-// the dev listener for a module the public proxy lacks), npm's, pnpm's (npm_config_registry for pnpm 10 and earlier, pnpm_config_registry for 11), yarn's and bun's registry, and pip's and uv's
-// index. A variable the repo's policy env sets wins, so `GOPROXY = "direct"` keeps working. An llm session gets none,
+// which also serves npm, PyPI and crates.io read-only): GOPROXY (then direct, which is git, and so GitHub through the
+// proxy, for a module the public proxy lacks), npm's, pnpm's (npm_config_registry for pnpm 10 and earlier, pnpm_config_registry for 11), yarn's and bun's registry, and pip's and uv's
+// index, then the settings that take GitHub downloads there (gitHubVars). A variable the repo's policy env sets wins, so `GOPROXY = "direct"` keeps working. An llm session gets none,
 // as it cannot reach the proxy, or with llm_registry the settings of a run with no web proxy (offlineRegistryEnv).
 // GOSUMDB stays the default, sum.golang.org, which the go command then asks through the proxy (no session reaches it
 // directly). Cargo takes its source replacement from a config file, not a variable
@@ -83,15 +83,19 @@ func RegistryBanner(n proxy.NetProfile, llmRegistry bool) string {
 func RegistryEnv(o *RunOptions, url string) []string {
 	switch {
 	case o.Net == proxy.NetDev:
-		return unlessPolicyEnv(o, registryVars(url))
+		return unlessPolicyEnv(o, append(registryVars(url), gitHubVars(url)...))
 	case o.HasRegistry():
 		return offlineRegistryEnv(o, url)
 	}
 	return nil
 }
 
+// PackageEnv is the package managers' settings for emu's proxy at url, for a run that has the registries there and no
+// GitHub route: an image build and a golden's provisioning.
+func PackageEnv(url string) []string { return registryVars(url) }
+
 // offlineRegistryEnv is a verify run's settings (VerifyRegistryEnv) for a run that has the registry proxy at url and no
-// other way to a package: GOPROXY goes without direct, which is git over the web proxy.
+// other way to a package: GOPROXY goes without direct, which is git from GitHub.
 func offlineRegistryEnv(o *RunOptions, url string) []string {
 	env := VerifyRegistryEnv(PolicyEnv(o.Env), url)
 	for i, kv := range env {
@@ -119,21 +123,29 @@ func VerifyRegistryEnv(policyEnv []string, url string) []string {
 // SessionVerifyEnv is how the session's emu-verify changes the environment of the policy command (D-145), as the lines
 // of wsscript.VerifyEnvFile: NAME=value sets a variable and NAME unsets it. The command gets the import run's registry
 // settings for emu's proxy at url, on either profile, and GOPROXY without direct, which reaches GitHub in a session
-// (offlineRegistryEnv). Without verify_allow the import run has no web proxy, so the session's variables for it go. A
+// (offlineRegistryEnv). The session's git settings and its GitHub settings go, since the import run has neither: git and
+// the downloaders would reach GitHub through the proxy. Without verify_allow the import run has no web proxy, so the session's variables for it go. A
 // process can set them again: this is advice, and the session's network is unchanged.
 func SessionVerifyEnv(o *RunOptions, url string) []string {
 	var out []string
 	if len(o.VerifyAllow) == 0 {
 		out = slices.Clone(webProxyEnv)
 	}
-	return append(out, offlineRegistryEnv(o, url)...)
+	names := []string{"GIT_CONFIG_COUNT"}
+	for _, kv := range gitHubVars(url) {
+		name, _, _ := strings.Cut(kv, "=")
+		names = append(names, name)
+	}
+	return slices.Concat(out, unlessPolicyEnv(o, names), offlineRegistryEnv(o, url))
 }
 
 // GitConfigEnv is the session's git settings as GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n, which git
 // applies after every config file, so an edit to the repo's .git/config does not replace them: with the registry proxy
 // (HasRegistry) the uv.lock attributes file and clean filter for it at url (D-118), then core.hooksPath at hooks, the
 // route's read-only directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133), then
-// creds, the settings that send git to the held git credentials (GitCredentialConfig). As with RegistryEnv, a variable
+// creds, the settings that send git to the held git credentials (GitCredentialConfig), then on dev those that send every
+// other GitHub address to the proxy (gitHubConfig). git takes the longest match, and the first of two as long, so a
+// credential wins for its declared paths. As with RegistryEnv, a variable
 // the repo's policy env sets wins. None when none applies.
 func GitConfigEnv(o *RunOptions, url, hooks string, creds [][2]string) []string {
 	var kv [][2]string
@@ -144,6 +156,9 @@ func GitConfigEnv(o *RunOptions, url, hooks string, creds [][2]string) []string 
 		kv = append(kv, [2]string{"core.hooksPath", hooks})
 	}
 	kv = append(kv, creds...)
+	if o.Net == proxy.NetDev {
+		kv = append(kv, gitHubConfig(url)...)
+	}
 	if len(kv) == 0 {
 		return nil
 	}
@@ -194,11 +209,35 @@ func registryVars(url string) []string {
 	}
 }
 
+// gitHubURL is where the proxy at url serves github.com (D-710).
+func gitHubURL(url string) string { return url + "/github/" }
+
+// gitHubConfig is the git configuration that fetches github.com's repositories through the proxy at url, for each form a
+// manifest or a remote writes the address in. git-lfs reads it too.
+func gitHubConfig(url string) [][2]string {
+	key := "url." + gitHubURL(url) + ".insteadOf"
+	return [][2]string{{key, "https://github.com/"}, {key, "ssh://git@github.com/"}, {key, "git@github.com:"}}
+}
+
+// gitHubVars are the settings that take the downloads of GitHub files through the proxy at url: cargo fetches with the git
+// command, so a release whose built-in client reads no git settings from the environment follows them too; uv gets its Python builds, and mise
+// what it downloads from github.com and raw.githubusercontent.com. EMU_GITHUB_URL is the address for a download a person
+// or an agent writes out.
+func gitHubVars(url string) []string {
+	return []string{
+		"EMU_GITHUB_URL=" + strings.TrimSuffix(gitHubURL(url), "/"),
+		"CARGO_NET_GIT_FETCH_WITH_CLI=true",
+		"UV_PYTHON_INSTALL_MIRROR=" + gitHubURL(url) + "astral-sh/python-build-standalone/releases/download",
+		`MISE_URL_REPLACEMENTS={"regex:^https://github\\.com/":"` + gitHubURL(url) +
+			`","regex:^https://raw\\.githubusercontent\\.com/([^/]+/[^/]+)/":"` + gitHubURL(url) + `$1/raw/"}`,
+	}
+}
+
 // RegistryVar reports whether name is one of a dev session's RegistryEnv variables or one GitConfigEnv may set, which a
 // repo's policy env replaces.
 func RegistryVar(name string) bool {
 	return name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") ||
-		slices.ContainsFunc(registryVars("http://x"), func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
+		slices.ContainsFunc(append(registryVars("http://x"), gitHubVars("http://x")...), func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
 }
 
 // ReadPathRecord reads a host-side record of the context paths a refresh copied into a clone, one per line; none

@@ -161,3 +161,14 @@ func RegistryHostError(h Host) error {
 	}
 	return fmt.Errorf("%s is a registry host; a repo table may not list it\n  sessions reach it through emu's read-only registry proxy", h)
 }
+
+// gitHubHosts are GitHub's hosts, which the registry proxy reads for dev sessions (D-710). Unlike a registry host, the
+// owner may list one: the tools that connect to it themselves then work, and a session can push there.
+var gitHubHosts = []Host{goproxy.GitHubHost, goproxy.GitHubArchiveHost, goproxy.GitHubRawHost, goproxy.GitHubObjectsHost,
+	goproxy.GitHubReleaseAssetsHost, goproxy.GitHubMediaHost, goproxy.GitHubCloudHost, goproxy.GitHubCloudS3Host}
+
+// IsGitHub reports whether h is one of GitHub's hosts that dev sessions read through the registry proxy.
+func IsGitHub(h Host) bool { return slices.Contains(gitHubHosts, h) }
+
+// GitHubNote is what a person who finds GitHub refused should know.
+const GitHubNote = "dev reads GitHub through emu's registry proxy, which forwards no push"

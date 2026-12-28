@@ -304,6 +304,9 @@ func toolRow(c *config.Config, p *policy.Policy, root string, n proxy.NetProfile
 	default:
 		row.Source, row.Entry = "", ""
 		row.Detail = fmt.Sprintf("no entry in the %s allowlists of %s sessions", n, t)
+		if n == proxy.NetDev && proxy.IsGitHub(host) {
+			row.Detail += "; " + proxy.GitHubNote
+		}
 	}
 	return row, nil
 }
@@ -482,11 +485,15 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 // wording is run's question, what a refusal says it was doing and the command that reviews the host, for key in the
 // policy file at path. tableOf is the repo whose table gets the host, "" for the global lists.
 func (o deniedAllowCommand) wording(key, path, tableOf string) (question, doing, review string) {
+	reach := "will be able to reach it."
+	if proxy.IsGitHub(o.host) {
+		reach = "will be able to reach it, and to push there with any token they find."
+	}
 	review = fmt.Sprintf("emu policy check %s --net %s", o.host, o.net)
 	if tableOf == "" {
-		return fmt.Sprintf("Add %s to %s in %s? The sessions on the %s profile will be able to reach it.", o.host, key, path, o.net),
+		return fmt.Sprintf("Add %s to %s in %s? The sessions on the %s profile %s", o.host, key, path, o.net, reach),
 			fmt.Sprintf("adding %s to %s", o.host, key), review
 	}
-	return fmt.Sprintf("Add %s to %s of the [repo] table of %s in %s? That repo's sessions on the %s profile will be able to reach it.", o.host, key, tableOf, path, o.net),
+	return fmt.Sprintf("Add %s to %s of the [repo] table of %s in %s? That repo's sessions on the %s profile %s", o.host, key, tableOf, path, o.net, reach),
 		fmt.Sprintf("adding %s to %s of %s", o.host, key, tableOf), review + " --repo " + sys.ShellQuote(o.root)
 }

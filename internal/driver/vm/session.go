@@ -1017,7 +1017,8 @@ func (s *session) endSlotHosts(ctx context.Context) {
 // through the relay's socket for it on the host, and nothing else out (design 5.2, #186, D-188, D-463, D-511): the
 // guest cannot change the slot, profile or class, and egress ends with this ssh. With a held key it also forwards the
 // guest's guestKeys to the key forwarder's socket, and with hasRegistry the guest's guestGoProxy to the Go module
-// proxy; a dev session with Docker also gets its guestImageMirror forwarded to the proxy's image route (D-471). The
+// proxy; a dev session with Docker also gets its guestImageMirror forwarded to the proxy's image route (D-471).
+// Only a dev session's guestGoProxy ends on the Go module proxy's port with GitHub (goproxy.PortFor, D-711). The
 // same ssh forwards the session's published ports in, from its host address only (#108), so they close with it at the
 // session's end. A verify run's tunnel (registryOnly) forwards the guest's guestGoProxy
 // (with verify_docker its guestImageMirror too) and, when the run has verify_allow hosts (D-191), its guestPort to the
@@ -1072,7 +1073,7 @@ func (s *session) proxyForwards(to func(guest string, port int) string) sshMode 
 		m.mcp = mcpForward(s.mcp.sock)
 	}
 	if s.p.hasRegistry() {
-		m.goproxy = to(guestGoProxy, goproxy.Port)
+		m.goproxy = to(guestGoProxy, goproxy.PortFor(s.p.net == proxy.NetDev))
 	}
 	return m
 }

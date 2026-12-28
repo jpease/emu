@@ -33,14 +33,14 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-706
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-705
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640
@@ -475,6 +475,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   requested name, listed or not, to the proxy's resolver, which has external DNS, and a session could send data out in
   the name's labels. With this order, only a name already on the source's list is looked up, and one that resolves to
   a private address is still refused. `TestSquidConfDstOnlyAfterAllowlist` pins the order.
+- **Amended (#442):** `dev` no longer adds GitHub. Sessions read it through the registry proxy, which forwards no push
+  (D-710). `dev` stays the default.
 
 ### No credentials and no git remote in the workspace {#D-020}
 
@@ -3372,6 +3374,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - One proxy per session: the cache would not be shared, and each session would start another container.
   - Serving private modules: they never reach a proxy.
   - Caching the version list, `@latest` or the checksum database: they change upstream.
+- **Amended (#442):** `direct` reaches GitHub through the proxy's GitHub route (D-710), as no session's list has
+  github.com.
 
 ### `emu denied` hides the macOS VM's background traffic by default and attributes the rest by time (#238) {#D-112}
 
@@ -3582,6 +3586,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#64):** the same container serves container images read-only, on a listener of its own whose root is
   `/v2/` (D-430), with its own token handling (D-431) and digest-checked cache (D-432).
 - **Amended (#474):** an `llm` session of a repo with `llm_registry = true` has the registries too (D-641).
+- **Amended (#442):** the same container serves GitHub read-only to dev sessions (D-710). Golden provisioning gets the
+  port without it, and no GitHub from the web proxy either (D-711).
 
 ### uv.lock goes through a git clean filter in dev sessions; proxy URLs stop the import (#243) {#D-118}
 
@@ -4376,6 +4382,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the host (D-476).
 - **Amended (#468):** the command starts with the import run's registry settings, and with no web proxy unless the repo
   sets `verify_allow` (D-630). The session's network stays reachable to a process that sets the proxy again.
+- **Amended (#442):** the command also starts without the session's git and GitHub settings (D-711).
 
 ### The task control surface is `emu host serve` behind one owner-only socket, with the thin MCP front `emu-taskctl` (#259, #261, #268) {#D-146}
 
@@ -5766,6 +5773,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#111):** a `verify_docker` run on the Linux VM route also reaches the registry proxy's read-only image
   route (D-430), as its engine's mirror and its only image source (D-473). The run key gains `verify_docker` and the
   engine's sources, so an earlier result runs again once.
+- **Amended (#442):** the proxy has a GitHub route, which refuses a verify run (D-711). A git dependency still fails
+  there.
 
 ### A repo's own `allow_dev` and `allow_llm` reach its container sessions alone, by per-session ACLs (#17) {#D-182}
 
@@ -7880,6 +7889,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#111):** a Linux VM session's or verify run's Docker engine pulls through the route as its registry
   mirror (D-471). It reaches the proxy VM's route through the relay's socket for port 3248 (D-463), so the port stays
   unpublished on the host.
+- **Amended (#442):** a third port serves GitHub in the proxy VM (D-711).
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 
@@ -8809,6 +8819,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   unknown key does (`unknown key(s) linux_route`). No release ever had the key. It existed only on `main` between 0.4.0
   and 0.5.0 (D-400), so the tailored message and its upgrade step in `docs/install.md` helped no one who upgrades from a
   release.
+- **Amended (#442):** the build VM's slot also gets GitHub's download hosts (D-713).
 
 ### Tasks have no ordering: a task that needs another's work starts after the owner lands it (#209) {#D-520}
 
@@ -10405,6 +10416,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** with `verify_allow` the command reaches every host of the session, and with GitHub listed there a Go
   module the registry proxy lacks fails in the session and can pass at import.
 - **Rejected:** the registry proxy for `llm` sessions. That is a policy choice about `llm` egress of its own.
+- **Amended (#442):** the session's git and GitHub settings are dropped too, with `verify_allow` or without (D-711).
 
 ### A session's clone commits as `agent` (#448) {#D-631}
 
@@ -10456,6 +10468,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   module it does not hold.
 - **Rejected:** filling HOME on the host from the lockfile before the session. It opens no path out, but the agent could
   not add a dependency.
+- **Amended (#442):** the registry proxy also reads GitHub, for dev sessions only. It refuses an `llm` session (D-711).
 
 ### The session image has node's headers, so native npm addons compile with no download (#464) {#D-642}
 
@@ -10559,6 +10572,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `insteadOf` matches a prefix, so a repository whose name continues a declared one goes to the forwarder and is
     refused.
 - **Rejected:** a credential helper in the session. It would hand the token to the agent.
+- **Amended (#442):** the registry proxy's GitHub route uses the same code for the two requests (`keyproxy.GitFetch`). A
+  credential's paths win over it (D-710).
 
 ### The first attended run offers to seed the owner's instructions (#457) {#D-661}
 
@@ -10690,3 +10705,72 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   default stays 6 GiB.
 - **Rejected:** a higher default cap on small hosts. It takes the memory from the host.
 
+### dev sessions read GitHub through the registry proxy, and no session can push there (#442; D-019 and D-111 amended) {#D-710}
+
+- **Decision (owner):** `emu-goproxy` serves github.com read-only under `/github/OWNER/REPO/`, and GitHub's hosts leave
+  `allow-dev.txt`.
+  - It passes the ref advertisement and the pack request of `git-upload-pack`, and GET or HEAD for archives, raw files,
+    release assets and Git LFS downloads (D-712).
+  - It refuses `git-receive-pack`, the API and every other method and path, and says that dev reads GitHub only.
+  - It follows GitHub's redirects itself, to a fixed list of hosts. A session never names one.
+- **Decision (implementer):**
+  - The two git requests go through `keyproxy.GitFetch`, the code of the git credentials (D-660). The proxy's image
+    compiles that package.
+  - No credential, cookie or trailer of a client goes up. A download request carries nothing of the client's but its
+    path.
+  - A path is checked escaped and unescaped. An escaped slash is allowed, as release tags hold them. A query is refused.
+  - 16 pack requests and 8 downloads run at once. A pack request holds at most 4 MiB until it has been sent.
+  - git gets there by `url.<proxy>/github/.insteadOf` for the three forms of the address, after the credentials'
+    settings. git takes the longest match, and the first of two as long, so a credential wins for its declared paths.
+  - uv, mise and cargo get a setting each, and `EMU_GITHUB_URL` is for downloads written out by hand.
+  - `github.com` is still accepted in `allow_dev`. The question of `emu denied --allow` says that it opens a push.
+- **Reason:** Squid allows by the host of a tunnel, so a session that could fetch from github.com could also push there
+  with a token it found. D-117 closed the same gap for the registries.
+- **Consequence:**
+  - A tool that connects to a GitHub host itself is refused. `docs/reference/allowlist.md` lists the cases.
+  - A session can still encode data in the names it asks for, and GitHub sees them.
+  - The start self-check of a dev session wants `static.rust-lang.org` to pass and `example.invalid` to be refused. It
+    does not try github.com, since `allow_dev` and a build VM (D-713) may name it.
+- **Rejected:**
+  - `llm` as the default profile: a session would have no registry and no GitHub until the owner passes `--net dev`.
+  - Rewriting a CONNECT to github.com: it needs TLS interception, which D-022 rejects.
+
+### Only dev sessions get the GitHub route: by address in the Docker stack, by port in the proxy VM (#442; D-181 and D-641 amended) {#D-711}
+
+- **Decision (implementer):**
+  - In the Docker stack the proxy serves GitHub on its one port to the clients in `EMU_GOPROXY_GITHUB_CLIENTS`, the
+    slices of the dev pool that sessions take. The llm pool and the verify slice are not among them. An empty list
+    serves nobody.
+  - In the proxy VM every tunnel comes from the same address. There the proxy also listens on port 3249, which serves
+    GitHub to every client. A dev session's tunnel ends on it. `goproxy.PortFor` gives every other tunnel port 3150.
+  - Golden provisioning gets port 3150, so its packages can have no git dependency on GitHub.
+  - `emu-verify` drops the session's git and GitHub settings, since the import's run has no GitHub.
+- **Reason:** verify runs and `llm_registry` sessions reach the same container, and D-181 and D-641 give them no GitHub.
+- **Rejected:** a second container (a further image, network membership and health check); a secret in the URL, which a
+  session could pass on.
+
+### Git LFS downloads are answered by the proxy (#442) {#D-712}
+
+- **Decision (implementer):**
+  - git-lfs asks where its objects are with a POST. The proxy answers it itself, with addresses of its own, and sends
+    nothing of that request up. An upload is refused.
+  - When the client downloads an object, the proxy asks GitHub for that one object. The request holds the checked object
+    ID and size only.
+  - It fetches the object from the store GitHub names, when that is `github-cloud.githubusercontent.com` or
+    `github-cloud.s3.amazonaws.com`. It checks the SHA-256 and caches the object under it.
+- **Reason:** the batch request is the only way git-lfs downloads. Forwarding it would put a body the session wrote on
+  GitHub's LFS API, which also takes uploads.
+- **Consequence:** one request to GitHub per object. The two store names come from GitHub's documentation and git-lfs
+  clients; no real LFS download has been run through the route.
+- **Rejected:** passing the request and rewriting the answer.
+
+### A build VM reaches GitHub's download hosts (#442; D-512 amended) {#D-713}
+
+- **Decision (implementer):** `emu build`'s build VM gets `github.com`, `codeload.github.com`,
+  `raw.githubusercontent.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com` on its slot,
+  beside the Debian archive.
+- **Reason:** `image/Dockerfile` and the extension templates download pinned releases from `https://github.com`. The VM
+  runs the owner's Dockerfiles, and holds no credential and no agent.
+- **Consequence:** a Dockerfile's build step could push to GitHub with a token the Dockerfile brings.
+- **Rejected:** the proxy's GitHub route in Dockerfiles. On a Linux host a build has no such proxy, so every Dockerfile
+  would need both addresses.

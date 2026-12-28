@@ -62,7 +62,7 @@ Arguments after -- go to the tool; for shell they are the command to run instead
 
   tool             optional when policy.toml sets tool; a lone argument that is not a tool name is the repo
   repo             the git repository (default: the one containing the current directory)
-  --net llm|dev    egress profile: llm = model APIs only; dev = + registries and GitHub (default dev)
+  --net llm|dev    egress profile: llm = model APIs only; dev = + registries and GitHub, read-only (default dev)
   --mem SIZE       memory (and swap) cap            (default 6g, less under a vm_mem below 8g;
                    a macOS VM takes the policy's mem, at least 4g)
   --shm SIZE       /dev/shm size                    (default 1g; not used on the macOS VM route)

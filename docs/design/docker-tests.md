@@ -229,11 +229,11 @@ What a repo's Docker-backed tests need from whatever serves them, with what the 
 ### 4.1 Actors and what each controls
 
 - **The agent in a session.** It may be prompt-injected by anything it reads: repo files, dependency code, web pages,
-  issue text staged with `--issue`, `--pr` or `--issues` (D-055, D-100). It runs any process as uid 1000 in the
-  session, writes the workspace and HOME, and sends any CONNECT its profile's list allows; on `dev` that includes the
-  code host on `proxy/allow-dev.txt`, so it can fetch published exploit code. It can iterate (run, read the result,
-  change the attempt) for up to the session's 8 hours. Under options 1 and 3 it also holds the whole API of its
-  daemon: it starts any image with any options the daemon grants.
+  issue text staged with `--issue`, `--pr` or `--issues` (D-055, D-100). It runs any process as uid 1000 in the session,
+  writes the workspace and HOME, and sends any CONNECT its profile's list allows; on `dev` it also reads GitHub through
+  the registry proxy (D-710), so it can fetch published exploit code. It can iterate (run, read the result, change the
+  attempt) for up to the session's 8 hours. Under options 1 and 3 it also holds the whole API of its daemon: it starts
+  any image with any options the daemon grants.
 - **A malicious branch.** Code that `emu import`'s verify runs (D-056). It is whatever the verify command calls, and
   the branch can change those scripts. Under option 2 it drives the verify daemon as fully as the agent drives one
   under option 1. It cannot iterate: it gets one run per import, with no web proxy, and its output reaches only the

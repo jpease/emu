@@ -148,11 +148,17 @@ allowlisted name, the CDN decides what to do with a request whose `Host` differs
 The host passes no GitHub or registry credentials to a session, apart from any `[credential]` table the repo lists. But a
 prompt-injected agent can use a token supplied in the content it reads to:
 
-- push the repo to github.com;
 - send data to its own vendor's hosts under the attacker's account: claude.ai or console.anthropic.com from a claude
-  session, chatgpt.com from a codex session, `www.googleapis.com` (a front for many Google APIs) from a gemini session.
+  session, chatgpt.com from a codex session, `www.googleapis.com` (a front for many Google APIs) from a gemini session;
+- upload to a host you added with `allow_dev` or `allow_llm`, if that host takes uploads.
 
-Publishing to npm, PyPI or crates.io is closed: their hosts are reached only through emu's read-only registry proxy.
+Publishing to npm, PyPI or crates.io, and pushing to GitHub, are closed: their hosts are reached only through emu's
+read-only registry proxy. A `github.com` you list yourself in `allow_dev` opens the push.
+
+Reading GitHub still leaks, slowly. A `dev` session chooses the names it asks for (an owner, a repository, a ref, a
+file), and emu sends each request to GitHub. An injected agent can encode data in those names. GitHub sees them, and the
+owner of a repository may see that it was read. Nothing limits how much a session sends this way. A session can also
+read whatever anyone published there, instructions and exploit code included ([GitHub](reference/allowlist.md#github)).
 
 With a key the key forwarder holds, the session cannot reach its provider's API host, so it cannot spend an attacker's
 key there or bypass the forwarder's filter. A session whose login lives in HOME still reaches that host directly.

@@ -284,7 +284,7 @@ func TestSessionWithoutKey(t *testing.T) {
 	}
 	// The dev session's tunnel forwards the proxy and the Go module proxy, each to the relay's socket, nothing else.
 	tun := strings.Join(r.starts[1].args, " ")
-	if n := strings.Count(tun, "-R "); n != 2 || !strings.Contains(tun, "-R "+guestGoProxy+":"+r.d.proxyVM().sock(goproxy.Port)+" ") {
+	if n := strings.Count(tun, "-R "); n != 2 || !strings.Contains(tun, "-R "+guestGoProxy+":"+r.d.proxyVM().sock(goproxy.GitHubPort)+" ") {
 		t.Errorf("tunnel has %d -R: %q", n, tun)
 	}
 	if env := r.stdins["receive env"]; !strings.Contains(env, envFile([]string{"GOPROXY=" + goproxyURL + ",direct"})) {
