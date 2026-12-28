@@ -37,7 +37,8 @@ func TestSelfCheckArgs(t *testing.T) {
 	i := slices.Index(d, "emu")
 	want := []string{"10.0.0.1", "http://emu-proxy:3129", "http://emu-proxy:3128", "http://emu-proxy:3130", "api.anthropic.com",
 		"http://emu-goproxy:3150/sumdb/sum.golang.org/supported=200",
-		"github.com=200", "platform.claude.com=200", "api.anthropic.com=403", "api.openai.com=403",
+		"github.com=200", "api.anthropic.com=403", "console.anthropic.com=403", "platform.claude.com=403", "claude.ai=403",
+		"api.openai.com=403",
 		"generativelanguage.googleapis.com=403"}
 	if got := d[i+1:]; !slices.Equal(got, want) {
 		t.Errorf("held claude dev check args = %q, want %q", got, want)

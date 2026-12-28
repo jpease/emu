@@ -412,7 +412,7 @@ func TestPlanContainerProviderTools(t *testing.T) {
 
 // An omp session with a subscription token in the env file and the shared ChatGPT login has one forwarder holding
 // both: the session gets omp's OAuth placeholder, the base URL and SSE in its env, models.yml for ChatGPT, no token,
-// and the egress class of both providers' vendor lists.
+// and the egress class of both held providers.
 func TestPlanContainerOmpBothProviders(t *testing.T) {
 	const token = "sk-ant-oat01-FAKEFAKEFAKE"
 	login, ok := tool.LoginKey(tool.ToolOmp, "eyJ.FAKECHATGPT.sig")

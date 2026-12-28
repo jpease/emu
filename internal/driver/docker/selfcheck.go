@@ -26,8 +26,8 @@ const selfCheckConnect = `connect() { timeout 8 bash -c 'p=${1#http://}; exec 3<
 // direct internet, external DNS and the network's .1 address must fail; the other profile's listener and the key
 // forwarders' listener must not serve the session; the Go module proxy must answer a session that has the registry
 // proxy and be unreachable for any other; and each CONNECT through the session's own listener must get the status
-// proxy.SelfChecks gives for its profile and class (its own vendor's hosts pass, other vendors' API hosts and, with a
-// held key, its own are refused). Arguments:
+// proxy.SelfChecks gives for its profile and class (its own vendor's API host passes, or with a held key every
+// host of its vendor is refused, as other vendors' API hosts are). Arguments:
 // the network's .1 address, own proxy URL, other proxy URL, keys listener URL, the host the two foreign listeners are
 // tried with, the Go module proxy's probe (proxy.GoProxyCheck), then HOST=STATUS per check. One "self-check ok:",
 // "self-check FAIL:" or "self-check UPSTREAM:" line per check (selfCheckLines counts the ok ones). A failure is told by

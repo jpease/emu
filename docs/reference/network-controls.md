@@ -31,10 +31,11 @@ Each session reaches its own tool's vendor hosts and no other vendor's. `shell` 
 
 #### Held keys
 
-With a key the key forwarder holds, the session does not reach its provider's API host itself (`api.anthropic.com`,
-`api.openai.com`, `generativelanguage.googleapis.com`, and `chatgpt.com` for omp's and codex's logins). Only its forwarder does, from
-a second network (`<session>-keysnet`) the session is not on, through Squid's `keys` listener. A codex session with a held
-key or login reaches no OpenAI host at all.
+With a key or shared login the key forwarder holds, the session reaches none of its vendor's hosts, unless your policy
+adds one. Its forwarder reaches the provider's API host (`api.anthropic.com`, `api.openai.com`,
+`generativelanguage.googleapis.com`, or `chatgpt.com` for omp's and codex's logins), from a second network
+(`<session>-keysnet`) the session is not on, through Squid's `keys` listener. No policy entry gives a session that API
+host. [What a held key takes from each tool](allowlist.md#what-each-session-reaches).
 
 #### Your additions
 
@@ -75,9 +76,8 @@ And these must hold:
 
 - The Go module proxy answers on `dev`, and on `llm` with the repo's `llm_registry`. It is unreachable on any other `llm`
   session.
-- The session's own listener passes a CONNECT to its vendor's API host. With a held key it must refuse that host
-  instead, and pass another host of its list. For codex with a held key or login it must refuse every host of the list,
-  except one your policy allows.
+- The session's own listener passes a CONNECT to its vendor's API host. With a held key it must refuse every host of its
+  vendor instead, except one your policy adds.
 - `github.com` passes only on `dev`.
 
 An unreachable allowed host is reported as a network problem, apart from a confinement failure. Check the host's network

@@ -38,7 +38,8 @@ that another repo's session runs or imports. It can plant code that the next ses
 ### Egress
 
 All outbound traffic goes through one proxy, to port 443 on allowlisted hostnames only. Each tool reaches its own
-vendor's hosts and no other vendor's. `emu run` checks this before the tool starts and refuses the session on a failure.
+vendor's hosts and no other vendor's. With a key or shared login the key forwarder holds, it reaches none of them itself.
+`emu run` checks this before the tool starts and refuses the session on a failure.
 [How egress is enforced](reference/network-controls.md#egress).
 
 ### Remote MCP servers
@@ -156,13 +157,15 @@ The host passes no GitHub or registry credentials to a session, apart from any `
 prompt-injected agent can use a token supplied in the content it reads to:
 
 - push the repo to github.com;
-- send data to its own vendor's hosts under the attacker's account: claude.ai or console.anthropic.com from a claude
-  session, chatgpt.com from a codex session, `www.googleapis.com` (a front for many Google APIs) from a gemini session.
+- without a held key, send data to its own vendor's hosts under the attacker's account: claude.ai or
+  console.anthropic.com from a claude session, chatgpt.com from a codex session, `www.googleapis.com` (a front for many
+  Google APIs) from a gemini session.
 
 Publishing to npm, PyPI or crates.io is closed: their hosts are reached only through emu's read-only registry proxy.
 
-With a key the key forwarder holds, the session cannot reach its provider's API host, so it cannot spend an attacker's
-key there or bypass the forwarder's filter. A session whose login lives in HOME still reaches that host directly.
+With a key or shared login the key forwarder holds, the session reaches none of its vendor's hosts, unless your policy
+adds one. It cannot spend an attacker's key at the provider's API host or bypass the forwarder's filter. A session whose
+login lives in HOME still reaches those hosts directly.
 
 Use `--net llm` for repos exposed to untrusted content (issues, PRs, dependencies, web pages). It removes the registries
 and GitHub (see [Customising the allowlist](reference/allowlist.md)). `dev` stays the default.

@@ -19,8 +19,8 @@ The sandbox has no browser and no inbound ports, so use sign-in flows that don't
 - **Codex.** Both device flows need "device code sign-in for Codex" enabled in ChatGPT Settings > Security.
 - **Gemini.** The API key is preferred because the Google login requests the broad `cloud-platform` scope. The default
   Google login listens on a local port in the session, which your browser cannot reach.
-- **omp.** A login made with `omp login` lives in the repo's `~/.omp` and bypasses the forwarder. Its provider's host is
-  refused to a session whose forwarder holds that provider.
+- **omp.** A login made with `omp login` lives in the repo's `~/.omp` and bypasses the forwarder. Its provider's hosts
+  are refused to a session whose forwarder holds a key or login.
 
 ## The shared codex login
 
@@ -241,9 +241,9 @@ The key is spendable but not readable. A prompt-injected agent can send inferenc
 session's lifetime, so set hard provider spend caps on every key emu holds before relying on this. A held subscription
 token has no spend cap to set: the subscription's own usage limits bound it.
 
-The forwarder is the session's one route to the provider's API host. Squid refuses that host to a held-key session's own
-listener on both routes. Only the forwarder reaches it, through the `keys` listener (see
-[Customising the allowlist](allowlist.md)).
+The forwarder is the session's one route to the provider's API host. Squid refuses that host, and the vendor's other
+hosts, to a held-key session's own listener on both routes. Only the forwarder reaches the API host, through the `keys`
+listener (see [Customising the allowlist](allowlist.md)).
 
 A client that ignores the base-URL setting gets no key and fails visibly. Logins made inside a session stay in HOME and
 are not covered.

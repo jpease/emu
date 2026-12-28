@@ -5,17 +5,18 @@ Node, Elixir, Python and Swift. You can add your own hosts without rebuilding.
 
 ## What each session reaches
 
-Each tool's sessions reach their own vendor's hosts and no other vendor's:
+Each tool's sessions reach their own vendor's hosts and no other vendor's. A session whose key or shared login the
+[key forwarder](logging-in.md#the-key-forwarder) holds reaches none of them:
 
-| Session | Vendor hosts (`proxy/`) | With a key the forwarder holds |
+| Session | Vendor hosts (`proxy/`) | With a held key or login |
 |---|---|---|
-| claude | `allow-llm-claude.txt`: `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, `claude.ai` | all but `api.anthropic.com` |
+| claude | `allow-llm-claude.txt`: `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, `claude.ai` | none |
 | codex | `allow-llm-codex.txt`: `api.openai.com`, `auth.openai.com`, `chatgpt.com` | none |
-| gemini | `allow-llm-gemini.txt`: `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com` (the Gemini API), `accounts.google.com`, `oauth2.googleapis.com` (sign-in and token refresh), `www.googleapis.com` | all but `generativelanguage.googleapis.com` |
+| gemini | `allow-llm-gemini.txt`: `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com` (the Gemini API), `accounts.google.com`, `oauth2.googleapis.com` (sign-in and token refresh), `www.googleapis.com` | none |
 | shell | none | (no key is held) |
 
-An omp session reaches the vendor hosts of the providers its forwarder holds keys for: claude's for an Anthropic key,
-codex's but `chatgpt.com` for the shared omp login, both with both and none without either. Its `emu policy check` line names both.
+An omp session reaches no vendor host. Its forwarder reaches `api.anthropic.com` for an Anthropic key and `chatgpt.com`
+for the shared omp login.
 
 On top of its vendor hosts:
 
@@ -26,13 +27,27 @@ On top of its vendor hosts:
 | macOS VM `dev` | `proxy/allow-swift.txt` |
 | container | its repo's `[repo]` table `allow_llm`, and on `dev` that table's `allow_dev` ([Hosts for one repo](#hosts-for-one-repo)) |
 
-`www.googleapis.com` fronts many Google APIs, so a gemini session can reach those too, uploads included (see
+`www.googleapis.com` fronts many Google APIs, so a gemini session without a held key can reach those too, uploads
+included (see
 [Limits and notes](../security.md#limits-and-notes)).
 
-A held-key session's provider API host is reachable only through its key forwarder, which leaves through Squid's `keys`
-listener (container port 3130). That listener's list (`allow-keys.txt`) holds the three API hosts and serves no session.
-On the container route the forwarder reaches it from its own network, `<session>-keysnet`; on the macOS VM route, from
-the host at the published port.
+With a held key the provider's API host is reachable only through the key forwarder, which leaves through Squid's `keys`
+listener (container port 3130). That listener's list (`allow-keys.txt`) holds the providers' API hosts and serves no
+session. On the container route the forwarder reaches it from its own network, `<session>-keysnet`; on the macOS VM
+route, from the host at the published port.
+
+What a held key takes from each tool, as far as it is known:
+
+- **claude:** the sign-in and token refresh (`claude.ai`, `platform.claude.com`), and the documentation pages on those
+  hosts. Claude Code 2.1.334 doesn't name `console.anthropic.com`.
+- **codex:** the sign-in and token refresh (`auth.openai.com`), and ChatGPT's plugins, apps and usage figures
+  (`chatgpt.com`).
+- **gemini:** the Google sign-in and token refresh (`accounts.google.com`, `oauth2.googleapis.com`,
+  `www.googleapis.com`), and the Code Assist backend of that sign-in (`cloudcode-pa.googleapis.com`).
+- **omp:** its own sign-ins, and the ChatGPT usage figures.
+
+If a tool needs one of these hosts, `emu denied` shows it, and `allow_llm` in the repo's table gives it back to that
+repo's sessions ([Hosts for one repo](#hosts-for-one-repo)). The provider's API host stays refused.
 
 ## Adding hosts
 

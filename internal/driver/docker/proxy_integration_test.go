@@ -137,7 +137,7 @@ func testNet(t *testing.T, proxy, name string, subnet netip.Prefix, alias string
 
 // Each session has its own internal network from its class's pool slice: a session cannot reach another session's
 // listening service, can use only its own profile's listener, reaches only its own vendor's hosts, and with a held key
-// not its provider's API host, which the forwarder's network reaches through the keys listener.
+// none of them; the forwarder's network reaches the API host through the keys listener.
 func TestSessionNetworksIsolate(t *testing.T) {
 	proxy := startTestSquid(t)
 	image := config.EnvOr("EMU_IMAGE", "emu:latest")
@@ -178,7 +178,8 @@ func TestSessionNetworksIsolate(t *testing.T) {
 		{"dev claude through dev", "emu-proxytest-dev-a", "3129", "dns.google", "200"},
 		{"dev claude: an OpenAI host", "emu-proxytest-dev-a", "3129", "auth.openai.com", "403"},
 		{"held claude: its API host direct", "emu-proxytest-held", "3128", "api.anthropic.com", "403"},
-		{"held claude: the rest of its list", "emu-proxytest-held", "3128", "platform.claude.com", "200"},
+		{"held claude: the rest of its list", "emu-proxytest-held", "3128", "platform.claude.com", "403"},
+		{"held claude: the owner's allow_llm", "emu-proxytest-held", "3128", "dns.google", "200"},
 		{"shell: no vendor host", "emu-proxytest-shell", "3128", "api.anthropic.com", "403"},
 		{"llm session on the dev listener", "emu-proxytest-llm-a", "3129", "dns.google", "403"},
 		{"llm session on the keys listener", "emu-proxytest-llm-a", "3130", "api.anthropic.com", "403"},

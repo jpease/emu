@@ -305,13 +305,12 @@ routes and for omp too.
     OAuth path (section 2.3). `KeyForm` therefore has a placeholder value as well as names.
   - A held API key gives `ANTHROPIC_API_KEY=emu-proxy-held`, with the forwarder in its default form. omp's extra
     `Authorization: Bearer` is replaced there.
-- **Egress (#186 classes).** An omp session reaches the vendor host lists of the providers emu configures it with.
-  Each list leaves out the host the forwarder reaches for that provider. The lists are claude's for a held Anthropic
-  key or token, and codex's for the held ChatGPT login. This gives four cases:
-  - Anthropic alone: claude's held class (the same hosts).
+- **Egress (#186 classes).** An omp session reaches no vendor host itself (D-716). Its class refuses the upstream
+  host of each provider its forwarder holds, whatever the owner's policy allows. This gives four cases:
+  - Anthropic alone: claude's held class.
   - The ChatGPT login alone: `omp-codex`.
   - Both: `omp-claude-codex`.
-  - Neither: the shell class (no vendor host).
+  - Neither: the shell class.
 
   The two new classes take two more pool slices and VM listeners. Each profile's pool therefore splits into 16 slices
   (the smallest pool is a /24), and the macOS listeners run 3132-3149.
@@ -498,9 +497,8 @@ session lives in that repo's HOME.
   - omp's OAuth path sends another client's identity (Claude Code's headers with an Anthropic subscription token, the
     Codex client's with the ChatGPT login) with a token every repo shares. That is an account-terms risk for the owner,
     outside what emu can enforce.
-- **Egress.** omp adds no host: its session reaches the vendor lists of the providers it is configured with (section
-  4), each provider's upstream only through the forwarder. Every provider an omp agent routes to is one of those, as
-  #85 asked.
+- **Egress.** omp adds no host: its session reaches no vendor host itself, and each provider's upstream only through the
+  forwarder. Every provider an omp agent routes to is one of those, as #85 asked.
 - **omp reads `.env` files.** omp loads variables from `.env` files in HOME and the project, but only names that are
   not already set. emu's variables stand, and a repo cannot redirect `ANTHROPIC_BASE_URL` away from the forwarder. A
   redirect would only lose the placeholder anyway.
@@ -517,7 +515,7 @@ settings overlay (section 4) turns those requests off.
 
 | Profile | Host | For |
 |---|---|---|
-| llm (already) | `api.anthropic.com`, `platform.claude.com`, `claude.ai`, `api.openai.com`, `auth.openai.com`, `chatgpt.com` | claude's and codex's vendor lists, which omp's classes reuse |
+| llm (already) | `api.anthropic.com`, `platform.claude.com`, `claude.ai`, `api.openai.com`, `auth.openai.com`, `chatgpt.com` | claude's and codex's vendor lists, which only their sessions without a held key reach |
 | keys listener (new) | `chatgpt.com` | the forwarder's chatgpt route |
 
 No host is added to a vendor list. Antigravity's hosts are not needed while it is left out.

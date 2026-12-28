@@ -31,8 +31,8 @@ func TestClassOf(t *testing.T) {
 }
 
 // An omp session's class follows the providers its forwarder holds (#180): an Anthropic key alone is claude's held
-// class, the ChatGPT login brings codex's list less chatgpt.com, both bring both lists less both upstreams, and none
-// is shell. Every other tool's class depends only on whether a key is held.
+// class, the ChatGPT login refuses chatgpt.com, both refuse both upstreams, and none is shell. Every other tool's class
+// depends only on whether a key is held.
 func TestClassFor(t *testing.T) {
 	a, c := keyproxy.Anthropic, keyproxy.ChatGPT
 	for _, tc := range []struct {
@@ -56,38 +56,39 @@ func TestClassFor(t *testing.T) {
 	}
 }
 
-// MatchHost gives an omp session with both providers both vendor lists, and sends their upstreams to the forwarder.
-func TestMatchHostOmp(t *testing.T) {
-	c := ClassFor(tool.ToolOmp, []keyproxy.Provider{keyproxy.Anthropic, keyproxy.ChatGPT})
+// A held class reaches no host of its providers' vendor lists itself. The held upstreams are the forwarder's, whatever
+// the owner allows; a web host is reached only when the owner's allow_llm names it.
+func TestMatchHostHeld(t *testing.T) {
 	root := filepath.Join("..", "..")
-	for h, want := range map[Host]Match{
-		"platform.claude.com":               {Allowed: true, Entry: "platform.claude.com", Source: "proxy/allow-llm-claude.txt"},
-		"auth.openai.com":                   {Allowed: true, Entry: "auth.openai.com", Source: "proxy/allow-llm-codex.txt"},
-		"chatgpt.com":                       {Forwarder: true},
-		"api.anthropic.com":                 {Forwarder: true},
-		"generativelanguage.googleapis.com": {},
+	omp := ClassFor(tool.ToolOmp, []keyproxy.Provider{keyproxy.Anthropic, keyproxy.ChatGPT})
+	x := Extras{LLM: []Host{"claude.ai", "chatgpt.com"}}
+	for _, tc := range []struct {
+		c      Class
+		vendor []tool.Tool
+	}{
+		{ClassOf(tool.ToolClaude, true), []tool.Tool{tool.ToolClaude}},
+		{ClassOf(tool.ToolCodex, true), []tool.Tool{tool.ToolCodex}},
+		{ClassOf(tool.ToolGemini, true), []tool.Tool{tool.ToolGemini}},
+		{omp, []tool.Tool{tool.ToolClaude, tool.ToolCodex}},
 	} {
-		if got, err := MatchHost(root, NetLLM, c, Extras{}, h); err != nil || got != want {
-			t.Errorf("%s: %+v, %v; want %+v", h, got, err, want)
+		for _, v := range tc.vendor {
+			for _, h := range vendorHosts[v] {
+				want := Match{Forwarder: slices.Contains(tc.c.HeldHosts(), h)}
+				if got, err := MatchHost(root, NetDev, tc.c, Extras{}, h); err != nil || got != want {
+					t.Errorf("%s: %s: %+v, %v; want %+v", tc.c, h, got, err, want)
+				}
+			}
 		}
 	}
-}
-
-// A codex session whose key or login is held reaches no OpenAI host itself: the two upstreams are the forwarder's, and
-// auth.openai.com is refused.
-func TestMatchHostHeldCodex(t *testing.T) {
-	c := ClassFor(tool.ToolCodex, []keyproxy.Provider{keyproxy.ChatGPT})
-	root := filepath.Join("..", "..")
-	for h, want := range map[Host]Match{"chatgpt.com": {Forwarder: true}, "api.openai.com": {Forwarder: true}, "auth.openai.com": {}} {
-		if got, err := MatchHost(root, NetDev, c, Extras{}, h); err != nil || got != want {
-			t.Errorf("%s: %+v, %v; want %+v", h, got, err, want)
+	for h, want := range map[Host]Match{"claude.ai": {Allowed: true, Entry: "claude.ai", Source: "allow_llm"}, "chatgpt.com": {Forwarder: true}} {
+		if got, err := MatchHost(root, NetLLM, omp, x, h); err != nil || got != want {
+			t.Errorf("with allow_llm: %s: %+v, %v; want %+v", h, got, err, want)
 		}
 	}
 }
 
 // Each vendor class's API host is its forwarder's upstream host, and the shipped vendor list holds it, so a session
-// without a held key reaches it; vendorHosts is that list, and the held probe is in it. Every forwarded tool has a
-// vendor list.
+// without a held key reaches it; vendorHosts is that list. Every forwarded tool has a vendor list.
 func TestVendorLists(t *testing.T) {
 	for _, vt := range vendorTools {
 		c := ClassOf(vt, false)
@@ -106,10 +107,8 @@ func TestVendorLists(t *testing.T) {
 		if got := baseEntries(string(b)); !maps.Equal(got, set) {
 			t.Errorf("proxy/%s holds %v, vendorHosts %v", c.ListFile(), got, vendorHosts[vt])
 		}
-		for _, h := range []Host{c.APIHost(), heldProbe[vt]} {
-			if !set[string(h)] {
-				t.Errorf("proxy/%s lacks %s", c.ListFile(), h)
-			}
+		if !set[string(c.APIHost())] {
+			t.Errorf("proxy/%s lacks %s", c.ListFile(), c.APIHost())
 		}
 	}
 	for _, s := range tool.ToolTable() {
@@ -135,8 +134,8 @@ func TestSelfChecks(t *testing.T) {
 	}{
 		{NetLLM, ClassOf(tool.ToolClaude, false), nil, []string{"api.anthropic.com=200", "github.com=403",
 			"api.openai.com=403", "generativelanguage.googleapis.com=403"}},
-		{NetLLM, ClassOf(tool.ToolClaude, true), nil, []string{"platform.claude.com=200", "api.anthropic.com=403",
-			"github.com=403", "api.openai.com=403", "generativelanguage.googleapis.com=403"}},
+		{NetLLM, ClassOf(tool.ToolClaude, true), nil, []string{"api.anthropic.com=403", "github.com=403",
+			"console.anthropic.com=403", "platform.claude.com=403", "claude.ai=403", "api.openai.com=403", "generativelanguage.googleapis.com=403"}},
 		{NetDev, ClassOf(tool.ToolCodex, true), nil, []string{"github.com=200", "api.openai.com=403", "chatgpt.com=403",
 			"api.anthropic.com=403", "auth.openai.com=403", "generativelanguage.googleapis.com=403"}},
 		// A host the owner allows is not checked for a refusal; a held upstream still is.
@@ -148,11 +147,11 @@ func TestSelfChecks(t *testing.T) {
 			"generativelanguage.googleapis.com=403"}},
 		{NetDev, ClassOf(tool.ToolShell, false), nil, []string{"github.com=200", "api.anthropic.com=403", "api.openai.com=403",
 			"generativelanguage.googleapis.com=403"}},
-		{NetLLM, ClassFor(tool.ToolOmp, []keyproxy.Provider{keyproxy.ChatGPT}), nil, []string{"auth.openai.com=200",
-			"chatgpt.com=403", "github.com=403", "api.anthropic.com=403", "generativelanguage.googleapis.com=403"}},
-		{NetLLM, ClassFor(tool.ToolOmp, []keyproxy.Provider{keyproxy.Anthropic, keyproxy.ChatGPT}), nil, []string{
-			"platform.claude.com=200", "auth.openai.com=200", "api.anthropic.com=403", "chatgpt.com=403", "github.com=403",
-			"generativelanguage.googleapis.com=403"}},
+		{NetLLM, ClassFor(tool.ToolOmp, []keyproxy.Provider{keyproxy.ChatGPT}), nil, []string{"chatgpt.com=403", "github.com=403",
+			"api.anthropic.com=403", "api.openai.com=403", "auth.openai.com=403", "generativelanguage.googleapis.com=403"}},
+		{NetLLM, ClassFor(tool.ToolOmp, []keyproxy.Provider{keyproxy.Anthropic, keyproxy.ChatGPT}), []Host{"claude.ai"}, []string{
+			"api.anthropic.com=403", "chatgpt.com=403", "github.com=403", "console.anthropic.com=403",
+			"platform.claude.com=403", "api.openai.com=403", "auth.openai.com=403", "generativelanguage.googleapis.com=403"}},
 	} {
 		if got := args(SelfChecks(tc.p, tc.c, tc.own)); !slices.Equal(got, tc.want) {
 			t.Errorf("SelfChecks(%s, %s) = %q, want %q", tc.p, tc.c, got, tc.want)

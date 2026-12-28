@@ -31,7 +31,7 @@ const (
 // MatchHost decides whether a session of profile p and class c reaches h, by the same lists and matching as the
 // rendered proxy (exact name or a ".parent" entry; a policy host a base file already allows is attributed to the base
 // file, as mergeAllowlist drops it). A held class never reaches its held providers' upstream hosts, a repo's hosts
-// included: the per-session rules come after the held refusals. Lists are checked in order: the class's vendor lists,
+// included: the per-session rules come after the held refusals. Lists are checked in order: the class's vendor list,
 // allow_llm, then for dev allow-dev.txt, allow_dev, then the repo's allow_llm and, for dev, its allow_dev. The shell
 // class has no vendor list, so its match is what every session of the profile reaches.
 func MatchHost(root string, p NetProfile, c Class, x Extras, h Host) (Match, error) {
