@@ -160,6 +160,7 @@ type policyDoc struct {
 	vmDoc
 	VMDir      *string                   `toml:"vm_dir"`
 	Quiet      *string                   `toml:"quiet"`
+	CLIMatch   *string                   `toml:"cli_match"`
 	GHHost     *string                   `toml:"gh_host"`
 	HomeSeed   []homeSeedDoc             `toml:"home_seed"`
 	MCPServer  map[string]mcpServerDoc   `toml:"mcp_server"`
@@ -183,6 +184,10 @@ type Policy struct {
 	LinuxVMMem sys.Mem
 	// Quiet is the daily window in which scheduled runs skip their tick; global only, as one host runs them all.
 	Quiet sys.QuietWindow
+	// KeepCLIs is cli_match = "keep": emu run does not compare the host's agent CLI with the session's. Global only, as
+	// a match serves every repo (policy_climatch.go).
+	KeepCLIs    bool
+	cliMatchSet bool // the file sets cli_match
 	// GHHost is the GitHub host the host's gh is pinned to; "" is github.com. Global only (policy_issues.go).
 	GHHost string
 	// VMRuntimes are the simulator runtimes the golden carries, "27.2" (iOS) or "watchOS 27.2"; none: the host's newest ready iOS one.
@@ -371,6 +376,7 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 	}
 	errs = append(append(append(errs, p.parseVM(name, doc.vmDoc)...), p.parseHomeSeed(name, doc.HomeSeed)...), p.parseQuiet(name, doc.Quiet)...)
 	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
+	errs = append(errs, p.parseCLIMatch(name, doc.CLIMatch)...)
 	errs = append(errs, p.parseMachineCap(name, doc.MachineCap)...)
 	errs = append(errs, p.parseMCPServers(name, doc.MCPServer)...)
 	errs = append(append(errs, p.parseCredentials(name, doc.Credential)...), p.checkRepoNames(name, concerns)...)

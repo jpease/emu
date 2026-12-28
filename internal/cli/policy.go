@@ -53,6 +53,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   allow_llm = []              # extra hosts for llm, which dev inherits; global, or [repo] for that repo alone
   vm_dir = "/Volumes/Images/emu-vm"   # the macOS VM images (an APFS volume); global only, no default
   quiet = "22:00-07:00"               # scheduled runs (emu schedule) skip their tick in this daily window, which may wrap past midnight; global only; read at each tick
+  cli_match = "keep"                  # emu run does not compare the host's agent CLI version with the session's; default "ask"; global only
   task_notify = true                  # notify (macOS) when a task waits, imports, is refused or ends; global, or [repo], which wins; default false
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
   machine_cap = 2                     # task sessions, schedule ticks and VMs running at once (1-16); global only
@@ -202,7 +203,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem), kind)...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
-		settingsItem(p.VMSettings()...), settingsItem(p.LinuxSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.TaskSettings(dir)...),
+		settingsItem(p.VMSettings()...), settingsItem(p.LinuxSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
 		settingsItem(p.TaskNotifySetting(dir, runtime.GOOS)),
 		settingsItem(p.UnattendedSetting(dir)...))
 }

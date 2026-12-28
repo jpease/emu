@@ -102,7 +102,8 @@ func hookFor(t *testing.T, con sys.Console, host string) (cliHook, *[]string) {
 			return nil
 		}}
 	return cliHook{store: clipin.Open(t.TempDir()), con: con, route: route,
-		probe: func(context.Context, tool.Tool) (string, string) { return host, "/usr/local/bin/claude" }}, &calls
+		probe:      func(context.Context, tool.Tool) (string, string) { return host, "/usr/local/bin/claude" },
+		policyFile: "/c/policy.toml", setKeep: func() error { t.Error("cli_match was set"); return nil }}, &calls
 }
 
 // Without a terminal, with --no-input, or with a trial golden (--golden NAME), the hook only warns: it reads nothing
@@ -153,8 +154,56 @@ func TestCLIHookSilentCases(t *testing.T) {
 	}
 }
 
-// At a terminal the three answers: keep (the default), keep while stopping the question for that host version, and
-// match (the route's match with the host's version).
+// With cli_match = "keep" the host's CLI is not run, and nothing is asked or warned about, with or without a terminal.
+// An artifact behind the pins is still offered its rebuild.
+func TestCLIHookKeepSkipsTheHostCheck(t *testing.T) {
+	t.Parallel()
+	for _, tty := range []bool{true, false} {
+		var out bytes.Buffer
+		h, calls := hookFor(t, sys.Console{In: failReader{t}, Out: &out, TTY: tty}, "2.1.352")
+		h.keep = true
+		h.probe = func(context.Context, tool.Tool) (string, string) {
+			t.Error("the host's CLI was probed")
+			return "2.1.352", "/usr/local/bin/claude"
+		}
+		if err := h.run(context.Background(), tool.ToolClaude); err != nil || out.Len() > 0 || len(*calls) > 0 {
+			t.Errorf("tty %v: %v, output %q, calls %q", tty, err, out.String(), *calls)
+		}
+	}
+	h, calls := hookFor(t, sys.Console{In: strings.NewReader("y\n"), Out: &bytes.Buffer{}, TTY: true}, "2.1.352")
+	h.keep = true
+	h.route.behind = func(context.Context, clipin.Active) bool { return true }
+	if err := h.run(context.Background(), tool.ToolClaude); err != nil || strings.Join(*calls, ",") != "rebuild" {
+		t.Errorf("behind the pins: %v, calls %q", err, *calls)
+	}
+}
+
+// The fourth answer sets cli_match. When the policy file cannot be edited, emu says so with the line to add, and the
+// session still starts.
+func TestCLIHookNeverAskAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err  error
+		says string
+	}{
+		{nil, "running claude 2.1.334; emu will not ask about host versions again\n  cli_match = \"keep\" in /c/policy.toml; remove it to be asked"},
+		{errors.New("read-only file system"), "warning: cli_match is not set: read-only file system; running claude 2.1.334\n  fix: add cli_match = \"keep\" at the top of /c/policy.toml"},
+	} {
+		var out bytes.Buffer
+		h, calls := hookFor(t, sys.Console{In: strings.NewReader("4\n"), Out: &out, TTY: true}, "2.1.352")
+		set := 0
+		h.setKeep = func() error { set++; return tc.err }
+		if err := h.run(context.Background(), tool.ToolClaude); err != nil || set != 1 || len(*calls) > 0 {
+			t.Errorf("err %v, set %d times, calls %q", err, set, *calls)
+		}
+		if s := out.String(); !strings.Contains(s, "4) Use 2.1.334 and never ask about host versions") || !strings.Contains(s, tc.says) {
+			t.Errorf("output %q, want %q", s, tc.says)
+		}
+	}
+}
+
+// At a terminal the three other answers: keep (the default), keep while stopping the question for that host version,
+// and match (the route's match with the host's version).
 func TestCLIHookAnswers(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

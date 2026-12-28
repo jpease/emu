@@ -152,6 +152,9 @@ func TestPolicyShowSaysWhenNoFile(t *testing.T) {
 		opts, _, _ := emu.ScanRunArgs(nil)
 		return buildPolicyShow(c, p, &opts, t.TempDir(), workspace.KindContainer, driver.Defaults{}).text()
 	}
+	if !regexp.MustCompile(`(?m)^cli_match +ask +# default$`).MatchString(show()) {
+		t.Errorf("cli_match not listed:\n%s", show())
+	}
 	first := strings.SplitN(show(), "\n", 3)
 	if !strings.Contains(first[0], filepath.Join(c.ConfigDir, policy.PolicyFile)) || !strings.Contains(first[1], "no policy file; defaults") {
 		t.Errorf("header = %q", first)

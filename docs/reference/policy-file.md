@@ -164,6 +164,7 @@ Each is an error inside a `[repo]` table.
 - `credential.NAME`: a host credential for the paths its required `paths` key lists. Only the `--net dev` sessions of a repo whose `credentials` names it use it, through the key forwarder; `credential_paths` narrows the paths ([Host credentials](logging-in.md#host-credentials-credential)).
 - `quiet = "HH:MM-HH:MM"`: a daily local-time window where scheduled runs skip their tick ([Scheduled runs](../guides/scheduled-runs.md)). It may wrap past midnight; the start is inside, the end is not. `emu policy show` prints `quiet 22:00-07:00 # policy` or `(none)`.
 - `gh_host` defaults to `github.com` ([GitHub issues and the outbox](github-outbox.md)).
+- `cli_match = "ask" | "keep"` (default `"ask"`): `"keep"` runs sessions on their own agent CLI version without checking the host's ([Matching the host's agent CLI versions](cli-match.md#what-emu-run-asks)).
 
 ## Tasks and unattended runs
 
