@@ -8,6 +8,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu run --workspace NAME` runs a second session on a repo at once, with its own clone, HOME and imported refs. A run
+  that finds the workspace busy offers one (#454).
 - `emu run` warns when a repo's HOME holds a login its sessions can read, and says how to keep it on the host (#444).
 - `emu run` scans `home_seed` and `siblings` files with gitleaks and refuses to copy one that holds a secret. For
   `--include` it warns.
@@ -62,6 +64,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- `emu down --purge` names the instance's `vm_dir` among the directories it leaves.
 - The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
   usage.
 - A session with a held key or a shared login reaches none of its vendor's hosts itself. `allow_llm` can add one back
