@@ -40,6 +40,51 @@ if touch "$(readlink -f /usr/local/bin/claude)" 2>/dev/null; then echo cli=writa
 	}
 }
 
+// Two sessions on one repo run at once, one in a named workspace (D-725): each sees its own clone and HOME, and their
+// commits import to distinct refs. emu rm of one leaves the other's volumes.
+func TestContainerSecondWorkspace(t *testing.T) {
+	needContainerRoute(t)
+	repo := newRepo(t, "go.mod")
+	t.Cleanup(func() { run(t, repo, "rm", "--force", "--workspace", "two") })
+	stop := startSession(t, repo) // it leaves ./live-marker in its own clone
+	r := run(t, repo, "run", "--workspace", "two", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`if [ -e live-marker ]; then echo clone=shared; else echo clone=own; fi; echo two > two.txt; git add -A; git commit -qm "from two"`)
+	if got := line(r.out, "clone="); r.rc != 0 || got != "own" {
+		t.Fatalf("the second session: rc=%d clone=%s\n%s", r.rc, got, r.out)
+	}
+	stop()
+	if r = run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c", `git add -A; git commit -qm "from own"`); r.rc != 0 {
+		t.Fatalf("rc=%d\n%s", r.rc, r.out)
+	}
+	own, err := repopkg.SlugOf(repopkg.Path{Root: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := repopkg.ParseWorkspaceName("two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := repopkg.NamedSlug(own, name)
+	for _, args := range [][]string{{"import"}, {"import", "--workspace", "two"}} {
+		if r = run(t, repo, args...); r.rc != 0 {
+			t.Fatalf("emu %q: rc=%d\n%s", args, r.rc, r.out)
+		}
+	}
+	for s, want := range map[repopkg.Slug]string{own: "from own", two: "from two"} {
+		if got := gitIn(t, repo, "log", "-1", "--format=%s", "refs/agent/"+s.String()+"/main"); got != want {
+			t.Errorf("%s holds %q, want %q", s, got, want)
+		}
+	}
+	if r = run(t, repo, "rm", "--force", "--workspace", "two"); r.rc != 0 {
+		t.Fatalf("emu rm: rc=%d\n%s", r.rc, r.out)
+	}
+	for v, want := range map[string]bool{workspaceVolume(own): true, homeVolume(own): true, workspaceVolume(two): false, homeVolume(two): false} {
+		if got := exec.Command("docker", "volume", "inspect", v).Run() == nil; got != want {
+			t.Errorf("after emu rm of the second workspace, volume %s exists: %v, want %v", v, got, want)
+		}
+	}
+}
+
 // The status probe runs the workspace's git filters (D-007). A clean filter planted in repo A's workspace that lists
 // /ws must find only A's workspace there, though repo B has a workspace too and emu ls probes both.
 func TestContainerStatusProbeSeesOnlyItsWorkspace(t *testing.T) {
