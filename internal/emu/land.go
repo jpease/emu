@@ -142,7 +142,7 @@ func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importe
 	}
 	if err == nil && len(plan.Steps) > 1 {
 		var derr error
-		if landed.PRDraft, derr = importer.DraftPR(out, c.StateDir, plan, from); derr != nil {
+		if landed.PRDraft, derr = draftPR(out, c, root, plan, from); derr != nil {
 			landed.PRDraftError = fmt.Sprintf("the series landed, but its pull request draft %s was not written: %s",
 				importer.PRDraftPath(c.StateDir, strings.TrimPrefix(plan.Ref, "refs/heads/")), sys.SanitizeLine(derr.Error()))
 			sys.Warn("%s", landed.PRDraftError)
@@ -154,6 +154,15 @@ func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importe
 		_, _ = fmt.Fprint(out, importer.LeftOutText(fixable))
 	}
 	return &landed, err
+}
+
+// draftPR is importer.DraftPR for a series landed into root, told where the repo's policy tracks its issues.
+func draftPR(out io.Writer, c *config.Config, root repopkg.Path, plan importer.LandPlan, from string) (*importer.PRDraftDoc, error) {
+	p, err := policy.Load(c)
+	if err != nil {
+		return nil, err
+	}
+	return importer.DraftPR(out, c.StateDir, plan, from, p.Repo(root.String()).IssuesRepo, p.GHHost)
 }
 
 // landPush is emu land --push (D-194): the single branch o names, pushed to the remote the repo's policy names after

@@ -570,3 +570,42 @@ func TestLandBareNewBranchPrintsTheConflictFixOnceTheBranchExists(t *testing.T) 
 		t.Errorf("want the fix once, after the landing:\n%s", out)
 	}
 }
+
+// With the repo's issues tracked elsewhere than the pull request's base, the draft names them in that tracker.
+func TestLandSeriesDraftNamesTheTrackersIssues(t *testing.T) {
+	s := newSeriesRepo(t)
+	table := fmt.Sprintf("[repo.%q]\nissues_repo = \"owner/tracker\"\n", s.host)
+	if err := os.WriteFile(filepath.Join(s.c.ConfigDir, policy.PolicyFile), []byte(table), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := repopkg.SlugOf(repopkg.Path{Root: s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, issue := range map[string]int{"a": 5, "b": 7} {
+		tk, ok := workspace.FindTask(s.c, parent, mustTaskName(t, n))
+		if !ok {
+			t.Fatalf("no task %s", n)
+		}
+		if _, err := workspace.UpdateTask(s.c, tk, func(cur *workspace.Task) { cur.Issues = []int{issue} }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: s.tips[:2], Method: workspace.ConfirmedTouchID, Target: importer.TargetLocal}})
+	o, err := importer.ParseLand([]string{"--new-branch", "--task", "a", "--branch", "a", "--task", "b", "--branch", "b", s.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lerr error
+	out := stdoutOf(t, func() { lerr = Land(s.c, o, nil) })
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	b, err := os.ReadFile(importer.PRDraftPath(s.c.StateDir, "land/5-7"))
+	if err != nil || !strings.Contains(string(b), "\nCloses owner/tracker#5\nCloses owner/tracker#7\n\n") {
+		t.Errorf("draft: %v\n%s", err, b)
+	}
+	if want := "--title 'Land owner/tracker#5, owner/tracker#7'"; !strings.Contains(out, want) {
+		t.Errorf("printed:\n%s\nwant %s", out, want)
+	}
+}

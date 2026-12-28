@@ -9270,6 +9270,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   runs none (D-194).
 - **Rejected:** pushing the branch or opening the pull request from emu (deferred, #275); a draft for a stopped
   series, whose `Closes` lines would name issues whose commits did not land.
+- **Amended (#491):** a task's issues are numbers in the repo's `issues_repo`. The title and the `Closes` lines write
+  them as `OWNER/NAME#N` unless the base's remote URL names that repository on `gh_host`. A bare `#N` would close an
+  unrelated issue of the base repository, and GitHub accepts the long form for the same repository too.
 
 ### The draft's push remote is the one `git push` would use, and its base the upstream of the branch the series started from (#219) {#D-541}
 
