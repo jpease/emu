@@ -312,8 +312,10 @@ func (c Check) Arg() string { return string(c.Host) + "=" + strconv.Itoa(c.Want)
 
 // SelfChecks are the CONNECTs that show a session of profile p and class c gets its own egress and no more: its
 // vendor's API host passes without a held key; with held keys a host of its first list passes and each held
-// provider's upstream is refused; every API host of a vendor whose list it lacks is refused, and github.com passes on
-// dev and is refused on llm. The first check that wants 200, if any, comes first.
+// provider's upstream is refused; and every API host of a vendor whose list it lacks is refused. On dev a host of
+// allow-dev.txt passes and a name on no list is refused; on llm github.com is refused. dev does not try github.com: the
+// owner's allow_dev or a repo's may name it, and a build VM's hosts do. The first check that wants 200, if any, comes
+// first.
 func SelfChecks(p NetProfile, c Class) []Check {
 	var out []Check
 	if held := c.HeldHosts(); len(held) > 0 {
@@ -324,12 +326,10 @@ func SelfChecks(p NetProfile, c Class) []Check {
 	} else if api := c.APIHost(); api != "" {
 		out = append(out, Check{api, 200})
 	}
-	github := Check{"github.com", 403}
 	if p == NetDev {
-		github.Want = 200
-		out = append([]Check{github}, out...)
+		out = append([]Check{{devProbe, 200}}, append(out, Check{unlistedProbe, 403})...)
 	} else {
-		out = append(out, github)
+		out = append(out, Check{"github.com", 403})
 	}
 	for _, t := range vendorTools {
 		if !slices.Contains(c.lists(), t) {
@@ -338,6 +338,12 @@ func SelfChecks(p NetProfile, c Class) []Check {
 	}
 	return out
 }
+
+// devProbe is the host of allow-dev.txt a dev self-check wants to pass, and unlistedProbe a name no list can usefully hold.
+const (
+	devProbe      Host = "static.rust-lang.org"
+	unlistedProbe Host = "example.invalid"
+)
 
 // heldProbe is a host of each vendor list other than its API host: the positive control of a held session's check.
 var heldProbe = map[tool.Tool]Host{

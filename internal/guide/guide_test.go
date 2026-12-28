@@ -29,7 +29,7 @@ func TestTextTellsASessionWithoutTaskToolsToStop(t *testing.T) {
 // failing, so each must stay.
 func TestTextStatesRefusalAndToolFacts(t *testing.T) {
 	wantInBoth(t,
-		"response 403", "Could not\n  resolve host", "next session only", "$EMU_NET", "registry proxy", "$npm_config_registry",
+		"response 403", "Could not\n  resolve host", "next session only", "$EMU_NET", "registry proxy", "$npm_config_registry", "$EMU_GITHUB_URL", "a push is refused",
 		"no `gh`, `sudo`", "`python3`", "$EMU_CPUS", "$EMU_MEM_BYTES", "137", "git-lfs", "claude run with -p",
 		"Commit work in progress at each checkpoint",
 	)

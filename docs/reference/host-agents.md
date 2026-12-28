@@ -46,13 +46,13 @@ What a worker gets per ecosystem (the session HOME starts empty, so nothing is c
 
 | Ecosystem | `task_net = "llm"` (default) | `task_net = "dev"` |
 |---|---|---|
-| Go | no `GOPROXY` or registry: only workspace modules (`vendor/`) build | `GOPROXY` is emu's module proxy, which also serves `sum.golang.org`; private modules come by git from GitHub ([Go modules](allowlist.md#go-modules)) |
+| Go | no `GOPROXY` or registry: only workspace modules (`vendor/`) build | `GOPROXY` is emu's module proxy, which also serves `sum.golang.org`; a module it lacks comes by git from GitHub, a private one with a git `[credential]` ([Go modules](allowlist.md#go-modules)) |
 | npm, pnpm, yarn, bun | no registry | emu's registry proxy, install only ([npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio)) |
 | Python (pip, uv) | no registry | `PIP_INDEX_URL` and `UV_DEFAULT_INDEX` name emu's registry proxy; poetry needs its own setting |
 | Rust (cargo) | no registry | crates.io through emu's registry proxy; rustup reaches `static.rust-lang.org` |
-| Elixir (mix) | no registry | `hex.pm`, `repo.hex.pm` and `builds.hex.pm` directly |
-| Swift (macOS VM route) | no registry | GitHub for SwiftPM, and the CocoaPods CDN |
-| git | no GitHub | GitHub (`github.com`, `codeload.github.com`, `raw.githubusercontent.com` and the like) |
+| Elixir (mix) | no registry | `HEX_MIRROR` is emu's registry proxy; no private organization ([Hex and rustup](allowlist.md#npm-pypi-and-cratesio)) |
+| Swift (macOS VM route) | no registry | git from GitHub for SwiftPM, read-only through emu's registry proxy, and the CocoaPods CDN; no binary target from a GitHub release |
+| git | no GitHub | public GitHub repositories, read-only through emu's registry proxy ([GitHub](allowlist.md#github)) |
 | other hosts | `allow_llm`, global and the repo's | `allow_llm` and `allow_dev`, global and the repo's |
 
 With `llm_registry = true` in the repo's table, an `llm` worker gets the registries of the first five rows through emu's

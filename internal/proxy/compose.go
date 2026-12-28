@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -158,9 +159,12 @@ func DockerLog(kind string, who SessionOf) LogSource {
 // ProxyLog prints the log entries q selects from src, one per line or, with q.JSON, as one JSON array. A log that
 // cannot be read fails, printing nothing. A count of the entries the background filter dropped goes to stderr.
 func ProxyLog(q LogQuery, src LogSource) error {
-	hidden, err := printProxyLog(os.Stdout, src, q, time.Now())
+	hidden, gitHub, err := printProxyLog(os.Stdout, src, q, time.Now())
 	if err == nil && hidden > 0 {
 		sys.Note("%d macOS VM background request(s) hidden; --all shows them", hidden)
+	}
+	if err == nil && gitHub && q.Kind == "TCP_DENIED" {
+		sys.Note("%s\n  a tool that connects to a GitHub host itself is refused", GitHubNote)
 	}
 	return err
 }
@@ -184,12 +188,13 @@ func ReadLogArgs(container, dir, kind string) []string {
 }
 
 // printProxyLog prints what src returns, the grep of its log, as q selects it, and reports how many entries it
-// dropped as VM background traffic. now decides which entries print their date.
-func printProxyLog(w io.Writer, src LogSource, q LogQuery, now time.Time) (hidden int, err error) {
+// dropped as VM background traffic, and whether one it printed names a GitHub host. now decides which entries print
+// their date.
+func printProxyLog(w io.Writer, src LogSource, q LogQuery, now time.Time) (hidden int, gitHub bool, err error) {
 	b, rerr := src.Read()
 	out, err := logOutput(b, rerr, src.Fix)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	all := ParseLog(out, math.MaxInt)
 	if src.Who != nil {
@@ -214,7 +219,11 @@ func printProxyLog(w io.Writer, src LogSource, q LogQuery, now time.Time) (hidde
 	if len(kept) > q.Count {
 		kept = kept[len(kept)-max(q.Count, 0):]
 	}
-	return hidden, printLog(w, kept, q.JSON, now)
+	gitHub = slices.ContainsFunc(kept, func(e LogEntry) bool {
+		host, _, _ := strings.Cut(e.URL, ":")
+		return IsGitHub(Host(host))
+	})
+	return hidden, gitHub, printLog(w, kept, q.JSON, now)
 }
 
 // logOutput is the grep's output, or an error when the log could not be read. grep exits 1 with no stderr when

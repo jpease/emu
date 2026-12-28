@@ -121,7 +121,7 @@ func (x *vmIT) squidLog(host string) string {
 }
 
 // A Linux VM session's egress goes only through the proxy VM (D-460, D-463): a direct connection fails, a fetch from
-// an allowlisted host (dev's github.com) succeeds through the proxy VM's Squid and its one parent, the host's egress
+// an allowlisted host (dev's static.rust-lang.org) succeeds through the proxy VM's Squid and its one parent, the host's egress
 // forward (D-466), a CONNECT to a host on no list or to an IP address gets 403, all in the proxy VM's own Squid log,
 // the Go module proxy answers through the relay, and the Linux slot's listeners (D-188) carry it. Inside the proxy VM,
 // nothing connects to a public HTTPS port directly (proxyVMNoDirectEgress).
@@ -133,13 +133,15 @@ func TestLinuxVMProxyVMEgress(t *testing.T) {
 	x.mustRun(root, shell(proxy.NetDev, `bad=0
 check() { if [ "$2" = "$3" ]; then echo "egress ok: $1 got $2"; else echo "egress FAIL: $1 got '$2', want $3"; bad=1; fi; }
 c=$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 5 https://1.1.1.1 || true); check "direct https://1.1.1.1" "${c:-000}" 000
-c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com || true); check "CONNECT github.com" "$c" 200
-c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 https://github.com || true); check "GET https://github.com" "$c" 200
+c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://static.rust-lang.org || true); check "CONNECT static.rust-lang.org" "$c" 200
+c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 https://static.rust-lang.org || true); check "GET https://static.rust-lang.org" "$c" 200
+c=$(git ls-remote https://github.com/octocat/Hello-World.git HEAD 2>/dev/null | cut -f2); check "git ls-remote through the GitHub route" "$c" HEAD
+c=$(git push https://github.com/octocat/Hello-World.git HEAD:refs/heads/x 2>&1 | grep -o "dev reads GitHub only" | head -1); check "git push" "$c" "dev reads GitHub only"
 c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://example.com || true); check "CONNECT example.com" "$c" 403
 c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://1.1.1.1 || true); check "CONNECT 1.1.1.1" "$c" 403
 c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 http://`+guestGoProxy+`/sumdb/sum.golang.org/supported || true); check "the Go module proxy" "$c" 200
 exit $bad`))
-	for _, h := range []string{"github.com:443", "example.com:443", "1.1.1.1:443"} {
+	for _, h := range []string{"static.rust-lang.org:443", "example.com:443", "1.1.1.1:443"} {
 		if log := x.squidLog(h); !strings.Contains(log, h) {
 			t.Errorf("the proxy VM's Squid did not log %s", h)
 		}
@@ -150,9 +152,9 @@ exit $bad`))
 		}
 	}
 	// The log outlives a boot in the kept bundle: this run's request is its last line for the host.
-	lines := strings.Split(strings.TrimSpace(x.squidLog("github.com:443")), "\n")
+	lines := strings.Split(strings.TrimSpace(x.squidLog("static.rust-lang.org:443")), "\n")
 	if last := lines[len(lines)-1]; !strings.Contains(last, "FIRSTUP_PARENT/"+proxy.VMEgressGateway.String()) {
-		t.Errorf("the proxy VM's Squid did not reach github.com through its parent, the host's egress forward: %q", last)
+		t.Errorf("the proxy VM's Squid did not reach static.rust-lang.org through its parent, the host's egress forward: %q", last)
 	}
 	x.proxyVMNoDirectEgress()
 }
@@ -215,7 +217,7 @@ func TestLinuxVMProxyVMRecovers(t *testing.T) {
 	// The tool's states: 0 nothing yet, 1 a CONNECT passed, 2 one failed after that; a pass in state 2 is the recovery.
 	x.mustRun(root, shell(proxy.NetDev, `s=0
 for i in $(seq 1 200); do
-  c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 5 https://github.com || true)
+  c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 5 https://static.rust-lang.org || true)
   case "$s$c" in
     0200) s=1 ;;
     1200) ;;
@@ -257,7 +259,7 @@ func TestLinuxVMProxyVMHung(t *testing.T) {
 	}()
 	x.mustRun(root, shell(proxy.NetDev, `s=0
 for i in $(seq 1 200); do
-  c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 5 https://github.com || true)
+  c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 5 https://static.rust-lang.org || true)
   case "$s$c" in
     0200) s=1 ;;
     1200) ;;

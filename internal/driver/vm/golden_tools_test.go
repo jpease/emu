@@ -18,9 +18,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/tool"
 )
 
 func rt(version, build string) runtimeImage {
@@ -319,7 +322,7 @@ func TestToolInstallVerbs(t *testing.T) {
 	}
 }
 
-// Provisioning's registry settings are a dev session's, at the guest's end of the forward to the registry proxy.
+// Provisioning's registry settings are a dev session's without the GitHub ones, at the guest's end of the forward to the registry proxy.
 func TestProvisionRegistryIsTheSessions(t *testing.T) {
 	got := provisionRegistry()
 	for _, s := range []string{"npm_config_registry=http://127.0.0.1:3131/npm/", "npm_config_audit=false",
@@ -328,8 +331,22 @@ func TestProvisionRegistryIsTheSessions(t *testing.T) {
 			t.Errorf("provisionRegistry() %q lacks %s", got, s)
 		}
 	}
-	if want := driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL); !slices.Equal(got, want) {
-		t.Errorf("provisionRegistry() %q; a dev VM session gets %q", got, want)
+	if session := driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL); !slices.Equal(got, session[:len(got)]) {
+		t.Errorf("provisionRegistry() %q; a dev VM session gets %q", got, session)
+	}
+	if strings.Contains(strings.Join(got, " "), "/github/") {
+		t.Errorf("provisionRegistry() %q names the GitHub route, which its tunnel does not reach", got)
+	}
+}
+
+// Provisioning's tunnel ends on the relay's sockets for its slot's dev listener of a shell session and for the registry
+// proxy's port without GitHub (D-711).
+func TestProvisionForwardsHaveNoGitHub(t *testing.T) {
+	pv := New(&config.Config{TmpDir: "/t/tmp", StateDir: "/t/state"}).proxyVM()
+	want := provisionForwards{proxy: guestPort + ":" + pv.sock(proxy.VMListener(1, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)).Port),
+		registry: guestGoProxy + ":" + pv.sock(goproxy.Port)}
+	if got := pv.provisionForwards(1); got != want {
+		t.Errorf("forwards %+v, want %+v", got, want)
 	}
 }
 

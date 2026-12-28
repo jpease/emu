@@ -1609,7 +1609,7 @@ func TestSelfCheckCommand(t *testing.T) {
 	if !strings.Contains(keyed, "/sumdb/sum.golang.org/supported=200") || !strings.Contains(keyed, "github.com=403") {
 		t.Errorf("an llm session with llm_registry must reach the Go module proxy and no GitHub: %s", keyed)
 	}
-	if dev := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false)); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 github.com=200") {
+	if dev := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false)); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 static.rust-lang.org=200") {
 		t.Errorf("a dev session must reach the Go module proxy, its probe first: %s", dev)
 	}
 	if strings.Count(macLayout.selfCheck(), `ok "`) != 5 {

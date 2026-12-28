@@ -16,6 +16,7 @@ import (
 	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/config"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/proxy"
@@ -434,7 +435,7 @@ func (ib *imageBuilds) run(ctx context.Context, j buildJob) error {
 	return j.done(im)
 }
 
-// ready starts the build VM unless it runs, and when online gives it its network with the Debian archive and extra,
+// ready starts the build VM unless it runs, and when online gives it its network with buildHosts' hosts, extra among them,
 // the hosts of the build about to run: an earlier build's are dropped.
 func (ib *imageBuilds) ready(ctx context.Context, online bool, extra []proxy.Host) error {
 	if ib.vm == nil {
@@ -499,11 +500,22 @@ func joinHosts(hosts []proxy.Host) string {
 // debianArchive are the Debian archive's hosts, which every build VM gets for apt-get (D-512) and no session does.
 var debianArchive = []string{"deb.debian.org", "security.debian.org"}
 
-// buildHosts are a build VM's slot hosts, added to the dev profile's lists: the Debian archive's and extra, the
-// running build's own. A build pulls no image in the guest (takeFroms), so it needs no registry's.
+// gitHubDownloads are the hosts a Dockerfile's release downloads and clones come from. The build VM gets them (D-713):
+// a Dockerfile names github.com itself, and the VM runs the owner's Dockerfiles with no credential and no agent. No
+// session gets them.
+var gitHubDownloads = []string{goproxy.GitHubHost, goproxy.GitHubArchiveHost, goproxy.GitHubRawHost, goproxy.GitHubObjectsHost,
+	goproxy.GitHubReleaseAssetsHost}
+
+// hexDownloads are the hosts mix installs Hex, rebar3 and packages from in a Dockerfile that does not take HEX_MIRROR, as
+// image/Dockerfile does not (D-714). Neither takes uploads.
+var hexDownloads = []string{goproxy.HexBuildsHost, goproxy.HexHost}
+
+// buildHosts are a build VM's slot hosts, added to the dev profile's lists: the Debian archive's, GitHub's and Hex's
+// downloads and extra, the running build's own. A build pulls no image in the guest (takeFroms), so it needs no
+// registry's.
 func buildHosts(extra []proxy.Host) ([]proxy.Host, error) {
 	var hosts []proxy.Host
-	for _, n := range debianArchive {
+	for _, n := range slices.Concat(debianArchive, gitHubDownloads, hexDownloads) {
 		h, err := proxy.ParseHost(n)
 		if err != nil {
 			return nil, err

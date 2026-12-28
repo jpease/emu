@@ -108,9 +108,10 @@ Stops:
 
 Doesn't stop:
 
-- The allowlist filters by hostname. An agent that a prompt injection hands a token can push to github.com (on
-  `--net dev`) or send data to its own vendor's hosts under an attacker's account. `--net llm` removes GitHub and the
-  package registries. The policy key `llm_registry` gives a repo's `llm` sessions the registries back.
+- The allowlist filters by hostname. An agent that a prompt injection hands a token can send data to its own vendor's
+  hosts under an attacker's account. On `--net dev` GitHub and the package registries are read-only, but the names an
+  agent asks for can carry data out. `--net llm` removes both. The policy key `llm_registry` gives a repo's `llm`
+  sessions the registries back.
 - Bad code. Imported work is untrusted, so review it before you land it.
 - Your model vendor's retention and training settings. emu sets and checks none of them.
 - On a Linux host, a session shares the host's kernel with everything else on it. On macOS each session has its own VM.

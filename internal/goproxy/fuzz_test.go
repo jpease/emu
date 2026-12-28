@@ -2,10 +2,38 @@ package goproxy
 
 import (
 	"net/url"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// FuzzGitHubPath: every download path the GitHub route accepts names a file below its repository however it is unescaped
+// and cleaned, and every repository it accepts is two plain names.
+func FuzzGitHubPath(f *testing.F) {
+	for _, s := range []string{
+		"o/r/archive/v1.tar.gz", "o/r/raw/main/a/b", "o/r/raw/main/../../x", "o/r/raw/main/%2e%2e%2fx", "o/r/raw/main/%252e",
+		"o/r/releases/download/%40a%2Fb%401/x", "o/r/releases/latest/download/x", "o/../archive/x", "o/r.git/info/refs",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, p string) {
+		repo, what, ok := splitGitHub(p)
+		if !ok {
+			return
+		}
+		if repo+"/"+what != p || strings.Count(repo, "/") != 1 || path.Clean("/"+repo) != "/"+repo || strings.ContainsAny(repo, "%\\?#") {
+			t.Fatalf("%q: repository %q, rest %q", p, repo, what)
+		}
+		if !gitHubDownload(what) {
+			return
+		}
+		plain, err := url.PathUnescape(what)
+		if err != nil || path.Clean("/"+plain) != "/"+plain {
+			t.Fatalf("%q unescapes to %q, %v", p, plain, err)
+		}
+	})
+}
 
 // FuzzParseImagePath: every path parseImagePath accepts round-trips through path(), names a repository of the
 // distribution grammar (no empty, dot-led or escaped element), and gives a cache file directly under the image

@@ -389,6 +389,8 @@ credentials = ["private"]              # this repo's dev sessions get it
 - **What it refuses.** `git-receive-pack`, which a push needs, Git LFS, and any other service, method, query or path. git
   prints the reason. An answer that is a redirect or an error becomes a 502 with the status, so a renamed repository
   needs its current path in `paths`.
+- **Public repositories.** Every other `github.com` address goes through emu's registry proxy without a token
+  ([GitHub](allowlist.md#github)). A declared path is the longer match, so it goes to the forwarder.
 - **Token scope.** `paths` limits the repository URL. A host that shares objects between forks may serve a commit of a
   related fork by its SHA, so use a token scoped to the declared repositories.
 - **Load.** A session has at most 8 pack requests in flight. Another gets a 503 until one ends.

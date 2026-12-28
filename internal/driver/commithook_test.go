@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -148,11 +149,20 @@ func TestCommitHookFiles(t *testing.T) {
 	}
 }
 
-// core.hooksPath follows the registry settings on dev and stands alone otherwise; a session without commit hooks
+// core.hooksPath follows the registry settings on dev and stands alone otherwise, and the GitHub addresses come after
+// the credentials' on dev only; a session without commit hooks
 // gets no hooksPath, and an llm session without them no git settings at all.
 func TestGitConfigEnv(t *testing.T) {
 	const url = "http://emu-goproxy:3150"
 	creds := [][2]string{{"url.http://f/cred/x/o/r.insteadOf", "https://github.com/o/r"}}
+	gitHub := func(n int) []string {
+		var env []string
+		for i, from := range []string{"https://github.com/", "ssh://git@github.com/", "git@github.com:"} {
+			k := strconv.Itoa(n + i)
+			env = append(env, "GIT_CONFIG_KEY_"+k+"=url."+url+"/github/.insteadOf", "GIT_CONFIG_VALUE_"+k+"="+from)
+		}
+		return env
+	}
 	for _, tc := range []struct {
 		name  string
 		o     RunOptions
@@ -162,23 +172,23 @@ func TestGitConfigEnv(t *testing.T) {
 		{"llm", RunOptions{Net: proxy.NetLLM}, nil, nil},
 		{"llm hooks", RunOptions{Net: proxy.NetLLM, CommitMsgHook: "x"}, nil, []string{"GIT_CONFIG_COUNT=1",
 			"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/emu-hooks"}},
-		{"dev git credential", RunOptions{Net: proxy.NetDev}, creds, []string{"GIT_CONFIG_COUNT=3",
+		{"dev git credential", RunOptions{Net: proxy.NetDev}, creds, append([]string{"GIT_CONFIG_COUNT=6",
 			"GIT_CONFIG_KEY_0=core.attributesFile", "GIT_CONFIG_VALUE_0=" + RegistryAttributes,
 			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url),
-			"GIT_CONFIG_KEY_2=" + creds[0][0], "GIT_CONFIG_VALUE_2=" + creds[0][1]}},
-		{"dev", RunOptions{Net: proxy.NetDev}, nil, []string{"GIT_CONFIG_COUNT=2",
+			"GIT_CONFIG_KEY_2=" + creds[0][0], "GIT_CONFIG_VALUE_2=" + creds[0][1]}, gitHub(3)...)},
+		{"dev", RunOptions{Net: proxy.NetDev}, nil, append([]string{"GIT_CONFIG_COUNT=5",
 			"GIT_CONFIG_KEY_0=core.attributesFile", "GIT_CONFIG_VALUE_0=" + RegistryAttributes,
-			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url)}},
-		{"dev hooks", RunOptions{Net: proxy.NetDev, CommitHook: "x"}, nil, []string{"GIT_CONFIG_COUNT=3",
+			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url)}, gitHub(2)...)},
+		{"dev hooks", RunOptions{Net: proxy.NetDev, CommitHook: "x"}, nil, append([]string{"GIT_CONFIG_COUNT=6",
 			"GIT_CONFIG_KEY_0=core.attributesFile", "GIT_CONFIG_VALUE_0=" + RegistryAttributes,
 			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url),
-			"GIT_CONFIG_KEY_2=core.hooksPath", "GIT_CONFIG_VALUE_2=/emu-hooks"}},
+			"GIT_CONFIG_KEY_2=core.hooksPath", "GIT_CONFIG_VALUE_2=/emu-hooks"}, gitHub(3)...)},
 	} {
 		if got := GitConfigEnv(&tc.o, url, "/emu-hooks", tc.creds); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	for _, n := range []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_40", "GOPROXY"} {
+	for _, n := range []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_40", "GOPROXY", "CARGO_NET_GIT_FETCH_WITH_CLI"} {
 		if !RegistryVar(n) {
 			t.Errorf("RegistryVar(%s) = false", n)
 		}

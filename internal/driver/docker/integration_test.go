@@ -292,7 +292,7 @@ echo "uid=$(id -u)"
 echo "caps=$(grep '^CapEff' /proc/self/status | awk '{print $2}')"
 if touch /rootfs-test 2>/dev/null; then echo rootfs=writable; else echo rootfs=readonly; fi
 echo "direct=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' https://1.1.1.1 2>/dev/null)"
-echo "allowed=$(curl -sS -m 8 -o /dev/null -w '%{http_code}' https://github.com 2>/dev/null)"
+echo "allowed=$(curl -sS -m 8 -o /dev/null -w '%{http_code}' https://static.rust-lang.org 2>/dev/null)"
 echo "denied=$(curl -sS -m 8 -o /dev/null -w '%{http_code}' https://example.com 2>/dev/null)"
 echo "mem=$(cat /sys/fs/cgroup/memory.max) pids=$(cat /sys/fs/cgroup/pids.max)"
 exit 7`

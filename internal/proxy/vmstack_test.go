@@ -39,7 +39,7 @@ func TestSquidImage(t *testing.T) {
 // proxy's two ports; never the keys or mcp listener.
 func TestVMRelayPorts(t *testing.T) {
 	ports := VMRelayPorts()
-	want := VMSlots*(vmSlotListeners+1) + 2
+	want := VMSlots*(vmSlotListeners+1) + 3
 	if len(ports) != want {
 		t.Fatalf("%d ports, want %d", len(ports), want)
 	}
@@ -50,7 +50,7 @@ func TestVMRelayPorts(t *testing.T) {
 			}
 		}
 	}
-	for _, p := range []int{goproxy.Port, goproxy.ImagePort} {
+	for _, p := range []int{goproxy.Port, goproxy.GitHubPort, goproxy.ImagePort} {
 		if !slices.Contains(ports, p) {
 			t.Errorf("the Go module proxy's port %d is not relayed", p)
 		}
@@ -101,7 +101,9 @@ func TestVMComposeEnv(t *testing.T) {
 	o := VMComposeOverride("emu-proxyvm/squid:loaded")
 	for _, want := range []string{"image: emu-proxyvm/squid:loaded", "pull_policy: never", "- " + VMEgressGateway.String(),
 		"ipv4_address: " + VMSquidAddress.String(), "subnet: " + VMEgressSubnet.String(),
-		`"127.0.0.1:` + strconv.Itoa(goproxy.ImagePort) + ":" + strconv.Itoa(goproxy.ImagePort) + `"`} {
+		`"127.0.0.1:` + strconv.Itoa(goproxy.ImagePort) + ":" + strconv.Itoa(goproxy.ImagePort) + `"`,
+		`"127.0.0.1:` + strconv.Itoa(goproxy.GitHubPort) + ":" + strconv.Itoa(goproxy.GitHubPort) + `"`,
+		`command: ["--github-port", "` + strconv.Itoa(goproxy.GitHubPort) + `"]`} {
 		if !strings.Contains(o, want) {
 			t.Errorf("the override lacks %q:\n%s", want, o)
 		}

@@ -307,7 +307,8 @@ func TestEmptyOnNoMatch(t *testing.T) {
 
 // A Linux VM session's tunnel ends every forward to the proxy on the proxy VM relay's socket for the slot's listener of
 // its profile and class (D-463), its key forwarder's and MCP gateway's on their own sockets, and a verify run's on the
-// slot's verify listener; none on a host TCP port.
+// slot's verify listener; none on a host TCP port. The registry proxy's port with GitHub is a dev session's alone
+// (D-711): an llm session with llm_registry and a verify run get the other.
 func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
 	c := &config.Config{TmpDir: "/t/tmp", StateDir: "/t/state"}
 	d := NewLinux(c)
@@ -318,7 +319,7 @@ func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
 	if want := guestPort + ":" + pv.sock(proxy.VMListener(3, proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)).Port); m.forward != want {
 		t.Errorf("forward %q, want %q", m.forward, want)
 	}
-	if m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) || m.keys != keyForward("/t/keys/keyproxy.sock") || m.mcp != mcpForward("/t/mcp/mcpgw.sock") {
+	if m.goproxy != guestGoProxy+":"+pv.sock(goproxy.GitHubPort) || m.keys != keyForward("/t/keys/keyproxy.sock") || m.mcp != mcpForward("/t/mcp/mcpgw.sock") {
 		t.Errorf("forwards %+v", m)
 	}
 	for _, f := range []string{m.forward, m.goproxy} {
@@ -333,13 +334,17 @@ func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
 	s.p.llmRegistry = true
 	if m := s.tunnelMode(); m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) || m.mirror != "" ||
 		m.forward != guestPort+":"+pv.sock(proxy.VMListener(3, proxy.NetLLM, s.p.class).Port) {
-		t.Errorf("an llm session with llm_registry: %+v; want the llm listener and the registry proxy alone", m)
+		t.Errorf("an llm session with llm_registry: %+v; want the llm listener and the registry proxy's port without GitHub", m)
 	}
 	s.p.llmRegistry = false
 	s.p.registryOnly, s.p.hosts = true, []proxy.Host{"a.example"}
 	m = s.tunnelMode()
 	if m.forward != guestPort+":"+pv.sock(proxy.VMVerifyListener(3).Port) || m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) {
 		t.Errorf("a verify run with hosts: %+v", m)
+	}
+	s.p.hosts = nil
+	if m := s.tunnelMode(); m.forward != guestGoProxy+":"+pv.sock(goproxy.Port) || m.goproxy != "" {
+		t.Errorf("a verify run: %+v; want the registry proxy's port without GitHub", m)
 	}
 }
 

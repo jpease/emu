@@ -76,7 +76,8 @@ And these must hold:
   session.
 - The session's own listener passes a CONNECT to its vendor's API host. With a held key it must refuse that host
   instead, and pass another host of its list.
-- `github.com` passes only on `dev`.
+- On `dev` the listener passes a CONNECT to `static.rust-lang.org` and refuses a name on no list. On `llm` it refuses
+  `github.com`.
 
 An unreachable allowed host is reported as a network problem, apart from a confinement failure. Check the host's network
 connection and start the session again.

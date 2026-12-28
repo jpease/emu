@@ -58,7 +58,8 @@ func verifyNetworks() (string, error) {
 
 // The policy's verify command runs against the imported branch's checkout in a container whose only network reaches
 // emu's registry proxy (D-181): the proxy answers, with the registry settings a dev session gets plus Hex's and
-// rustup's mirrors, while a direct connection, the egress proxy, GitHub and a DNS lookup of an outside name all fail.
+// rustup's mirrors, while a direct connection, the egress proxy, GitHub, the proxy's GitHub route and a DNS lookup of an
+// outside name all fail.
 // Its non-zero exit flags the branch in the import summary and in emu review (text and --json), the import still
 // writes the ref, and the run's network is gone afterwards.
 func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
@@ -76,6 +77,7 @@ func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
 		`if curl -sS -m 5 -o /dev/null https://1.1.1.1 2>/dev/null; then echo net=open; else echo net=none; fi; ` +
 		`if curl -sS -m 5 -o /dev/null http://emu-proxy:3129 2>/dev/null; then echo squid=open; else echo squid=none; fi; ` +
 		`if curl -sS -m 5 -o /dev/null https://github.com 2>/dev/null; then echo github=open; else echo github=none; fi; ` +
+		`echo "route=$(curl -sS -m 10 -o /dev/null -w "%{http_code}" "${GOPROXY%,direct}/github/octocat/Hello-World/raw/master/README" 2>/dev/null)"; ` +
 		`if getent hosts example.com >/dev/null 2>&1; then echo dns=open; else echo dns=none; fi; exit 3`
 	cfg := t.TempDir()
 	policy := fmt.Sprintf("[repo.%q]\nverify = '%s'\n", repo, check)
@@ -95,7 +97,7 @@ func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
 	sha := gitIn(t, repo, "rev-parse", "refs/agent/"+slug+"/main")
 	for _, want := range []string{"VERIFY FAILED", "exit 3", "| tree=ok", "| branch=main uid=1000",
 		"| mirrors=http://emu-goproxy:3150/hex http://emu-goproxy:3150/rustup", "| registry=200",
-		"| net=none", "| squid=none", "| github=none", "| dns=none"} {
+		"| net=none", "| squid=none", "| github=none", "| route=403", "| dns=none"} {
 		if !strings.Contains(imp.out, want) {
 			t.Errorf("import summary lacks %q\n%s", want, imp.out)
 		}
