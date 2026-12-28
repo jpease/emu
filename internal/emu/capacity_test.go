@@ -96,3 +96,29 @@ func TestCapacityWithoutVMs(t *testing.T) {
 		t.Errorf("text %q; want %q", got, want)
 	}
 }
+
+// On a Linux host the containers' memory budget has its line and field, with each holder's size. One that cannot be
+// read is null with a note.
+func TestCapacityOfContainers(t *testing.T) {
+	c, p := capacityConfig(t, "")
+	doc, _ := ReadCapacity(c, p, "", false, nil)
+	if notes := doc.addContainers(0, nil, errors.New("no docker")); len(notes) != 1 || doc.ContainerMem != nil || !strings.Contains(notes[0], "container_mem not read: no docker") {
+		t.Errorf("unread: %q, %+v", notes, doc.ContainerMem)
+	}
+	if notes := doc.addContainers(14, []string{"app-1a2b3c session, 6 GiB, pid 11", "web-4d5e6f verify, 2 GiB, pid 12"}, nil); len(notes) != 0 {
+		t.Errorf("notes %q", notes)
+	}
+	want := `capacity:
+  machine_cap       0 of 2 tasks and ticks
+  container_mem     8 of 14 GiB
+held by:
+  container_mem     app-1a2b3c session, 6 GiB, pid 11
+  container_mem     web-4d5e6f verify, 2 GiB, pid 12
+`
+	if got := capacityText(doc); got != want {
+		t.Errorf("text:\n%s\nwant:\n%s", got, want)
+	}
+	if h := doc.Holders; len(h) != 2 || h[0].Limit != "container_mem" || h[0].MemGiB == nil || *h[0].MemGiB != 6 || *h[1].MemGiB != 2 {
+		t.Errorf("holders %+v", h)
+	}
+}

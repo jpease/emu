@@ -104,9 +104,10 @@ it.
 | `EMU_STATE`, `EMU_CONFIG`, `EMU_TMP` | default `~/.local/state/emu-NAME`, `~/.config/emu-NAME`, `~/.cache/emu-NAME` |
 
 - `EMU_HOST_STATE` (default `~/.local/state/emu-host-shared`) is shared by every instance, because its limits are the
-  host's: the two macOS VM slots, four Linux VM slots (`vm/linux-slots/`), vm-pf lock and loaded marker (`vm/`) and
-  machine cap slots (`machine/slots/`). A named instance's macOS VM takes one of the two slots, its tasks and ticks count
-  against every instance's machine cap, and no instance unloads the pf rules while any instance's VM runs.
+  host's: the two macOS VM slots, four Linux VM slots (`vm/linux-slots/`), vm-pf lock and loaded marker (`vm/`), the
+  containers' memory budget on a Linux host (`containers/slots/`) and machine cap slots (`machine/slots/`). A named
+  instance's macOS VM takes one of the two slots, its tasks and ticks count against every instance's machine cap, and no
+  instance unloads the pf rules while any instance's VM runs.
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP` are
   set and clear of the default instance's ports (3128-3248) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and pools

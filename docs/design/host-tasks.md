@@ -409,7 +409,7 @@ never queued.
 Admission (#432, D-651): a start, a send, a queued runner and a tick take the machine slot, the session's VM slot and its
 memory in one call (`emu.Admit`), or nothing. The VM slot's open file goes to the runner beside the machine slot's
 (`--session-fd 4`), and to a tick's `emu run` as an inherited descriptor (`EMU_SCHEDULE_SLOT_FD`). The session boots its
-VM in it.
+VM in it. On a Linux host the file is the session's share of the containers' memory budget (D-652).
 
 ## 5. Verbs
 

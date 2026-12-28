@@ -101,7 +101,7 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 		return job.NotRun(err.Error())
 	}
 	if busy != "" {
-		return job.NotRun(sys.Refuse("no VM slot: "+busy+"; a verify run does not wait for one", verifyTry(job)).Error())
+		return job.NotRun(sys.Refuse("no VM slot: "+busy+"; a verify run does not wait for one", driver.VerifyTry(job)).Error())
 	}
 	noteSlot(d.c, sl, verifyPurpose)
 	in, err := d.makeVerifyInputs(ctx, job)
@@ -199,18 +199,6 @@ func (d *Driver) verifyLinuxPlan(p *sessionPlan, job importer.VerifyJob) error {
 	}
 	p.planDocker(mem, true)
 	return nil
-}
-
-// verifyTry is the command that runs job again by hand: emu verify on the same branch of the same repo.
-func verifyTry(job importer.VerifyJob) string {
-	if own, err := repo.SlugOf(repo.Path{Root: job.Repo}); err != nil || own != job.Slug {
-		return "emu verify --help" // a task's workspace: its emu verify needs the task's name, which the job lacks
-	}
-	try := "emu verify"
-	if branch, ok := strings.CutPrefix(job.Ref, "refs/agent/"+job.Slug.String()+"/"); ok {
-		try += " --branch " + sys.ShellQuote(branch)
-	}
-	return try + " " + sys.ShellQuote(job.Repo)
 }
 
 // verifyInputs are the host files a verify run sends into its guest: the tars of the seed's history, of the include

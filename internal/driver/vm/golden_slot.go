@@ -3,14 +3,12 @@ package vm
 import (
 	"context"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/jpease/emu/internal/machinecap"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
@@ -97,38 +95,18 @@ func (p *slotPool) try(hostState, purpose string) (slot, []string, error) {
 	return slot{}, holders, nil
 }
 
-// adopt is the slot held names, for the VM of size that purpose now is, and leaves held empty. ok is false when held is
-// empty, or when its slot is another pool's or was taken for less memory: the policy changed since. Such a slot is
-// given up, so that the caller takes one of its own.
+// adopt is the slot held names, for the VM of size that purpose now is, and leaves held empty. ok is false when the
+// caller must take a slot of its own (slotfile.Held.Adopt): the policy changed since held was taken, or it is empty.
 func (p *slotPool) adopt(hostState, purpose string, held *slotfile.Held, size vmSize) (_ slot, ok bool, err error) {
-	defer func() {
-		if !ok {
-			held.Release()
-		}
-	}()
-	if held.File() == nil {
-		return slot{}, false, nil
+	paths := make([]string, p.count)
+	for n := range paths {
+		paths[n] = p.path(hostState, n)
 	}
-	fi, err := held.File().Stat()
-	if err != nil {
+	n, f, err := held.Adopt(paths, purpose, size.memGB)
+	if err != nil || f == nil {
 		return slot{}, false, err
 	}
-	if gib, sized := held.Mem(); !sized || gib < size.memGB {
-		return slot{}, false, nil
-	}
-	for n := range p.count {
-		if pi, err := os.Stat(p.path(hostState, n)); err != nil || !os.SameFile(fi, pi) {
-			continue
-		}
-		if locked, err := slotfile.Lock(held.File()); err != nil || !locked {
-			return slot{}, false, err
-		}
-		if err := held.Label(purpose); err != nil {
-			return slot{}, false, err
-		}
-		return slot{pool: p, n: n, file: held.Take()}, true, nil
-	}
-	return slot{}, false, nil
+	return slot{pool: p, n: n, file: f}, true, nil
 }
 
 func (p *slotPool) busy(holders []string) string {
@@ -175,7 +153,7 @@ type SlotHolder struct {
 type SlotUse struct{ MacOS, Linux, Proxy PoolUse }
 
 // ReadSlotUse reads who holds the host's VM slots, for emu ls and task_info. It takes no slot, creates no file and
-// probes with shared locks (machinecap.Held), where held takes each free slot for a moment. hostState is
+// probes with shared locks (slotfile.Holders), where held takes each free slot for a moment. hostState is
 // config.HostStateDir.
 func ReadSlotUse(hostState string) (SlotUse, error) {
 	var u SlotUse
@@ -183,7 +161,7 @@ func ReadSlotUse(hostState string) (SlotUse, error) {
 		pool *slotPool
 		use  *PoolUse
 	}{{&macSlots, &u.MacOS}, {&linuxSlots, &u.Linux}, {&proxySlots, &u.Proxy}} {
-		held, err := machinecap.Held(p.pool.dir(hostState))
+		held, err := slotfile.Holders(p.pool.dir(hostState))
 		if err != nil {
 			return SlotUse{}, err
 		}
@@ -209,14 +187,7 @@ type memCap struct {
 // over is what the holders others say their VMs get, and whether this VM on top of it is over the cap. A holder that
 // says nothing counts as mine: two takers racing each count the other, so both may refuse, never both pass.
 func (c memCap) over(others []string) (uint64, bool) {
-	var used uint64
-	for _, h := range others {
-		n, ok := slotfile.MemOf(h)
-		if !ok {
-			n = c.mine
-		}
-		used += n
-	}
+	used := slotfile.SumMem(others, c.mine)
 	return used, used+c.mine+c.reserve > c.limit
 }
 
@@ -316,42 +287,21 @@ func (p *slotPool) tryAdmitted(hostState, purpose string, mem *memCap, admit fun
 }
 
 // sessionSlot is a session's slot (design 4.5): taken at once, else refused with the holders named and hint after the
-// refusal, or with wait, queued until one frees, saying so once. mem and admit are tryAdmitted's; a VM bigger than
-// mem's cap is refused at once, even with wait. The wait is the trace's slot.wait queue, one probe a try, a jittered
-// second apart so queued sessions do not retry in step.
-func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpose string, wait bool, hint string, mem *memCap, admit func() string) (_ slot, err error) {
+// refusal, or with wait, queued until one frees (driver.AwaitSlot). mem and admit are tryAdmitted's; a VM bigger than
+// mem's cap is refused at once, even with wait.
+func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpose string, wait bool, hint string, mem *memCap, admit func() string) (slot, error) {
 	if mem != nil {
 		if err := mem.tooBig(); err != nil {
 			return slot{}, err
 		}
 	}
-	_, poll := sys.StartPoll(ctx, "slot.wait", sys.WithKind(sys.KindQueue))
-	defer func() { poll.End(err) }()
-	said := ""
-	for {
-		poll.Probe()
-		s, why, until, err := p.tryAdmitted(hostState, purpose, mem, admit)
-		poll.Probed(err == nil && why == "")
-		if err != nil || why == "" {
-			return s, err
-		}
-		if !wait {
-			return slot{}, sys.Errorf("%s; run again when %s%s", why, until, hint)
-		}
-		if said != until {
-			sys.Info("%s; waiting until %s", why, until)
-			said = until
-		}
-		select {
-		case <-ctx.Done():
-			return slot{}, ctx.Err()
-		case <-clk.after(time.Second + rand.N(slotJitter)):
-		}
-	}
+	var s slot
+	err := driver.AwaitSlot(ctx, clk.after, wait, hint, func() (why, until string, err error) {
+		s, why, until, err = p.tryAdmitted(hostState, purpose, mem, admit)
+		return why, until, err
+	})
+	return s, err
 }
-
-// slotJitter is the most a queued session's retry is put off past its second.
-const slotJitter = 500 * time.Millisecond
 
 // othersIdle reports whether every macOS slot but mine (a slot's lock file; "" for none) is free, so no other macOS VM
 // runs, of any instance: the vm-pf rules, which are the host's, confine those alone (D-565). It takes each briefly and

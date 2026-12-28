@@ -63,7 +63,7 @@ func startTool() tool {
 			"so to try again after a task ended or was refused, start one with a new name. The exception is a task " +
 			"whose session never started for a reason of emu's (its allowed_actions offer start): a start of its name " +
 			"starts it again on its workspace. When the host has no room (the machine cap, " +
-			"the VM slots, the VMs' memory) the start is refused, or with wait \"true\" the task is queued and its session " +
+			"the VM slots, the sessions' memory) the start is refused, or with wait \"true\" the task is queued and its session " +
 			"starts on its own when there is (task_cancel takes it off the queue). Refused when gitleaks finds a secret in the prompt, which an " +
 			"untrusted session reads, and when tool or model is not on the owner's task_tools list for the repo (with no " +
 			"list, neither is accepted). issues names issues of the repo's own tracker (the policy's issues_repo) by number: " +

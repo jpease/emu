@@ -26,6 +26,7 @@ import (
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
@@ -670,19 +671,69 @@ func bindErr(addr string, port int) error {
 	return l.Close()
 }
 
+// With the containers' memory budget reached a session is refused naming the holder, and one with --wait runs once the
+// holder ends. A SIGKILL of emu run frees nothing while the container runs.
+func TestContainerMemoryBudgetRefusesAndQueues(t *testing.T) {
+	needContainerRoute(t)
+	c, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	b, err := memBudget(ctx, c.HostStateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var other *slotfile.Held
+	for start := time.Now(); other == nil; time.Sleep(200 * time.Millisecond) { // an earlier test's watcher may still end
+		var holders []string
+		if other, _, holders, err = b.Take("web-4d5e6f session", b.Limit-1); err != nil || time.Since(start) > 90*time.Second {
+			t.Fatalf("holding all but 1 of %d GiB beside %q: %v", b.Limit, holders, err)
+		}
+	}
+	t.Cleanup(other.Release)
+	repo := newRepo(t, "budget")
+	r := run(t, repo, "run", "--mem", "2g", "--timeout", "2m", "shell", "--", "true")
+	if r.rc == 0 || !strings.Contains(r.out, "container memory budget reached") || !strings.Contains(r.out, "web-4d5e6f session") {
+		t.Fatalf("a session over the budget: rc %d\n%s", r.rc, r.out)
+	}
+	cmd, logPath := startRun(t, repo, "--wait", "--mem", "2g", "--timeout", "2m", "shell", "--", "bash", "-c", "echo RUNS; sleep 100")
+	waitLog := func(want string) {
+		t.Helper()
+		for start := time.Now(); time.Since(start) < 2*time.Minute; time.Sleep(200 * time.Millisecond) {
+			if log, _ := os.ReadFile(logPath); strings.Contains(string(log), want) {
+				return
+			}
+		}
+		log, _ := os.ReadFile(logPath)
+		t.Fatalf("the queued session never printed %q:\n%s", want, log)
+	}
+	waitLog("waiting until one ends")
+	other.Release()
+	waitLog("\nRUNS")
+	if err := syscall.Kill(cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if _, held, err := MemUse(ctx, c); err != nil || len(held) != 1 || !strings.Contains(held[0], " session, 2 GiB, pid ") {
+		t.Errorf("after a SIGKILL of emu run the budget is held by %q, %v; want its session still", held, err)
+	}
+}
+
 // A published port must answer on the session's own address through the relay, a concurrent publishing session must
-// get the next address and a different server, and SIGKILL of emu run must free the binding at once.
+// get the next address and a different server, and SIGKILL of emu run must free the binding at once. The sessions are
+// small, so that both fit the memory budget beside one that an earlier test's watcher still ends.
 func TestContainerPublish(t *testing.T) {
 	needContainerRoute(t)
 	const serve = "python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 & "
 	repoA := newRepo(t, "marker-a")
-	a, logA := startRun(t, repoA, "--timeout", "10m", "--publish", "8000", "shell", "--", "bash", "-c", serve+"wait")
+	a, logA := startRun(t, repoA, "--mem", "1g", "--timeout", "10m", "--publish", "8000", "shell", "--", "bash", "-c", serve+"wait")
 	waitServed(t, "http://127.0.0.2:8000/", "marker-a", logA)
 
 	// B probes A's address from inside its own session; the proxy denies it (403) and there is no direct route, so curl -f must fail.
 	repoB := newRepo(t, "marker-b")
 	probe := serve + `sleep 3; if curl -fsS -m 3 http://127.0.0.2:8000/ >/dev/null 2>&1; then echo REACHED-A > probe.txt; else echo ISOLATED > probe.txt; fi; wait`
-	_, logB := startRun(t, repoB, "--timeout", "10m", "--publish", "8000", "shell", "--", "bash", "-c", probe)
+	_, logB := startRun(t, repoB, "--mem", "1g", "--timeout", "10m", "--publish", "8000", "shell", "--", "bash", "-c", probe)
 	waitServed(t, "http://127.0.0.3:8000/", "marker-b", logB)
 	waitServed(t, "http://127.0.0.3:8000/probe.txt", "ISOLATED", logB)
 	if body, err := httpGet("http://127.0.0.2:8000/"); err != nil || !strings.Contains(body, "marker-a") {

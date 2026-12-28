@@ -162,6 +162,8 @@ A new docker test must hold beside another instance's tests:
 
 - Limit a Docker listing to its own objects, by the session's name or the label `emu.instance.name`.
 - Give a fixed name or host port to one test only.
+- Each instance has an `EMU_HOST_STATE` of its own, and so its own container memory budget: 14 GiB on a 16 GB host. A
+  test that runs two sessions at once gives them a small `--mem`.
 - Free space on Docker's disk is shared. A test that measures it calls `testinstance.QuietDisk(t)`. A `keys` test that
   builds an image or runs a session starts with `testinstance.WritesDisk(t)`; the two wait for each other.
 

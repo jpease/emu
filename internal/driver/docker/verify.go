@@ -18,6 +18,7 @@ import (
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -191,22 +192,40 @@ func verifyImageReady(ctx context.Context, c *config.Config, ext imageext.Name) 
 	return imageext.HostImages(c.HostStateDir).Check(ctx, c.ConfigDir, ext, c.Image).Err(ext)
 }
 
+// verifyReady says why job cannot run now: its image (verifyImageReady) or its base branch is missing.
+func (d Driver) verifyReady(ctx context.Context, job importer.VerifyJob) error {
+	if err := verifyImageReady(ctx, d.Config, job.Image); err != nil || job.Base == "" {
+		return err
+	}
+	_, err := (repo.SeedSource{}).WithBase(context.Background(), job.Repo, &repo.BranchName{Name: job.Base})
+	return err
+}
+
+// verifyMem holds job's memory under the containers' budget, or refuses: a verify run never waits.
+func (d Driver) verifyMem(ctx context.Context, job importer.VerifyJob) (*slotfile.Held, error) {
+	claim, err := d.claimMem(ctx, job.Mem, job.Slug.String()+" verify")
+	if err != nil {
+		return nil, err
+	}
+	held, why, err := claim.take()
+	if err == nil && why != "" {
+		err = sys.Refuse(why+"; a verify run does not wait for it", driver.VerifyTry(job))
+	}
+	return held, err
+}
+
 // Verify runs job in a verify container (verifyArgs) from the repo's session image, on a network of its own whose only
 // other member is emu's registry proxy (createVerifyNet), with a thin bundle of job.Ref from the host repo on its
 // stdin, and stops it at driver.VerifyLimit (the policy's verify_timeout, else driver.VerifyTimeout). The container and
 // the network carry that deadline (plus a grace minute) as their reap label, so emu reap stops and removes them if emu
 // import is gone. With verify_allow hosts (D-191) the proxy joins the network too, and the network's subnet gets those
-// hosts as a session's subnet gets its repo's (proxy.StartSessionHosts) until the run ends. The proxy is started
+// hosts as a session's subnet gets its repo's (proxy.StartSessionHosts) until the run ends. The run holds its memory
+// under the containers' budget, and is not run while that is reached. The proxy is started
 // first, as `emu run` starts it. A run that failed or timed out gets the count of the registry proxy's 5xx answers to
 // it (VerifyResult.FetchErrors), so the report can tell a failed dependency fetch from a failed test.
 func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.VerifyResult {
-	if err := verifyImageReady(ctx, d.Config, job.Image); err != nil {
+	if err := d.verifyReady(ctx, job); err != nil {
 		return job.NotRun(err.Error())
-	}
-	if job.Base != "" {
-		if _, err := (repo.SeedSource{}).WithBase(context.Background(), job.Repo, &repo.BranchName{Name: job.Base}); err != nil {
-			return job.NotRun(err.Error())
-		}
 	}
 	image := sessionImage(d.Config.Image, job.Image)
 	if job.Mem == 0 {
@@ -215,6 +234,11 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	if job.Shm == 0 {
 		job.Shm = containerShm
 	}
+	mem, err := d.verifyMem(ctx, job)
+	if err != nil {
+		return job.NotRun(err.Error())
+	}
+	defer mem.Release()
 	if err := EnsureProxy(ctx, d.Config, CountLive); err != nil {
 		return job.NotRun("emu's registry proxy, the verify run's only network, did not start: " + err.Error())
 	}

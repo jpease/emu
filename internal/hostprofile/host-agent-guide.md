@@ -94,12 +94,13 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 - Call `task_info` before you plan. It returns, from the owner's policy as it is now: `tool` (what a start without
   `tool` runs: the policy tool, else your own), `task_tools` (the only `tool` and `model` values a start accepts; null
   when the owner set none, so both are refused), `machine_cap` and `slots_in_use` (how many tasks and schedule ticks of
-  any repo run now), `capacity` (what is in use of each limit: the VM slots, `vm_mem` in GiB, free disk; null where
-  there is none), `task_net`, `task_yolo`, `caps` (`mem`, `cpus`, `timeout`, `idle_timeout`, `min_free`), and whether
-  `issues_repo`, `verify` and commit hooks are set. Plan with it: no more tasks at once than `machine_cap` minus
-  `slots_in_use` start, and each also needs a VM slot and memory in `capacity`; the rest are refused or, with `wait`,
-  queued. A task that finds too little disk ends instead, so leave room for each. Call it again before a new batch: the
-  owner may have changed the policy, and only `task_info` shows that at once.
+  any repo run now), `capacity` (what is in use of each limit: the VM slots, `vm_mem` or on a Linux host `container_mem`
+  in GiB, free disk; null where there is none), `task_net`, `task_yolo`, `caps` (`mem`, `cpus`, `timeout`,
+  `idle_timeout`, `min_free`), and whether `issues_repo`, `verify` and commit hooks are set. Plan with it: no more tasks
+  at once than `machine_cap` minus `slots_in_use` start, and each also needs memory and, where there are VM slots, one
+  of those in `capacity`; the rest are refused or, with `wait`, queued. A task that finds too little disk ends instead,
+  so leave room for each. Call it again before a new batch: the owner may have changed the policy, and only `task_info`
+  shows that at once.
 - Queued tasks (`wait` `"true"`) start in no set order. When one task needs another's work, start it only after the
   earlier one is `imported` and the owner has landed it (then pass `base`), or give both issues to one task.
 - Put issues that change the same files, or one change and its docs, in one task. Several tasks that edit the same

@@ -81,9 +81,11 @@ Docker container.
 - The global `mem` and `cpus` keys (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
 - At most two macOS VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
   unless `--wait` queues it, saying so once. `--wait` also covers exporting an earlier session's unexported clone, which
-  needs a slot first. It has no effect on the container route.
+  needs a slot first.
 - All VMs share one memory budget, `vm_mem`. A session over it is refused, naming the holders, or queued with `--wait`
   ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)).
+- On a Linux host all session containers share a [memory budget](resource-limits.md#memory-budget). A session over it is
+  refused, naming the holders, or queued with `--wait`.
 - On both VM routes a start also depends on the host's
   [memory pressure](linux-vm-route.md#memory-pressure).
 

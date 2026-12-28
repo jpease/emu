@@ -11,16 +11,19 @@ import (
 	vmdriver "github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
 // CapacityTotals is what is in use now of each limit on how much runs on the host, over every emu instance (D-603). A
-// limit is null when it does not exist on this host (the VM ones on a Linux host) or could not be read.
+// limit is null when it does not exist on this host (the VM ones on a Linux host, the containers' on macOS) or could
+// not be read.
 type CapacityTotals struct {
 	MachineCap   *CountUse `json:"machine_cap"`    // task sessions and schedule ticks
 	MacOSVMSlots *CountUse `json:"macos_vm_slots"` // sessions, verify runs and golden commands
 	LinuxVMSlots *CountUse `json:"linux_vm_slots"` // sessions, verify runs and builds
 	VMMem        *MemUse   `json:"vm_mem"`         // every VM's memory, the proxy VMs' included
+	ContainerMem *MemUse   `json:"container_mem"`  // sessions' and verify runs' containers on a Linux host
 	Disks        []DiskUse `json:"disks"`
 }
 
@@ -30,7 +33,7 @@ type CountUse struct {
 	InUse int `json:"in_use"`
 }
 
-// MemUse is vm_mem in GiB.
+// MemUse is vm_mem, or the containers' memory budget, in GiB.
 type MemUse struct {
 	LimitGiB uint64 `json:"limit_gib"`
 	InUseGiB uint64 `json:"in_use_gib"`
@@ -62,7 +65,9 @@ type CapacityHolder struct {
 // global one for "". Notes say what could not be read. It takes no slot, so it refuses no start (D-557).
 func Capacity(c *config.Config, p *policy.Policy, root string) (CapacityDoc, []string) {
 	if Drivers(c).Container != nil {
-		return ReadCapacity(c, p, root, false, []sys.DiskProbe{dockerdriver.ProxyDisk(context.Background())})
+		ctx := context.Background()
+		doc, notes := ReadCapacity(c, p, root, false, []sys.DiskProbe{dockerdriver.ProxyDisk(ctx)})
+		return doc, append(notes, doc.addContainers(dockerdriver.MemUse(ctx, c))...)
 	}
 	disks, err := vmdriver.New(c).Disks()
 	doc, notes := ReadCapacity(c, p, root, true, disks)
@@ -120,6 +125,24 @@ func (d *CapacityDoc) readVMs(c *config.Config) (notes []string) {
 	return nil
 }
 
+// addContainers adds the use of the containers' memory budget to d: limit in GiB and what its holders wrote, or a note
+// of err.
+func (d *CapacityDoc) addContainers(limit uint64, held []string, err error) (notes []string) {
+	if err != nil {
+		return []string{fmt.Sprintf("container_mem not read: %v", err)}
+	}
+	d.ContainerMem = &MemUse{LimitGiB: limit}
+	for _, h := range held {
+		row := CapacityHolder{Limit: "container_mem", Holder: h}
+		if gib, ok := slotfile.MemOf(h); ok {
+			row.MemGiB = &gib
+			d.ContainerMem.InUseGiB += gib
+		}
+		d.Holders = append(d.Holders, row)
+	}
+	return nil
+}
+
 // addVMs lists held as counting against limit and returns the memory they recorded in GiB.
 func (d *CapacityDoc) addVMs(limit string, held []vmdriver.SlotHolder) (gib uint64) {
 	for _, h := range held {
@@ -148,6 +171,9 @@ func capacityText(d CapacityDoc) string {
 	count("linux_vm_slots", d.LinuxVMSlots, "slots")
 	if m := d.VMMem; m != nil {
 		line("vm_mem", fmt.Sprintf("%d of %d GiB, all VMs", m.InUseGiB, m.LimitGiB))
+	}
+	if m := d.ContainerMem; m != nil {
+		line("container_mem", fmt.Sprintf("%d of %d GiB", m.InUseGiB, m.LimitGiB))
 	}
 	for _, k := range d.Disks {
 		free := "unknown"

@@ -103,6 +103,7 @@ func TestTaskInfoReportsCapacity(t *testing.T) {
 		"machine_cap":    map[string]any{"limit": 3.0, "in_use": 0.0},
 		"macos_vm_slots": map[string]any{"limit": 2.0, "in_use": 0.0},
 		"linux_vm_slots": map[string]any{"limit": 4.0, "in_use": 2.0},
+		"container_mem":  nil,
 		"vm_mem":         map[string]any{"limit_gib": 32.0, "in_use_gib": 12.0},
 		"disks":          []any{map[string]any{"name": "vm_dir", "free_bytes": float64(100 * sys.GiB), "min_free_bytes": float64(15 * sys.GiB)}},
 	}

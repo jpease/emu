@@ -200,7 +200,7 @@ Docs: {docs}/reference/allowlist.md#reading-the-proxy-log
 	lsUsage = `usage: emu ls [--json]
 
 List workspaces on both routes (size, last use, work emu import has not brought back, source repo), then the running
-containers and VM sessions, and the use of each limit: machine_cap, the VM slots, vm_mem and free disk.
+containers and VM sessions, and the use of each limit: machine_cap, the VM slots, vm_mem or container_mem and free disk.
 
   --json  print one JSON object instead of text
 

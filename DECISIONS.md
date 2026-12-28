@@ -32,10 +32,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
@@ -9589,7 +9589,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     surface does not read.
 - **Amended (#434):** `slots_in_use` counts the held machine slots, tasks and ticks, and no VM slot (D-600).
 - **Amended (#441):** `capacity` gives the use of every limit, as `emu ls` shows it (D-603). The slot probe is
-  `machinecap.Held`, for the VM slots too.
+  `slotfile.Holders`, for the VM slots too.
 
 ### The lead agent reads an issue of the repo's tracker when an owner, member or collaborator wrote all of it (#251; D-522 amended) {#D-558}
 
@@ -10275,6 +10275,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   more sessions would start.
 - **Rejected:** a new `emu capacity` command: users already run `emu ls`.
 - **Amended (#433):** the memory line and JSON field are `vm_mem` and count the macOS VMs (D-650).
+- **Amended (#439):** on a Linux host `container_mem` gives the use of the containers' memory budget (D-652).
 
 ### The clone records the tags the host sent, and export leaves those out (#470) {#D-610}
 
@@ -10468,10 +10469,36 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `task send` uses the same call. It is refused without room, never queued.
   - The VM slot is free once the session ends. The import's verify run and a session of `task_verify_retries` take one
     of their own, without waiting.
-  - On the container route the call takes the machine slot alone.
+  - On the container route the call takes the machine slot and the session's memory (D-652).
 - **Reason:** a start took only the machine slot. With the VM slots or the memory full, a task ended and a tick failed,
   though both could have waited or skipped.
 - **Consequence:**
   - A task holds its VM slot from the start, about a minute before its VM boots when the proxy VM is down.
   - Each try of a queued task holds the machine slot for a moment, so another start at that moment may be refused.
 - **Rejected:** `--wait` for task sessions at the VM slot: a waiting runner would hold a slot of the machine cap.
+
+### Containers share a memory budget: the engine's memory minus 2 GiB (#439; D-136 and D-603 amended) {#D-652}
+
+- **Decision (owner):** on a Linux host each session and verify run holds a locked file that records its GiB, under the
+  Docker engine's memory minus a fixed 2 GiB. Over it, a session is refused naming the holders, or queued with `--wait`.
+  One larger than the whole budget is refused at once, as it can never start. `emu ls` and `task_info` show the use.
+- **Decision (implementer):**
+  - The files are `$EMU_HOST_STATE/containers/slots/N`, shared by every instance, as the engine's memory is the host's.
+    Their number is not limited: each counts at least 1 GiB.
+  - `MemTotal` is rounded up to whole GiB, because the kernel keeps part of the memory for itself: an 8 GB host reports
+    less than 8 GiB. Rounded down, its budget would refuse every session of the default 6 GiB.
+  - A guard lock is held while the files are looked at, by takers and readers. Two starts at once never both pass the
+    budget, nor refuse each other when one fits.
+  - The session's watcher inherits the open file. A SIGKILL of `emu run` leaves the container running, and its memory
+    stays held until the watcher has ended it. On a normal end `emu run` unlocks the file for both.
+  - The 2 GiB cover the sidecars and helper containers, which hold no file.
+  - A task or tick takes the memory in its one admission call (D-651).
+- **Reason:** nothing summed the containers' `--memory`. Two default sessions could claim 12 GiB on an 8 GB host.
+- **Consequence:**
+  - A verify run has no watcher. When its `emu` is killed, its memory counts as free while its container runs on until
+    its deadline.
+  - Each process of the Linux integration tests has a host state of its own, and so a budget of its own. In one shared
+    budget, two sessions of one process and one of the other would be refused on a 16 GB host.
+- **Rejected:**
+  - Counting running containers by label: D-136 names a Docker call per start that is not atomic.
+  - Half of the engine's memory: it refuses a default session on an 8 GB host.

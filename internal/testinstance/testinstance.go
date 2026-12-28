@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -152,7 +153,7 @@ const BuildCommand = "just integration-images"
 
 // Enter makes this process, and every emu or test binary it starts, the instance: EMU_INSTANCE, OverrideEnv, Settings
 // and EMU_IMAGE (Image) whatever the environment says, and EMU_STATE and EMU_TMP in a new directory under the system
-// temp directory. The returned cleanup removes that directory. The names are short: the state directory holds a socket
+// temp directory. On a Linux host EMU_HOST_STATE is there too (ownHostState). The returned cleanup removes that directory. The names are short: the state directory holds a socket
 // path, which macOS caps at 103 bytes.
 func Enter() (cleanup func(), err error) {
 	dir, err := os.MkdirTemp("", "emu-it-")
@@ -164,6 +165,12 @@ func Enter() (cleanup func(), err error) {
 	for k, v := range Settings {
 		env[k] = v
 	}
+	if runtime.GOOS == "linux" {
+		if env["EMU_HOST_STATE"], err = ownHostState(dir); err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
+	}
 	for k, v := range env {
 		if err := os.Setenv(k, v); err != nil {
 			_ = os.RemoveAll(dir)
@@ -171,4 +178,23 @@ func Enter() (cleanup func(), err error) {
 		}
 	}
 	return func() { _ = os.RemoveAll(dir) }, nil
+}
+
+// ownHostState makes the instance's own EMU_HOST_STATE in dir, so that its containers' memory budget counts neither the
+// other test process's sessions nor those of an installed emu. The host's agent CLI overrides are linked into it: the
+// tests' images were built with them.
+func ownHostState(dir string) (string, error) {
+	real := os.Getenv("EMU_HOST_STATE")
+	if real == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		real = filepath.Join(home, ".local", "state", "emu-host-shared")
+	}
+	own := filepath.Join(dir, "h")
+	if err := os.Mkdir(own, 0o700); err != nil {
+		return "", err
+	}
+	return own, os.Symlink(filepath.Join(real, "clipin"), filepath.Join(own, "clipin"))
 }

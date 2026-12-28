@@ -799,7 +799,8 @@ names the limit and its holders. A tick skips on any of them.
   is done.
 - The import's verify run takes a VM slot of its own then. Without one it is reported as not run.
 - A session that `task_verify_retries` starts takes a new VM slot without waiting. Without one the task ends.
-- On a Linux host sessions run in containers, so a task or tick takes the machine slot alone.
+- On a Linux host sessions run in containers. There a start takes the machine slot and the session's memory under the
+  [container memory budget](resource-limits.md#memory-budget).
 
 ### Disk
 

@@ -16,6 +16,25 @@ The session container runs with:
 On macOS the session container runs inside its Linux VM with the same hardening and no Docker socket. The VM's memory
 and CPU count (`mem`, 3 CPUs by default) are the limits, and `emu-vm` enforces the deadline and the disk floor there.
 
+#### Memory budget
+
+On a Linux host, session containers and verify runs share one memory budget, over every emu instance. It is the memory
+of the Docker engine (`docker info`'s `MemTotal`, rounded up to whole GiB) minus 2 GiB. The 2 GiB are for the host,
+emu's proxy and sidecars, and the helper containers. There is no setting for it.
+
+- A container counts its whole `--memory`, rounded up to whole GiB. At the default of 6 GiB an 8 GB host runs one session
+  at a time and a 16 GB host two.
+- A session over the budget is refused with `container memory budget reached`, naming the holders and their sizes.
+  `emu run --wait` queues it until one ends.
+- A session larger than the whole budget can never start, so it is refused even with `--wait`. Lower `mem`.
+- A verify run never waits. Over the budget it is reported as not run.
+- Each holds a locked file under `$EMU_HOST_STATE/containers/slots/`. When `emu run` is killed, the session's watcher
+  keeps the lock until the container has ended.
+- When a verify run's `emu` is killed, its memory counts as free at once, though its container runs until its deadline.
+
+[`emu ls`](workspaces.md#capacity) shows the budget and its holders as `container_mem`. On macOS the limit is
+[`vm_mem`](linux-vm-route.md#slots-and-the-memory-cap).
+
 #### Helper containers
 
 Helper containers (seed, include, context, export, status, size, clean, sync, outbox, home_seed, HOME manifest) have no

@@ -134,7 +134,7 @@ What the tools return:
   - `slots_in_use` counts the cap's slots held by any repo's tasks and ticks (null when uncountable); counting probes
     each slot with a lock it drops at once.
   - `capacity` holds the totals of [`emu ls --json`](workspaces.md#capacity): `machine_cap`, `macos_vm_slots`,
-    `linux_vm_slots`, `vm_mem` and `disks`, with the repo's own `min_free`. It leaves out who holds what.
+    `linux_vm_slots`, `vm_mem`, `container_mem` and `disks`, with the repo's own `min_free`. It leaves out who holds what.
   - `caps` holds `mem`, `cpus`, `timeout`, `idle_timeout` and `min_free` as `{"value", "source"}` (`repo`, `global` or
     the route's `default`).
   - The `_set` fields are booleans; tracker, verify command and hooks are not named.

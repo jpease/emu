@@ -590,7 +590,7 @@ type queueClock struct {
 }
 
 func (c queueClock) after(d time.Duration) <-chan time.Time {
-	if d > time.Second && d < time.Second+slotJitter {
+	if d > time.Second && d < time.Second+driver.SlotJitter {
 		c.queued()
 	}
 	return c.autoClock.after(d)

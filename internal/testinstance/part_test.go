@@ -290,3 +290,36 @@ func TestLockDiskTurn(t *testing.T) {
 	_ = r.f.Close()
 	_ = lock(syscall.LOCK_SH).Close()
 }
+
+// Two instances' host states share no slot directory, and both see the host's agent CLI overrides, which removing an
+// instance's state leaves alone.
+func TestOwnHostState(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("EMU_HOST_STATE", host)
+	override := filepath.Join(host, "clipin", "state.json")
+	if err := os.MkdirAll(filepath.Dir(override), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(override, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, b := t.TempDir(), t.TempDir()
+	for _, dir := range []string{a, b} {
+		own, err := ownHostState(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(own, dir) {
+			t.Errorf("host state %s is not in %s", own, dir)
+		}
+		if text, err := os.ReadFile(filepath.Join(own, "clipin", "state.json")); err != nil || string(text) != "{}" {
+			t.Errorf("the overrides read as %q, %v", text, err)
+		}
+	}
+	if err := os.RemoveAll(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(override); err != nil {
+		t.Errorf("removing an instance's state removed the host's overrides: %v", err)
+	}
+}

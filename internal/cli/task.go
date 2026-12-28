@@ -56,7 +56,7 @@ state. A clean end imports its work as 'emu import --task NAME' would.
   --tool TOOL    run TOOL instead of the policy tool; it must be in the repo's task_tools
   --model MODEL  run the tool on MODEL; it must be in the repo's task_tools for the tool
   --issue N      stage issue N of the repo's issues_repo in the task's sessions (repeatable, at most 20)
-  --wait         queue the task when the host has no room (machine cap, VM slots, VM memory), instead of refusing
+  --wait         queue the task when the host has no room (machine cap, VM slots, memory), instead of refusing
   repo           the git repository (default: the one containing the current directory)
 
 Docs: {docs}/reference/delegated-tasks.md#starting-a-task
