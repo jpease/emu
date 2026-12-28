@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
 )
 
@@ -239,5 +241,32 @@ func TestContainerVerifyReachesItsAllowedHosts(t *testing.T) {
 	js := run(t, repo, "review", "--json")
 	if !strings.Contains(js.out, `"hosts"`) || !strings.Contains(js.out, "example.com") {
 		t.Errorf("review --json does not name the run's hosts\n%s", js.out)
+	}
+}
+
+// A verify run that takes Docker's disk below the repo's min_free is killed and reported as not run (#483). The floor
+// is 1 GiB under the free space, and the command writes 8 GiB into /work in steps a second apart (see checkDiskFloor).
+func TestContainerVerifyStopsAtTheDiskFloor(t *testing.T) {
+	needContainerRoute(t)
+	repo := newRepo(t, "go.mod")
+	testinstance.QuietDisk(t)
+	free, err := dockerDisk(config.EnvOr("EMU_IMAGE", "emu:latest")).Free()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if free < 16*sys.GiB {
+		t.Fatalf("only %s free on Docker's disk; the test may write 8 GiB and needs 16 GiB free", free)
+	}
+	// No single quote: the command goes into a TOML literal string.
+	check := `for i in $(seq 32); do dd if=/dev/zero of=/work/fill bs=1048576 count=256 oflag=append conv=notrunc 2>/dev/null; sleep 1; done`
+	cfg := t.TempDir()
+	policy := fmt.Sprintf("[repo.%q]\nmin_free = %q\nverify = '%s'\n", repo, (free - sys.GiB).String(), check)
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMU_CONFIG", cfg)
+
+	if r := run(t, repo, "verify", "--json"); !strings.Contains(r.out, "below the min_free floor") {
+		t.Errorf("the run was not reported as stopped at the floor (%d)\n%s", r.rc, r.out)
 	}
 }

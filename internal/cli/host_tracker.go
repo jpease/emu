@@ -22,7 +22,7 @@ import (
 func checkLeadRepo(c *config.Config, td taskDoctor, asked string) error {
 	checks := taskChecks(td)
 	if !slices.ContainsFunc(checks, func(c doctorCheck) bool { return c.State == checkMissing && c.Required }) {
-		set, err := ensureTracker(context.Background(), c, td.policy, td.root, asked)
+		set, err := ensureTracker(context.Background(), c, td.policy, sys.StdConsole(), td.root, asked)
 		if err != nil {
 			return err
 		}
@@ -34,9 +34,10 @@ func checkLeadRepo(c *config.Config, td taskDoctor, asked string) error {
 }
 
 // ensureTracker offers to set the issues_repo of the repo at root to its origin when the policy names none, and
-// reports whether it did. asked is a file that marks a declined offer, which is not made again.
-func ensureTracker(ctx context.Context, c *config.Config, p *policy.Policy, root, asked string) (bool, error) {
-	con := sys.StdConsole()
+// reports whether it did. The line goes in the
+// table of root's task repo (policy.TaskRepo), so a linked worktree gets no table that would separate its tasks. asked
+// is a file that marks a declined offer, which is not made again.
+func ensureTracker(ctx context.Context, c *config.Config, p *policy.Policy, con sys.Console, root, asked string) (bool, error) {
 	if !p.Repo(root).IssuesRepo.IsZero() || !con.CanAsk() {
 		return false, nil
 	}
@@ -52,7 +53,7 @@ func ensureTracker(ctx context.Context, c *config.Config, p *policy.Policy, root
 		return false, nil
 	}
 	return offerTracker(con, r, filepath.Join(c.ConfigDir, policy.PolicyFile), asked, func() error {
-		_, err := policy.SetIssuesRepo(c, root, r)
+		_, err := policy.SetIssuesRepo(c, p.TaskRepo(ctx, repo.Path{Root: root}).String(), r)
 		return err
 	})
 }

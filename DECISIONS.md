@@ -1680,6 +1680,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#476):** on the container route HOME is an anonymous volume removed with the container, as `/work` is, and
   no longer a 1 GiB tmpfs that spent the run's memory. No state is shared between runs. No free-space floor covers a
   verify run (`min_free` is a session's), so its time limit is what bounds the two volumes.
+- **Amended (#483):** on the container route a verify run has the repo's `min_free` floor, as a session does. It is
+  labelled for `emu reap`, killed below the floor and reported as not run.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 
@@ -2645,6 +2647,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#321):** the tick's `emu run` and `emu import` load for their one repo too, and each `[repo]` table is
   decoded by itself, so an unknown key or a wrong type stays with its table. A linked worktree's main table counts as
   its own. `LoadGlobalPolicy` ignores any fault inside a `[repo]` table that is valid TOML.
+- **Amended (#494):** `LoadPolicy` also fails on a `[repo."PATH"]` table whose path differs in letter case from the
+  directory's name on disk, and the error gives that name. On a case-insensitive volume such a path passes the existence
+  check, and the table applies to nothing, because it is looked up by the spelling git reports.
 - **Rejected:**
   - Warning instead of failing: the review's point is that the restriction goes unnoticed.
   - Matching paths case-insensitively: not verified, and wrong on case-sensitive volumes.
@@ -5861,6 +5866,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   is the VM's core count or more, the container gets no set, and emu prints a note that `nproc` reports all the VM's
   cores.
   - **Reason:** fewer cores than the quota would cap the session below N; a set of every core changes nothing.
+  - **Amended (#500):** Docker refuses a quota above its core count, so sessions, verify runs and helpers get `--cpus`
+    lowered to that count. The note then names the new value. Helpers therefore ask for the count too (`docker info`,
+    once per start through the start's daemon facts).
 - **Decision (implementer):** helper containers, the key forwarder and the MCP gateway get no set.
   - **Reason:** they run git, `df` or a small proxy, never a test runner sized by `nproc`, and a set would cost each
     helper a `docker info` and a `docker ps`.

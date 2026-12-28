@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -744,6 +745,49 @@ func TestProfileRefusesPatternBeneathPatternPath(t *testing.T) {
 		tc.edit(&e)
 		if _, err := Generate(tc.tool, e, Options{}); err == nil || !strings.Contains(err.Error(), "pattern") {
 			t.Errorf("%s: err = %v, want a refusal", tc.tool, err)
+		}
+	}
+}
+
+// Prose such as "use @/ for imports" names a directory that holds what the profile writes. Such a directory is not
+// write-denied; every other import is.
+func TestClaudeImportsLeaveTheWritablePathsWritable(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := "use @/ for imports, @~/ and @.. and @.\n@RTK.md\n@~/notes/\n@~/.claude/hooks/x.sh\n@/opt/shared\n"
+	if err := os.WriteFile(filepath.Join(home, ".claude", "CLAUDE.md"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keep := []string{filepath.Join(home, ".claude", "RTK.md"), filepath.Join(home, "notes"),
+		filepath.Join(home, ".claude", "hooks", "x.sh"), "/opt/shared"}
+
+	got := ClaudeImports(home)
+	for _, not := range []string{"/", root, home, filepath.Join(home, ".claude")} {
+		if slices.Contains(got, not) {
+			t.Errorf("imports list %s: %v", not, got)
+		}
+	}
+
+	e := envFor(Claude)
+	e.Home = home
+	// The last two hold the run's TMPDIR and claude's scratch directory, which the home directory does not.
+	e.ClaudeImports = append(got, e.TmpDir, "/private/tmp")
+	s := srtOf(t, Claude, e)
+	for _, p := range keep {
+		if !slices.Contains(s.Filesystem.DenyWrite, p) {
+			t.Errorf("the sandbox may write %s, which CLAUDE.md imports", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(e.RunDir(Claude), "tmp", "f"), "/private/tmp/claude-" + strconv.Itoa(e.UID) + "/f",
+		filepath.Join(home, ".claude", "state")} {
+		if !srtWritable(s, p) {
+			t.Errorf("the sandbox may not write %s", p)
 		}
 	}
 }

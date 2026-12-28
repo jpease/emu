@@ -108,6 +108,14 @@ func rigRepo(state string) mcpRepo {
 		auditDir: mcpstate.AuditDir(state, slug)}
 }
 
+// A line the queue tells the owner to run names the repo, so it reads that repo's queue from any directory.
+func TestMCPCommandNamesTheRepo(t *testing.T) {
+	r := rigRepo(t.TempDir())
+	if got, want := r.command("show", "mcp-1"), "emu mcp show mcp-1 /r/app"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func rigServer(url string) policy.MCPServer {
 	return policy.MCPServer{Gateway: mcpgw.Server{Name: "tracker", URL: url, Write: []string{"create_comment"}}}
 }
@@ -721,9 +729,13 @@ func TestMCPQueueOfATask(t *testing.T) {
 	if err := (mcpShowCommand{id: call.ID, repo: root, task: &tk.Name}).Exec(c); err != nil {
 		t.Errorf("the task's call: %v", err)
 	}
+	disk, everr := filepath.EvalSymlinks(root)
+	if everr != nil {
+		t.Fatal(everr)
+	}
 	var r sys.Refusal
 	err := (mcpShowCommand{id: call.ID, repo: root}).Exec(c)
-	if !errors.As(err, &r) || !strings.Contains(err.Error(), "has no queued MCP call "+call.ID) || r.Try != "emu mcp queue" {
+	if !errors.As(err, &r) || !strings.Contains(err.Error(), "has no queued MCP call "+call.ID) || r.Try != "emu mcp queue "+disk {
 		t.Errorf("without --task: %v (try %q)", err, r.Try)
 	}
 	unknown, err := repo.ParseTaskName("other")

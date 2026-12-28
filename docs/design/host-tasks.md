@@ -697,7 +697,8 @@ Per tool:
 - Write-denied by name: what a later session loads from `~/.claude` (`CLAUDE.md`, the settings, rules, skills, agents,
   commands, output styles, workflows, hooks, plugins, subagent memory and each project's auto memory). The same goes
   for each file `CLAUDE.md` imports with `@path`, up to Claude Code's five hops. These are resolved at each launch,
-  missing files and symbolic-link targets included.
+  missing files and symbolic-link targets included. An import of a directory that holds a path the sandbox writes,
+  such as `@/`, is not denied.
 - It runs with `--setting-sources "" --strict-mcp-config --mcp-config --tools
   Read,Grep,Glob,AskUserQuestion --settings`. `AskUserQuestion` is not in `permissions.allow`: the owner answers it. The
   profile's `settings.json` denies Bash, Edit, Write, NotebookEdit, WebFetch and WebSearch, and turns hooks off.

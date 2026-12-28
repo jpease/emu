@@ -37,7 +37,7 @@ Each takes the same value as the `emu run` flag of the same name, checked the sa
 | `cpus` | number | `3` | both | Session CPUs, above zero. | [Options](running.md#options) |
 | `timeout` | duration string | `8h` | both | Session time limit (s, m or h; bare is seconds), above zero. | [Options](running.md#options) |
 | `idle_timeout` | duration string | `off` (`20m` for the run a schedule tick starts) | both | Ends a session with no tool output for this long; `"off"` disables. | [Idle timeout](running.md#idle-timeout) |
-| `min_free` | size string | `10g` | both | Free-disk floor: below it sessions are stopped. A start also needs 4 GiB for each live session and itself. | [Disk](resource-limits.md#enforcement) |
+| `min_free` | size string | `10g` | both | Free-disk floor: below it sessions and container verify runs are stopped. A start also needs 4 GiB for each live session and itself. | [Disk](resource-limits.md#enforcement) |
 | `max_build` | size string | `5g` | both | Warns at start when build output and HOME caches exceed this. | [Size warnings](build-output.md#size-warnings) |
 | `max_home` | size string | `1g` | both | macOS VM route: warns at end when stored HOME is larger; `"0"` is off. | [Size warnings](build-output.md#size-warnings) |
 | `tool` | string | none | both | Default tool: `claude`, `codex`, `gemini`, `omp` or `shell`. | [Defaults for `emu run`](policy-file.md#defaults-for-emu-run) |

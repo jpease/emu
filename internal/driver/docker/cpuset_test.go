@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"context"
 	"io/fs"
 	"slices"
 	"strings"
@@ -130,28 +131,63 @@ func TestParseCPUList(t *testing.T) {
 // cores; without one they get neither.
 func TestCPUSetArgs(t *testing.T) {
 	o := driver.RunOptions{Tool: tool.ToolShell, CPUs: "3", Net: proxy.NetDev}
-	h := containerHost{term: "xterm", pid: 7, now: time.Unix(1795000000, 0), cpuset: "3,4,5"}
+	h := containerHost{term: "xterm", pid: 7, now: time.Unix(1795000000, 0), cpus: cpuPlan{set: "3,4,5"}}
 	p, err := planContainer(&o, repo.SlugFor("/r/s"), "img", h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	session := optionsBeforeImage(t, p.args)
-	verify := optionsBeforeImage(t, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), "3,4,5", nil))
+	verify := optionsBeforeImage(t, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{set: "3,4,5"}, nil))
 	for name, opts := range map[string][]string{"session": session, "verify": verify} {
 		if !hasPair(opts, "--cpuset-cpus", "3,4,5") || !hasPair(opts, "--label", cpusetLabel+"=3,4,5") {
 			t.Errorf("%s: no CPU set or label in %q", name, opts)
 		}
 	}
 
-	h.cpuset = ""
+	h.cpus = cpuPlan{}
 	if p, err = planContainer(&o, repo.SlugFor("/r/s"), "img", h); err != nil {
 		t.Fatal(err)
 	}
 	session = optionsBeforeImage(t, p.args)
-	verify = optionsBeforeImage(t, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), "", nil))
+	verify = optionsBeforeImage(t, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{}, nil))
 	for name, opts := range map[string][]string{"session": session, "verify": verify} {
 		if slices.Contains(opts, "--cpuset-cpus") || slices.ContainsFunc(opts, func(a string) bool { return strings.HasPrefix(a, cpusetLabel+"=") }) {
 			t.Errorf("%s: a CPU set without one planned: %q", name, opts)
 		}
+	}
+}
+
+// Docker refuses a --cpus above the engine's CPUs, so a session, a verify run and a helper get at most that many.
+func TestCPUsLoweredToTheEngines(t *testing.T) {
+	for _, engine := range []string{"2", "1"} {
+		t.Run(engine, func(t *testing.T) {
+			if _, child := inFakeDocker(t, `case "$1" in info) echo "`+engine+` 8589934592";; esac`); !child {
+				return
+			}
+			ctx := context.Background()
+			cpus, err := cpusetFor(ctx, "3")
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := driver.RunOptions{Tool: tool.ToolShell, CPUs: "3", Net: proxy.NetDev}
+			p, err := planContainer(&o, repo.SlugFor("/r/s"), "img", containerHost{term: "xterm", pid: 7, cpus: cpus})
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := verifyJob()
+			job.CPUs = "3"
+			for name, args := range map[string][]string{
+				"session": p.args,
+				"verify":  verifyArgs(job, "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpus, nil),
+				"helper":  newHelper(ctx, helperArgs()).Cmd.Args,
+			} {
+				if !hasPair(args, "--cpus", engine) {
+					t.Errorf("%s: want --cpus %s in %q", name, engine, args)
+				}
+			}
+			if !hasPair(p.args, "-e", "EMU_CPUS="+engine) || o.CPUs != "3" {
+				t.Errorf("the session does not report %s CPUs, or the caller's options changed to %s: %q", engine, o.CPUs, p.args)
+			}
+		})
 	}
 }

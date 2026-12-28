@@ -978,7 +978,7 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string, toolLog stri
 	case err == nil:
 		return nil
 	case errors.As(err, &ee):
-		return sys.ExitError{Code: ee.ExitCode()}
+		return sys.ExitError{Code: sys.StatusOf(ee)}
 	}
 	return err
 }

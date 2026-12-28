@@ -262,3 +262,21 @@ func TestContainerRustupStateIsPerRepoHome(t *testing.T) {
 		}
 	}
 }
+
+// Docker holds back every byte that may start its detach sequence, so the session's starts with one no key types.
+func TestContainerArgsDetachKeys(t *testing.T) {
+	a, err := containerArgs(&driver.RunOptions{Tool: tool.ToolShell, CPUs: "3", Net: proxy.NetDev}, nil, "xterm", SessionID{s: "n"}, repo.SlugFor("/r/s"), true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.Index(a, "--detach-keys")
+	if i < 0 {
+		t.Fatalf("no --detach-keys in %q", a)
+	}
+	for _, k := range strings.Split(a[i+1], ",") {
+		// Docker takes one byte per key here; bytes from 0xF8 up are in no UTF-8 text.
+		if len(k) != 1 || k[0] < 0xf8 {
+			t.Errorf("detach key %q of %q can be typed", k, a[i+1])
+		}
+	}
+}

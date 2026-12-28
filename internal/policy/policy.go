@@ -697,6 +697,43 @@ func repoDir(path, k string) (os.FileInfo, error) {
 	return fi, nil
 }
 
+// diskPath is path, absolute and free of symlinks, with each part spelled as its parent directory lists it, which can
+// differ in letter case on a case-insensitive volume. A part whose parent cannot be listed stays as written.
+func diskPath(path string) string {
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	parent = diskPath(parent)
+	return filepath.Join(parent, diskName(parent, filepath.Base(path)))
+}
+
+// diskName is dir's own spelling of its entry name.
+func diskName(dir, name string) string {
+	f, err := os.Open(dir)
+	if err != nil {
+		return name
+	}
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(-1)
+	if err != nil || slices.Contains(names, name) {
+		return name
+	}
+	fi, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		return name
+	}
+	for _, n := range names {
+		if !strings.EqualFold(n, name) {
+			continue
+		}
+		if other, err := os.Lstat(filepath.Join(dir, n)); err == nil && os.SameFile(fi, other) {
+			return n
+		}
+	}
+	return name
+}
+
 // loadPolicy does LoadPolicy's work; a non-empty only names the one repo whose table faults are reported.
 func loadPolicy(dir, only string) (*Policy, error) {
 	path := filepath.Join(dir, PolicyFile)
@@ -739,6 +776,13 @@ func loadPolicy(dir, only string) (*Policy, error) {
 		r := k
 		if e, err := filepath.EvalSymlinks(k); err == nil {
 			r = e
+		}
+		// git reports a repo's root as the directory is listed, and the tables are looked up by that string.
+		if disk := diskPath(r); disk != r {
+			if concerns(k, disk) {
+				errs = append(errs, fmt.Errorf(`%s: [repo.%q]: the directory is %q on disk; use that spelling`, path, k, disk))
+			}
+			continue
 		}
 		resolved[r] = p.repos[k]
 	}

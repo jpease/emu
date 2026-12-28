@@ -26,19 +26,21 @@ func TestReapVerifyStages(t *testing.T) {
 		}
 		return p
 	}
-	gone := mk("emu-verify-a-1-abc", old)
-	running := mk("emu-verify-a-2-abc", old)
-	fresh := mk("emu-verify-a-3-abc", now) // staged, container not started yet
-	session := mk("owner-repo", old)       // a per-repo session stage
+	gone := mk("emu-verify-a-ab12cd-1-0123456789ab", old)
+	running := mk("emu-verify-a-ab12cd-2-0123456789ab", old)
+	fresh := mk("emu-verify-a-ab12cd-3-0123456789ab", now) // staged, container not started yet
+	session := mk("owner-repo", old)                       // a per-repo session stage
+	// The stages of repos in directories named emu-verify and emu-verify-7-x: their slugs share the verify prefix.
+	named, numbered := mk("emu-verify-f84579", old), mk("emu-verify-7-x-f84579", old)
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "keep"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(root, "emu-verify-a-4-abc")
+	link := filepath.Join(root, "emu-verify-a-ab12cd-4-0123456789ab")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	lister := func() ([]string, error) { return []string{"emu-verify-a-2-abc"}, nil }
+	lister := func() ([]string, error) { return []string{"emu-verify-a-ab12cd-2-0123456789ab"}, nil }
 
 	// A daemon that cannot be listed removes nothing.
 	if n, errs := reapVerifyStages(state, func() ([]string, error) { return nil, errors.New("down") }, now); len(errs) != 1 || n != 4 {
@@ -51,7 +53,7 @@ func TestReapVerifyStages(t *testing.T) {
 	if n, errs := reapVerifyStages(state, lister, now); len(errs) != 0 || n != 4 {
 		t.Fatalf("found %d stages, errs = %v; want 4 (every verify stage, removed or not) and none", n, errs)
 	}
-	for p, want := range map[string]bool{gone: false, running: true, fresh: true, session: true} {
+	for p, want := range map[string]bool{gone: false, running: true, fresh: true, session: true, named: true, numbered: true} {
 		if _, err := os.Stat(p); (err == nil) != want {
 			t.Errorf("%s exists = %v, want %v", filepath.Base(p), err == nil, want)
 		}

@@ -130,3 +130,16 @@ func TestConnectFallsBackOnlyOnRejection(t *testing.T) {
 		t.Errorf("dead server: Connect = %v", err)
 	}
 }
+
+// A server may open its event stream with an id and empty data, to prime a client to resume it.
+func TestClientSkipsPrimingEvent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "id: 1\ndata: \n\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\""+versionHandshake+"\"}}\n\n")
+	}))
+	defer srv.Close()
+	cl := &Client{URL: srv.URL, Token: "tok", HTTP: srv.Client()}
+	if err := cl.Connect(context.Background()); err != nil || cl.version != versionHandshake {
+		t.Errorf("Connect = %v, version %q", err, cl.version)
+	}
+}

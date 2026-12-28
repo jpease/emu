@@ -439,7 +439,7 @@ func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, 
 		}
 	}
 	sctx, span = sys.StartSpan(ctx, spanPlanCPUSet)
-	h.cpuset, err = cpusetFor(sctx, o.CPUs)
+	h.cpus, err = cpusetFor(sctx, o.CPUs)
 	span.End(err)
 	return h, err
 }
