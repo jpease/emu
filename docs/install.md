@@ -194,13 +194,14 @@ there and names them, with nothing changed. Then it takes each step whose inputs
 2. replace the macOS VM route's pf helper (`emu vm install`), after asking, since it uses sudo;
 3. rebuild the session image, the helper images and the outdated image extensions (`emu build refresh`), and on macOS
    the Linux golden (`emu vm golden linux`);
-4. provision the macOS golden again (`emu vm golden provision`), which takes an hour or more;
-5. restart the proxy (`emu reload`) when it serves an older allowlist, and on macOS after any step above;
+4. restart the proxy (`emu reload`) when it serves an older allowlist, and on macOS after any step above;
+5. provision the macOS golden again (`emu vm golden provision`), after asking, since it takes an hour or more;
 6. check the host (`emu doctor`).
 
-Steps 2 and 4 apply only to a host that set up the macOS VM route. The macOS golden also counts as out of date after you
+Steps 2 and 5 apply only to a host that set up the macOS VM route. The macOS golden also counts as out of date after you
 update Xcode or change `vm_tools`. With nothing out of date, `emu upgrade` changes nothing. After a failure, fix what it
-reports and run it again. With `--no-input` it stops at step 2 when that step is needed.
+reports and run it again. Without a terminal, or with `--no-input`, it stops at step 2 or 5 when that step is needed and
+prints its command.
 
 [reference/upgrading.md](reference/upgrading.md) lists what a release may need beyond this, and how to recover a VM
 session killed before it exported.

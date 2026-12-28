@@ -167,11 +167,11 @@ func TestUpgradeAsksBeforeSudo(t *testing.T) {
 		return h
 	}
 	h := host()
-	h.answers.lines = []string{"y"}
+	h.answers.lines = []string{"y", "y"}
 	if err := h.upgrade(); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"vm install", "vm golden provision", "reload", "doctor"}; !slices.Equal(h.calls, want) {
+	if want := []string{"vm install", "reload", "vm golden provision", "doctor"}; !slices.Equal(h.calls, want) {
 		t.Errorf("yes: emu commands %q, want %q", h.calls, want)
 	}
 
@@ -190,6 +190,33 @@ func TestUpgradeAsksBeforeSudo(t *testing.T) {
 	var r sys.Refusal
 	if err := h.upgrade(); !errors.As(err, &r) || r.Try != "emu vm install" || len(h.calls) != 0 {
 		t.Errorf("--no-input: %v, emu commands %q; want a refusal that names emu vm install", err, h.calls)
+	}
+}
+
+// Provisioning the macOS golden takes an hour or more, so it runs after a yes. A no leaves it to the owner and the upgrade
+// goes on. --no-input stops there with the command, once every other step has run.
+func TestUpgradeAsksBeforeProvisioning(t *testing.T) {
+	host := func(answers ...string) *upgradeHost {
+		h := newUpgradeHost(t, "darwin")
+		h.pf, h.macStale, h.base, h.golden = true, true, false, false
+		h.answers.lines = answers
+		return h
+	}
+	made := []string{"build refresh", "vm golden linux", "reload"}
+	h := host("y")
+	if err := h.upgrade(); err != nil || !slices.Equal(h.calls, append(slices.Clone(made), "vm golden provision", "doctor")) {
+		t.Errorf("yes: %v, emu commands %q", err, h.calls)
+	}
+	h = host("n")
+	if err := h.upgrade(); err != nil || !slices.Equal(h.calls, append(slices.Clone(made), "doctor")) ||
+		!strings.Contains(h.out.String(), "try: emu vm golden provision") || !strings.Contains(h.out.String(), "apart from what you left out") {
+		t.Errorf("no: %v, emu commands %q, output:\n%s", err, h.calls, h.out.String())
+	}
+	h = host()
+	h.noInput = true
+	var r sys.Refusal
+	if err := h.upgrade(); !errors.As(err, &r) || r.Try != "emu vm golden provision" || !slices.Equal(h.calls, made) {
+		t.Errorf("--no-input: %v, emu commands %q; want a refusal that names emu vm golden provision after %q", err, h.calls, made)
 	}
 }
 
