@@ -413,6 +413,42 @@ func landedOn(j LandJournal, cur string) bool {
 	return err == nil && len(f) == 3 && f[1] == j.Head && f[2] == j.Commit
 }
 
+// OnlyLandings reports whether every commit of head that neither held nor a commit of landed reaches is a merge a
+// landing of one of landed makes: two parents, the second that commit, and the tree a clean merge of the two leaves.
+// landed is the commits emu's record says were landed. False when git cannot say.
+func OnlyLandings(repo, held, head string, landed []string) bool {
+	revs := head + "\n^" + held + "\n"
+	commits := map[string]bool{}
+	for _, c := range landed {
+		if objectID.MatchString(c) {
+			commits[c] = true
+			revs += "^" + c + "\n"
+		}
+	}
+	// A recorded commit the repo no longer holds reaches nothing.
+	out, err := gitOutput(repo, strings.NewReader(revs), []string{"rev-list", "--parents", "--ignore-missing", "--stdin"}, "rev-list")
+	if err != nil {
+		return false
+	}
+	var drivers []string
+	for i, line := range strings.FieldsFunc(string(out), func(r rune) bool { return r == '\n' }) {
+		f := strings.Fields(line)
+		if len(f) != 3 || !commits[f[2]] {
+			return false
+		}
+		if i == 0 {
+			if drivers, err = hostDrivers(repo); err != nil {
+				return false
+			}
+		}
+		m, err := mergeTree(repo, drivers, "", f[1], f[2])
+		if err != nil || m.conflicted || m.tree != treeOf(repo, f[0]) {
+			return false
+		}
+	}
+	return true
+}
+
 // landComplete reports whether j's landing is wholly in place: the branch at the merge with a clean tree, or (apply)
 // HEAD where it was, the index holding j.Tree and the work tree matching the index. Submodule checkouts, which no
 // landing writes, are not compared.

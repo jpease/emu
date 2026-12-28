@@ -5,6 +5,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/importer"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
@@ -26,8 +27,8 @@ func hostHead(ctx context.Context, root repopkg.Path) string {
 // noteHostHead keeps the record of the host commit slug's clone holds, after the backend's Seed. seeded says the run
 // made the clone: head is then recorded, or nothing for a seed from --branch, which is not HEAD's, and nothing is
 // printed. A run that resumes a clone leaves the record alone and prints one note when the host's HEAD has moved beyond
-// prev; with --branch it notes nothing. It reads the host's own repo only (one merge-base), no session or workspace.
-func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, head, prev string, seeded bool) {
+// prev; with --branch it notes nothing. It reads the host's own repo and the session record, no session or workspace.
+func noteHostHead(c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, head, prev string, seeded bool) {
 	if seeded {
 		if o.Branch != nil {
 			head = ""
@@ -38,12 +39,30 @@ func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, r
 	if o.Branch != nil || head == "" || prev == "" || prev == head {
 		return
 	}
-	// A HEAD the clone already holds (the host went back to an older commit) is not news.
-	if _, err := repopkg.Git(ctx, root.String(), "merge-base", "--is-ancestor", head, prev); err == nil {
+	// Neither a HEAD the clone already holds (the host went back to an older commit) nor the landing of its own work is
+	// news.
+	if importer.OnlyLandings(root.String(), prev, head, landedFrom(c, slug)) {
 		return
 	}
 	sys.Note("this session sees an old clone: the host's HEAD moved from %s to %s\n  emu sync adds the new commits under refs/host/; emu run --fresh re-clones\n%s",
 		short(prev), short(head), sys.TryLine("emu sync "+sys.ShellQuote(root.String())))
+}
+
+// landedFrom is the commits emu land merged from the imported branches of workspace slug, as the session record has
+// them; none when it cannot be read. A push lands nothing in the host repo, and the commit of an applied landing is the
+// owner's.
+func landedFrom(c *config.Config, slug repopkg.Slug) []string {
+	es, err := workspace.ReadSessions(c, repopkg.Slug{})
+	if err != nil {
+		return nil
+	}
+	var commits []string
+	for _, e := range es {
+		if e.Event == workspace.EventTask && e.Action == workspace.ActionLand && e.Mode == workspace.LandMerge && e.Workspace == slug.String() {
+			commits = append(commits, e.Commit)
+		}
+	}
+	return commits
 }
 
 // recordHostHead records head as the commit slug's clone holds, with a warning when it cannot.
