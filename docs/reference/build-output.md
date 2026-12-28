@@ -47,7 +47,8 @@ For a detected language, the untracked files under its build-output directories:
 - do not count as unimported work for `ls`, `rm` and `gc`.
 - cannot be named by `--include` or the policy's `include`. Build them in the sandbox instead.
 
-Tracked files below those directories still export and still count.
+Tracked files below those directories still export and still count, and so do files the session staged there
+(`git add -f`).
 
 Some generated state has no marker, such as `output/`, a `.venv/` built by a script, or `.moon/cache/`. Declare it per
 repo in the [policy file](policy-file.md) with `build_output = ["/output/", "/.venv/", "/.moon/cache/"]`. Each entry is a
@@ -135,12 +136,12 @@ The paths get the same resolve-twice and symlink checks as `include`.
 
 At every session start emu deletes the clone's previous copies and copies the host's in. It writes the paths to a
 marked block of the clone's `.git/info/exclude`, so `git status` stays clean and `git add -A` never stages them. Export
-and the unimported-work measure leave them out even if the session edits that file, so an uncommitted edit never
-reaches an import.
+and the unimported-work measure leave them out even if the session edits that file, so an edit that is neither staged
+nor committed never reaches an import.
 
-A session that force-adds a context path (`git add -f`) and commits it is caught at import instead. Any change at or
-below a context entry blocks with `context <entry>: committed in the session`. Only `--accept-risky` lets it through;
-`accept_risky_paths` does not.
+A session that force-adds a context path (`git add -f`), committed or only staged, is caught at import instead. Any
+change at or below a context entry blocks with `context <entry>: committed in the session`. Only `--accept-risky` lets
+it through; `accept_risky_paths` does not.
 
 Edits a session makes to a context path are discarded at the next start, tracked or not; edit the host's copy instead.
 A tracked path is replaced in the work tree with a warning naming it, and the next import blocks until the workspace

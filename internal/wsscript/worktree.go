@@ -29,6 +29,13 @@ const StashBranchPrefix = "emu-stash/"
 // linked worktree of list $4 (emu_worktrees' output) is never listed there: it gets a branch of its own. Pathspecs
 // leave the repositories out because a ! rule of the repo's .gitignore outranks the excludes file.
 //
+// The paths the session staged count although an ignore rule names them (git add -f): emu_staged puts the ones HEAD
+// lacks into index $1, and git add -A then takes each as the work tree has it. A staged file no longer in the work tree
+// is not in the tree.
+//
+// emu_staged adds to index $1, which holds HEAD's tree $2, the paths the session's index has staged and $2 lacks, and
+// the unmerged ones, each at one of its stages. A gitlink is left out: emu_tree treats the repository there.
+//
 // emu_report_repo appends path $1, NUL-terminated, to file $2, unless it is a linked worktree of list $3.
 //
 // emu_commit commits tree $1 with message $2 onto HEAD (no parent when HEAD is unborn) and prints it.
@@ -69,6 +76,22 @@ emu_report_repo() {
   done < "$3"
   printf '%s\0' "$1" >> "$2"
 }
+emu_staged() {
+  local m p mode
+  git diff-index --cached -z --no-renames --diff-filter=A "$2" > "$1.new" || return 1
+  git ls-files -u -z > "$1.unmerged" || return 1
+  {
+    while IFS= read -r -d '' m && IFS= read -r -d '' p; do
+      m=${m#* }; mode=${m%% *}; m=${m#* }; m=${m#* }
+      if [ "$mode" != 160000 ]; then printf '%s %s\t%s\0' "$mode" "${m%% *}" "$p"; fi
+    done < "$1.new"
+    while IFS= read -r -d '' m; do
+      p=${m#*$'\t'}; mode=${m%% *}; m=${m#* }
+      if [ "$mode" != 160000 ]; then printf '%s %s\t%s\0' "$mode" "${m%% *}" "$p"; fi
+    done < "$1.unmerged"
+  } > "$1.add" || return 1
+  GIT_INDEX_FILE=$1 git update-index --add --replace -z --index-info < "$1.add"
+}
 emu_tree() {
   local head t p top
   local -a skip
@@ -101,6 +124,7 @@ emu_tree() {
     esac
   done < "$1.staged"
   [ -n "$t" ] || return 0
+  emu_staged "$1" "$head" || return 1
   GIT_CONFIG_VALUE_2=$2 GIT_INDEX_FILE=$1 git add -A -- . ${skip[@]+"${skip[@]}"} || return 1
   t=$(GIT_INDEX_FILE=$1 git write-tree) || return 1
   [ "$t" = "$head" ] || echo "$t"

@@ -1351,6 +1351,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - only `--accept-risky` lets it through; `accept_risky_paths` does not (#184);
   - the next refresh replaces the work-tree copy, and each later import keeps blocking until the workspace stops
     tracking the path (`emu run --fresh`).
+  - **Amended (#519):** one that a session force-adds and does not commit reaches it too, and blocks the same way. The
+    export takes every file the session staged.
 - **Rejected:** Extending `include` so that every included path is excluded and never exported. A repo could then no
   longer include an untracked draft and get the agent's edits back.
 

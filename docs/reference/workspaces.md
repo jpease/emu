@@ -108,7 +108,7 @@ Unimported work is what `emu import` has not brought back to the host repo:
 
 - commits that no ref of the host repo reaches, on the workspace's branches, the tags the agent made or moved, stash entries, HEAD and linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`.
 - a seeded commit the host has since dropped from every ref.
-- uncommitted changes, in the clone or a linked worktree.
+- uncommitted changes, in the clone or a linked worktree. A file of an ignored name counts once the session stages it (`git add -f`).
 - git repositories nested in the clone or a linked worktree (a test fixture made with `git init`, a scaffolder's output, a cloned dependency).
 
 `emu import` does not bring a nested repository back. The export leaves it out and names it. A gitlink the session committed stays in the branch, without the repository's files. While a workspace holds one, `emu rm`, `emu gc --delete` and `emu run --fresh` delete it only with `--force`, also after an import. A repository in an ignored directory does not count, nor does a submodule directory without a `.git`.
