@@ -166,7 +166,8 @@ func TestDeadlineWarning(t *testing.T) {
 			}
 			continue
 		}
-		if len(ends) != 2 || ends[1]-ends[0] != 10*time.Minute {
+		// Another wait can move the clock between the two waits' readings of it.
+		if len(ends) != 2 || (ends[1]-ends[0]-10*time.Minute).Abs() > 10*time.Second {
 			t.Errorf("%+v: waits %v, want the warning ten minutes before the end", tc, ends)
 		}
 		if !slices.Equal(r.relays, []bool{tc.raw}) || len(r.warnings) != 1 || !strings.Contains(r.warnings[0], "(--timeout 8h)") {
