@@ -2,6 +2,8 @@ package emu
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 	"github.com/jpease/emu/internal/linuximage"
 	"github.com/jpease/emu/internal/policy"
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 	"github.com/jpease/emu/internal/wsscript"
 )
@@ -114,9 +117,12 @@ func importVerification(c *config.Config, p *policy.Policy, root string, slug re
 
 // Verify runs the repo's policy verify command on the host's backend for the repo, as emu import does, against the
 // repo's HEAD or an imported branch (importer.VerifyManual), which with --task is one imported from that task's
-// workspace (refs/agent/<task slug>/*, results kept under the task's slug). It reads no workspace and runs nothing from the repo on the
-// host.
+// workspace (refs/agent/<task slug>/*, results kept under the task's slug). It reads no workspace and runs nothing from
+// the repo on the host. With --suggest it only proposes a command.
 func Verify(c *config.Config, o importer.VerifyOptions) error {
+	if o.Suggest {
+		return suggestVerify(c, o.RepoArg, os.Stdout, os.Stderr)
+	}
 	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
 	if err != nil {
 		return err
@@ -148,4 +154,39 @@ func Verify(c *config.Config, o importer.VerifyOptions) error {
 		return err
 	}
 	return importer.VerifyManualTo(os.Stdout, o.JSON, root.String(), slug, o.Task, o.Branch, o.RepoArg, v)
+}
+
+// suggestVerify writes to out the [repo] lines that set the verify command importer.SuggestVerify proposes for the repo
+// at repoArg, and to notes where it comes from and where the lines go. It writes no file: a session can edit the
+// justfile, so the owner decides (D-623).
+func suggestVerify(c *config.Config, repoArg string, out, notes io.Writer) error {
+	ctx := context.Background()
+	root, err := repopkg.ResolveRepo(ctx, repoArg)
+	if err != nil {
+		return err
+	}
+	p, err := policy.Load(c)
+	if err != nil {
+		return err
+	}
+	file, recipe, err := importer.SuggestVerify(ctx, root.String())
+	if err != nil {
+		return err
+	}
+	policyFile := filepath.Join(c.ConfigDir, policy.PolicyFile)
+	table, ok := p.RepoTable(root.String())
+	where := fmt.Sprintf("put the verify line in the [repo.%q] table %s has", table, policyFile)
+	if !ok {
+		table = p.TaskRepo(ctx, root).String() // the main checkout's table covers its linked worktrees
+		where = "add these lines to " + policyFile + ", at its end"
+	}
+	if _, err := fmt.Fprintf(out, "[repo.%q]\nverify = %q\n", table, "just "+recipe); err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("from the %s recipe of %s at HEAD; emu ran nothing and wrote nothing\n", recipe, file)
+	if set := p.Repo(root.String()).Verify; set != "" {
+		msg += fmt.Sprintf("  the policy already sets verify = %q\n", set)
+	}
+	sys.Say(notes, sys.NoteLine, "%s  fix: %s", msg, where)
+	return nil
 }

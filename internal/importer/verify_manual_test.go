@@ -110,7 +110,7 @@ func TestManualVerifyRefusals(t *testing.T) {
 		v.Command = ""
 		err := VerifyManual(host, slug, nil, nil, ".", v)
 		var r sys.Refusal
-		if !errors.As(err, &r) || r.Try == "" || !strings.Contains(r.What, "no verify command") || len(f.jobs) != 0 {
+		if !errors.As(err, &r) || r.Try != "emu verify --suggest" || !strings.Contains(r.What, "no verify command") || len(f.jobs) != 0 {
 			t.Errorf("err = %v (jobs %d)", err, len(f.jobs))
 		}
 	})

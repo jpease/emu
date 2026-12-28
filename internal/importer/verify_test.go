@@ -192,7 +192,8 @@ func TestImportBundleVerify(t *testing.T) {
 // emu import with no verify key says once that nothing was verified, and emu review says it per branch.
 func TestImportBundleVerifyNotConfigured(t *testing.T) {
 	host, _, bundle, _ := agentWork(t)
-	if out := importWith(t, host, bundle, Verification{}); !strings.Contains(out, "verify not run on any branch: no verify key") {
+	if out := importWith(t, host, bundle, Verification{}); !strings.Contains(out, "verify not run on any branch: no verify key") ||
+		!strings.Contains(out, "\n  try: emu verify --suggest\n") {
 		t.Errorf("import does not say verify did not run:\n%s", out)
 	}
 	heads, _ := importedHeads(host, "refs/agent/s")

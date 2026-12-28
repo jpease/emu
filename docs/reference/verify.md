@@ -5,8 +5,28 @@ compares the result with the base's report.
 
 Contents:
 
+- [Finding a command (`emu verify --suggest`)](#finding-a-command-emu-verify---suggest)
 - [Verifying imported branches](#verifying-imported-branches)
 - [Comparing with the base's report](#comparing-with-the-bases-report)
+
+## Finding a command (`emu verify --suggest`)
+
+`emu verify --suggest [repo]` proposes a `verify` command from the repo's `justfile`:
+
+```text
+[repo."/abs/path/to/repo"]
+verify = "just check"
+```
+
+- It takes the `check` recipe, or `test` when there is no `check`. A recipe with a required parameter does not count.
+- It reads the `justfile` of the commit `HEAD` points at. It does not follow `import` or `mod`, and does not read CI
+  workflows.
+- The lines go to stdout. Stderr says which recipe they come from and where in `policy.toml` they go.
+- emu runs nothing from the repo and writes nothing. A session can edit the `justfile`, so read the recipe before you
+  paste the lines.
+- With no `justfile` or no such recipe, it prints an error and exits 1.
+
+The run happens in the session image or VM, so `just` and what the recipe calls must be there.
 
 ## Verifying imported branches
 

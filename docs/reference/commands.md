@@ -32,6 +32,7 @@ Contents:
 | --- | --- | --- |
 | `review [--json] [--task NAME] [--branch NAME] [repo]` | Lists imported branches or shows one's commits and diff, running no repo code. | [Reviewing imported work](review.md#the-branch-view) |
 | `verify [--json] [--task NAME] [--branch NAME] [repo]` | Runs `verify` on `HEAD` or an imported branch; exits 1 when flagged. | [Verifying imported branches](verify.md#verifying-imported-branches) |
+| `verify --suggest [repo]` | Prints policy lines for a `verify` command from the repo's justfile; runs and writes nothing. | [Finding a command](verify.md#finding-a-command-emu-verify---suggest) |
 | `log [--json] [repo]` | Prints the repo's session record. | [Reading the record](session-record.md#reading-the-record) |
 
 ## Workspaces and cleanup

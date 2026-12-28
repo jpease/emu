@@ -446,7 +446,7 @@ func VerifyStore(stateDir string, slug repopkg.Slug) string {
 }
 
 // notConfigured is why a branch is not verified when the policy sets no verify command.
-const notConfigured = "no verify command: the repo's [repo] table in policy.toml sets no verify key (emu policy show --help)"
+const notConfigured = "no verify command: the repo's [repo] table in policy.toml sets no verify key (emu verify --suggest proposes one)"
 
 // loadVerifyResults reads a results file, by commit; a missing file is none.
 func loadVerifyResults(path string) (map[string]VerifyResult, error) {
@@ -525,7 +525,7 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 // verifyText is import's verify summary: one block per branch, or one line when the policy sets no command.
 func verifyText(heads []head, rs []VerifyResult, kept []bool, v Verification) string {
 	if v.Command == "" {
-		return "verify not run on any branch: no verify key in policy.toml's [repo] table\n"
+		return "verify not run on any branch: no verify key in policy.toml's [repo] table\n" + sys.TryLine("emu verify --suggest") + "\n"
 	}
 	var b strings.Builder
 	reach := "network: emu's registry proxy only"

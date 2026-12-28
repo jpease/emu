@@ -158,7 +158,8 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		name: "verify", summary: "run the policy verify command without an import", usage: verifyUsage, parse: parseVerifyCommand,
 		operands: []valueHint{dir("repo")},
 		flags: []flagSpec{{"--branch", text("NAME"), "verify this imported branch instead of HEAD"}, {"--task", text("NAME"), "with --branch: the branch imported from this task"},
-			{"--json", valueHint{}, "print the result as one JSON object; exit 1 when it flags the commit"}},
+			{"--json", valueHint{}, "print the result as one JSON object; exit 1 when it flags the commit"},
+			{"--suggest", valueHint{}, "run nothing: print a verify line for policy.toml from the repo's justfile"}},
 	},
 	{
 		name: "build", summary: "build or refresh the agent image and its image extensions", usage: buildUsage, parse: parseBuildCommand,

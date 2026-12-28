@@ -33,6 +33,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
                    your confirmation in emu's own window (Touch ID or login password); land --abort [repo] undoes an interrupted one
   sync [--branch NAME] [repo]   fetch the host's branch into refs/host/ in the repo's workspace (refused while a session is live)
   verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (registry proxy only), against HEAD or an imported branch; exits 1 when its result flags the commit
+  verify --suggest [repo]   print the policy lines for a verify command, from the check or test recipe of the repo's justfile; runs and writes nothing
   build [--local] refresh | all | base [NAME ...] | NAME ...   rebuild what is out of date, or build the agent image (emu:latest) and its image extensions (see emu build --help)
   pins reset [TOOL...]   remove the agent CLI overrides emu run wrote when you matched a host version, and say what to rebuild
   up | down        start / stop the egress proxy
@@ -147,14 +148,17 @@ Fetch the host's checked-out branch into refs/host/ in the repo's workspace. Ref
 Docs: {docs}/guides/iterating-on-a-repo.md
 `
 	verifyUsage = `usage: emu verify [--json] [--task NAME] [--branch NAME] [repo]
+       emu verify --suggest [repo]
 
 Run the repo's policy verify command now, as emu import does, on the commit HEAD points at or on an imported branch,
-and show its result beside the base's. Exits 1 when the result flags the commit.
+and show its result beside the base's. Exits 1 when the result flags the commit. With --suggest, print the policy lines
+that set a verify command, from the check or test recipe of the justfile at HEAD; exits 1 when there is neither.
 
   repo           the git repository (default: the one containing the current directory)
   --branch NAME  verify the imported branch refs/agent/<slug>/NAME instead of HEAD
   --task NAME    with --branch: the branch imported from task NAME's workspace
   --json         print one JSON object instead of text
+  --suggest      run nothing and write nothing; you paste the lines into policy.toml
 
 Docs: {docs}/reference/verify.md#verifying-imported-branches
 `
