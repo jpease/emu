@@ -17,15 +17,16 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/emu"
-	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
 // Tick is one timer firing of schedule name: the LaunchAgent runs `emu schedule tick NAME`. The stored record, never a
 // shell, supplies the arguments. The tick skips when the schedule's quiet window (else the policy's, read now) holds
-// the time, the 1-minute load average is above the limit, or the machine cap is full (D-127); otherwise it holds a
-// slot of the cap while it runs emu run and, only when that exits 0, emu import. Every result is one `emu schedule
+// the time, the 1-minute load average is above the limit, or the host has no room for its session (emu.Admit: the
+// machine cap, a VM slot, memory; D-127, D-651). Otherwise it runs emu run, which it hands the session's slot, and,
+// only when that exits 0, emu import, holding a slot of the machine cap throughout. Every result is one `emu schedule
 // NAME: ...` line on h.Out (the log `emu schedule ls` reads), and a notification when the schedule asked for them.
 func Tick(h Host, name string) error {
 	rec, err := h.record(name)
@@ -57,18 +58,18 @@ func Tick(h Host, name string) error {
 		finish(Result{Kind: Skipped, Detail: reason}, "skipped: "+reason+"; nothing run")
 		return nil
 	}
-	release, stop, err := h.takeSlot(rec, finish)
+	adm, stop, err := h.admit(rec, finish)
 	if stop {
 		return err
 	}
-	defer release()
+	defer adm.Release()
 	h, closeLog := h.rotated(name)
 	defer closeLog()
 	h.logLine(name, "starting emu run")
 	emu := h.emuPath()
 	runSession := h.sessionRunner()
 	started := h.Now()
-	rc, _ := runSession(append([]string{emu, "--no-input", "run"}, rec.Args...))
+	rc, _ := runSession(append([]string{emu, "--no-input", "run"}, rec.Args...), adm.Session)
 	// A tool that traps the stop signal and exits 0 leaves emu run at 0 although emu ended the session, so the
 	// record is read after a clean exit too: an abnormal ending is never imported.
 	why := h.abnormalEnd(rec, started)
@@ -83,27 +84,32 @@ func Tick(h Host, name string) error {
 	return h.importRun(rec, emu, runSession, finish)
 }
 
-// takeSlot takes a slot of the machine cap. stop is true when the tick ends here, with err its result: a full cap
-// skips the tick (nil), any other failure fails it.
-func (h Host) takeSlot(rec Record, finish func(Result, string)) (release func(), stop bool, err error) {
-	release, err = h.machineSlot(rec)
-	var full machinecap.Full
-	switch {
-	case errors.As(err, &full):
-		finish(Result{Kind: Skipped, Detail: full.Error()}, "skipped: "+full.Error()+"; nothing run")
-		return nil, true, nil
-	case err != nil:
-		finish(Result{Kind: Failed, Detail: err.Error()}, "cannot take a slot of the machine cap: "+err.Error()+"; nothing run")
-		return nil, true, err
+// admit takes what the tick needs of the host (h.Admit). stop is true when the tick ends here, with err its result: a
+// host without room skips the tick (nil), any other failure fails it.
+func (h Host) admit(rec Record, finish func(Result, string)) (_ emu.Admission, stop bool, err error) {
+	if h.Admit == nil {
+		return emu.Admission{}, false, nil
 	}
-	return release, false, nil
+	adm, err := h.Admit(rec)
+	var busy emu.NoRoom
+	switch {
+	case errors.As(err, &busy):
+		why := strings.ReplaceAll(busy.Error(), "\n  ", "; ") // a result is one line of the log
+		finish(Result{Kind: Skipped, Detail: why}, "skipped: "+why+"; nothing run")
+		return emu.Admission{}, true, nil
+	case err != nil:
+		why := strings.ReplaceAll(err.Error(), "\n  ", "; ")
+		finish(Result{Kind: Failed, Detail: why}, "cannot decide whether the host has room: "+why+"; nothing run")
+		return emu.Admission{}, true, err
+	}
+	return adm, false, nil
 }
 
 // importRun is the tick's second step, after a clean emu run: emu import, its outcome and its result.
-func (h Host) importRun(rec Record, emu string, runSession func([]string) (int, error), finish func(Result, string)) error {
+func (h Host) importRun(rec Record, emu string, runSession func([]string, *slotfile.Held) (int, error), finish func(Result, string)) error {
 	name := rec.Name
 	before, berr := h.Refs(rec.Repo)
-	rc, _ := runSession([]string{emu, "--no-input", "import", rec.Repo})
+	rc, _ := runSession([]string{emu, "--no-input", "import", rec.Repo}, nil)
 	line := fmt.Sprintf("emu import exited %d", rc)
 	if toldToStop(rc) {
 		h.recordOutcome(rec, Outcome{Kind: OutcomeRunFailed, Exit: rc})
@@ -199,14 +205,6 @@ func (h Host) superseded(rec Record) string {
 		return "the schedule was removed and added again during this tick"
 	}
 	return ""
-}
-
-// machineSlot takes a slot of the machine cap for the tick, which it holds until it returns; nil MachineSlot skips it.
-func (h Host) machineSlot(rec Record) (release func(), err error) {
-	if h.MachineSlot == nil {
-		return func() {}, nil
-	}
-	return h.MachineSlot(rec.Repo, rec.Name)
 }
 
 // skipReason is why this tick must not run, "" when it may: the repo is quarantined (emu quarantine), the quiet window
@@ -483,15 +481,20 @@ func notifyArgv(title, body string) []string {
 // runCmd runs argv with its output on out and returns its exit status; the error is set when it could not start.
 // The child's environment carries emu.ScheduleTickEnv, so its emu run takes a tick's --idle-timeout default.
 // SIGTERM and SIGHUP sent to the tick (launchd's bootout, a logout) are forwarded to the child, which is waited for:
-// an emu run told to stop ends its session, and the tick reports what it exited with.
-func runCmd(argv []string, out io.Writer) (int, error) {
+// an emu run told to stop ends its session, and the tick reports what it exited with. slot goes to the child.
+func runCmd(argv []string, out io.Writer, slot *slotfile.Held) (int, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), emu.ScheduleTickEnv+"=1")
 	cmd.Stdout, cmd.Stderr = out, out
+	if f := slot.File(); f != nil {
+		cmd.ExtraFiles = []*os.File{f}
+		cmd.Env = append(cmd.Env, emu.TickSlotEnv(3)) // the first of ExtraFiles
+	}
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
 	err := cmd.Start()
+	slot.Release() // the child's alone now: it frees the slot when its session ends
 	if err == nil {
 		done := make(chan struct{})
 		go func() {
@@ -532,10 +535,10 @@ func (h Host) rotated(name string) (Host, func()) {
 }
 
 // sessionRunner runs commands with their output sanitized, prefixed and capped (one cap for the whole tick).
-func (h Host) sessionRunner() func([]string) (int, error) {
+func (h Host) sessionRunner() func([]string, *slotfile.Held) (int, error) {
 	session := NewSessionWriter(h.Out)
-	return func(argv []string) (int, error) {
-		rc, err := h.RunCmd(argv, session)
+	return func(argv []string, slot *slotfile.Held) (int, error) {
+		rc, err := h.RunCmd(argv, session, slot)
 		session.Flush()
 		if err != nil {
 			_, _ = fmt.Fprintln(h.Out, err)

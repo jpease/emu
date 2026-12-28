@@ -379,7 +379,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 					"run this tool, if the repo's task_tools lists it (default: the policy tool)"},
 				{"--model", text("MODEL"), "run the tool on this model, if the repo's task_tools lists it (default: the tool's own)"},
 				{"--issue", text("N"), "stage issue N of the repo's policy issues_repo for the task's sessions (repeatable; untrusted input)"},
-				{"--wait", valueHint{}, "queue the task while the machine cap is full instead of refusing the start"},
+				{"--wait", valueHint{}, "queue the task while the host has no room instead of refusing the start"},
 			},
 		},
 		{

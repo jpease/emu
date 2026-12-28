@@ -26,8 +26,8 @@ emu task start fix-login --prompt "Fix the login redirect and run the tests" ~/s
 ```
 
 The workspace starts from the branch you are on, as committed. Uncommitted changes are left out. Add `--base BRANCH`
-to start from another branch, and `--wait` to queue the task when the
-[machine cap](../reference/delegated-tasks.md#machine-cap-disk-and-cleanup) is full. See
+to start from another branch, and `--wait` to queue the task when the host has
+[no room](../reference/delegated-tasks.md#admission) for it. See
 [Starting a task](../reference/delegated-tasks.md#starting-a-task) for the other options.
 
 ## Wait for it

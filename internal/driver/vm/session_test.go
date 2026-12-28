@@ -30,6 +30,7 @@ import (
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/siblings"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
@@ -50,9 +51,9 @@ func (p *slotPool) take(hostState, purpose string) (slot, error) {
 	return s, err
 }
 
-// slotHolder is what the slot file says while the test's session holds it.
-func (r *rig) slotHolder(n int) string {
-	b, _ := os.ReadFile(macSlots.path(r.c.HostStateDir, n))
+// slotHolder is what the first macOS slot file says while the test's session holds it.
+func (r *rig) slotHolder() string {
+	b, _ := os.ReadFile(macSlots.path(r.c.HostStateDir, 0))
 	return string(b)
 }
 
@@ -66,7 +67,7 @@ func TestSessionOrder(t *testing.T) {
 	r := newRig(t)
 	r.seed()
 	r.onClone = func() {
-		if h := r.slotHolder(0); !strings.Contains(h, r.slug.String()+" session, 16 GiB, pid") {
+		if h := r.slotHolder(); !strings.Contains(h, r.slug.String()+" session, 16 GiB, pid") {
 			t.Errorf("slot 0 holds %q at the clone; the slot comes first", h)
 		}
 	}
@@ -101,7 +102,7 @@ func TestSessionOrder(t *testing.T) {
 	if exists(r.clonePath(4242)) {
 		t.Error("the clone was not deleted")
 	}
-	if f, ok, err := tryLock(macSlots.path(r.c.HostStateDir, 0)); err != nil || !ok {
+	if f, ok, err := slotfile.TryLock(macSlots.path(r.c.HostStateDir, 0)); err != nil || !ok {
 		t.Errorf("slot 0 still held after the session: %v", err)
 	} else {
 		_ = f.Close()
@@ -424,7 +425,7 @@ func TestStartEndedBeforeTheSpawn(t *testing.T) {
 			if got := r.log(); slices.Contains(got, "start ssh tool") || !slices.Contains(got, "remove "+filepath.Base(r.clonePath(4242))) {
 				t.Errorf("events %q; want no tool and the fresh clone removed", got)
 			}
-			if f, ok, err := tryLock(macSlots.path(r.c.HostStateDir, 0)); err != nil || !ok {
+			if f, ok, err := slotfile.TryLock(macSlots.path(r.c.HostStateDir, 0)); err != nil || !ok {
 				t.Errorf("slot 0 still held: %v", err)
 			} else {
 				_ = f.Close()
@@ -582,19 +583,32 @@ func TestMemoryPressureAtStart(t *testing.T) {
 	}
 }
 
+// queueClock is the rig's clock with a hook that runs at each wait of a queued start (sessionSlot's jittered second).
+type queueClock struct {
+	*autoClock
+	queued func()
+}
+
+func (c queueClock) after(d time.Duration) <-chan time.Time {
+	if d > time.Second && d < time.Second+slotJitter {
+		c.queued()
+	}
+	return c.autoClock.after(d)
+}
+
 // --wait queues a start at critical memory pressure until it eases.
 func TestWaitQueuesForMemoryPressure(t *testing.T) {
 	r := newRig(t)
 	r.seed()
 	r.pressure = pressureCritical
 	polls := 0
-	r.clk.onAdvance = func() {
+	r.d.fx.clk = queueClock{r.clk, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		if polls++; polls == 3 {
 			r.pressure = pressureNormal
 		}
-	}
+	}}
 	o := r.opts()
 	o.Wait = true
 	var rc int
@@ -627,7 +641,7 @@ func TestMemoryPressureRefusesOtherVMs(t *testing.T) {
 func TestMacOSVMsOverTheMemoryCap(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	web, err := linuxSlots.take(r.c.HostStateDir, sizedHolder("web-4d5e6f session", 26))
+	web, err := linuxSlots.take(r.c.HostStateDir, slotfile.Sized("web-4d5e6f session", 26))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -657,13 +671,11 @@ func TestMacOSVMsOverTheMemoryCap(t *testing.T) {
 	o := r.opts()
 	o.Wait = true
 	polls := 0
-	r.clk.onAdvance = func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
+	r.d.fx.clk = queueClock{r.clk, func() {
 		if polls++; polls == 3 {
 			web.release()
 		}
-	}
+	}}
 	var rc int
 	out := captureStderr(t, func() { rc, err = r.runSession(o) })
 	if err != nil || rc != 0 || polls < 3 || strings.Count(out, "waiting until one ends") != 1 {
@@ -718,6 +730,70 @@ func TestWaitQueuesForALeftoversRecovery(t *testing.T) {
 	}
 	if args[1] != old || got < freed.Add(exportGrace).Unix() {
 		t.Errorf("the recovery's emu-vm %q; want its deadline the export grace after it took the freed slot", args)
+	}
+}
+
+// A session handed the slot taken for it before (Room) uses that one, for a leftover's recovery and then itself: with
+// the other macOS slot taken, neither finds a second one free. The slot is free once the session is over.
+func TestSessionUsesTheSlotTakenForIt(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.leftoverClone(999)
+	r.guestSeeded = true
+	room, err := r.d.Room(*r.opts(), r.root, "app task fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, why, err := room()
+	if err != nil || why != "" {
+		t.Fatal(why, err)
+	}
+	if h := r.slotHolder(); !strings.HasPrefix(h, "app task fix, 16 GiB, pid ") {
+		t.Errorf("the slot taken for a session says %q", h)
+	}
+	other, err := macSlots.take(r.c.HostStateDir, slotfile.Sized("other session", 8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.release()
+	o := r.opts()
+	o.Held = held
+	if rc, err := r.runSession(o); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v; want the leftover recovered and the session run in the slot taken for it", rc, err)
+	}
+	if h := r.slotHolder(); !strings.HasPrefix(h, r.slug.String()+" session, 16 GiB, pid ") || len(r.starts) < 3 {
+		t.Errorf("slot 0 was last held by %q, %d processes started; want the session after its recovery", h, len(r.starts))
+	}
+	if slots, _ := macSlots.held(r.c.HostStateDir); len(slots) != 1 || held.File() != nil {
+		t.Errorf("after the session the slots held are %q; want the other one alone", slots)
+	}
+}
+
+// A slot taken for less memory than the session's VM gets now, or in the other route's pool, is given up: the session
+// takes one of its own.
+func TestSlotTakenForAnotherVMIsGivenUp(t *testing.T) {
+	host := t.TempDir()
+	for _, tc := range []struct {
+		name  string
+		from  *slotPool
+		gib   uint64
+		adopt bool
+	}{{"as taken", &macSlots, 8, true}, {"more than needed", &macSlots, 9, true}, {"too small", &macSlots, 7, false}, {"another pool", &linuxSlots, 8, false}} {
+		s, err := tc.from.take(host, slotfile.Sized("app task fix", tc.gib))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := slotfile.Hold(s.file)
+		got, ok, err := macSlots.adopt(host, "app session", held, vmSize{memGB: 8})
+		if err != nil || ok != tc.adopt || held.File() != nil {
+			t.Errorf("%s: adopted %v, %v, still handed %v", tc.name, ok, err, held.File() != nil)
+		}
+		if ok {
+			got.release()
+		}
+		if left, _ := tc.from.held(host); len(left) != 0 {
+			t.Errorf("%s: %q still held", tc.name, left)
+		}
 	}
 }
 

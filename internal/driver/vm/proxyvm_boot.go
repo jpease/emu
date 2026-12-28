@@ -16,6 +16,7 @@ import (
 
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -147,7 +148,7 @@ func (p proxyVM) prepare(ctx context.Context, b *proxyBoot) (pb preparedBundle, 
 func (b *proxyBoot) start(ctx context.Context) (err error) {
 	d := b.p.d
 	size := vmSize{cpus: proxyVMCPUs, memGB: proxyVMMemGB}
-	purpose := sizedHolder("proxy VM of "+instanceLabel(), size.memGB)
+	purpose := slotfile.Sized("proxy VM of "+instanceLabel(), size.memGB)
 	if b.slot, err = proxySlots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, purpose, false, "", nil, nil); err != nil {
 		return err
 	}

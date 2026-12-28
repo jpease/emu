@@ -24,6 +24,7 @@ import (
 	"github.com/jpease/emu/internal/mcprun"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
@@ -111,6 +112,8 @@ type sessionPlan struct {
 	tty         bool
 	wait        bool             // --wait: queue for a slot while both are taken instead of refusing
 	waitFlag    bool             // the command takes --wait, so a refusal for a busy slot names it
+	held        *slotfile.Held   // the slot taken for the session before it (Room); nil: the boot takes one
+	returnsSlot bool             // a recovery before the session: teardown gives a slot from held back to it
 	publish     driver.Published // forwarded from the host by the tunnel (-L) for the session's length
 
 	ghContext string            // the host directory emu run staged GitHub context into, "" for none
@@ -262,7 +265,7 @@ func (p *sessionPlan) planDocker(mem *sys.Mem, mirror bool) {
 
 // planLimits sets the session's limits and run settings from o: timeout (the deadline counts from the slot, takeSlot),
 // disk floor, idle timeout, its output, the build and HOME caps, the patterns export leaves out (build output of the
-// repo at root, and context), the terminal and --wait.
+// repo at root, and context), the terminal, --wait and the slot taken before the session.
 func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOptions, root string) {
 	p.timeout, p.floor = o.Timeout, o.MinFree
 	p.idle = o.IdleTimeout
@@ -270,7 +273,7 @@ func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOp
 	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, root, o.BuildOutput), o.MaxBuild, o.MaxHome
 	p.homeExclude = o.HomeExclude
 	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
-	p.tty, p.wait, p.waitFlag = d.fx.tty(), o.Wait, true
+	p.tty, p.wait, p.waitFlag, p.held = d.fx.tty(), o.Wait, true, o.Held
 }
 
 // planInstalled sets what s installs root-owned outside the clone at session start beyond its hooks and login, each
@@ -375,6 +378,7 @@ type session struct {
 
 	slot    slot
 	hasSlot bool
+	adopted bool // slot came from the plan's held
 	leased  bool // the session wrote its slot's repo-hosts lease (slotHosts, proxy.SlotLease): teardown drops it
 	clone   string
 	vm      *vmProc
@@ -685,30 +689,59 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	return err
 }
 
-// takeSlot takes a slot of the platform's pool under the memory cap (memCap) while the host's memory pressure allows it
-// (admit), queuing with wait, and then starts the --timeout clock, so that neither a leftover's recovery nor the queue
-// counts against it.
+// takeSlot gives the session the slot taken for it before (plan.held), else one of the platform's pool under the memory
+// cap (memCap) while the host's memory pressure allows it (admit), queuing with wait. It then starts the --timeout
+// clock, so that neither a leftover's recovery nor the queue counts against it.
 func (s *session) takeSlot(ctx context.Context, purpose string, wait bool) error {
 	d := s.d
-	mem, err := d.memCap(s.p.size, true)
-	if err != nil {
-		return err
-	}
 	if over := memOverHost(d.c.ConfigDir, d.fx.hostMem); over != "" {
 		sys.Warn("%s", over)
 	}
-	hint := ""
-	if s.p.waitFlag {
-		hint = ", or add --wait to queue"
-	}
-	sl, err := d.plat.slots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, s.p.slug.String()+" "+purpose, wait, hint, mem, d.fx.admit)
+	holder := s.p.slug.String() + " " + purpose
+	sl, adopted, err := d.plat.slots.adopt(d.c.HostStateDir, holder, s.p.held, s.p.size)
 	if err != nil {
-		return blocked(err)
+		return err
+	}
+	if !adopted {
+		mem, err := d.memCap(s.p.size, true)
+		if err != nil {
+			return err
+		}
+		hint := ""
+		if s.p.waitFlag {
+			hint = ", or add --wait to queue"
+		}
+		if sl, err = d.plat.slots.sessionSlot(ctx, d.fx.clk, d.c.HostStateDir, holder, wait, hint, mem, d.fx.admit); err != nil {
+			return blocked(err)
+		}
 	}
 	noteSlot(d.c, sl, purpose)
-	s.slot, s.hasSlot = sl, true
+	s.slot, s.hasSlot, s.adopted = sl, true, adopted
 	s.startDeadline()
 	return nil
+}
+
+// Room is driver.Driver's: a slot of the platform's pool under the memory cap, while the host's memory pressure allows
+// a VM (admit). A VM bigger than the whole cap is an error at once.
+func (d *Driver) Room(o driver.RunOptions, root, purpose string) (driver.Room, error) {
+	size, err := d.sizeFor(o, root)
+	if err != nil {
+		return nil, err
+	}
+	if o.Docker {
+		size.memGB, _ = SessionMemGB(sys.Mem(size.memGB)*sys.Mem(sys.GiB), true, o.DockerMem)
+	}
+	mem, err := d.memCap(size, true)
+	if err != nil {
+		return nil, err
+	}
+	return func() (*slotfile.Held, string, error) {
+		sl, why, _, err := d.plat.slots.tryAdmitted(d.c.HostStateDir, purpose, mem, d.fx.admit)
+		if err != nil || why != "" {
+			return nil, why, err
+		}
+		return slotfile.Hold(sl.file), "", nil
+	}, nil
 }
 
 // noteSlot records that purpose took sl, a slot of a session pool: emu denied ends there the record of a session
@@ -1525,7 +1558,10 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 			sys.Warn("cannot delete %s: %v", s.clone, err)
 		}
 	}
-	if s.hasSlot {
+	switch {
+	case s.adopted && s.p.returnsSlot:
+		s.p.held.Put(s.slot.file)
+	case s.hasSlot:
 		s.slot.release()
 	}
 }

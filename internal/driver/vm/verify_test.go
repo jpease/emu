@@ -15,6 +15,7 @@ import (
 
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -62,7 +63,7 @@ func (r *rig) checkCleanedUp() {
 		r.t.Error("the verify clone was not deleted")
 	}
 	for n := range macSlots.count {
-		f, ok, err := tryLock(macSlots.path(r.c.HostStateDir, n))
+		f, ok, err := slotfile.TryLock(macSlots.path(r.c.HostStateDir, n))
 		if err != nil || !ok {
 			r.t.Errorf("slot %d still held after the verify run: %v", n, err)
 			continue

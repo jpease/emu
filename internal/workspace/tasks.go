@@ -133,7 +133,7 @@ func (t Task) RefPrefix() string { return "refs/agent/" + t.Slug.String() + "/" 
 
 // The task states of docs/design/host-tasks.md section 4.4.
 const (
-	TaskQueued   = "queued"   // the start found the machine cap full; its runner waits for a slot (emu task start --wait, D-192)
+	TaskQueued   = "queued"   // the start found no room on the host; its runner waits for it (emu task start --wait, D-192)
 	TaskRunning  = "running"  // the runner emu task start left behind holds the task
 	TaskWaiting  = "waiting"  // the session ended its turn to ask a question and waits for the answer (emu task send, #271)
 	TaskEnded    = "ended"    // the session ended without an import: a failure, cancel, or a runner that died
@@ -219,7 +219,7 @@ func (s TaskStatus) CurrentAt(now time.Time) TaskStatus {
 	case (s.State == TaskRunning || s.State == TaskQueued) && s.PID == 0 && now.Sub(s.Updated) <= resumeGrace:
 		// moved by a send or queued by a start; its runner has not recorded itself yet
 	case s.State == TaskQueued && !s.Live():
-		s.State, s.Detail, s.PID, s.PIDStart, s.StartFailed = TaskEnded, "the task's runner exited while it was queued for a machine slot; its session never started", 0, 0, true
+		s.State, s.Detail, s.PID, s.PIDStart, s.StartFailed = TaskEnded, "the task's runner exited while it was queued; its session never started", 0, 0, true
 	case s.State == TaskRunning && s.PID == 0:
 		s.State, s.Detail, s.StartFailed = TaskEnded, "the session did not start: no runner was recorded for it", !s.Cancel
 	case s.State == TaskRunning && !s.Live():

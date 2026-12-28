@@ -1,15 +1,14 @@
 package task
 
 import (
+	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/ghctx"
-	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -37,25 +36,25 @@ type SendOptions struct {
 //
 // It refuses, sending nothing: a task whose session runs, ended otherwise (a runner that died, past the waiting cap) or
 // is paused on a refused import; from the control surface, a task the owner cancelled at a terminal (D-563); a task
-// whose first session never started, which start starts again (D-231); a task on gemini or shell, or one that printed no
-// conversation id; text that is empty, over 64 KiB, a flag or
-// in which gitleaks finds a secret (rule R10); and a full machine cap. A task whose resumed session never started is
-// sent text again (D-231). The record keeps the text's byte length and SHA-256, never the text
-// (workspace.NoteTaskSend). With o.Base the runner first resets the workspace's checked-out branch to that host branch;
-// checkBase narrows the tasks checkSendable lets through to an imported one (D-300).
+// whose first session never started, which start starts again (D-231); a task on gemini or shell, or one that printed
+// no conversation id; text that is empty, over 64 KiB, a flag or in which gitleaks finds a secret (rule R10); and a
+// host without room for the session (emu.Admit). A task whose resumed session never started is sent text again (D-231).
+// The record keeps the text's byte length and SHA-256, never the text (workspace.NoteTaskSend). With o.Base the runner
+// first resets the workspace's checked-out branch to that host branch; checkBase narrows the tasks checkSendable lets
+// through to an imported one (D-300).
 func Send(h Host, o SendOptions) error {
 	root, t, p, err := h.checkSend(o)
 	if err != nil {
 		return err
 	}
-	slot, err := h.takeSlot(t.Slug.String()+" task "+t.Name.String(), p, "emu task send "+t.Name.String()+" --text '<text>' "+sys.ShellQuote(root.String()))
+	adm, err := h.admit(root, taskHolder(t), p)
+	if busy := (emu.NoRoom{}); errors.As(err, &busy) { // refused, never queued (D-192)
+		return sys.Refuse(busy.Error()+"; nothing sent", "emu task send "+t.Name.String()+" --text '<text>' "+sys.ShellQuote(root.String()))
+	}
 	if err != nil {
 		return err
 	}
-	defer slot.Release()
-	if err := slot.Label(t.Slug.String() + " task " + t.Name.String()); err != nil {
-		return err
-	}
+	defer adm.Release()
 	// The note in HOME now is an earlier session's. Versioning it (its digest, in the task's record) lets emu tell, when
 	// the resumed session ends, whether that session wrote one: nothing is written into HOME, on either route.
 	raw, err := h.Handoff(t)
@@ -66,7 +65,7 @@ func Send(h Host, o SendOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := h.resume(t, prev, root, o, slot); err != nil {
+	if err := h.resume(t, prev, root, o, adm); err != nil {
 		return err
 	}
 	if prev.Status.Resumable() && prev.Status.RetryAt.After(time.Now()) {
@@ -131,12 +130,14 @@ func beginResume(h Host, t workspace.Task, root repo.Path, digest string, surfac
 	return t, prev, err
 }
 
-// resume starts the runner of task t, which beginResume moved to running (prev: where it stood), handing it slot, and
+// resume starts the runner of task t, which beginResume moved to running (prev: where it stood), handing it adm, and
 // records the send. A runner that cannot start leaves the task as it was, with the time it had.
-func (h Host) resume(t, prev workspace.Task, root repo.Path, o SendOptions, slot machinecap.Slot) error {
+func (h Host) resume(t, prev workspace.Task, root repo.Path, o SendOptions, adm emu.Admission) error {
 	h.rotateLog(t)
-	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, RunnerOptions{Prompt: o.Text, Resume: true, Base: o.Base}), Log: h.logPath(t), LogStdout: true,
-		Extra: []*os.File{slot.File()}})
+	ro := RunnerOptions{Prompt: o.Text, Resume: true, Base: o.Base}
+	extra := handDown(adm, &ro)
+	pid, err := h.Spawn(sys.Detached{Exe: h.Exe, Args: RunnerArgs(t, ro), Log: h.logPath(t), LogStdout: true,
+		Extra: extra})
 	if err != nil {
 		// Nothing was sent, so a failed send does not extend the waiting cap.
 		_, _ = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {

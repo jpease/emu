@@ -22,6 +22,7 @@ import (
 	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -354,7 +355,7 @@ func (p proxyVM) takeStartLock(ctx context.Context) (*os.File, error) {
 		return nil, err
 	}
 	for {
-		f, ok, err := tryLock(p.startLock())
+		f, ok, err := slotfile.TryLock(p.startLock())
 		if err != nil || ok {
 			return f, err
 		}
@@ -627,7 +628,7 @@ func (p proxyVM) serve(ctx context.Context, idle time.Duration) error {
 	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
 		return err
 	}
-	lock, free, err := tryLock(p.runLock())
+	lock, free, err := slotfile.TryLock(p.runLock())
 	if err != nil || !free {
 		return err
 	}

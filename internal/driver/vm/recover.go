@@ -16,6 +16,7 @@ import (
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -235,7 +236,7 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 	if err != nil {
 		return err
 	}
-	rp.wait, rp.waitFlag, rp.floor = p.wait, p.waitFlag, p.floor
+	rp.wait, rp.waitFlag, rp.floor, rp.held, rp.returnsSlot = p.wait, p.waitFlag, p.floor, p.held, true
 	for _, clone := range sc.leftover {
 		if err := d.recoverClone(ctx, rp, clone); err != nil {
 			if ctx.Err() != nil || interrupted(err) {
@@ -321,7 +322,7 @@ func (d *Driver) reapSlotHosts(ctx context.Context) error {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			return false, err
 		}
-		f, free, err := tryLock(p)
+		f, free, err := slotfile.TryLock(p)
 		if err != nil {
 			return false, err
 		}
@@ -393,7 +394,7 @@ func (d *Driver) reapPF(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(pfLockPath(d.c.HostStateDir)), 0o700); err != nil {
 		return err
 	}
-	lf, ok, err := tryLock(pfLockPath(d.c.HostStateDir))
+	lf, ok, err := slotfile.TryLock(pfLockPath(d.c.HostStateDir))
 	if err != nil || !ok {
 		return err
 	}

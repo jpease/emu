@@ -113,6 +113,9 @@ func startRoom(ctx context.Context, image string, minFree sys.Size) error {
 	return tracedDisk(ctx, image).CheckStart(minFree, live)
 }
 
+// Room is driver.Driver's: a container session takes no slot.
+func (d Driver) Room(driver.RunOptions, string, string) (driver.Room, error) { return nil, nil }
+
 // Inventory lists the container workspaces; sizes are measured only when needSizes (see containerInventory).
 func (Driver) Inventory(_ context.Context, needSizes bool) ([]workspace.Info, []string, error) {
 	if err := dockercli.NeedDocker(context.Background()); err != nil {

@@ -61,9 +61,8 @@ mem = "%s"
 		!strings.Contains(over.Fix, "vm_mem") {
 		t.Errorf("mem x machine_cap over the cap: %+v", over)
 	}
-	// A task session never waits for VM memory, so the line must not promise a queue.
-	if over.Brief != "memory: extra task sessions are refused" ||
-		!strings.Contains(over.Detail, "task sessions over the cap are refused; emu task start --wait does not wait for VM memory") {
+	if over.Brief != "memory: extra tasks are refused, or queued with --wait" ||
+		!strings.Contains(over.Detail, "a task over the cap is refused, or with emu task start --wait queued until there is room") {
 		t.Errorf("what happens over the cap: %+v", over)
 	}
 	if c := with(fmt.Sprintf(table, root, "16g"), 24, true)["memory"]; !strings.Contains(c.Detail, "(vm_mem)") {

@@ -14,6 +14,7 @@ import (
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -85,6 +86,7 @@ type RunOptions struct {
 	Branch      *repo.BranchName // nil: the branch the host repo has checked out
 	ForceLinux  bool
 	Wait        bool             // --wait: queue for a VM slot instead of being refused
+	Held        *slotfile.Held   // what a task or a tick took for the session before it (Driver.Room); nil: the session takes its own
 	Golden      string           // --golden: the trial golden a macOS VM session clones (emu vm golden provision --trial); "" is the newest golden
 	Include     []string         // --include paths
 	RepoInclude []string         // the repo's policy include, copied before the --include paths

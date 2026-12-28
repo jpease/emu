@@ -241,7 +241,7 @@ The layout (D-134):
 A task is in one of six states: `queued`, `running`, `waiting`, `ended`, `imported` or `refused`. #265 fixed the set
 and the JSON (D-140); #271 sets `waiting` (D-151); #40 adds `queued` (D-192).
 
-- `start` creates the task in `running`. With `--wait` on a full machine cap it creates it in `queued`: its runner
+- `start` creates the task in `running`. With `--wait` on a host without room it creates it in `queued`: its runner
   holds no slot and moves it to `running` once it takes one (section 4.7). `cancel` ends a queued task before it
   takes a slot; a queued task whose runner is gone reads as `ended`.
 - A session that needs an answer ends its turn and writes its questions to the handoff note. The task is then
@@ -398,13 +398,18 @@ a full machine skips. The cap does not refuse an interactive `emu run`, and that
 
 Queue (#40, D-192, amending D-127): `emu task start --wait` and `task_start` with `wait` `"true"` record a start on a
 full cap as `queued` and return at once. The task's runner starts detached as for any start, but holds no slot: it
-records itself in the task's record and calls the same `machinecap.Take` every 2 to 3 seconds until it gets a slot,
-then claims the task (`running`) under the repo's tasks lock and runs it. So the slot files stay the one count and
+records itself in the task's record and calls the same `emu.Admit` every 2 to 3 seconds until there is room, then
+claims the task (`running`) under the repo's tasks lock and runs it. So the slot files stay the one count and
 the queue can never pass the cap; a queued task counts against nothing while it waits. The queue lives in the task
 records and the detached runners, so it survives the caller, but not a reboot: a queued task whose runner is gone
 reads as `ended`. `cancel` records the queued task `ended` under the same lock, so its runner can no longer claim
 it, then stops the runner. There is no order among queued tasks and no time limit on a queued one. A `send` is
 never queued.
+
+Admission (#432, D-651): a start, a send, a queued runner and a tick take the machine slot, the session's VM slot and its
+memory in one call (`emu.Admit`), or nothing. The VM slot's open file goes to the runner beside the machine slot's
+(`--session-fd 4`), and to a tick's `emu run` as an inherited descriptor (`EMU_SCHEDULE_SLOT_FD`). The session boots its
+VM in it.
 
 ## 5. Verbs
 
@@ -420,7 +425,7 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
   and state, and the run goes on without the caller. It reuses the runner of `emu schedule` and `emu watch`: a runner
   started detached, as the watcher is, runs the session and then the import, as a tick does (D-137).
 - A caller cannot widen the defaults: `--net llm`, the repo's policy tool (else the lead's own, D-574) and the repo's policy caps. A task takes no
-  flags except `--prompt`, `--base`, `--tool`, `--model` and `--wait`, which only queues a start on a full machine
+  flags except `--prompt`, `--base`, `--tool`, `--model` and `--wait`, which only queues a start on a host without room
   (section 4.7) and changes nothing about the session.
 - The repo policy key `task_net` lets the owner give that repo's tasks the `dev` profile (owner, #264). A caller can
   never ask for it.

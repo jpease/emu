@@ -39,6 +39,7 @@ import (
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
@@ -134,7 +135,7 @@ func (x *vmIT) noVMLeft(slug repo.Slug) {
 func TestLinuxVMRoundTrip(t *testing.T) {
 	x := newLinuxIT(t)
 	for n := range macSlots.count { // both macOS slots held: the Linux VM needs neither
-		s, err := macSlots.take(x.c.HostStateDir, sizedHolder(fmt.Sprintf("held-%d test", n), 1))
+		s, err := macSlots.take(x.c.HostStateDir, slotfile.Sized(fmt.Sprintf("held-%d test", n), 1))
 		if err != nil {
 			t.Fatal(err)
 		}

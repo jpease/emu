@@ -400,6 +400,8 @@ type LandFlow func(repoArg string) error
 // Run starts an agent session. Apple-platform repos take the macOS VM backend and never fall back to another. ctx is
 // the trace parent of its steps (the run's session.start, driver.StartPhases). land is what a yes at its end runs.
 func Run(ctx context.Context, c *config.Config, o *driver.RunOptions, land LandFlow) error {
+	o.Held = tickSlot() // first, so that no process started before the session inherits the slot
+	defer o.Held.Release()
 	rc, err := runRepo(ctx, c, o, land)
 	if err != nil {
 		return err

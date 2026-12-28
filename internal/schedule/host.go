@@ -17,11 +17,12 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/ghctx"
-	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 )
@@ -43,9 +44,10 @@ type Host struct {
 	PolicyQuiet func() (sys.QuietWindow, error)
 	Load        func() (float64, error)
 	Cores       int
-	RunCmd      func(argv []string, out io.Writer) (int, error)
-	Notify      func(title, body string) error
-	Refs        func(repoDir string) (map[string]string, error) // refs/agent/<slug>/* of the repo, name -> object
+	// RunCmd hands the command slot (nil for none), which this process then holds no longer.
+	RunCmd func(argv []string, out io.Writer, slot *slotfile.Held) (int, error)
+	Notify func(title, body string) error
+	Refs   func(repoDir string) (map[string]string, error) // refs/agent/<slug>/* of the repo, name -> object
 	// Quarantined is why emu quarantine froze the repo's workspaces, "" when it did not; nil skips the check.
 	Quarantined func(repoRoot string) (string, error)
 	// EndReason is why the newest session of the repo that ended at or after since ended, as the session record
@@ -58,9 +60,8 @@ type Host struct {
 	// Tracker reads the repo's issues_repo, its visibility and whether its policy allows a public tracker (#211); nil
 	// skips the check.
 	Tracker func(root string) (Tracker, error)
-	// MachineSlot takes a slot of the machine cap for a tick of schedule name on the repo at root, or returns
-	// machinecap.Full; release gives it back. nil skips the cap.
-	MachineSlot func(root, name string) (release func(), err error)
+	// Admit takes what a tick of rec needs of the host, or returns emu.NoRoom; nil takes nothing.
+	Admit func(rec Record) (emu.Admission, error)
 }
 
 // Tracker is the GitHub tracker of a repo's --issue, --pr and --issues, as schedule add needs to judge it.
@@ -73,7 +74,7 @@ type Tracker struct {
 // StdHost is this process's host: the user's home, its scheduler, the terminal, and git for the repo. It refuses
 // where StdAgents does.
 func StdHost(c *config.Config) (Host, error) {
-	stateDir, configDir, hostStateDir := c.StateDir, c.ConfigDir, c.HostStateDir
+	stateDir, configDir := c.StateDir, c.ConfigDir
 	agents, err := StdAgents()
 	if err != nil {
 		return Host{}, err
@@ -119,9 +120,7 @@ func StdHost(c *config.Config) (Host, error) {
 			}
 			return t, nil
 		},
-		MachineSlot: func(root, name string) (func(), error) {
-			return takeMachineSlot(configDir, hostStateDir, root, name)
-		},
+		Admit: func(rec Record) (emu.Admission, error) { return admitTick(c, rec) },
 	}, nil
 }
 
@@ -658,24 +657,25 @@ func endReason(c *config.Config, root string, since time.Time) (string, error) {
 	return "", nil
 }
 
-// takeMachineSlot takes a slot of the machine cap (machinecap.Take) for a tick of schedule name on the repo at root,
-// labelled with the repo's slug.
-func takeMachineSlot(configDir, hostStateDir, root, name string) (func(), error) {
-	r, err := repo.ResolveRepo(context.Background(), root)
+// admitTick is emu.Admit for a tick of rec: a slot of the machine cap and what a session of rec's arguments takes, held
+// under the repo's slug.
+func admitTick(c *config.Config, rec Record) (emu.Admission, error) {
+	r, err := repo.ResolveRepo(context.Background(), rec.Repo)
 	if err != nil {
-		return nil, err
+		return emu.Admission{}, err
 	}
 	slug, err := repo.SlugOf(r)
 	if err != nil {
-		return nil, err
+		return emu.Admission{}, err
 	}
-	p, err := policy.LoadGlobalPolicy(configDir)
+	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
 	if err != nil {
-		return nil, err
+		return emu.Admission{}, err
 	}
-	s, err := machinecap.Take(hostStateDir, p.MachineCap(), slug.String()+" schedule "+name)
+	holder := slug.String() + " schedule " + rec.Name
+	room, err := emu.TickRoom(c, r, rec.Args, holder)
 	if err != nil {
-		return nil, err
+		return emu.Admission{}, err
 	}
-	return s.Release, nil
+	return emu.Admit(c.HostStateDir, p, holder, room)
 }

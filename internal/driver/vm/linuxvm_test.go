@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/tool"
@@ -61,7 +62,7 @@ func TestLinuxMemoryCap(t *testing.T) {
 		t.Fatalf("under the cap: %q, %v", why, err)
 	}
 	defer b.release()
-	if n, ok := memOf(strings.Join(func() []string { h, _ := linuxSlots.held(host); return h }(), "|")); !ok || n != 4 {
+	if n, ok := slotfile.MemOf(strings.Join(func() []string { h, _ := linuxSlots.held(host); return h }(), "|")); !ok || n != 4 {
 		t.Errorf("holder lines do not record the VM's memory: %d %v", n, ok)
 	}
 }
@@ -105,8 +106,8 @@ func TestReadSlotUse(t *testing.T) {
 	if exists(filepath.Join(host, "vm")) {
 		t.Error("reading made the slot directories")
 	}
-	testinstance.HoldSlot(t, host, "vm/slots", "1", sizedHolder("app session", 16)+", pid 1")
-	testinstance.HoldSlot(t, host, "vm/linux-slots", "0", sizedHolder("web session", 6)+", pid 2, instance it")
+	testinstance.HoldSlot(t, host, "vm/slots", "1", slotfile.Sized("app session", 16)+", pid 1")
+	testinstance.HoldSlot(t, host, "vm/linux-slots", "0", slotfile.Sized("web session", 6)+", pid 2, instance it")
 	testinstance.HoldSlot(t, host, "vm/proxy-slots", "0", "")
 	u, err := ReadSlotUse(host)
 	if err != nil || !slices.Equal(u.MacOS.Holders, []SlotHolder{{"app session, 16 GiB, pid 1", 16}}) ||

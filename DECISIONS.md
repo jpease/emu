@@ -35,7 +35,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
@@ -44,10 +44,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
-- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650
+- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
@@ -6377,6 +6377,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Removing a cancelled queued task's record: it would drop the audit trail of a start a host agent made.
 - **Amended (#78):** a queued task whose runner died never started its session, so a start of its name starts it
   again on its workspace instead of needing a new name (D-231).
+- **Amended (#432, owner):** a queued task waits for a VM slot and its VM's memory too, through the one admission call of
+  D-651. Its record says that the host has no room, without naming the holders.
 
 ### `emu task conflicts` reports conflicts between finished task branches before landing, read-only (#42) {#D-193}
 
@@ -7614,6 +7616,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#437):** a start also reads the host's memory pressure, and warns when `linux_vm_mem` is above the host's
   memory (D-601).
 - **Amended (#433, owner):** the cap covers macOS VMs too, and its key is `vm_mem` (D-650).
+- **Amended (#432, owner):** a task or tick takes its VM slot and memory together with its machine slot (D-651).
 
 ### A Linux session VM's size defaults to the container route's (#109) {#D-403}
 
@@ -10447,3 +10450,28 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - On a 16 GB host the default is 8 GiB, so a VM session above 6 GiB is refused until the owner raises `vm_mem`.
   - A policy that sets `linux_vm_mem` stops every command that reads it until the key is renamed.
 - **Rejected:** keeping the name `linux_vm_mem`: it needs no edit of a policy, but misnames what it limits.
+
+### One admission call takes a task's or tick's machine slot, VM slot and memory together (#432; D-192 and D-402 amended) {#D-651}
+
+- **Decision (owner):** `emu.Admit` takes a slot of the machine cap, a VM slot of the session's route and the VM's
+  memory, or nothing. `task start` is refused when any is full. `task start --wait` records `queued` and retries the
+  call, holding nothing in between. A tick skips on any of them.
+- **Decision (implementer):**
+  - The order is fixed: the machine slot, then the VM slot, whose memory is checked while it is held. No step waits.
+  - The host's memory pressure (D-601) is part of the call, as the slot pools already check it with the slot. Disk stays
+    a refusal at the session's start.
+  - A session whose VM is larger than `vm_mem` can never start, so it is refused at once, even with `--wait`.
+  - The locked slot file is handed on as an open file: to the runner beside the machine slot's, and to a tick's `emu run`
+    as an inherited descriptor. The receiver marks it close-on-exec first, so that no process it starts holds it.
+  - The session boots its VM in that slot, and so does the recovery of a leftover clone before it. A slot taken for less
+    memory than the VM needs now, or in another pool, is given up, and the session takes one of its own without waiting.
+  - `task send` uses the same call. It is refused without room, never queued.
+  - The VM slot is free once the session ends. The import's verify run and a session of `task_verify_retries` take one
+    of their own, without waiting.
+  - On the container route the call takes the machine slot alone.
+- **Reason:** a start took only the machine slot. With the VM slots or the memory full, a task ended and a tick failed,
+  though both could have waited or skipped.
+- **Consequence:**
+  - A task holds its VM slot from the start, about a minute before its VM boots when the proxy VM is down.
+  - Each try of a queued task holds the machine slot for a moment, so another start at that moment may be refused.
+- **Rejected:** `--wait` for task sessions at the VM slot: a waiting runner would hold a slot of the machine cap.

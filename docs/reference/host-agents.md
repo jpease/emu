@@ -111,7 +111,7 @@ emu host serve ~/src/app
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `task_start` | `name`, `prompt`, optional `base`, `tool`, `model`, `issues`, `wait` | [Starts a task](delegated-tasks.md#starting-a-task). `tool` and `model` come from `task_tools`. `wait` `"true"` queues on a full cap; `"false"` or absent refuses; anything else refuses the call. `issues` is comma- or space-separated numbers under the [issue rules](delegated-tasks.md#issues); the start returns only the numbers, and the session record's `call task_start` line names them, never text. |
+| `task_start` | `name`, `prompt`, optional `base`, `tool`, `model`, `issues`, `wait` | [Starts a task](delegated-tasks.md#starting-a-task). `tool` and `model` come from `task_tools`. `wait` `"true"` queues when the host has no room; `"false"` or absent refuses; anything else refuses the call. `issues` is comma- or space-separated numbers under the [issue rules](delegated-tasks.md#issues); the start returns only the numbers, and the session record's `call task_start` line names them, never text. |
 | `task_status`, `task_result` | `name`, optional `wait_seconds` | The `--json` objects of [`task status` and `task result`](delegated-tasks.md#status-result-and-the-handoff-note); while running, `activity` holds the agent's latest messages and tool calls, untrusted. |
 | `task_list` | optional `state`, `names`, `wait_seconds` | `emu task ls` and a wait on several tasks; returns the `--json` object with `finished` added. |
 | `task_send` | `name`, `text`, optional `base` | [`emu task send`](delegated-tasks.md#answering-a-waiting-task); `base` is `--base` (imported tasks only). Refused for a task the owner cancelled at a terminal. |

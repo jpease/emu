@@ -2,20 +2,17 @@ package vm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -82,7 +79,7 @@ func (p *slotPool) try(hostState, purpose string) (slot, []string, error) {
 	}
 	var holders []string
 	for n := range p.count {
-		f, ok, err := tryLock(p.path(hostState, n))
+		f, ok, err := slotfile.TryLock(p.path(hostState, n))
 		if err != nil {
 			return slot{}, nil, err
 		}
@@ -91,13 +88,47 @@ func (p *slotPool) try(hostState, purpose string) (slot, []string, error) {
 			holders = append(holders, strings.TrimSpace(string(b)))
 			continue
 		}
-		if err := writeHolder(f, fmt.Sprintf("%s, pid %d%s", purpose, os.Getpid(), instance.HolderSuffix())); err != nil {
+		if err := slotfile.Write(f, slotfile.Holder(purpose)); err != nil {
 			_ = f.Close()
 			return slot{}, nil, err
 		}
 		return slot{pool: p, n: n, file: f}, nil, nil
 	}
 	return slot{}, holders, nil
+}
+
+// adopt is the slot held names, for the VM of size that purpose now is, and leaves held empty. ok is false when held is
+// empty, or when its slot is another pool's or was taken for less memory: the policy changed since. Such a slot is
+// given up, so that the caller takes one of its own.
+func (p *slotPool) adopt(hostState, purpose string, held *slotfile.Held, size vmSize) (_ slot, ok bool, err error) {
+	defer func() {
+		if !ok {
+			held.Release()
+		}
+	}()
+	if held.File() == nil {
+		return slot{}, false, nil
+	}
+	fi, err := held.File().Stat()
+	if err != nil {
+		return slot{}, false, err
+	}
+	if gib, sized := held.Mem(); !sized || gib < size.memGB {
+		return slot{}, false, nil
+	}
+	for n := range p.count {
+		if pi, err := os.Stat(p.path(hostState, n)); err != nil || !os.SameFile(fi, pi) {
+			continue
+		}
+		if locked, err := slotfile.Lock(held.File()); err != nil || !locked {
+			return slot{}, false, err
+		}
+		if err := held.Label(purpose); err != nil {
+			return slot{}, false, err
+		}
+		return slot{pool: p, n: n, file: held.Take()}, true, nil
+	}
+	return slot{}, false, nil
 }
 
 func (p *slotPool) busy(holders []string) string {
@@ -114,7 +145,7 @@ func (p *slotPool) held(hostState string) ([]string, error) {
 	}
 	var held []string
 	for n := range p.count {
-		f, ok, err := tryLock(p.path(hostState, n))
+		f, ok, err := slotfile.TryLock(p.path(hostState, n))
 		if err != nil {
 			return nil, err
 		}
@@ -158,16 +189,11 @@ func ReadSlotUse(hostState string) (SlotUse, error) {
 		}
 		p.use.Slots = p.pool.count
 		for _, h := range held {
-			mem, _ := memOf(h)
+			mem, _ := slotfile.MemOf(h)
 			p.use.Holders = append(p.use.Holders, SlotHolder{Text: h, MemGiB: mem})
 		}
 	}
 	return u, nil
-}
-
-// sizedHolder is a holder line's purpose with its VM's memory, as memOf reads it.
-func sizedHolder(purpose string, memGB uint64) string {
-	return fmt.Sprintf("%s, %d GiB", purpose, memGB)
 }
 
 // memCap is the memory cap over every VM (D-402, D-650): the GiB they may be given at once, over every emu instance,
@@ -180,25 +206,12 @@ type memCap struct {
 	proxy, reserve uint64
 }
 
-// memMark is how a slot's holder line records the memory its VM gets (sizedHolder).
-var memMark = regexp.MustCompile(`, ([0-9]+) GiB(?:,|$)`)
-
-// memOf is the GiB a holder line records; ok is false for a line without it (a holder still writing it).
-func memOf(holder string) (uint64, bool) {
-	m := memMark.FindStringSubmatch(holder)
-	if m == nil {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(m[1], 10, 32)
-	return n, err == nil
-}
-
 // over is what the holders others say their VMs get, and whether this VM on top of it is over the cap. A holder that
 // says nothing counts as mine: two takers racing each count the other, so both may refuse, never both pass.
 func (c memCap) over(others []string) (uint64, bool) {
 	var used uint64
 	for _, h := range others {
-		n, ok := memOf(h)
+		n, ok := slotfile.MemOf(h)
 		if !ok {
 			n = c.mine
 		}
@@ -232,7 +245,7 @@ func (c memCap) full(used uint64, holders []string) string {
 // tryMem is try under the memory cap: a free slot whose holder line records the VM's GiB, held only while the VM of
 // every held slot (memPools) and this one fit under the cap. full is why none was taken ("" when one was).
 func (p *slotPool) tryMem(hostState, purpose string, c memCap) (slot, string, error) {
-	s, holders, err := p.try(hostState, sizedHolder(purpose, c.mine))
+	s, holders, err := p.try(hostState, slotfile.Sized(purpose, c.mine))
 	if err != nil || holders != nil {
 		if holders != nil {
 			return slot{}, p.busy(holders), nil
@@ -266,7 +279,7 @@ func (p *slotPool) othersHeld(hostState string, mine int) ([]string, error) {
 		if n == mine {
 			continue
 		}
-		f, ok, err := tryLock(p.path(hostState, n))
+		f, ok, err := slotfile.TryLock(p.path(hostState, n))
 		if err != nil {
 			return nil, err
 		}
@@ -360,7 +373,7 @@ func idleIn(ps []*slotPool, hostState, mine string) (bool, error) {
 			if p.path(hostState, n) == mine {
 				continue
 			}
-			f, ok, err := tryLock(p.path(hostState, n))
+			f, ok, err := slotfile.TryLock(p.path(hostState, n))
 			if err != nil || !ok {
 				return false, err
 			}
@@ -382,7 +395,7 @@ func proxySlotPath(hostState string, n int) string {
 // holder named while another process holds it. The kernel drops it with its holder.
 func (m images) lockGolden(what, command string) (release func(), err error) {
 	path := filepath.Join(m.dir, "golden-"+what+".lock")
-	f, ok, err := tryLock(path)
+	f, ok, err := slotfile.TryLock(path)
 	if err != nil {
 		return nil, err
 	}
@@ -390,35 +403,9 @@ func (m images) lockGolden(what, command string) (release func(), err error) {
 		b, _ := os.ReadFile(path) // best effort: only words the refusal
 		return nil, sys.Errorf("%s is running already (%s); run it again when that one ends", command, strings.TrimSpace(string(b)))
 	}
-	if err := writeHolder(f, fmt.Sprintf("pid %d", os.Getpid())); err != nil {
+	if err := slotfile.Write(f, fmt.Sprintf("pid %d", os.Getpid())); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
 	return func() { _ = f.Close() }, nil
-}
-
-// tryLock takes an exclusive flock on path, creating it, without waiting; ok is false while another holds it.
-func tryLock(path string) (f *os.File, ok bool, err error) {
-	f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, false, err
-	}
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		_ = f.Close()
-		return nil, false, nil
-	}
-	if err != nil {
-		_ = f.Close()
-		return nil, false, fmt.Errorf("lock %s: %w", path, err)
-	}
-	return f, true, nil
-}
-
-func writeHolder(f *os.File, text string) error {
-	if err := f.Truncate(0); err != nil {
-		return err
-	}
-	_, err := f.WriteAt([]byte(text+"\n"), 0)
-	return err
 }

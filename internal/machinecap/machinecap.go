@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/slotfile"
 )
 
 // slotsDir is where the slots are under hostState, config.HostStateDir.
@@ -58,7 +59,7 @@ func Take(hostState string, limit int, holder string) (Slot, error) {
 	var mine *os.File
 	var held []string
 	for i := range n {
-		f, ok, err := tryLock(filepath.Join(dir, strconv.Itoa(i)))
+		f, ok, err := slotfile.TryLock(filepath.Join(dir, strconv.Itoa(i)))
 		if err != nil {
 			Slot{f: mine}.Release()
 			return Slot{}, err
@@ -88,11 +89,7 @@ func Take(hostState string, limit int, holder string) (Slot, error) {
 // Label replaces what the slot says about its holder, for a holder that learns its workspace slug after taking it.
 // It writes holder with this process's instance.HolderSuffix, since every instance reads the slots.
 func (s Slot) Label(holder string) error {
-	if err := s.f.Truncate(0); err != nil {
-		return err
-	}
-	_, err := s.f.WriteAt([]byte(holder+instance.HolderSuffix()+"\n"), 0)
-	return err
+	return slotfile.Write(s.f, holder+instance.HolderSuffix())
 }
 
 // Adopt takes over the slot a parent handed down as f: it must be one of the cap's slot files, and locking it must
@@ -171,22 +168,4 @@ func slotFiles(dir string, limit int) (int, error) {
 		}
 	}
 	return n, nil
-}
-
-// tryLock takes an exclusive flock on path, creating it, without waiting; ok is false while another holds it.
-func tryLock(path string) (f *os.File, ok bool, err error) {
-	f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, false, err
-	}
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		_ = f.Close()
-		return nil, false, nil
-	}
-	if err != nil {
-		_ = f.Close()
-		return nil, false, fmt.Errorf("lock %s: %w", path, err)
-	}
-	return f, true, nil
 }

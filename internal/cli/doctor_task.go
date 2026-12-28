@@ -154,8 +154,8 @@ func langChecks(t taskDoctor, net proxy.NetProfile, llmRegistry bool, table stri
 }
 
 // memoryCheck warns when the VMs of machine_cap sessions (vm.SessionMemGB), with the proxy VM they all use, exceed the
-// VMs' memory cap: the sessions cannot all run at once. A task session does not wait for VM memory, so the extra ones
-// are refused. No line when it fits, when mem or machine_cap is unset or the cap is unknown.
+// VMs' memory cap: the sessions cannot all run at once. The extra tasks are refused, or queued with --wait. No line
+// when it fits, when mem or machine_cap is unset or the cap is unknown.
 func memoryCheck(t taskDoctor) []doctorCheck {
 	mem, ok := effectiveOf(t.settings, "mem")
 	capSetting, ok2 := effectiveOf(t.policy.TaskSettings(t.root), "machine_cap")
@@ -187,8 +187,8 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 		sizes, lower = fmt.Sprintf("(%s + docker_mem %s)", sizes, engine), "mem, docker_mem"
 	}
 	return []doctorCheck{{Route: doctorTasks, Name: "memory", State: checkMissing,
-		Brief: "memory: extra task sessions are refused",
-		Detail: fmt.Sprintf("%s x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB VM memory cap (%s): task sessions over the cap are refused; emu task start --wait does not wait for VM memory",
+		Brief: "memory: extra tasks are refused, or queued with --wait",
+		Detail: fmt.Sprintf("%s x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB VM memory cap (%s): a task over the cap is refused, or with emu task start --wait queued until there is room",
 			sizes, capSetting.Value, capSetting.Source, proxyGB, want, limit, source),
 		Fix: fmt.Sprintf("lower %s or machine_cap, or raise vm_mem (now %d GiB) in policy.toml", lower, limit)}}
 }

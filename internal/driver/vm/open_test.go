@@ -17,6 +17,7 @@ import (
 
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -82,7 +83,7 @@ func (r *rig) checkOpenGone() {
 		r.t.Error("the run's hosts are still listed")
 	}
 	for n := range macSlots.count {
-		f, ok, err := tryLock(macSlots.path(r.c.HostStateDir, n))
+		f, ok, err := slotfile.TryLock(macSlots.path(r.c.HostStateDir, n))
 		if err != nil || !ok {
 			r.t.Errorf("slot %d still held: %v", n, err)
 			continue
@@ -98,7 +99,7 @@ func TestOpenOrderAndAdmin(t *testing.T) {
 	var leased, hosts, holder string
 	r := openRig(t, func(r *rig) {
 		b, _ := os.ReadFile(r.hostsLease(0))
-		leased, holder = string(b), r.slotHolder(0)
+		leased, holder = string(b), r.slotHolder()
 		h, _ := os.ReadFile(r.hostsList(0))
 		hosts = string(h)
 		closeWindow(r)
@@ -245,7 +246,7 @@ func TestOpenRefusals(t *testing.T) {
 			}
 		}, "both macOS VM slots are in use"},
 		{"memory budget full", OpenCommand{}, func(r *rig) {
-			s, err := linuxSlots.take(r.c.HostStateDir, sizedHolder("web session", 26))
+			s, err := linuxSlots.take(r.c.HostStateDir, slotfile.Sized("web session", 26))
 			if err != nil {
 				r.t.Fatal(err)
 			}
