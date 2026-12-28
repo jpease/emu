@@ -31,6 +31,7 @@ timeout 600 docker run --rm --network none --cpus 1 --memory 2g --entrypoint pyt
 mkdir -p "$out"
 python3 "$here/trim.py" "$work/raw-claude.json" anthropic oauth first >"$out/claude.json"
 python3 "$here/trim.py" "$work/raw-codex.json" openai - last >"$out/codex.json"
+python3 "$here/trim.py" "$work/raw-codex-login.json" chatgpt - last >"$out/codex-login.json"
 python3 "$here/trim.py" "$work/raw-gemini.json" gemini - last >"$out/gemini.json"
 python3 "$here/trim.py" "$work/raw-gemini.json" gemini - first >"$out/gemini-router.json"
-echo "wrote claude.json codex.json gemini.json gemini-router.json to $out"
+echo "wrote claude.json codex.json codex-login.json gemini.json gemini-router.json to $out"

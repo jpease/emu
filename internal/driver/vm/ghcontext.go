@@ -192,6 +192,40 @@ func handoffFromHomeTar(p string) ([]byte, error) {
 	}
 }
 
+// HomeHolds reports whether slug's HOME in the store of the VM route of kind k holds a regular file at the
+// HOME-relative path rel. It reads no content.
+func HomeHolds(c *config.Config, k workspace.Kind, slug repo.Slug, rel string) (bool, error) {
+	return ofKind(c, k).homeHolds(slug, rel)
+}
+
+// homeHolds looks rel up in the names of home.tar, in any case on the macOS route, whose volume folds it. As extraction
+// would, the last entry of the name decides, and a link there is no file. No home.tar holds nothing.
+func (d *Driver) homeHolds(slug repo.Slug, rel string) (bool, error) {
+	p := d.ws(slug).path(homeTar)
+	f, err := os.Open(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	held := false
+	r := tar.NewReader(f)
+	for {
+		h, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			return held, nil
+		}
+		if err != nil {
+			return false, sys.Errorf("%s: %v", p, err)
+		}
+		if n := path.Clean("/" + h.Name); n == "/"+rel || !d.plat.linux && strings.EqualFold(n, "/"+rel) {
+			held = h.Typeflag == tar.TypeReg
+		}
+	}
+}
+
 // outboxFromHomeTar reads the outbox's drafts out of the home.tar at p with the limits of wsscript.OutboxScript,
 // without extracting anything: the regular *.md entries directly in the outbox directory, at most ghctx.MaxDraftBytes
 // each and ghctx.MaxDrafts in all, rewritten as plain entries. Symlinks, hard links and every other entry type are

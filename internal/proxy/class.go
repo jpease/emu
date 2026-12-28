@@ -10,27 +10,28 @@ import (
 )
 
 // Class is what a session's tool adds to its profile's egress (#186): its own vendor's hosts
-// (proxy/allow-llm-<tool>.txt) and no other vendor's, less the provider's API host when the key forwarder holds the
-// session's key, so that the forwarder is the one route to it. A tool without a vendor list (shell) adds nothing. An
-// omp session gets the vendor lists of the providers emu configures it with (#180): claude's for a held Anthropic key,
-// codex's for the held ChatGPT login, each less the host the forwarder sends that provider's requests to.
+// (proxy/allow-llm-<tool>.txt) and no other vendor's. When the key forwarder holds the session's key or login it adds
+// nothing, so that the forwarder is the one route to the vendor (D-716); an omp session with a held provider is such a
+// class (#180). A tool without a vendor list (shell) adds nothing either. Held classes stay apart from shell's and from
+// each other by the upstream hosts no list lets through (HeldHosts).
 // Squid tells classes apart by the session network's source address on the container route (each class has its own
 // slice of the profile's pool) and by the listener on the macOS VM route (each class has its own published port in
 // each VM slot).
 type Class struct {
 	Tool tool.Tool
 	Held bool
-	// Lists are the vendor tools whose lists an omp class has, one bit per vendorTools entry; 0 for every other class.
+	// Lists are the vendor tools whose providers an omp class uses, one bit per vendorTools entry; 0 for every other
+	// class.
 	Lists uint8
 }
 
 // vendorTools are the tools with a vendor list, in the order their classes take pool slices and listener ports.
 var vendorTools = []tool.Tool{tool.ToolClaude, tool.ToolCodex, tool.ToolGemini}
 
-// ompProviders are the providers an omp session's forwarder can hold, by the vendor list each brings (#180).
+// ompProviders are the providers an omp session's forwarder can hold, by the vendor tool of each (#180).
 var ompProviders = map[tool.Tool]keyproxy.Provider{tool.ToolClaude: keyproxy.Anthropic, tool.ToolCodex: keyproxy.ChatGPT}
 
-// ompClass is omp's class with the vendor lists of ts.
+// ompClass is omp's class with the providers of ts.
 func ompClass(ts ...tool.Tool) Class {
 	c := Class{Tool: tool.ToolOmp, Held: true}
 	for i, v := range vendorTools {
@@ -96,11 +97,11 @@ func ToolClasses(t tool.Tool) []Class {
 }
 
 // String names the class as squid.conf and the listener names do: the tool, with -held when the key is held; omp's
-// with the vendor lists it has.
+// with the vendor tools whose providers it uses.
 func (c Class) String() string {
 	if c.Tool == tool.ToolOmp {
 		var n []string
-		for _, v := range c.lists() {
+		for _, v := range c.vendors() {
 			n = append(n, string(v))
 		}
 		return "omp-" + strings.Join(n, "-")
@@ -121,8 +122,16 @@ func (c Class) index() int {
 	return len(classes) - 1 // shell
 }
 
-// lists are the vendor tools whose lists c has.
+// lists are the vendor tools whose lists c reaches.
 func (c Class) lists() []tool.Tool {
+	if c.Held {
+		return nil
+	}
+	return c.vendors()
+}
+
+// vendors are the vendor tools whose providers c's sessions use: directly, or through the key forwarder when Held.
+func (c Class) vendors() []tool.Tool {
 	if c.Tool == tool.ToolOmp {
 		var ts []tool.Tool
 		for i, v := range vendorTools {
@@ -141,7 +150,7 @@ func (c Class) lists() []tool.Tool {
 // vendorListFile is the shipped vendor list of vendor tool t.
 func vendorListFile(t tool.Tool) string { return "allow-llm-" + string(t) + ".txt" }
 
-// ListFile is the shipped vendor list of a vendor tool's class, "" for shell and omp (whose lists are its providers').
+// ListFile is the shipped vendor list of a vendor tool's class, "" for shell and omp.
 func (c Class) ListFile() string {
 	if c.Tool == tool.ToolOmp || !slices.Contains(vendorTools, c.Tool) {
 		return ""
@@ -174,15 +183,12 @@ func (c Class) HeldProviders() []keyproxy.Provider {
 	}
 	if c.Tool == tool.ToolOmp {
 		var ps []keyproxy.Provider
-		for _, v := range c.lists() {
+		for _, v := range c.vendors() {
 			ps = append(ps, ompProviders[v])
 		}
 		return ps
 	}
-	if p, ok := tool.ForwardedProvider(c.Tool); ok && slices.Contains(vendorTools, c.Tool) {
-		return []keyproxy.Provider{p}
-	}
-	return nil
+	return tool.ForwardedProviders(c.Tool)
 }
 
 // HeldHosts are the upstream hosts of c's HeldProviders.
@@ -310,30 +316,48 @@ type Check struct {
 // Arg is c as a self-check script argument, HOST=STATUS.
 func (c Check) Arg() string { return string(c.Host) + "=" + strconv.Itoa(c.Want) }
 
-// SelfChecks are the CONNECTs that show a session of profile p and class c gets its own egress and no more: its
-// vendor's API host passes without a held key; with held keys a host of its first list passes and each held
-// provider's upstream is refused; and every API host of a vendor whose list it lacks is refused. On dev a host of
-// allow-dev.txt passes and a name on no list is refused; on llm github.com is refused. dev does not try github.com: the
-// owner's allow_dev or a repo's may name it, and a build VM's hosts do. The first check that wants 200, if any, comes
-// first.
-func SelfChecks(p NetProfile, c Class) []Check {
-	var out []Check
-	if held := c.HeldHosts(); len(held) > 0 {
-		out = append(out, Check{heldProbe[c.lists()[0]], 200})
-		for _, h := range held {
-			out = append(out, Check{h, 403})
-		}
-	} else if api := c.APIHost(); api != "" {
-		out = append(out, Check{api, 200})
-	}
+// vendorHosts are the hosts of each shipped vendor list, which a held class's self-check tries one by one.
+var vendorHosts = map[tool.Tool][]Host{
+	tool.ToolClaude: {"api.anthropic.com", "console.anthropic.com", "platform.claude.com", "claude.ai"},
+	tool.ToolCodex:  {"api.openai.com", "auth.openai.com", "chatgpt.com"},
+	tool.ToolGemini: {"generativelanguage.googleapis.com", "cloudcode-pa.googleapis.com", "accounts.google.com",
+		"oauth2.googleapis.com", "www.googleapis.com"},
+}
+
+// SelfChecks are the CONNECTs that show a session of profile p and class c gets its own egress and no more. Without a
+// held key its vendor's API host passes; with one, every host of its providers' vendor lists is refused. Every other
+// vendor's API host is refused. On dev a host of allow-dev.txt passes and a name on no list is refused; on llm
+// github.com is refused. A host in owner, the allow_llm and allow_dev hosts the policy gives the session, is not checked
+// for a refusal, except a held provider's upstream, which no list lets through. The first check that wants 200, if any,
+// comes first.
+func SelfChecks(p NetProfile, c Class, owner []Host) []Check {
+	held := c.HeldHosts()
+	var pass, refuse []Host
 	if p == NetDev {
-		out = append([]Check{{devProbe, 200}}, append(out, Check{unlistedProbe, 403})...)
+		pass, refuse = append(pass, devProbe), append(refuse, unlistedProbe)
 	} else {
-		out = append(out, Check{"github.com", 403})
+		refuse = append(refuse, "github.com")
 	}
 	for _, t := range vendorTools {
-		if !slices.Contains(c.lists(), t) {
-			out = append(out, Check{apiHost(t), 403})
+		switch {
+		case slices.Contains(c.lists(), t):
+			pass = append(pass, apiHost(t))
+		case slices.Contains(c.vendors(), t):
+			refuse = append(refuse, vendorHosts[t]...)
+		default:
+			refuse = append(refuse, apiHost(t))
+		}
+	}
+	var out []Check
+	for _, h := range pass {
+		out = append(out, Check{h, 200})
+	}
+	for _, h := range held {
+		out = append(out, Check{h, 403})
+	}
+	for _, h := range refuse {
+		if !slices.Contains(held, h) && !slices.Contains(owner, h) {
+			out = append(out, Check{h, 403})
 		}
 	}
 	return out
@@ -344,10 +368,3 @@ const (
 	devProbe      Host = "static.rust-lang.org"
 	unlistedProbe Host = "example.invalid"
 )
-
-// heldProbe is a host of each vendor list other than its API host: the positive control of a held session's check.
-var heldProbe = map[tool.Tool]Host{
-	tool.ToolClaude: "platform.claude.com",
-	tool.ToolCodex:  "auth.openai.com",
-	tool.ToolGemini: "oauth2.googleapis.com",
-}

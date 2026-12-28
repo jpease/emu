@@ -93,6 +93,8 @@ type sessionPlan struct {
 	llmRegistry bool
 	class       proxy.Class  // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
 	hosts       []proxy.Host // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
+	// allowed are every host the owner's policy allows the session beyond the shipped lists, hosts included.
+	allowed []proxy.Host
 	// registryOnly makes the tunnel forward guestGoProxy, and the slot's verify listener only for hosts: a verify run's (verify.go).
 	registryOnly bool
 	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
@@ -210,7 +212,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	d.planInstalled(&p, s)
 	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
 	p.llmRegistry = o.LLMRegistry
-	p.hosts, p.loginExpires = o.RepoHosts(), s.LoginExpires
+	p.hosts, p.allowed, p.loginExpires = o.RepoHosts(), o.AllowedHosts(), s.LoginExpires
 	d.planMCP(&p, s.MCP)
 	d.planLimits(ctx, &p, o, m.Repo)
 	if err := checkTunnelPorts(s.Publish.Ports); err != nil {
@@ -1104,7 +1106,7 @@ func (s *session) closeTunnel() {
 // failure: the session is refused either way, as the allowed path was not shown to work.
 func (s *session) selfCheck(ctx context.Context) error {
 	sys.Info("checking the guest's egress (%s profile, %s)", s.p.net, s.p.class)
-	err := s.g.ssh(ctx, s.p.admin, s.lay().selfCheckCommand(s.p.net, s.p.hasRegistry(), s.p.class), cmdIO{})
+	err := s.g.ssh(ctx, s.p.admin, s.lay().selfCheckCommand(s.p.net, s.p.hasRegistry(), s.p.class, s.p.allowed), cmdIO{})
 	if exited(s.tunnel) {
 		s.tunnelUp.End(errTunnelExited)
 	}

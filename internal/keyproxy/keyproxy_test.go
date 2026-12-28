@@ -954,7 +954,7 @@ func TestPinnedCLIRequestsPassUnchanged(t *testing.T) {
 			}
 		})
 	}
-	for _, p := range []Provider{Anthropic, OpenAI, Gemini} {
+	for _, p := range []Provider{Anthropic, OpenAI, Gemini, ChatGPT} {
 		if !seen[p] {
 			t.Errorf("fixtures %v hold no request of the pinned %s CLI", files, p)
 		}

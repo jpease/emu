@@ -85,8 +85,8 @@ func TestOmpAdd(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("prepare %v %v", ok, err)
 	}
-	if prep.Token != tok || len(prep.Files) != 0 || len(f.runs) != 2 {
-		t.Errorf("prepared %d files, token %t, %d runs", len(prep.Files), prep.Token == tok, len(f.runs))
+	if prep.Token != tok || len(f.runs) != 2 {
+		t.Errorf("token %t, %d runs", prep.Token == tok, len(f.runs))
 	}
 }
 

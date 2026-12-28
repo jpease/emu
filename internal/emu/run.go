@@ -606,6 +606,7 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 	if err != nil {
 		return 0, "", err
 	}
+	noteHomeLogin(ctx, c, d, o, rp.slug, staged)
 	return runTool(c, ctx, d, root, idle, driver.Session{Opts: o, Slug: rp.slug, GitHubContext: ghDir, Login: staged.dir,
 		LoginKey: staged.key, LoginExpires: staged.expires, Publish: pub}, buildSize)
 }

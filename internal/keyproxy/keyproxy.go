@@ -32,8 +32,8 @@ const (
 	Anthropic Provider = "anthropic"
 	OpenAI    Provider = "openai"
 	Gemini    Provider = "gemini"
-	// ChatGPT is the Codex backend of a ChatGPT login (chatgpt.com/backend-api/codex), which omp's openai-codex
-	// provider calls with the login's access token (#180).
+	// ChatGPT is the Codex backend of a ChatGPT login (chatgpt.com/backend-api/codex), which codex and omp's openai-codex
+	// provider call with the login's access token (#180).
 	ChatGPT Provider = "chatgpt"
 )
 
@@ -144,7 +144,8 @@ var routes = map[Provider]route{
 		query:   map[string]string{"alt": "sse"},
 		check:   checkGemini,
 	},
-	// The Codex backend of a ChatGPT login, as omp 19.3.0's openai-codex provider calls it with its base URL set to
+	// The Codex backend of a ChatGPT login, as codex 0.173.0 calls it with its base URL set to the forwarder's
+	// /backend-api/codex (testdata/codex-login.json) and as omp 19.3.0's openai-codex provider calls it with its base URL set to
 	// the forwarder's /backend-api (pi-ai providers/openai-codex-responses.ts; pi-catalog discovery/codex.ts): the
 	// Responses POST over HTTPS (the WebSocket is turned off in the session, and an upgrade is refused anyway) and the
 	// model list. The token is a ChatGPT access token; the account and residency headers come from its claims

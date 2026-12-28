@@ -70,3 +70,15 @@ func TestHandoffArgsReadHomeReadOnlyWithoutNetwork(t *testing.T) {
 		t.Errorf("handoff script reads the wrong file or size:\n%s", handoffScript)
 	}
 }
+
+func TestHomeHoldsArgsReadHomeReadOnlyWithoutNetwork(t *testing.T) {
+	joined := strings.Join(homeHoldsArgs("emu-home-x", "img", ".codex/auth.json"), " ")
+	for _, want := range []string{"--network none", "--cap-drop ALL", "--read-only", "--user 1000:1000", "-v emu-home-x:/h:ro img bash -c"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("home check container lacks %q: %q", want, joined)
+		}
+	}
+	if !strings.HasSuffix(joined, " emu /h/.codex/auth.json") {
+		t.Errorf("home check looks elsewhere: %q", joined)
+	}
+}

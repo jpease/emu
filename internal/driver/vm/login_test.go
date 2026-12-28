@@ -24,7 +24,7 @@ func (r *rig) runCodexWithLogin(dir string) (int, error) {
 func TestLoginInstalledThenLinked(t *testing.T) {
 	r := newRig(t)
 	r.seed()
-	staged := map[string]string{"codex-auth.json": `{"auth_mode":"chatgptAuthTokens"}` + "\n"}
+	staged := map[string]string{"codex-auth.json": `{"auth_mode":"apikey"}` + "\n"}
 	if rc, err := r.runCodexWithLogin(r.stageContext(staged)); err != nil || rc != 0 {
 		t.Fatalf("rc %d, %v", rc, err)
 	}
@@ -70,7 +70,7 @@ func TestLoginLinkWithoutStaged(t *testing.T) {
 	}
 }
 
-// macLayout.login lies outside what the store keeps: home.tar and repo.tar never hold the token.
+// macLayout.login lies outside what the store keeps: home.tar and repo.tar never hold its files.
 func TestLoginOutsideHomeAndRepoTars(t *testing.T) {
 	for _, dir := range []string{macLayout.home, macLayout.work, macLayout.repo, macLayout.emu} {
 		if strings.HasPrefix(macLayout.login, dir+"/") {

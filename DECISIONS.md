@@ -33,12 +33,12 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710
-- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716
+- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
@@ -671,6 +671,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     channel between repos.
   - Holding the ChatGPT access token in the key forwarder: codex talks to `chatgpt.com` as a ChatGPT login, not
     through a base URL the forwarder could stand in for.
+- **Amended (D-715):** the key forwarder holds the access token. The staged `auth.json` holds a placeholder, and the
+  session holds no token of the login. The store, the refresh and the pin are unchanged.
 
 ### The key forwarder refuses provider-side tools and stored objects (#185) {#D-026}
 
@@ -857,6 +859,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - An empty-file ACL for an empty `allow_llm`: Squid warns about an empty ACL, so the rules are left out instead.
 - **Amended (#25):** on the macOS VM route each of the two VM slots has its own listener per profile and class:
   slot 0's at 3132-3149, slot 1's at 3152-3169 (D-188).
+- **Amended (#443, D-716):** a held-key session reaches no host of its vendor's list, where it lost only the API host.
 
 ### Gemini folder trust is off in every sandboxed session (#164) {#D-028}
 
@@ -3216,6 +3219,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   own, or an override `emu run` matched from the host's omp. A matched omp whose `engines.bun` the pinned Bun misses
   moves the three `@oven/bun-*` pins with it; `image/omp-settings.yml` stays written for the pinned omp, which the
   match prompt says.
+- **Amended (#443, D-716):** the vendor hosts of the providers its forwarder holds are no longer in an omp session's
+  reach. The classes stay, each with the upstream hosts it refuses.
 
 ### omp's ChatGPT login is held on the host and by the key forwarder (#180) {#D-107}
 
@@ -10871,6 +10876,67 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   credential to a `HEX_MIRROR`, so organizations need a `[credential]` that covers `repo.hex.pm`.
 - **Rejected:** leaving the two download hosts on the list. Without `HEX_MIRROR` a session would work, but its requests
   would skip the cache and differ from the import's verify run.
+
+### The key forwarder holds the codex login's access token {#D-715}
+
+- **Decision:** a codex session with the shared login gets no token. Its key forwarder holds the access token on the
+  `chatgpt` route it has for omp (D-107).
+  - The session gets `-c openai_base_url="<forwarder>/backend-api/codex"` and a read-only `~/.codex/auth.json` holding
+    `emu-proxy-held` as an API key.
+  - The login is refreshed on the host, as in D-025. `OPENAI_API_KEY` in the env file still takes the login's place, as
+    codex has one base URL.
+  - The session's listener refuses `chatgpt.com`, `auth.openai.com` and `api.openai.com`. A codex session with a held
+    API key has the same class and the same refusals.
+- **Reason:** a session could read the access token and send it to any allowed host. D-025 took codex to have no base URL
+  for the ChatGPT backend. codex 0.173.0 uses `openai_base_url` for its built-in provider whatever the credential, and
+  treats a base URL ending in `/backend-api/codex` as the Codex backend (`codex-rs/model-provider-info/src/lib.rs`).
+- **Checked:** codex 0.173.0 ran against a local listener, with every other host refused and a placeholder credential. It
+  sent `POST /backend-api/codex/responses`, which the forwarder passes (`internal/keyproxy/testdata/codex-login.json`),
+  and completed the turn. No request was sent to the ChatGPT backend with a real token.
+- **Consequence:**
+  - codex takes itself for an API key client. It has no plan or usage display, no model list from the account, no commit
+    trailer from the account's setting, and no ChatGPT apps.
+  - `emu login rm codex` leaves the token with the forwarders of running sessions until it expires.
+- **Rejected:**
+  - `"auth_mode": "chatgptAuthTokens"` with a made-up JWT: codex asks `chatgpt.com` itself for the workspace's backend
+    before each request and fails without an answer.
+  - `auth.openai.com` left open for a login inside the session: such a login would sit in the session's HOME.
+
+### A held-key session reaches no vendor host (#443) {#D-716}
+
+- **Decision (owner):** a session whose key or shared login the key forwarder holds reaches no host of its vendor's
+  list. Before, it lost only the provider's API host (D-027).
+- **Decision (implementer):**
+  - The owner's `allow_llm` and `allow_dev` still apply, so the owner can give one host back. The API hosts of the held
+    class stay refused ahead of them.
+  - The start self-check tries every host of the vendor's list and wants a refusal, except for a host the policy allows.
+    It has no vendor host that must pass, as for `shell`.
+- **Reason:** claude.ai, chatgpt.com and `www.googleapis.com` take data under any account. With the key in the
+  forwarder, no tool is known to need them for a prompt.
+- **Checked:** claude, codex and gemini at their pins each ran one prompt against a local listener, with a placeholder key
+  and every other host refused. All three completed it. claude 2.1.334 asked for no other host. codex 0.173.0 asked for `chatgpt.com`,
+  `ab.chatgpt.com`, `github.com` and `api.github.com`. gemini 0.72.0 asked for `play.googleapis.com`. omp was read in
+  its source and not run. No interactive session and no real key was tried.
+- **Consequence:** a sign-in inside a held-key session fails.
+- **Rejected:** refusing the vendor's hosts ahead of `allow_llm` too: a CLI that turns out to need one would have no way
+  out but a release of emu.
+
+### `emu run` warns about a login in HOME and does not remove it (#444) {#D-717}
+
+- **Decision:** after the seed, `emu run` looks in the repo's HOME for the file the session's tool stores a login in
+  (`tool.HomeLogin`). When it is there, one warning names the file, what keeps the login on the host, and
+  `emu clean --home`. The session starts.
+  - The look is by name. emu never opens the file. A link at the path is none, as a staged login's is one.
+  - A codex session with the shared login gets no warning, since the link step replaces the file.
+  - omp gets none: its `agent.db` holds settings too, so its presence says nothing. An omp session reaches no vendor
+    host to sign in at (D-716).
+- **Reason:** every session of the repo runs as the same user on the same HOME, so any of them can read the login and
+  its refresh token.
+- **Consequence:** on the container route each start of a claude, codex or gemini session runs one more helper
+  container.
+- **Rejected:**
+  - Refusing the session, or deleting the file: the per-repo login is documented and may be the owner's only one.
+  - Watching the path as homewatch does: its manifest holds a hash of the content, which would mean reading the login.
 
 ### The lead agent cannot read the repo's git data {#D-720}
 

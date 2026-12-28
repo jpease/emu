@@ -61,7 +61,9 @@ type (`TERM`, `COLORTERM`). The clone has no remote.
 
 Provider API keys come only from `~/.config/emu/env` (mode 600), and each tool gets only its own. On the container and
 macOS VM routes a per-session key forwarder holds them outside the session. The shared codex and omp logins stay on the
-host. [Logging in](logging-in.md) has the details, including encrypting the file.
+host. A login made inside a session is a file in the repo's HOME that the repo's sessions can read
+([Logins in HOME](logging-in.md#logins-in-home)). [Logging in](logging-in.md) has the details, including encrypting the
+env file.
 
 A `[credential]` table lets the `--net dev` sessions of the repos that list it use a host token, read-only, without
 holding it ([Host credentials](logging-in.md#host-credentials-credential)).

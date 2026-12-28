@@ -1,7 +1,7 @@
 // Package login holds the shared logins: one store per tool on the host, which emu alone reads and writes.
 // No session mounts a store or receives one. emu logs in from the host, refreshes ahead of expiry under the store's
-// lock, and gives each session private files that carry an access token and never a refresh token
-// (docs/design/omp-and-shared-logins.md 6.1).
+// lock, and hands the access token to the session's key forwarder. The session gets private files that point its tool
+// at the forwarder and hold no token (docs/design/omp-and-shared-logins.md 6.1).
 package login
 
 import (
@@ -17,7 +17,7 @@ import (
 )
 
 // Provider is one tool's login: how the owner logs in, how the store's credential is refreshed, which account it
-// belongs to, and what a session of the tool receives. codex and omp are the two; the store, its lock, the
+// belongs to, and where a session's files go in HOME. codex and omp are the two; the store, its lock, the
 // pin, the write-back and both routes' delivery are shared. dir is the store's directory, which a provider that keeps
 // its own files there (omp's agent directory) runs its tool against.
 type Provider interface {
@@ -29,13 +29,7 @@ type Provider interface {
 	Parse(b []byte) (Credential, error)
 	// Refresh exchanges the stored credential with the provider and returns the store's new content.
 	Refresh(ctx context.Context, c Doer, dir string, b []byte, now time.Time) ([]byte, error)
-	// Session is what one session receives: files carrying an access token, never a refresh token, one per Links
-	// entry.
-	Session(b []byte, now time.Time) ([]SessionFile, error)
-	// Held reports whether the key forwarder holds the access token (Token) instead of the session: such a login
-	// gives the session no token at all, and serves beside a key the env file holds for another provider.
-	Held() bool
-	// Token is the access token b holds.
+	// Token is the access token b holds, which the session's key forwarder gets.
 	Token(b []byte) (string, error)
 	// Revoke asks the provider to revoke the stored login; best effort. b is the store's content, nil when there is
 	// none: a login that did not finish may still have left a token in the provider's own files under dir.
@@ -49,7 +43,7 @@ type Provider interface {
 type Credential struct {
 	Account   string    // the provider account the login belongs to: the pin
 	Email     string    // for display; "" when unknown
-	Expires   time.Time // when the access token a session gets expires; zero when it does not say
+	Expires   time.Time // when the access token expires; zero when it does not say
 	Refreshed time.Time // the login or the last refresh; zero when unknown
 }
 
@@ -62,6 +56,9 @@ type Link struct {
 
 // Arg is the link step's argument for l (wsscript.LoginLinkScript): HOME-PATH=NAME.
 func (l Link) Arg() string { return l.Home + "=" + l.Name }
+
+// placeholder is what a session's files hold in place of the access token (tool.PlaceholderKey).
+const placeholder = "emu-proxy-held"
 
 // SessionFile is one file a session receives.
 type SessionFile struct {

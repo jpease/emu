@@ -5,17 +5,18 @@ Node, Elixir, Python and Swift. You can add your own hosts without rebuilding.
 
 ## What each session reaches
 
-Each tool's sessions reach their own vendor's hosts and no other vendor's:
+Each tool's sessions reach their own vendor's hosts and no other vendor's. A session whose key or shared login the
+[key forwarder](logging-in.md#the-key-forwarder) holds reaches none of them:
 
-| Session | Vendor hosts (`proxy/`) | With a key the forwarder holds |
+| Session | Vendor hosts (`proxy/`) | With a held key or login |
 |---|---|---|
-| claude | `allow-llm-claude.txt`: `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, `claude.ai` | all but `api.anthropic.com` |
-| codex | `allow-llm-codex.txt`: `api.openai.com`, `auth.openai.com`, `chatgpt.com` | all but `api.openai.com` |
-| gemini | `allow-llm-gemini.txt`: `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com` (the Gemini API), `accounts.google.com`, `oauth2.googleapis.com` (sign-in and token refresh), `www.googleapis.com` | all but `generativelanguage.googleapis.com` |
+| claude | `allow-llm-claude.txt`: `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, `claude.ai` | none |
+| codex | `allow-llm-codex.txt`: `api.openai.com`, `auth.openai.com`, `chatgpt.com` | none |
+| gemini | `allow-llm-gemini.txt`: `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com` (the Gemini API), `accounts.google.com`, `oauth2.googleapis.com` (sign-in and token refresh), `www.googleapis.com` | none |
 | shell | none | (no key is held) |
 
-An omp session reaches the vendor hosts of the providers its forwarder holds keys for: claude's for an Anthropic key,
-codex's for the shared omp login, both with both and none without either. Its `emu policy check` line names both.
+An omp session reaches no vendor host. Its forwarder reaches `api.anthropic.com` for an Anthropic key and `chatgpt.com`
+for the shared omp login.
 
 On top of its vendor hosts:
 
@@ -26,13 +27,27 @@ On top of its vendor hosts:
 | macOS VM `dev` | `proxy/allow-swift.txt` |
 | container | its repo's `[repo]` table `allow_llm`, and on `dev` that table's `allow_dev` ([Hosts for one repo](#hosts-for-one-repo)) |
 
-`www.googleapis.com` fronts many Google APIs, so a gemini session can reach those too, uploads included (see
+`www.googleapis.com` fronts many Google APIs, so a gemini session without a held key can reach those too, uploads
+included (see
 [Limits and notes](../security.md#limits-and-notes)).
 
-A held-key session's provider API host is reachable only through its key forwarder, which leaves through Squid's `keys`
-listener (container port 3130). That listener's list (`allow-keys.txt`) holds the three API hosts and serves no session.
-On the container route the forwarder reaches it from its own network, `<session>-keysnet`; on the macOS VM route, from
-the host at the published port.
+With a held key the provider's API host is reachable only through the key forwarder, which leaves through Squid's `keys`
+listener (container port 3130). That listener's list (`allow-keys.txt`) holds the providers' API hosts and serves no
+session. On the container route the forwarder reaches it from its own network, `<session>-keysnet`; on the macOS VM
+route, from the host at the published port.
+
+What a held key takes from each tool, as far as it is known:
+
+- **claude:** the sign-in and token refresh (`claude.ai`, `platform.claude.com`), and the documentation pages on those
+  hosts. Claude Code 2.1.334 doesn't name `console.anthropic.com`.
+- **codex:** the sign-in and token refresh (`auth.openai.com`), and ChatGPT's plugins, apps and usage figures
+  (`chatgpt.com`).
+- **gemini:** the Google sign-in and token refresh (`accounts.google.com`, `oauth2.googleapis.com`,
+  `www.googleapis.com`), and the Code Assist backend of that sign-in (`cloudcode-pa.googleapis.com`).
+- **omp:** its own sign-ins, and the ChatGPT usage figures.
+
+If a tool needs one of these hosts, `emu denied` shows it, and `allow_llm` in the repo's table gives it back to that
+repo's sessions ([Hosts for one repo](#hosts-for-one-repo)). The provider's API host stays refused.
 
 ## Adding hosts
 
@@ -42,7 +57,7 @@ of the file they reach every session:
 - `allow_dev` extends the `dev` profile (and the macOS VM route's `dev` listeners), for every tool.
 - `allow_llm` extends both profiles, for every tool, `shell` included. Use it sparingly: `llm` is the narrow profile. A
   vendor host listed there reaches every tool's sessions, but a held-key session's own provider API host stays
-  refused.
+  refused (for codex also `chatgpt.com`).
 
 Each is a list of exact hostnames. Wildcards, leading dots, schemes, ports, paths, whitespace and IP literals are
 rejected, and the error names the file and key. Duplicates are dropped, and so are `allow_dev` hosts the shipped dev
@@ -97,7 +112,8 @@ allow_llm = ["huggingface.co"]
 tool's sessions on each profile (or the profile and tool named) reach HOST. It also names the entry that decides it: the
 `proxy/allow-*.txt` entry, the `allow_*` entry of `policy.toml`, or none. It uses the same matching as the proxy, and
 `dev` includes everything `llm` allows. A line for a tool's provider API host adds
-`with a held key only through the key forwarder`.
+`with a held key only through the key forwarder`, and one for a host that a held key takes away adds
+`denied with a held key`.
 
 - `--tool` takes `claude`, `codex`, `gemini`, `omp` or `shell`. Without it, every tool is checked; without `--net`,
   both profiles.
@@ -106,8 +122,8 @@ tool's sessions on each profile (or the profile and tool named) reach HOST. It a
 - Without `--net` and `--tool`, a last line reports the `mcp` listener, which only the MCP gateways and the host use.
   HOST is allowed there when the `url` of a `[mcp_server]` table in `policy.toml` names it.
 - `--json` prints one object instead of the lines: `{"host", "results": [{"profile", "tool", "allowed", "source",
-  "entry", "forwarder_only", "held_key_forwarder_only", "detail"}]}`, one result for each line of the text, in the
-  same order. The `mcp` result has tool `""`.
+  "entry", "forwarder_only", "held_key_forwarder_only", "held_key_denied", "detail"}]}`, one result for each
+  line of the text, in the same order. The `mcp` result has tool `""`.
 - A denied host is an answer, not a failure: the exit status is 0 either way, 1 for a failure and 2 for a usage error.
 
 Output from emu v0.6.2-0.20261228204739-7c3df22e6239+dirty, with no `policy.toml`:

@@ -15,6 +15,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/login"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -44,8 +45,9 @@ func (f fakeIssuer) Do(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b))}, nil
 }
 
-// emu run stages the shared codex login as a session file without the refresh token, removes it afterwards, and
-// stages nothing for another tool or while the env file holds OPENAI_API_KEY (the held key wins).
+// emu run hands the shared codex login's access token to the key forwarder and stages an empty directory for the route's
+// files, which it removes afterwards. It stages nothing for another tool, or while the env file holds OPENAI_API_KEY
+// (the held key wins).
 func TestStageLogin(t *testing.T) {
 	now := time.Now()
 	c := &config.Config{TmpDir: t.TempDir(), StateDir: t.TempDir(), ConfigDir: t.TempDir()}
@@ -65,15 +67,14 @@ func TestStageLogin(t *testing.T) {
 
 	st, cleanup, err := stageLogin(c, context.Background(), o, now)
 	dir := st.dir
-	if err != nil || dir == "" || st.key != nil || !st.expires.After(now) {
+	if err != nil || dir == "" || st.key == nil || !st.expires.After(now) {
 		t.Fatalf("staged %+v, %v", st, err)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "codex-auth.json"))
-	if err != nil || strings.Contains(string(b), "rt-SECRET") || !strings.Contains(string(b), `"chatgptAuthTokens"`) {
-		t.Errorf("session file %s, %v", b, err)
+	if st.key.Provider != keyproxy.ChatGPT || !strings.HasPrefix(st.key.Value, "e30.") {
+		t.Errorf("held key for %s is not the access token", st.key.Provider)
 	}
-	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
-		t.Errorf("staged %d files", len(ents))
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("staged %d files; the route writes them", len(ents))
 	}
 	cleanup()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

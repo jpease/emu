@@ -564,8 +564,9 @@ const selfCheckCurl = "/usr/bin/curl"
 
 // selfCheckScript is design 4.3 step 5, after the tunnel is open: the guest's own filter must be loaded (filter, the
 // guest OS's step), direct internet, the host's ssh and DNS ports must be unreachable (ports), each CONNECT through the
-// tunnel must get the status proxy.SelfChecks gives for the session's profile and class (its own vendor's hosts pass,
-// other vendors' API hosts and, with a held key, its own are refused), and the Go module
+// tunnel must get the status proxy.SelfChecks gives for the session's profile and class (its own vendor's API
+// host passes, or with a held key every host of its vendor is refused, other vendors' API hosts are
+// refused), and the Go module
 // proxy must answer a session that has the registry proxy and no other. Arguments: the Go module proxy's probe
 // (proxy.GoProxyCheck), then HOST=STATUS per check. The first check retries (five tries, a second apart) while the
 // tunnel comes up, which shows as no answer or a wrong one; a 502 from an allowed host ends its tries at once, as it is
@@ -636,10 +637,10 @@ func (l layout) selfCheck() string {
 }
 
 // selfCheckCommand is the self-check of a session of profile n and class c, which with registry reaches the Go module
-// proxy.
-func (l layout) selfCheckCommand(n proxy.NetProfile, registry bool, c proxy.Class) string {
+// proxy. owner are the hosts the owner's policy allows it.
+func (l layout) selfCheckCommand(n proxy.NetProfile, registry bool, c proxy.Class, owner []proxy.Host) string {
 	args := []string{proxy.GoProxyCheck(registry, goproxyURL)}
-	for _, ch := range proxy.SelfChecks(n, c) {
+	for _, ch := range proxy.SelfChecks(n, c, owner) {
 		args = append(args, ch.Arg())
 	}
 	return bashScript(nil, l.selfCheck(), args...)

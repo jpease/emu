@@ -331,7 +331,7 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 		defer func() { stop(driver.ToolExited(ctx)) }()
 	}
 	if err := sys.InSpan(ctx, spanNetCheck, func(ctx context.Context) error {
-		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, o.HasRegistry(), p.class)
+		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, o.HasRegistry(), p.class, o.AllowedHosts())
 	}); err != nil {
 		return 0, true, err
 	}

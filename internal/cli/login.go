@@ -13,13 +13,12 @@ const (
 	loginUsage = `usage: emu login <add|ls|rm>
 
 The shared logins: one login per tool, held on the host in $EMU_STATE/logins/<tool> (owner-only), which emu alone
-reads. Every session of the tool, of every repo, gets an access token and never the refresh token: codex in a private
-auth.json, omp only through its key forwarder. 'emu login <command> --help' describes one.
+reads. Every session of the tool, of every repo, uses the login through its key forwarder and gets no token. 'emu login <command> --help' describes one.
 `
 	loginAddUsage = `usage: emu login add [--force] codex|omp
 
 Log in from the host (codex: its device-code flow; omp: the host's omp) and store the login, which every session of
-that tool, in every repo, then draws an access token from.
+that tool, in every repo, then uses through its key forwarder.
 
   codex|omp  the tool to log in
   --force    replace a stored login without asking (required without a terminal or with --no-input)

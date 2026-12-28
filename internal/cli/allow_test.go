@@ -27,7 +27,7 @@ func allowConfig(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"allow-llm-claude.txt": "api.anthropic.com\nclaude.example\n",
-		"allow-llm-codex.txt": "api.openai.com\n", "allow-llm-gemini.txt": "gemini.example\n", "allow-dev.txt": "dev.example\n"} {
+		"allow-llm-codex.txt": "api.openai.com\nauth.openai.com\n", "allow-llm-gemini.txt": "gemini.example\n", "allow-dev.txt": "dev.example\n"} {
 		if err := os.WriteFile(filepath.Join(root, "proxy", name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -52,18 +52,20 @@ func TestPolicyCheck(t *testing.T) {
 		want []string
 	}{
 		{[]string{"policy", "check", "claude.example"}, []string{
-			"llm  claude allowed  proxy/allow-llm-claude.txt: claude.example",
+			"llm  claude allowed  proxy/allow-llm-claude.txt: claude.example; denied with a held key",
 			"llm  codex  denied   no entry in the llm allowlists of codex sessions",
-			"llm  gemini denied", "llm  omp    allowed  proxy/allow-llm-claude.txt: claude.example", "llm  shell  denied",
+			"llm  gemini denied", "llm  omp    denied", "llm  shell  denied",
 			"dev  claude allowed  proxy/allow-llm-claude.txt: claude.example",
-			"dev  codex  denied", "dev  gemini denied", "dev  omp    allowed", "dev  shell  denied",
+			"dev  codex  denied", "dev  gemini denied", "dev  omp    denied", "dev  shell  denied",
 			"mcp  -      denied   no [mcp_server] url names it"}},
 		{[]string{"policy", "check", "api.anthropic.com", "--net", "llm", "--tool", "claude"}, []string{
 			"llm  claude allowed  proxy/allow-llm-claude.txt: api.anthropic.com; with a held key only through the key forwarder"}},
 		{[]string{"policy", "check", "api.anthropic.com", "--net", "llm", "--tool", "omp"}, []string{
 			"llm  omp    allowed  only through the key forwarder"}},
 		{[]string{"policy", "check", "api.openai.com", "--net", "llm", "--tool", "omp"}, []string{
-			"llm  omp    allowed  proxy/allow-llm-codex.txt: api.openai.com"}},
+			"llm  omp    denied   no entry in the llm allowlists of omp sessions"}},
+		{[]string{"policy", "check", "auth.openai.com", "--net", "llm", "--tool", "codex"}, []string{
+			"llm  codex  allowed  proxy/allow-llm-codex.txt: auth.openai.com; denied with a held key"}},
 		{[]string{"policy", "check", "mine.example", "--tool", "shell"}, []string{"llm  shell  denied",
 			"dev  shell  allowed  " + conf + " allow_dev: mine.example"}},
 		{[]string{"policy", "check", "Nope.example", "--net", "dev", "--tool", "codex"}, []string{"dev  codex  denied   no entry in the dev allowlists of codex sessions"}},

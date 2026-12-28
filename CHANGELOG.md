@@ -8,6 +8,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu run` warns when a repo's HOME holds a login its sessions can read, and says how to keep it on the host (#444).
 - `emu run` scans `home_seed` and `siblings` files with gitleaks and refuses to copy one that holds a secret. For
   `--include` it warns.
 - `emu run` warns when a `dev` session opens a workspace that a session on untrusted input used. It lists changes to the
@@ -61,6 +62,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
+  usage.
+- A session with a held key or a shared login reaches none of its vendor's hosts itself. `allow_llm` can add one back
+  (#443).
 - A lead agent can no longer read the repo's `.git`. `emu host check` lists the denied paths.
 - **Breaking:** `dev` sessions read GitHub through emu's registry proxy and cannot push there. git, Git LFS and the git
   dependencies of package managers work. A tool that opens github.com itself is refused: scripts that call `curl`, npm

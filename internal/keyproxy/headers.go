@@ -19,7 +19,7 @@ var commonHeaders = []string{"content-type", "accept", "accept-encoding", "user-
 // did not make (x-claude-code-* beyond the session id, x-client-request-id on Anthropic, codex's conversation id and
 // Responses timing opt-in); omp's ChatGPT ones (session and thread ids, x-codex-* among them the routing hint and turn
 // state, the sub-agent and Responses Lite markers) from its 19.3.0 sources (pi-ai providers/openai-codex-responses.ts
-// createCodexHeaders). The ChatGPT account and residency headers are not forwarded: the forwarder sets them from the
+// createCodexHeaders), which cover codex's on that route. The ChatGPT account and residency headers are not forwarded: the forwarder sets them from the
 // held token. None of the captured additions re-scopes the key, makes the provider act for the session or carries a
 // host value (DECISIONS D-026): anthropic-dangerous-direct-browser-access only asks the API for CORS response headers,
 // which nothing in a session reads; x-openai-internal-codex-responses-lite selects the Responses request shape codex

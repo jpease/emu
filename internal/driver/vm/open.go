@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -174,6 +175,7 @@ func (d *Driver) openPlan(ctx context.Context, o OpenCommand) (sessionPlan, erro
 		return sessionPlan{}, err
 	}
 	p.size, p.hosts, p.window = size, hosts, window
+	p.allowed = slices.Concat(limits.AllowLLM, limits.AllowDev, hosts)
 	p.timeout, p.floor = limits.Timeout, limits.MinFree
 	p.net = proxy.NetDev
 	d.planEgress(&p, tool.ToolShell)

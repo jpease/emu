@@ -21,9 +21,15 @@ reach it only when you name them, and credential files from your home are refuse
 The session gets no `~/.ssh`, no agent socket and no Keychain. Of the host's environment it gets only the terminal's
 type (`TERM`, `COLORTERM`). The clone has no remote, and it
 [commits as `agent`](reference/session-contents.md#commit-author) unless the repo's policy says otherwise. On the
-container and macOS VM routes, a per-session key forwarder holds API keys outside the session. A login made inside a
-session stays in that repo's HOME. A `[credential]` table lets the `--net dev` sessions of the repos that list it use a
-host token, read-only, without holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
+container and macOS VM routes, a per-session key forwarder holds API keys and the shared logins outside the session.
+
+A login made inside a session is readable. The tool stores it in a file in that repo's HOME, and every later session of
+the repo can read the file and send it out, refresh token included. `emu run` warns when HOME holds one for the
+session's tool. A key in the env file or `emu login add` keeps the login on the host
+([Logins in HOME](reference/logging-in.md#logins-in-home)).
+
+A `[credential]` table lets the `--net dev` sessions of the repos that list it use a host token, read-only, without
+holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
 With `kind = "git"` it fetches private git repositories. The forwarder then sends request bodies of up to 4 MiB to the
 declared host, on the declared repositories, and never a push. `paths` limits the repository URL, and a host that shares
 objects between forks may serve a related fork's commit by its SHA. Use a token scoped to the declared repositories.
@@ -38,7 +44,8 @@ that another repo's session runs or imports. It can plant code that the next ses
 ### Egress
 
 All outbound traffic goes through one proxy, to port 443 on allowlisted hostnames only. Each tool reaches its own
-vendor's hosts and no other vendor's. `emu run` checks this before the tool starts and refuses the session on a failure.
+vendor's hosts and no other vendor's. With a key or shared login the key forwarder holds, it reaches none of them itself.
+`emu run` checks this before the tool starts and refuses the session on a failure.
 [How egress is enforced](reference/network-controls.md#egress).
 
 ### Remote MCP servers
@@ -158,8 +165,9 @@ allowlisted name, the CDN decides what to do with a request whose `Host` differs
 The host passes no GitHub or registry credentials to a session, apart from any `[credential]` table the repo lists. But a
 prompt-injected agent can use a token supplied in the content it reads to:
 
-- send data to its own vendor's hosts under the attacker's account: claude.ai or console.anthropic.com from a claude
-  session, chatgpt.com from a codex session, `www.googleapis.com` (a front for many Google APIs) from a gemini session;
+- without a held key, send data to its own vendor's hosts under the attacker's account: claude.ai or
+  console.anthropic.com from a claude session, chatgpt.com from a codex session, `www.googleapis.com` (a front for many
+  Google APIs) from a gemini session;
 - upload to a host you added with `allow_dev` or `allow_llm`, if that host takes uploads.
 
 Publishing to npm, PyPI, crates.io or Hex, and pushing to GitHub, are closed: their hosts are reached only through emu's
@@ -170,8 +178,9 @@ file), and emu sends each request to GitHub. An injected agent can encode data i
 owner of a repository may see that it was read. Nothing limits how much a session sends this way. A session can also
 read whatever anyone published there, instructions and exploit code included ([GitHub](reference/allowlist.md#github)).
 
-With a key the key forwarder holds, the session cannot reach its provider's API host, so it cannot spend an attacker's
-key there or bypass the forwarder's filter. A session whose login lives in HOME still reaches that host directly.
+With a key or shared login the key forwarder holds, the session reaches none of its vendor's hosts, unless your policy
+adds one. It cannot spend an attacker's key at the provider's API host or bypass the forwarder's filter. A session whose
+login lives in HOME still reaches those hosts directly.
 
 Use `--net llm` for repos exposed to untrusted content (issues, PRs, dependencies, web pages). It removes the registries
 and GitHub (see [Customising the allowlist](reference/allowlist.md)). `dev` stays the default.

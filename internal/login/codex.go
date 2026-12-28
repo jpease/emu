@@ -17,11 +17,10 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// codex is the ChatGPT login of codex 0.172.0, the image's pin. The requests are codex's own
+// codex is the ChatGPT login of codex 0.172.0. The requests are codex's own
 // (codex-rs/login/src: device_code_auth.rs, server.rs, auth/manager.rs, auth/revoke.rs at rust-v0.172.0), sent from
-// the host. The store holds codex's auth.json format with "auth_mode": "chatgpt"; a session gets the same format with
-// "auth_mode": "chatgptAuthTokens", which codex treats as tokens an external host manages: it never refreshes or
-// writes them (docs/design/omp-and-shared-logins.md section 3).
+// the host. The store holds codex's auth.json format with "auth_mode": "chatgpt". The key forwarder holds the access
+// token for a session, whose own auth.json is CodexAuth.
 type codex struct {
 	issuer string
 	// sleep waits between device-login polls; tests replace it.
@@ -70,10 +69,15 @@ func (codex) Tool() string { return "codex" }
 
 // Links: codex reads $CODEX_HOME/auth.json, and CODEX_HOME is ~/.codex in every session; it follows a symlinked
 // auth.json when it reads (storage.rs, File::open).
-func (codex) Links() []Link { return []Link{{Home: ".codex/auth.json", Name: "codex-auth.json"}} }
+func (codex) Links() []Link { return []Link{codexAuthLink} }
 
-// Held: the session gets codex's access token in its auth.json.
-func (codex) Held() bool { return false }
+var codexAuthLink = Link{Home: ".codex/auth.json", Name: "codex-auth.json"}
+
+// CodexAuth is a codex session's auth.json: the placeholder as an API key, so codex opens without a login screen and
+// sends its requests to the forwarder with it.
+func CodexAuth() SessionFile {
+	return SessionFile{Link: codexAuthLink, Data: []byte(`{"auth_mode": "apikey", "OPENAI_API_KEY": "` + placeholder + `"}` + "\n")}
+}
 
 func (codex) Token(b []byte) (string, error) {
 	var a codexAuth
@@ -134,30 +138,6 @@ func (codex) Parse(b []byte) (Credential, error) {
 		cred.Expires = time.Unix(int64(access.Exp), 0)
 	}
 	return cred, nil
-}
-
-// Session is the session's auth.json: the access token alone (also in id_token, as codex's own constructor for
-// external tokens does, so the real id_token, which OpenAI's token exchange takes for an API key, never leaves the
-// host), an empty refresh token, and the account.
-func (p codex) Session(b []byte, now time.Time) ([]SessionFile, error) {
-	cred, err := p.Parse(b)
-	if err != nil {
-		return nil, err
-	}
-	var a codexAuth
-	if err := json.Unmarshal(b, &a); err != nil {
-		return nil, err
-	}
-	out, err := json.MarshalIndent(codexAuth{
-		AuthMode: "chatgptAuthTokens",
-		Tokens: codexTokens{IDToken: a.Tokens.AccessToken, AccessToken: a.Tokens.AccessToken, RefreshToken: "",
-			AccountID: cred.Account},
-		LastRefresh: now.UTC(),
-	}, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return []SessionFile{{Link: p.Links()[0], Data: append(out, '\n')}}, nil
 }
 
 // tokenAnswer is the token endpoint's answer; a refresh may leave any of them out.

@@ -225,7 +225,7 @@ func TestProxyAllowlistIgnoresIPLiterals(t *testing.T) {
 }
 
 // The macOS VM route's listeners (#186): a claude listener reaches its own vendor's hosts and no other vendor's, the
-// held claude listener refuses api.anthropic.com while the keys listener passes it, and shell reaches no vendor host.
+// held claude listener refuses all of them while the keys listener passes it, and shell reaches no vendor host.
 func TestVMListenersPerTool(t *testing.T) {
 	claude, held, shell := ClassOf(tool.ToolClaude, false), ClassOf(tool.ToolClaude, true), ClassOf(tool.ToolShell, false)
 	ports := startTestSquid(t, nil, VMListener(0, NetLLM, claude).Port, VMListener(0, NetLLM, held).Port,
@@ -244,7 +244,7 @@ func TestVMListenersPerTool(t *testing.T) {
 		{"vm0-llm-claude", ports[0], "www.googleapis.com", "403"},
 		{"vm0-llm-claude", ports[0], "github.com", "403"},
 		{"vm0-llm-claude-held", ports[1], "api.anthropic.com", "403"},
-		{"vm0-llm-claude-held", ports[1], "platform.claude.com", "200"},
+		{"vm0-llm-claude-held", ports[1], "platform.claude.com", "403"},
 		{"vm0-dev-shell", ports[2], "static.rust-lang.org", "200"},
 		{"vm0-dev-shell", ports[2], "github.com", "403"},
 		{"vm0-dev-shell", ports[2], "api.anthropic.com", "403"},
