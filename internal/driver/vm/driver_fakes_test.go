@@ -128,6 +128,8 @@ type rig struct {
 	guestSeeded     bool
 	vmFree          sys.Size
 	vmFreeErr       error // the free-space probe of vm_dir fails with it
+	pressure        memPressure
+	pressureErr     error // the memory pressure reading fails with it
 	pfRC            map[string]int
 	toolRC          int
 	toolHangs       bool
@@ -258,6 +260,12 @@ func newRig(t *testing.T) *rig {
 				r.event("remove %s", filepath.Base(p))
 				return os.RemoveAll(p)
 			},
+			pressure: func() (memPressure, error) {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				return r.pressure, r.pressureErr
+			},
+			hostMem: func() (uint64, error) { return 64 * uint64(sys.GiB), nil },
 			signals: func(ch chan<- os.Signal) func() { r.sigs = ch; return func() {} },
 		}}
 	writeFile(t, r.d.keys().adminUser(), "admin\n") // emu vm golden create writes it; every session needs the admin's login

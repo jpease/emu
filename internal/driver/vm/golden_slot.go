@@ -246,11 +246,33 @@ func (p *slotPool) othersHeld(hostState string, mine int) ([]string, error) {
 	return held, nil
 }
 
+// tryAdmitted takes a free slot without waiting, or says why none was taken and what ends that (until). With mem set
+// (the Linux pool, D-402) it is taken only while the VMs fit under its cap. With admit set (effects.admit; nil for a
+// proxy VM, which running sessions depend on) it is kept only when admit gives no reason against the VM.
+func (p *slotPool) tryAdmitted(hostState, purpose string, mem *memCap, admit func() string) (s slot, why, until string, err error) {
+	if mem != nil {
+		s, why, err = p.tryMem(hostState, purpose, *mem)
+	} else {
+		var holders []string
+		if s, holders, err = p.try(hostState, purpose); holders != nil {
+			why = p.busy(holders)
+		}
+	}
+	if err != nil || why != "" || admit == nil {
+		return s, why, "one ends", err
+	}
+	if why = admit(); why != "" {
+		s.release()
+		return slot{}, why, "it eases", nil
+	}
+	return s, "", "", nil
+}
+
 // sessionSlot is a session's slot (design 4.5): taken at once, else refused with the holders named and hint after the
-// refusal, or with wait, queued until one frees, saying so once. With mem set (the Linux pool, D-402) a slot is taken
-// only while the VMs fit under its cap, and a VM bigger than the cap is refused at once, even with wait. The wait is
-// the trace's slot.wait queue, one probe a try, a jittered second apart so queued sessions do not retry in step.
-func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpose string, wait bool, hint string, mem *memCap) (_ slot, err error) {
+// refusal, or with wait, queued until one frees, saying so once. mem and admit are tryAdmitted's; a VM bigger than
+// mem's cap is refused at once, even with wait. The wait is the trace's slot.wait queue, one probe a try, a jittered
+// second apart so queued sessions do not retry in step.
+func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpose string, wait bool, hint string, mem *memCap, admit func() string) (_ slot, err error) {
 	if mem != nil {
 		if err := mem.tooBig(); err != nil {
 			return slot{}, err
@@ -258,29 +280,20 @@ func (p *slotPool) sessionSlot(ctx context.Context, clk clock, hostState, purpos
 	}
 	_, poll := sys.StartPoll(ctx, "slot.wait", sys.WithKind(sys.KindQueue))
 	defer func() { poll.End(err) }()
-	said := false
+	said := ""
 	for {
 		poll.Probe()
-		var s slot
-		var why string
-		if mem != nil {
-			s, why, err = p.tryMem(hostState, purpose, *mem)
-		} else {
-			var holders []string
-			if s, holders, err = p.try(hostState, purpose); holders != nil {
-				why = p.busy(holders)
-			}
-		}
+		s, why, until, err := p.tryAdmitted(hostState, purpose, mem, admit)
 		poll.Probed(err == nil && why == "")
 		if err != nil || why == "" {
 			return s, err
 		}
 		if !wait {
-			return slot{}, sys.Errorf("%s; run again when one ends%s", why, hint)
+			return slot{}, sys.Errorf("%s; run again when %s%s", why, until, hint)
 		}
-		if !said {
-			sys.Info("%s; waiting for one to end", why)
-			said = true
+		if said != until {
+			sys.Info("%s; waiting until %s", why, until)
+			said = until
 		}
 		select {
 		case <-ctx.Done():

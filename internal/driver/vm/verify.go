@@ -75,10 +75,10 @@ func (d *Driver) verifyLimitOr(job importer.VerifyJob) time.Duration {
 }
 
 // Verify runs job on the driver's VM route. It refuses (job.NotRun, with a command to try) when the route is not set
-// up, the base branch is missing, the registry proxy does not start, every VM slot of the route is taken or a Linux VM
-// would go over the memory cap (it never waits for one), an input cannot be made, the proxy does not take the policy's
-// verify_allow hosts, or the VM does not come up within
-// verifyStartLimit. Otherwise the result is driver.RunVerifyClient's over ssh, classed as on the container route, with
+// up, the base branch is missing, the registry proxy does not start, every VM slot of the route is taken, a Linux VM
+// would go over the memory cap or the host's memory pressure is critical (it never waits for one), an input cannot be
+// made, the proxy does not take the policy's verify_allow hosts, or the VM does not come up within verifyStartLimit.
+// Otherwise the result is driver.RunVerifyClient's over ssh, classed as on the container route, with
 // the command stopped at driver.VerifyLimit. A run the VM's floor, its egress confinement or an interrupt ended is not
 // a result of the command and is reported as not run. The clone is stopped and deleted however the run ends; emu reap
 // deletes one a killed emu left. A failed dependency fetch is not counted: the registry proxy sees every VM's tunnel as
@@ -126,14 +126,8 @@ func (d *Driver) verifySlot(job importer.VerifyJob, size vmSize) (slot, string, 
 	if err != nil {
 		return slot{}, "", err
 	}
-	if mem != nil {
-		return d.plat.slots.tryMem(d.c.HostStateDir, purpose, *mem)
-	}
-	sl, holders, err := d.plat.slots.try(d.c.HostStateDir, purpose)
-	if err != nil || holders == nil {
-		return sl, "", err
-	}
-	return slot{}, d.plat.slots.busy(holders), nil
+	sl, why, _, err := d.plat.slots.tryAdmitted(d.c.HostStateDir, purpose, mem, d.fx.admit)
+	return sl, why, err
 }
 
 // verifyScratch names a verify run's scratch bundle: verify-PID.bundle, linux-verify-PID.bundle on the Linux VM route.

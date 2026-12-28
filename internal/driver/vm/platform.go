@@ -219,6 +219,21 @@ func LinuxVMMemCapGB(configDir string) (limit uint64, fromPolicy bool, err error
 	return host / uint64(sys.GiB) / 2, false, nil
 }
 
+// linuxMemOverHost warns of a policy linux_vm_mem above the host's memory (hostMem, in bytes), which then caps nothing;
+// "" when it fits, is unset or either cannot be read (the start that needs them says so).
+func linuxMemOverHost(configDir string, hostMem func() (uint64, error)) string {
+	p, err := policy.LoadGlobalPolicy(configDir)
+	if err != nil || p.LinuxVMMem == 0 {
+		return ""
+	}
+	host, err := hostMem()
+	if err != nil || uint64(p.LinuxVMMem) <= host {
+		return ""
+	}
+	return fmt.Sprintf("linux_vm_mem is %s, but this host has %s of memory\n  fix: lower linux_vm_mem in policy.toml",
+		p.LinuxVMMem, sys.Mem(host))
+}
+
 // memCap is the Linux VM route's memory cap for a VM of size (D-402): the policy's linux_vm_mem, else half the host's
 // memory; nil on the macOS VM route, whose two slots are its cap. A session's or verify run's VM (forSession) also
 // counts its instance's proxy VM (D-464): in what can ever fit, and reserved while that proxy VM holds no slot.

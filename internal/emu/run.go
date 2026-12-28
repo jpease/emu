@@ -79,7 +79,7 @@ Arguments after -- go to the tool; for shell they are the command to run instead
   --force          with --fresh: discard the workspace even when it holds unimported work, and do not ask
   --include PATH   copy an untracked or ignored path into the workspace (repeatable)
   --force-linux    run an Apple-platform repo on the Linux route instead of a macOS VM
-  --wait           on the VM routes, queue instead of refusing when no slot is free
+  --wait           on the VM routes, queue instead of refusing when no VM can start now
   --golden NAME    macOS VM route: clone the trial golden NAME instead of the newest golden
   --issue N        stage issue N of the policy's issues_repo at $EMU_CONTEXT/issue-N.md, read-only (repeatable)
   --pr N           the same for pull request N, as $EMU_CONTEXT/pr-N.md (repeatable)

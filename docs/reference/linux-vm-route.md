@@ -210,10 +210,27 @@ running Linux VM, its own included, fits under the global `linux_vm_mem` (a size
 memory). Beyond either, it is refused, naming the holders, or with `--wait` queued. `linux_vm_mem` must be at least `mem`
 plus the proxy VM's 2 GB; a larger VM is refused at once, never queued.
 
+When `linux_vm_mem` is above the host's memory, it no longer protects the host. `emu vm doctor` and each start of a
+Linux VM session then warn, naming both sizes, and go on.
+
 A Linux VM has no memory balloon: its memory goes back to the host when the session ends. So size `mem` for the work.
 Exit an interactive session to return its memory. `idle_timeout` never ends a session at a terminal; it applies only to
 sessions without one ([Idle timeout](running.md#idle-timeout)). A Docker session's VM held its whole `mem` within 45 s
 of starting; sizing measurements are in [linux-vm-load.md](../linux-vm-load.md).
+
+### Memory pressure
+
+`linux_vm_mem` counts only emu's Linux VMs. So before a VM starts, on either VM route, emu also reads the memory pressure
+level macOS reports for the whole host:
+
+- **Critical:** the start is refused with `the host's memory pressure is critical`, or with `--wait` queued until the
+  level drops. This covers sessions, the recovery of a killed session, verify runs, build VMs, `emu vm open`,
+  `emu vm doctor`'s clone and golden commands. Only `emu run` takes `--wait`.
+- **Warning:** the start prints a warning and goes on.
+- **Unreadable:** the start prints a warning and goes on.
+
+A running VM is never stopped for memory pressure. The [proxy VM](#the-proxy-vm) starts at any level, because sessions
+have no network without it.
 
 ### The proxy VM
 
@@ -284,6 +301,8 @@ Paths shortened: `~/.local/state/emu` stands for the state directory.
 - its `.assets` matches this emu's image sources (with `--file`, taken from the `assets` file beside the archive);
 - its `.images` holds a session image built from this emu's sources;
 - the admin's and agent's keys exist.
+
+It also warns when `linux_vm_mem` is above the host's memory.
 
 It prints `Linux golden: OK`, or each problem with `emu vm golden linux` to fix it. A golden made before emu recorded its
 image sources or loaded the session image fails the check. Make a new one.

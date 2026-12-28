@@ -70,7 +70,7 @@ func (d *Driver) open(ctx context.Context, o OpenCommand, out io.Writer) error {
 	}
 	s := d.newSession(ctx, p)
 	defer s.close()
-	sl, err := d.plat.slots.sessionSlot(s.ctx, d.fx.clk, d.c.HostStateDir, openPurpose, false, "", nil)
+	sl, err := d.plat.slots.sessionSlot(s.ctx, d.fx.clk, d.c.HostStateDir, openPurpose, false, "", nil, d.fx.admit)
 	if err != nil {
 		return sys.InterruptOr(s.ctx, err)
 	}

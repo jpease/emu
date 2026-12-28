@@ -84,7 +84,7 @@ type RunOptions struct {
 	Force       bool             // --fresh discards unimported work
 	Branch      *repo.BranchName // nil: the branch the host repo has checked out
 	ForceLinux  bool
-	Wait        bool             // --wait: queue for a macOS VM slot instead of being refused
+	Wait        bool             // --wait: queue for a VM slot instead of being refused
 	Golden      string           // --golden: the trial golden a macOS VM session clones (emu vm golden provision --trial); "" is the newest golden
 	Include     []string         // --include paths
 	RepoInclude []string         // the repo's policy include, copied before the --include paths
