@@ -24,21 +24,28 @@ const (
 	homeSeedDone = "home-seed.applied" // the paths home_seed placed in the stored HOME (the host's record, see refreshRecords)
 )
 
-// watchHome names the watched files in the store's home.tar (the HOME the last session left when it stopped) that
-// changed since the last session start, other than those home_seed placed, and records what it holds now. It only
-// informs: a failure is a warning.
-func (d *Driver) watchHome(w wsDir, slug repo.Slug) {
-	m, err := homewatch.FromTar(w.path(homeTar), !d.plat.linux)
-	var seeded []string
+// noteChanges names the watched files in the store's home.tar and repo.tar (the HOME and clone the last session left when it
+// stopped) that changed since the last session start, other than those home_seed placed, and records what both hold now.
+// A clone the guest has yet to make has no repo.tar and is recorded as empty. It only informs: a failure is a warning.
+func (d *Driver) noteChanges(w wsDir, slug repo.Slug) {
+	seeded, err := homeseed.ReadRecord(w.path(homeSeedDone))
+	d.noteTree(homewatch.Home, w.path(homeTar), workspace.HomeManifestPath(d.c, slug), seeded, err)
+	d.noteTree(homewatch.Clone, w.path(repoTar), workspace.CloneManifestPath(d.c, slug), nil, nil)
+}
+
+// noteTree reports tree, archived in the tar archive, against the manifest in file, without the paths own. err is why
+// that cannot be done; nil when it can.
+func (d *Driver) noteTree(tree *homewatch.Tree, archive, file string, own []string, err error) {
+	var m homewatch.Manifest
 	if err == nil {
-		seeded, err = homeseed.ReadRecord(w.path(homeSeedDone))
+		m, err = tree.FromTar(archive, !d.plat.linux)
 	}
 	if err != nil {
-		homewatch.Unchecked(os.Stderr, err)
+		tree.Unchecked(os.Stderr, err)
 		return
 	}
-	if err := homewatch.Report(os.Stderr, workspace.HomeManifestPath(d.c, slug), string(d.plat.kind), m, seeded); err != nil {
-		sys.Warn("HOME manifest: %v", err)
+	if err := tree.Report(os.Stderr, file, string(d.plat.kind), m, own); err != nil {
+		sys.Warn("cannot record what changed since the last session start: %v", err)
 	}
 }
 

@@ -32,9 +32,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663
@@ -2978,6 +2978,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   modes alone. The macOS guest's volume folds case, so its paths match in any spelling (`foldpath.Fold`). Known limits: edits behind a linked watched directory are not seen; deletions,
   permission changes and same-size edits above 1 MiB are not compared; scripts in unwatched paths that a watched file
   runs are not listed; the first start after the depth change only counts the files below 3 levels.
+- **Amended (D-722):** the clone's use is recorded and warned of too, and its git config and hooks are listed. The HOME's
+  use is noted once the workspace is seeded, so that one warning covers both.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -10766,3 +10768,25 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `context` files are checked by name alone.
 - **Rejected:** a cache by path and modification time (a restored file keeps its old time); a process per file (a skills
   directory has hundreds).
+
+### A clone's use is recorded, and its git config and hooks are listed, as a HOME's are {#D-722}
+
+- **Decision:** the workspace record keeps, for each route's clone, what it keeps for the HOME (D-101): the narrowest
+  `--net`, staged GitHub text and `--yolo`.
+  - Opening on `dev` a clone that saw `llm` or GitHub text warns and never refuses. One warning covers clone and HOME. It
+    names `emu run --fresh`, `emu clean --home` or both, whichever drops what was used.
+  - Each start lists `.git/config` and the files in `.git/hooks` that changed since the last start, with the HOME
+    listing's code, limits and manifest (`$EMU_STATE/clone-manifest/<slug>.json`). `*.sample` files are left out.
+  - The record and, on the container route, the manifest start over when a start makes the clone. No command that deletes
+    a clone has to reset them.
+- **Reason:** `--fresh` is not the default, so a hook, a `core.fsmonitor` command or a planted build artifact of an `llm`
+  session ran in the next `dev` session without a word.
+- **Consequence:**
+  - The container route starts a second listing helper, beside the first.
+  - A new clone on a VM route is recorded as empty, since the guest makes it later. So its second session names
+    `.git/config` once.
+  - Submodules' config and hooks, `.git/info/attributes` and build output are covered by the warning alone.
+- **Rejected:**
+  - One record for all routes: `--fresh` drops the clone of one route, and the other's would lose its warning.
+  - Naming `emu clean --home` when only the clone was used: it would delete logins for nothing.
+  - Listing build output: every session changes it.

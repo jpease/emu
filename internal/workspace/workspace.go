@@ -35,12 +35,13 @@ const WipBranch = "emu-wip-export"
 
 // wsRecord is what the host remembers about a repo's workspaces, in <StateDir>/workspaces/<slug>.json: the repo
 // they were seeded from (the slug only hashes its path), when a session or import last used them and how sessions
-// used the HOME, and emu quarantine's mark.
+// used the HOME and each route's clone, and emu quarantine's mark.
 type wsRecord struct {
 	Repo       string          `json:"repo"`
 	Roots      string          `json:"roots,omitempty"` // repo.RootCommits at seed time; "" for a record that predates identities
 	LastUsed   time.Time       `json:"lastUsed"`
-	Home       HomeUse         `json:"home"`
+	Home       Use             `json:"home"`
+	Clones     map[Kind]Use    `json:"clones,omitempty"`
 	HostHeads  map[Kind]string `json:"hostHeads,omitempty"` // the host HEAD each route's clone was last seeded or synced at, where recorded
 	Quarantine *Quarantine     `json:"quarantine,omitempty"`
 }

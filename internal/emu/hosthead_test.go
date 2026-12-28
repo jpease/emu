@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
@@ -122,6 +124,40 @@ func TestRunSessionRecordsTheHeadOnceTheCloneIsMade(t *testing.T) {
 			t.Errorf("seeded %v: recorded %q, want %q; printed %q", seeded, head, want, got)
 		}
 	}
+}
+
+// A session wider than an earlier one on untrusted input is warned of the HOME and of the clone, each while it is still
+// the one that session used, and told the command that drops it.
+func TestNoteUseWarnsOfWhatIsStillThere(t *testing.T) {
+	c, _, slug, _, _ := headFixture(t)
+	note := func(made bool, net proxy.NetProfile) string {
+		return captureStderr(t, func() { noteUse(c, slug, workspace.KindMacOS, made, &driver.RunOptions{Net: net}) })
+	}
+	const home, clone = "\n  try: emu clean --home\n", "\n  try: emu run --fresh\n"
+	want := func(what, got string, parts ...string) {
+		t.Helper()
+		if (got == "") != (len(parts) == 0) || strings.Count(got, "warning:") > 1 {
+			t.Errorf("%s: printed %q", what, got)
+		}
+		for _, p := range []string{home, clone} {
+			if strings.Contains(got, p) != slices.Contains(parts, p) {
+				t.Errorf("%s: printed %q, want %q", what, got, parts)
+			}
+		}
+	}
+	want("the first session", note(true, proxy.NetLLM))
+	want("as narrow", note(false, proxy.NetLLM))
+	want("wider", note(false, proxy.NetDev), home, clone)
+	want("wider, after --fresh", note(true, proxy.NetDev), home)
+	note(true, proxy.NetLLM)
+	if err := workspace.ResetHome(c, slug); err != nil {
+		t.Fatal(err)
+	}
+	want("wider, after clean --home", note(false, proxy.NetDev), clone)
+	if err := workspace.ResetHome(c, slug); err != nil {
+		t.Fatal(err)
+	}
+	want("after both", note(true, proxy.NetDev))
 }
 
 // resumeNote is what a run that resumes a clone of r's workspace seeded at prev prints.

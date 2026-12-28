@@ -41,7 +41,7 @@ emu's proxy and sidecars, and the helper containers. There is no setting for it.
 
 #### Helper containers
 
-Helper containers (seed, include, context, export, status, size, clean, sync, outbox, home_seed, HOME manifest) have no
+Helper containers (seed, include, context, export, status, size, clean, sync, outbox, home_seed, the listing of changes in HOME and the clone) have no
 network and the same hardening, with `--init`, `--memory/--memory-swap 6g`, `--cpus 2` and `--pids-limit 512`. They
 carry labels `emu=1` and `emu.deadline` but no slug label.
 

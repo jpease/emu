@@ -1,16 +1,16 @@
 package wsscript
 
-// HomeWatchScript lists the tool-config files in HOME ($1) for the host's manifest (internal/homewatch), at every
-// container session start: for each file or symlink under the watched paths ($2...; directories at most 8 levels deep:
+// WatchScript lists the watched files of a tree ($1: HOME or the clone) for the host's manifest (internal/homewatch), at
+// every container session start: for each file or symlink under the watched paths ($2...; directories at most 8 levels deep:
 // homewatch.MaxDepth; at most 500 entries each: homewatch.MaxEntries) one NUL-terminated record, kind TAB digest TAB
-// size TAB path, path relative to HOME. kind is f (digest: sha256 of the content, "-" above 1 MiB) or l (digest: sha256
+// size TAB path, path relative to $1. kind is f (digest: sha256 of the content, "-" above 1 MiB) or l (digest: sha256
 // of the link's target and a newline). A watched path below a linked directory prints the l record of the outermost
 // such directory instead. Entries come shallowest first, then by name bytes. A path holding more entries prints the
 // first 500 and then the record t TAB - TAB entries found TAB path, so the host can say the manifest was cut. A path
 // holding a directory 8 levels down, whose content is not listed, also prints d TAB - TAB 0 TAB path. A path find
 // cannot list, in part or whole, also prints u TAB - TAB 0 TAB path. Nothing is followed or written, no mode is
-// changed; a missing path prints nothing, and a HOME it cannot enter fails the script.
-const HomeWatchScript = `
+// changed; a missing path prints nothing, and a $1 it cannot enter fails the script.
+const WatchScript = `
 cd -- "$1" || exit 1
 shift
 for root; do

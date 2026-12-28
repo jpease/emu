@@ -31,15 +31,15 @@ const (
 	helperPids = "512"
 )
 
-// Stdout limits per helper. The size and the HOME manifest are small by construction; the probe's report is a few lines
-// per workspace. All are proposals, not measured.
+// Stdout limits per helper. The size and the manifests of HOME and the clone are small by construction; the probe's
+// report is a few lines per workspace. All are proposals, not measured.
 const (
-	buildSizeLimit    = 64
-	homeSeedLimit     = sys.MiB
-	homeManifestLimit = 4 * sys.MiB
-	probeOutputLimit  = 32 * sys.MiB
-	outboxLimit       = 2 * ghctx.MaxDrafts * ghctx.MaxDraftBytes
-	handoffLimit      = ghctx.MaxHandoffBytes + 1
+	buildSizeLimit   = 64
+	homeSeedLimit    = sys.MiB
+	manifestLimit    = 4 * sys.MiB
+	probeOutputLimit = 32 * sys.MiB
+	outboxLimit      = 2 * ghctx.MaxDrafts * ghctx.MaxDraftBytes
+	handoffLimit     = ghctx.MaxHandoffBytes + 1
 )
 
 var helperSeq atomic.Uint64

@@ -253,16 +253,17 @@ func LiftQuarantine(c *config.Config, slug repo.Slug) error {
 	})
 }
 
-// HomeUse is how sessions used a repo's HOME since it was made or last reset (emu clean --home). Everything a tool
-// loads from HOME may have been written by one of them.
-type HomeUse struct {
+// Use is how sessions used a HOME or a clone since it was made: HOME until emu clean --home, a clone until emu run
+// --fresh. Everything a tool loads from HOME, and the clone's git config, hooks and kept build output, may have been
+// written by one of them.
+type Use struct {
 	Narrowest proxy.NetProfile `json:"narrowest,omitempty"` // the narrowest --net a session opened it with
 	GitHub    bool             `json:"github,omitempty"`    // a session had staged GitHub text (--issue, --pr, --issues)
 	Yolo      bool             `json:"yolo,omitempty"`      // a session ran with --yolo
 }
 
 // With is u after one more session on net, with or without staged GitHub text and --yolo.
-func (u HomeUse) With(net proxy.NetProfile, github, yolo bool) HomeUse {
+func (u Use) With(net proxy.NetProfile, github, yolo bool) Use {
 	if u.Narrowest == "" || net == proxy.NetLLM {
 		u.Narrowest = net
 	}
@@ -271,19 +272,32 @@ func (u HomeUse) With(net proxy.NetProfile, github, yolo bool) HomeUse {
 	return u
 }
 
-// WarnsFor reports whether opening the HOME with net widens what an earlier session on untrusted input (an llm
+// WarnsFor reports whether opening the HOME or clone with net widens what an earlier session on untrusted input (an llm
 // session or staged GitHub text) may have left there: any profile but llm does.
-func (u HomeUse) WarnsFor(net proxy.NetProfile) bool {
+func (u Use) WarnsFor(net proxy.NetProfile) bool {
 	return net != proxy.NetLLM && (u.Narrowest == proxy.NetLLM || u.GitHub)
 }
 
-// TaintedHomeWarning is what emu run prints when HomeUse.WarnsFor holds.
-var TaintedHomeWarning = "this HOME was used by a session on untrusted input\n" + sys.TryLine("emu clean --home")
+// TaintWarning is what emu run prints when Use.WarnsFor holds for the HOME, the clone or both; "" for neither.
+func TaintWarning(home, clone bool) string {
+	const used = " used by a session on untrusted input\n"
+	const kept = "  its git config, hooks and build output are still there\n"
+	dropHome, dropClone := sys.TryLine("emu clean --home"), sys.TryLine("emu run --fresh")
+	switch {
+	case home && clone:
+		return "this workspace and its HOME were" + used + kept + dropHome + "\n" + dropClone
+	case home:
+		return "this HOME was" + used + dropHome
+	case clone:
+		return "this workspace was" + used + kept + dropClone
+	}
+	return ""
+}
 
 // NoteHomeUse adds a session on net to slug's record and returns the HOME's use before it. Without a record (Admit
 // could not write one) it records nothing and returns the zero use.
-func NoteHomeUse(c *config.Config, slug repo.Slug, net proxy.NetProfile, github, yolo bool) (HomeUse, error) {
-	var prev HomeUse
+func NoteHomeUse(c *config.Config, slug repo.Slug, net proxy.NetProfile, github, yolo bool) (Use, error) {
+	var prev Use
 	err := updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
 		if !have {
 			return r, false, nil
@@ -295,13 +309,40 @@ func NoteHomeUse(c *config.Config, slug repo.Slug, net proxy.NetProfile, github,
 	return prev, err
 }
 
+// NoteCloneUse is NoteHomeUse for slug's clone on route k. made says that this start made the clone, so nothing used it
+// before.
+func NoteCloneUse(c *config.Config, slug repo.Slug, k Kind, made bool, net proxy.NetProfile, github, yolo bool) (Use, error) {
+	var prev Use
+	err := updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
+		if !have {
+			return r, false, nil
+		}
+		old := r.Clones[k]
+		if !made {
+			prev = old
+		}
+		next := prev.With(net, github, yolo)
+		if next == old {
+			return r, false, nil
+		}
+		clones := maps.Clone(r.Clones)
+		if clones == nil {
+			clones = map[Kind]Use{}
+		}
+		clones[k] = next
+		r.Clones = clones
+		return r, true, nil
+	})
+	return prev, err
+}
+
 // ResetHome forgets what the host keeps about slug's HOME once emu clean --home deleted it: the record's HOME use,
 // the outbox's filed record (its drafts lived in that HOME) and the manifest of its tool config. The record's
 // identity and date stay.
 func ResetHome(c *config.Config, slug repo.Slug) error {
 	errs := []error{updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
-		write := have && r.Home != (HomeUse{})
-		r.Home = HomeUse{}
+		write := have && r.Home != (Use{})
+		r.Home = Use{}
 		return r, write, nil
 	})}
 	for _, p := range []string{OutboxRecordPath(c, slug), HomeManifestPath(c, slug)} {
@@ -395,6 +436,12 @@ func HomeManifestPath(c *config.Config, s repo.Slug) string {
 	return filepath.Join(c.StateDir, "home-manifest", s.String()+".json")
 }
 
+// CloneManifestPath is the host's manifest of the git config and hooks in slug's clones as the last session start on
+// each route found them (internal/homewatch).
+func CloneManifestPath(c *config.Config, s repo.Slug) string {
+	return filepath.Join(c.StateDir, "clone-manifest", s.String()+".json")
+}
+
 // ActivityPath is where the runner of the task whose workspace is s keeps the session's recent events while it runs
 // (internal/task, DECISIONS D-564).
 func ActivityPath(c *config.Config, s repo.Slug) string {
@@ -403,7 +450,7 @@ func ActivityPath(c *config.Config, s repo.Slug) string {
 
 // DropRecords deletes what the host keeps for a repo whose last workspace is gone: the last-use record, the
 // outbox's filed record (drafts lived in the HOME that went with the workspace, so the record guards nothing and
-// could refuse a new, identical draft), the reviewed-commit record, the HOME manifest, the review analysis cache and
+// could refuse a new, identical draft), the reviewed-commit record, the HOME and clone manifests, the review analysis cache and
 // the landed, conflict, patch-id and pushed-landed caches (derived data: the next review or check makes them again), the
 // activity a killed task runner left, and the MCP queue and filed record (as for drafts). The verify
 // record, the published record and the MCP audit log stay: the first two describe refs/agent/<slug>/* that survive rm,
@@ -414,7 +461,7 @@ func DropRecords(c *config.Config, s repo.Slug) {
 	if err := removeRecord(c, s); err != nil && !errors.Is(err, os.ErrNotExist) {
 		sys.Warn("%v", err)
 	}
-	drop := []string{OutboxRecordPath(c, s), HomeManifestPath(c, s), AnalysisCachePath(c, s), LandedCachePath(c, s), ConflictsCachePath(c, s),
+	drop := []string{OutboxRecordPath(c, s), HomeManifestPath(c, s), CloneManifestPath(c, s), AnalysisCachePath(c, s), LandedCachePath(c, s), ConflictsCachePath(c, s),
 		PatchesCachePath(c, s), PushedLandedCachePath(c, s), ActivityPath(c, s)}
 	t, isTask := TaskOf(c, s)
 	if !isTask || reviewedLanded(c, t) {

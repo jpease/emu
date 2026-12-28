@@ -124,7 +124,7 @@ func routes() map[string]func(*testing.T, fixture) Manifest {
 		t.Helper()
 		file := filepath.Join(t.TempDir(), "home.tar")
 		writeTar(t, file, f)
-		m, err := FromTar(file, false)
+		m, err := Home.FromTar(file, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,11 +136,11 @@ func routes() map[string]func(*testing.T, fixture) Manifest {
 				t.Helper()
 				dir := t.TempDir()
 				writeTree(t, dir, f)
-				out, err := exec.Command("bash", append([]string{"-c", wsscript.HomeWatchScript, "emu", dir}, Watched...)...).Output()
+				out, err := exec.Command("bash", append([]string{"-c", wsscript.WatchScript, "emu", dir}, Home.Watched...)...).Output()
 				if err != nil {
 					t.Fatal(err)
 				}
-				return Parse(string(out))
+				return Home.Parse(string(out))
 			}
 		}
 	}
@@ -156,11 +156,11 @@ var wantPaths = []string{
 // The VM route's home.tar yields the watched files and links only, within the depth limit; a missing tar is empty.
 func TestFromTar(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "home.tar")
-	if m, err := FromTar(file, false); err != nil || len(m) != 0 {
+	if m, err := Home.FromTar(file, false); err != nil || len(m) != 0 {
 		t.Fatalf("missing tar: %v, %v", m, err)
 	}
 	writeTar(t, file, homeFixture)
-	m, err := FromTar(file, false)
+	m, err := Home.FromTar(file, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,15 +199,74 @@ func TestWatchesOmpAndCodexFiles(t *testing.T) {
 	for _, p := range slices.Concat(want, unwatched) {
 		out += "f\tabc\t3\t" + p + "\x00"
 	}
-	if got := Changed(Manifest{}, Parse(out), nil); !slices.Equal(got, want) {
+	if got := Changed(Manifest{}, Home.Parse(out), nil); !slices.Equal(got, want) {
 		t.Errorf("changed %q, want %q", got, want)
+	}
+}
+
+// Of a clone, the git config and hooks are named, without the samples git puts beside them, whatever the session wrote
+// elsewhere. A forgotten manifest makes a first start of one route. Both routes.
+func TestCloneConfigAndHooks(t *testing.T) {
+	clone := func(hook string) fixture {
+		return fixture{files: map[string]string{".git/config": hook, ".git/hooks/pre-commit": hook, ".git/hooks/pre-push.sample": hook,
+			".git/HEAD": hook, "hooks/x": hook, ".bashrc": hook}}
+	}
+	take := map[string]func(fixture) Manifest{"tar": func(f fixture) Manifest {
+		file, archived := filepath.Join(t.TempDir(), "repo.tar"), fixture{files: map[string]string{}}
+		for p, s := range f.files {
+			archived.files["repo/"+p] = s
+		}
+		writeTar(t, file, archived)
+		m, err := Clone.FromTar(file, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}}
+	if routes()["script"] != nil {
+		take["script"] = func(f fixture) Manifest {
+			dir := t.TempDir()
+			writeTree(t, dir, f)
+			out, err := exec.Command("bash", append([]string{"-c", wsscript.WatchScript, "emu", dir}, Clone.Watched...)...).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return Clone.Parse(string(out))
+		}
+	}
+	for name, manifest := range take {
+		file := filepath.Join(t.TempDir(), "m.json")
+		start := func(kind, hook string) string {
+			t.Helper()
+			var out bytes.Buffer
+			if err := Clone.Report(&out, file, kind, manifest(clone(hook)), nil); err != nil {
+				t.Fatal(err)
+			}
+			return out.String()
+		}
+		start("a", "1")
+		start("b", "1")
+		want := "note: workspace: .git/config changed since the last session start; this session's git loads it\n" +
+			"note: workspace: .git/hooks/pre-commit changed since the last session start; this session's git loads it\n"
+		if got := start("a", "2"); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+		if err := Forget(file, "a"); err != nil {
+			t.Fatal(err)
+		}
+		if got := start("a", "3"); got != "" {
+			t.Errorf("%s: after Forget: %q", name, got)
+		}
+		if got := start("b", "2"); got != want {
+			t.Errorf("%s: Forget reached the other route: %q", name, got)
+		}
 	}
 }
 
 // rootOf takes the first match and each root has its own cap, so no watched entry may lie inside another.
 func TestWatchedRootsDoNotNest(t *testing.T) {
-	for i, a := range Watched {
-		for j, b := range Watched {
+	for i, a := range Home.Watched {
+		for j, b := range Home.Watched {
 			if i != j && (a == b || strings.HasPrefix(a, b+"/")) {
 				t.Errorf("%q equals or lies inside %q", a, b)
 			}
@@ -219,7 +278,7 @@ func TestWatchedRootsDoNotNest(t *testing.T) {
 func TestParse(t *testing.T) {
 	out := "f\tabc\t3\t.bashrc\x00l\tdef\t0\t.gitconfig\x00f\tabc\t3\t.cargo/x\x00garbage\x00f\tabc\tNaN\t.zshrc\x00"
 	want := Manifest{".bashrc": "f abc 3", ".gitconfig": "l def"}
-	if got := Parse(out); !reflect.DeepEqual(got, want) {
+	if got := Home.Parse(out); !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse = %v, want %v", got, want)
 	}
 }
@@ -230,14 +289,14 @@ func TestReport(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "m", "slug.json")
 	first := Manifest{".bashrc": "f a 1", ".gitconfig": "f b 1"}
 	var out bytes.Buffer
-	if err := Report(&out, file, "container", first, nil); err != nil || out.Len() != 0 {
+	if err := Home.Report(&out, file, "container", first, nil); err != nil || out.Len() != 0 {
 		t.Fatalf("first start: %q, %v", out.String(), err)
 	}
 	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("manifest: %v, %v", fi, err)
 	}
 	next := Manifest{".bashrc": "f c 2", ".gitconfig": "f d 1", ".claude/hooks/x\n": "f e 1"}
-	if err := Report(&out, file, "container", next, []string{".gitconfig"}); err != nil {
+	if err := Home.Report(&out, file, "container", next, []string{".gitconfig"}); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -245,10 +304,10 @@ func TestReport(t *testing.T) {
 		t.Errorf("report:\n%s", out.String())
 	}
 	out.Reset()
-	if err := Report(&out, file, "macos", next, nil); err != nil || out.Len() != 0 {
+	if err := Home.Report(&out, file, "macos", next, nil); err != nil || out.Len() != 0 {
 		t.Errorf("another route's first start: %q, %v", out.String(), err)
 	}
-	if err := Report(&out, file, "container", next, nil); err != nil || out.Len() != 0 {
+	if err := Home.Report(&out, file, "container", next, nil); err != nil || out.Len() != 0 {
 		t.Errorf("nothing changed: %q, %v", out.String(), err)
 	}
 }
@@ -285,10 +344,10 @@ func TestFloodedRootDoesNotHideLaterRoots(t *testing.T) {
 			}
 			file := filepath.Join(t.TempDir(), "m.json")
 			var out bytes.Buffer
-			if err := Report(&out, file, "c", before, nil); err != nil {
+			if err := Home.Report(&out, file, "c", before, nil); err != nil {
 				t.Fatal(err)
 			}
-			if err := Report(&out, file, "c", after, nil); err != nil {
+			if err := Home.Report(&out, file, "c", after, nil); err != nil {
 				t.Fatal(err)
 			}
 			want := "note: HOME: ~/.claude/skills: 2000 watched paths not checked (over 500 entries)\n"
@@ -309,7 +368,7 @@ func TestParseCapsPerRoot(t *testing.T) {
 	for i := range MaxEntries {
 		b.WriteString("f\tabc\t1\t.codex/config.toml/c" + strconv.Itoa(i) + "\x00")
 	}
-	m := Parse(b.String())
+	m := Home.Parse(b.String())
 	if m[truncKey+".claude/hooks"] != "t "+strconv.Itoa(MaxEntries+1) || m[".zshrc"] == "" {
 		t.Errorf("hooks cut record %q, .zshrc %q", m[truncKey+".claude/hooks"], m[".zshrc"])
 	}
@@ -333,12 +392,12 @@ func TestDeepChangeAndDepthLimit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "m.json")
 			var out bytes.Buffer
-			if err := Report(&out, file, "c", route(t, fill("a")), nil); err != nil {
+			if err := Home.Report(&out, file, "c", route(t, fill("a")), nil); err != nil {
 				t.Fatal(err)
 			}
 			first := out.String()
 			out.Reset()
-			if err := Report(&out, file, "c", route(t, fill("b")), nil); err != nil {
+			if err := Home.Report(&out, file, "c", route(t, fill("b")), nil); err != nil {
 				t.Fatal(err)
 			}
 			marks := "note: HOME: ~/.claude/hooks holds directories 8 levels down; emu did not check what is in them\n" +
@@ -369,7 +428,7 @@ func TestReportAfterDepthUpgrade(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if err := Report(&out, file, "c", now("f a 1"), nil); err != nil {
+	if err := Home.Report(&out, file, "c", now("f a 1"), nil); err != nil {
 		t.Fatal(err)
 	}
 	want := "note: HOME: ~/.agents: cannot tell if 2 deeper path(s) changed before this start\n" +
@@ -379,7 +438,7 @@ func TestReportAfterDepthUpgrade(t *testing.T) {
 		t.Errorf("first start after the upgrade:\n%s", out.String())
 	}
 	out.Reset()
-	if err := Report(&out, file, "c", now("f b 1"), nil); err != nil {
+	if err := Home.Report(&out, file, "c", now("f b 1"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if want := "note: HOME: ~/.agents/a/b/c/x changed since the last session start; this session loads it\n"; out.String() != want {
@@ -418,10 +477,10 @@ func TestLinkedParentOfWatchedPaths(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "m.json")
 			var out bytes.Buffer
-			if err := Report(&out, file, "c", route(t, plain), nil); err != nil {
+			if err := Home.Report(&out, file, "c", route(t, plain), nil); err != nil {
 				t.Fatal(err)
 			}
-			if err := Report(&out, file, "c", route(t, linked), nil); err != nil {
+			if err := Home.Report(&out, file, "c", route(t, linked), nil); err != nil {
 				t.Fatal(err)
 			}
 			want := "note: HOME: ~/.claude is a symlink; emu did not check what is behind it\n" +
@@ -462,7 +521,7 @@ func TestFromTarOnAFoldingVolume(t *testing.T) {
 		files:    map[string]string{".Claude/Settings.JSON": "{}", ".gitcon\ufb01g": "x", ".AGENTS/a/run.sh": "x", ".x/config.toml": "x"},
 		symlinks: map[string]string{".Codex": ".x"},
 	})
-	m, err := FromTar(file, true)
+	m, err := Home.FromTar(file, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,13 +530,13 @@ func TestFromTarOnAFoldingVolume(t *testing.T) {
 		t.Errorf("folding: %q, want %q", got, want)
 	}
 	var out bytes.Buffer
-	if err := Report(&out, filepath.Join(t.TempDir(), "m.json"), "c", m, nil); err != nil {
+	if err := Home.Report(&out, filepath.Join(t.TempDir(), "m.json"), "c", m, nil); err != nil {
 		t.Fatal(err)
 	}
 	if want := "note: HOME: ~/.Codex is a symlink; emu did not check what is behind it\n"; out.String() != want {
 		t.Errorf("report:\n%s", out.String())
 	}
-	if m, err = FromTar(file, false); err != nil || len(m) != 0 {
+	if m, err = Home.FromTar(file, false); err != nil || len(m) != 0 {
 		t.Errorf("case-sensitive: %v, %v", m, err)
 	}
 }
@@ -506,14 +565,14 @@ func TestUnlistableDirectoryIsReported(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(shut, 0o755) })
-			out, err := exec.Command("bash", append([]string{"-c", wsscript.HomeWatchScript, "emu", dir}, Watched...)...).Output()
+			out, err := exec.Command("bash", append([]string{"-c", wsscript.WatchScript, "emu", dir}, Home.Watched...)...).Output()
 			if err != nil {
 				t.Fatal(err)
 			}
 			file := filepath.Join(t.TempDir(), "m.json")
 			var report bytes.Buffer
 			for range 2 {
-				if err := Report(&report, file, "c", Parse(string(out)), nil); err != nil {
+				if err := Home.Report(&report, file, "c", Home.Parse(string(out)), nil); err != nil {
 					t.Fatal(err)
 				}
 			}

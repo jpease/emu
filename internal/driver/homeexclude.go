@@ -37,7 +37,7 @@ var homeEmuOwn = []string{path.Base(ghctx.OutboxDir), ghctx.HandoffName, "work",
 // homeProtected is every HOME-relative path a home_exclude entry may not be, contain or lie inside, lower case: the
 // guest's home is case-insensitive.
 func homeProtected() []string {
-	out := slices.Concat(homeEmuOwn, homewatch.Watched)
+	out := slices.Concat(homeEmuOwn, homewatch.Home.Watched)
 	for _, t := range login.Tools() {
 		if p, ok := login.For(t); ok {
 			for _, l := range p.Links() {
@@ -55,7 +55,7 @@ func homeProtected() []string {
 // relative path with slashes. No glob character is allowed (the guest's tar reads the entry as a pattern, so a
 // literal path is the only form that means one thing), and no entry may be, contain or lie inside a path emu reads
 // from home.tar or places in HOME: the outbox, the handoff note, the tools' settings, hooks and MCP definitions
-// (homewatch.Watched), their login links, the workspace and emu's own files. It returns the entry unchanged.
+// (homewatch.Home), their login links, the workspace and emu's own files. It returns the entry unchanged.
 func ParseHomeExclude(raw string) (string, error) {
 	bad := func(why string) (string, error) {
 		return "", sys.Errorf("home_exclude %q: %s", raw, why)
