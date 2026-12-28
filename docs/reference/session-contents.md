@@ -13,11 +13,19 @@ The bundle holds one ref: the branch checked out on the host (a detached `HEAD` 
 repo's policy sets `base = "main"`, that branch is bundled too, so gates that compare a range of commits find a trunk.
 It is written only as `refs/remotes/origin/main` and is never exported or counted as unimported work.
 
+The bundle also carries the tags on the history of those branches, so `git describe` answers as on your host. A tag that
+sits only on another branch stays out. A tag brings its name and an annotated tag's message into the session. Import
+never brings these tags back; a tag the agent makes or moves can come back ([Work outside a
+branch](import-controls.md#work-outside-a-branch)).
+
 `--branch` applies to the first run or to `--fresh`. On an existing workspace it is ignored with a note.
 
 To bring newer host commits into an existing workspace without losing its work, run `emu sync [--branch NAME] [repo]`
 while no session is live. It fetches the same ref into `refs/host/<branch>` (`refs/host/HEAD` when detached) and
 refreshes the base when policy sets one. It checks out and merges nothing; the agent does the merge.
+
+`emu sync` also adds your new tags and moves the ones you moved. It keeps a tag the agent made or moved and says so. It
+deletes no tag.
 
 Untracked files reach the clone only when you name them:
 
@@ -38,8 +46,8 @@ Provider API keys come only from `~/.config/emu/env` (mode 600), and each tool g
 macOS VM routes a per-session key forwarder holds them outside the session. The shared codex and omp logins stay on the
 host. [Logging in](logging-in.md) has the details, including encrypting the file.
 
-A `[credential]` table lets `--net dev` sessions use a host token, read-only, without holding it
-([Host credentials](logging-in.md#host-credentials-credential)).
+A `[credential]` table lets the `--net dev` sessions of the repos that list it use a host token, read-only, without
+holding it ([Host credentials](logging-in.md#host-credentials-credential)).
 
 ### Per-repo state
 
@@ -139,7 +147,7 @@ session starts with a new HOME. `emu rm` deletes both.
 
 ### Submodules and Git LFS
 
-A session clones commits only.
+A session clones commits and their tags only.
 
 - **Submodule contents** do not arrive. The clone holds the gitlinks, the directories are empty, and a session has no
   route to fetch them. `emu run` prints a note naming them.

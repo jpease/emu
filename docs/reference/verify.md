@@ -5,8 +5,28 @@ compares the result with the base's report.
 
 Contents:
 
+- [Finding a command (`emu verify --suggest`)](#finding-a-command-emu-verify---suggest)
 - [Verifying imported branches](#verifying-imported-branches)
 - [Comparing with the base's report](#comparing-with-the-bases-report)
+
+## Finding a command (`emu verify --suggest`)
+
+`emu verify --suggest [repo]` proposes a `verify` command from the repo's `justfile`:
+
+```text
+[repo."/abs/path/to/repo"]
+verify = "just check"
+```
+
+- It takes the `check` recipe, or `test` when there is no `check`. A recipe with a required parameter does not count.
+- It reads the `justfile` of the commit `HEAD` points at. It does not follow `import` or `mod`, and does not read CI
+  workflows.
+- The lines go to stdout. Stderr says which recipe they come from and where in `policy.toml` they go.
+- emu runs nothing from the repo and writes nothing. A session can edit the `justfile`, so read the recipe before you
+  paste the lines.
+- With no `justfile` or no such recipe, it prints an error and exits 1.
+
+The run happens in the session image or VM, so `just` and what the recipe calls must be there.
 
 ## Verifying imported branches
 
@@ -23,10 +43,11 @@ verify = "just check-repo"
 - `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as for its sessions (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](environment.md#session-environment-and-resources)).
 - `--pids-limit 2048`, and a time limit of 30 minutes or the repo's `verify_timeout` (`5m` to `4h`).
 - The container carries the `emu.deadline` label, so `emu reap` stops it if `emu import` is gone.
-- There are no provider keys, no HOME volume (HOME is an empty 1 GiB tmpfs) and no workspace volume. `/work` is an anonymous volume removed with the container.
+- There are no provider keys, and none of a session's volumes. `/work` and HOME are new anonymous volumes, removed with the container.
+- Those volumes have no size limit, and emu does not check Docker's free space for the run: `min_free` applies to sessions only. The time limit is what ends a run that keeps writing.
 - emu starts the proxy first. When it can't (or refuses to restart it while sessions are live), there is no run and the report says why.
 - No host path is mounted except, read-only:
-  - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history, made once per import;
+  - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history with its tags, made once per import;
   - `/in`: a temporary directory with the include tar and the host's Git LFS objects of the commit's tree, copied and checked as a seed copies them ([Git LFS in a session](workspaces.md#git-lfs-in-a-session)) and installed before the checkout;
   - each sibling's staged copy.
 
@@ -44,8 +65,8 @@ An include path or sibling the host refuses (missing, or holding credentials) me
 
 - It is internal, takes a /28 from a slice of the `dev` pool that no session uses, and carries the run's `emu.deadline` label. emu removes it when the run ends, and `emu reap` removes one a killed import left.
 - The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio) and [Go modules](allowlist.md#go-modules)), plus `HEX_MIRROR=http://emu-goproxy:3150/hex` and `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. `[repo.env]` overrides any of them.
-- So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. HOME is empty, so each run downloads again, from the proxy's cache where it can.
-- Package caches and a pinned toolchain land in HOME, the 1 GiB tmpfs, which counts against the run's memory. Keep ones that outgrow it in an image extension.
+- So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. HOME has no caches, so each run downloads again, from the proxy's cache where it can.
+- Package caches and a pinned toolchain land in HOME. They take space on Docker's disk and do not count against the run's memory.
 - uv has no mirror setting: `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's throwaway checkout. Use `uv sync`, not `uv sync --locked` or `--frozen`.
 - Downloads share the proxy's 10 GiB cache and 8 concurrent downloads with the sessions.
 
@@ -86,7 +107,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - Once per import (or `emu verify`), if a run is needed, the host packs the history of its HEAD and of the policy `base` branch into a temporary directory (hooks off).
 - For each run, the host runs `git bundle create - refs/agent/<slug>/<branch> ^<HEAD> ^<base>` (hooks and `fsmonitor` off) into the container's stdin: a thin bundle of the branch's own commits.
 - The container makes a fresh repository at `/work/repo` with `/seed/objects` as an alternate object store, fetches the bundle, checks out exactly the imported commit under the branch's name and runs the command there with `bash -c`.
-- `git log` works through the seed's history. There is no remote. The command can read the history of the host's HEAD and base branch and its own branch's commits, and no other imported branch.
+- `git log` works through the seed's history, and `git describe` finds the host's tags on it. There is no remote. A new tag on the host does not make a kept result run again. The command can read the history of the host's HEAD and base branch and its own branch's commits, and no other imported branch.
 - Nothing from the repo runs on the host.
 
 **What it reports.** The import summary, `emu review` and `emu review --json` show the exit status, the duration, whether it timed out, and the last 8 KiB of output (text reports show its last 20 lines), sanitized.
@@ -130,6 +151,12 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - It runs once per base commit, command and image, cached in `$EMU_STATE/verify/base/<slug>.json` (the latest 64 runs) and reused by later imports, `emu verify` and other branches on that base. A changed `verify` command or `image` key runs it again; a rebuilt image does not. A base that did not run, or whose dependency fetches failed, is not cached.
 - Text reports show the base's exit status and duration. `emu review --json` carries its output too (`verify.base`).
 - Beside a flagged branch, `emu task ls`, `status` and `result` (and `task_list`, `task_status`, `task_result`), `emu review`'s `state:` line, `emu ls` and the land window show `flagged (base fails too)`, `(base passed)`, `(base timed out)`, `(base could not start)` or `(base not run)`. JSON carries `verify_base` (the base's `verify.state`) beside the branch's `verify` (`verify_result` in `emu task result` and `emu review --json`), and `verify_tail` (the last lines of the branch's output, at most 5, blank lines left out, session text).
+
+**Sending a failure back.** emu can hand a flagged branch back to the agent that wrote it.
+
+- For a task, the policy key `task_verify_retries` has the runner resume the conversation by itself ([Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back)).
+- For your own sessions, `emu import` prints an `emu run` command under `to send the failure back to the agent:`. It resumes the latest conversation of the tool the repo ran last (claude, codex or omp), names the command and its exit status, and points the agent at `emu-verify` for the output. emu starts nothing itself.
+- Neither happens when the command could not start or a dependency fetch failed.
 
 **A series' combined tree.** `emu land` with several `--branch` runs `verify` once more on the tree the whole series leaves ([Landing a commit](landing.md#landing-a-commit)).
 

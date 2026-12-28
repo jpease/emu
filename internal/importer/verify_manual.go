@@ -18,12 +18,14 @@ type VerifyOptions struct {
 	Branch  *repopkg.BranchName // nil: the repo's HEAD
 	Task    *repopkg.TaskName   // --task: the branch is one imported from this task's workspace
 	JSON    bool                // --json: print a VerifyRunDoc instead of text
+	Suggest bool                // --suggest: propose a verify command and run nothing
 }
 
-// ParseVerify parses `emu verify [--json] [--task NAME] [--branch NAME] [repo]`; --task needs --branch, as a task has no
-// HEAD of its own on the host.
+// ParseVerify parses `emu verify [--json] [--task NAME] [--branch NAME] [repo]` and `emu verify --suggest [repo]`;
+// --task needs --branch, as a task has no HEAD of its own on the host.
 func ParseVerify(args []string) (VerifyOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
+	args, suggest := sys.TakeFlag(args, "--suggest")
 	args, task, err := takeTask(args)
 	if err != nil {
 		return VerifyOptions{}, err
@@ -35,7 +37,10 @@ func ParseVerify(args []string) (VerifyOptions, error) {
 	if task != nil && s.Branch == nil {
 		return VerifyOptions{}, sys.UsageError{Msg: "--task needs --branch NAME"}
 	}
-	return VerifyOptions{RepoArg: s.RepoArg, Branch: s.Branch, Task: task, JSON: asJSON}, nil
+	if suggest && (asJSON || s.Branch != nil) {
+		return VerifyOptions{}, sys.UsageError{Msg: "--suggest takes only a repo"}
+	}
+	return VerifyOptions{RepoArg: s.RepoArg, Branch: s.Branch, Task: task, JSON: asJSON, Suggest: suggest}, nil
 }
 
 // VerifyRunDoc is `emu verify --json`: the one run of the policy verify command. Verify is the document `emu review
@@ -70,7 +75,7 @@ func VerifyManual(repo string, slug repopkg.Slug, task *repopkg.TaskName, branch
 // refusal.
 func VerifyManualTo(w io.Writer, asJSON bool, repo string, slug repopkg.Slug, task *repopkg.TaskName, branch *repopkg.BranchName, repoArg string, v Verification) error {
 	if v.Command == "" {
-		return sys.Refuse("no verify command: the repo's [repo] table in policy.toml sets no verify key", "emu policy show --help")
+		return sys.Refuse("no verify command: the repo's [repo] table in policy.toml sets no verify key", "emu verify --suggest"+repoSuffix(repoArg))
 	}
 	job, against, err := manualJob(repo, slug, task, branch, repoArg, v)
 	if err != nil {

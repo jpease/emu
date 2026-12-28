@@ -12,11 +12,11 @@ package wsscript
 // pruned with git worktree prune, which deletes no directory and skips locked worktrees. A worktree that cannot be
 // exported fails the export with its path named. A detached or mid-rebase HEAD of the main work tree is bundled as a
 // transient branch (see headState), removed again once the bundle exists. So are the stash entries, on
-// emu-stash/<n> (n counting from the newest), and each tag whose commit no branch holds, on emu-tag/<name>; a tag naming
-// no commit, or whose name is no branch name, is left out. The two names of a detached or mid-rebase HEAD belong to
-// emu: an export stopped before it removed them left one, which the next export overwrites. Commits that no other branch
-// and not HEAD reaches first get the branch emu-earlier-head/<commit>, so a branch the agent made under such a name is
-// not lost.
+// emu-stash/<n> (n counting from the newest), and each tag of the agent's (emu_own_tags) whose commit no branch holds,
+// on emu-tag/<name>; a tag naming no commit, or whose name is no branch name, is left out. The two names of a detached
+// or mid-rebase HEAD belong to emu: an export stopped before it removed them left one, which the next export
+// overwrites. Commits that no other branch and not HEAD reaches first get the branch emu-earlier-head/<commit>, so a
+// branch the agent made under such a name is not lost.
 //
 // A git repository nested in a work tree is named on stderr. An untracked one is left out of the commit (see emu_tree);
 // a gitlink the session committed stays, without the nested repository's content.
@@ -39,7 +39,7 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
        GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=core.excludesFile GIT_CONFIG_VALUE_2="$tmp/excludes"
 git cat-file --batch-check='%(objecttype) %(objectname)' | awk '$1=="commit"||$1=="tag"{print "^"$2}' > "$tmp/known"
-` + worktreeFuncs + `
+` + worktreeFuncs + ownTagsFunc + `
 emu_worktrees "$root" "${root%/*}" > "$tmp/worktrees"
 { cat "$tmp/excludes"; emu_nested "$root" "$tmp/worktrees"; } > "$tmp/main.excludes"
 : > "$tmp/nested"
@@ -101,8 +101,9 @@ for h in $(git reflog show --format=%H refs/stash 2>/dev/null || :); do
   git update-ref "refs/heads/` + StashBranchPrefix + `$n" "$h"
   n=$((n+1))
 done
-git for-each-ref --format='%(refname:lstrip=2)' refs/tags | while IFS= read -r name; do
-  h=$(git rev-parse -q --verify "refs/tags/$name^{commit}") || continue
+emu_own_tags "$root/.git" | while IFS= read -r ref; do
+  name=${ref#refs/tags/}
+  h=$(git rev-parse -q --verify "$ref^{commit}") || continue
   if [ -n "$(git for-each-ref --count=1 --contains "$h" refs/heads/)" ]; then continue; fi
   git check-ref-format "refs/heads/emu-tag/$name" || continue
   git update-ref "refs/heads/emu-tag/$name" "$h"

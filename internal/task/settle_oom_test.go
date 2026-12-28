@@ -40,7 +40,7 @@ func TestGuestOOMIsRecordedWithTheEnd(t *testing.T) {
 			}
 		}()
 		rc := 1
-		_ = h.afterSession(tk, repo.Path{Root: f.root}, &driver.RunOptions{GuestOOM: want}, rc, "", tool.Failure{}, nil)
+		_, _ = h.afterSession(tk, repo.Path{Root: f.root}, &driver.RunOptions{GuestOOM: want}, rc, "", tool.Failure{}, nil)
 		stop.Store(true)
 		wg.Wait()
 		if got := f.task(t, name).Status; got.State != workspace.TaskEnded || got.GuestOOM != want {

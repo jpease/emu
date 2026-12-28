@@ -53,6 +53,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   allow_llm = []              # extra hosts for llm, which dev inherits; global, or [repo] for that repo alone
   vm_dir = "/Volumes/Images/emu-vm"   # the macOS VM images (an APFS volume); global only, no default
   quiet = "22:00-07:00"               # scheduled runs (emu schedule) skip their tick in this daily window, which may wrap past midnight; global only; read at each tick
+  cli_match = "keep"                  # emu run does not compare the host's agent CLI version with the session's; default "ask"; global only
   task_notify = true                  # notify (macOS) when a task waits, imports, is refused or ends; global, or [repo], which wins; default false
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
   machine_cap = 2                     # task sessions, schedule ticks and VMs running at once (1-16); global only
@@ -71,10 +72,10 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   write = ["create_comment"]          # queued for emu mcp file
   # issuer, scopes, client_id, auto_budget, unattended_writes = true: optional
 
-  [credential.github]                 # a read-only host credential --net dev sessions use via the key forwarder; global only
+  [credential.github]                 # a read-only host credential, for --net dev sessions of the repos that list it; global only
   host = "api.github.com"
   source = "EMU_GITHUB_READ_TOKEN"    # env-file variable holding the token
-  paths = ["/repos/owner/"]           # default ["/"]; GET and HEAD only
+  paths = ["/repos/owner/"]           # required; GET and HEAD only
   url_env = ["GITHUB_API_URL"]        # set to the forwarder's base URL; token_env gets emu-proxy-held
 
   [[vm_tools]]                  # the golden's pinned guest tool set, root-owned; global only; one table per tool
@@ -114,9 +115,10 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   provider_tools = ["web_search"]      # provider-side tools the key forwarder lets through for this repo
   allow_betas = ["name-2026-01-01"]    # extra anthropic-beta values the key forwarder lets through for this repo
   mcp = ["tracker"]                    # the [mcp_server] tables this repo's sessions get; mcp_dev = true: --net dev too
-  credentials = ["github"]             # narrows the [credential] tables (default all; [] none); credential_paths narrows paths
+  credentials = ["github"]             # the [credential] tables this repo's sessions get (default none); credential_paths narrows paths
   task_net = "dev"                     # the profile the repo's tasks (emu task start) run on; default llm
   task_yolo = false                    # the repo's tasks run the tool without its no-prompt mode; default true
+  task_verify_retries = 1              # sessions a task may resume to fix a failed verify (0 to 5; default 0; needs verify)
   push_remote = "origin"               # the remote emu land --push pushes to (with push_repo; --push is off unless both are set)
   push_repo = "owner/name"             # the GitHub repository (on gh_host) that remote's effective fetch and push URLs must name
   push_allow_ci_changes = true         # emu land --push may push changes to .github/workflows, .github/actions and ci_paths
@@ -129,7 +131,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
 
 env, include, context, base, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image, publish, verify,
 verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
-provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_tools, push_remote,
+provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:
 repo-only; must come before a [repo."PATH".env] table.
 
@@ -202,7 +204,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem), kind)...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
-		settingsItem(p.VMSettings()...), settingsItem(p.LinuxSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.TaskSettings(dir)...),
+		settingsItem(p.VMSettings()...), settingsItem(p.LinuxSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
 		settingsItem(p.TaskNotifySetting(dir, runtime.GOOS)),
 		settingsItem(p.UnattendedSetting(dir)...))
 }

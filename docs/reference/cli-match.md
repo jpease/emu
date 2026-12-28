@@ -30,8 +30,9 @@ claude version mismatch
   2) Use 2.1.334 and don't ask again about 2.1.352
   3) Use 2.1.352 (not tested by emu). First rebuilds
      the container image: a few minutes.
+  4) Use 2.1.334 and never ask about host versions
 
-Choose [1/2/3]:
+Choose [1/2/3/4]:
 ```
 
 - **1** runs the session on the version shown.
@@ -39,6 +40,12 @@ Choose [1/2/3]:
   again.
 - **3** builds the host's version into the artifact this session runs, then starts the session on it
   ([When a match is refused](#when-a-match-is-refused)).
+- **4** keeps the version and writes `cli_match = "keep"` into `policy.toml`. When emu cannot edit the file, it prints
+  the line to add and starts the session.
+
+With `cli_match = "keep"` in the [policy file](policy-file.md#global-only-keys), `emu run` neither runs the host's CLI
+nor asks or warns about its version, for every tool and repo. An override you already have stays in use, and a stale
+image or golden is still offered its rebuild. The default is `"ask"`.
 
 emu has not tested the host's version. The key forwarder refuses an `anthropic-beta` header it has not reviewed, so a
 newer claude can fail at its first request. omp's settings overlay (`image/omp-settings.yml`) is written for one omp
@@ -47,7 +54,7 @@ version. If a matched version fails, undo it with [`emu pins reset`](#undoing-a-
 | Situation | Result |
 |---|---|
 | No terminal, `--no-input`, or a trial golden (`--golden NAME`) | A warning on stderr only. |
-| Versions equal; no such command on the host; the command on `PATH` lives inside the repo (emu never runs a repo's own files); you chose "stop asking" for that host version (this also silences scheduled runs) | Nothing. |
+| Versions equal; no such command on the host; the command on `PATH` lives inside the repo (emu never runs a repo's own files); you chose "stop asking" for that host version (this also silences scheduled runs); `cli_match = "keep"` | Nothing. |
 | `emu task` sessions and the `emu doctor --task REPO --hooks` trial session | Never checked; they run what the artifact holds. |
 
 The check runs `<tool> --version` in an empty temporary directory that is also its HOME, with only `PATH` in its

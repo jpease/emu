@@ -20,8 +20,8 @@ reach it only when you name them, and credential files from your home are refuse
 
 The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote. On the
 container and macOS VM routes, a per-session key forwarder holds API keys outside the session. A login made inside a
-session stays in that repo's HOME. A `[credential]` table lets `--net dev` sessions use a host token, read-only,
-without holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
+session stays in that repo's HOME. A `[credential]` table lets the `--net dev` sessions of the repos that list it use a
+host token, read-only, without holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
 [Where keys and logins live](reference/session-contents.md#no-credentials).
 
 ### Per-repo state
@@ -128,7 +128,7 @@ CI. One reason is the licence. The other is that a `dev` session can send any fi
 
 ### Submodules and Git LFS
 
-A session clones commits only. Submodule contents do not arrive. Git LFS files have their content only when your repo
+A session clones commits and the tags on them. Submodule contents do not arrive. Git LFS files have their content only when your repo
 has their objects. [Details](reference/session-contents.md#submodules-and-git-lfs).
 
 ### What the allowlist does not stop
@@ -139,7 +139,7 @@ the provider's own servers do for a request.
 A `CONNECT` names only the host, so emu cannot see the HTTP `Host` inside the tunnel. When a shared CDN serves an
 allowlisted name, the CDN decides what to do with a request whose `Host` differs. This is not tested against any CDN.
 
-The host passes no GitHub or registry credentials to a session, apart from any `[credential]` table you declare. But a
+The host passes no GitHub or registry credentials to a session, apart from any `[credential]` table the repo lists. But a
 prompt-injected agent can use a token supplied in the content it reads to:
 
 - push the repo to github.com;

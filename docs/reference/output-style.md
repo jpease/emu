@@ -88,12 +88,13 @@ omp version mismatch
   2) Use 19.4.1 and don't ask again about 19.8.10
   3) Use 19.8.10 (not tested by emu). First rebuilds
      the macOS image that all macOS VM sessions on this host use: an hour or more.
+  4) Use 19.4.1 and never ask about host versions
 
-Choose [1/2/3]:
+Choose [1/2/3/4]:
 ```
 
-  Each option reads as its outcome, the default is marked, the slow or costly one comes last with its cost, and anything
-  emu has not tested says so.
+  Each option reads as its outcome, the default is marked, the slow or costly one comes after the quick ones with its
+  cost, an answer that changes the policy file comes last, and anything emu has not tested says so.
 
 ## Colour
 

@@ -16,7 +16,8 @@ Contents:
 ## Shell completion
 
 `emu completion zsh|fish` prints a static completion script offering exactly the commands, flags and values `emu`
-accepts. It never queries Docker at Tab time. Regenerate it after upgrading `emu`:
+accepts. The [advanced commands](commands.md#advanced-commands) are a group of their own in zsh and start with
+`advanced:` in fish. It never queries Docker at Tab time. Regenerate it after upgrading `emu`:
 
 ```sh
 emu completion zsh > ~/.zfunc/_emu                        # ~/.zfunc must be in fpath before compinit

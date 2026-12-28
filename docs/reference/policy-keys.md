@@ -23,7 +23,7 @@ How to read the tables:
 - **Default** applies when nothing sets the key. `none` means no effect.
 - A table-valued key has a row per sub-key, `KEY.SUBKEY`.
 - [`emu policy show`](policy-file.md#checking-the-result-emu-policy-show) lists each setting by key name with its
-  source; `env` pairs as `env.NAME`, each enabled `mcp_server` as `mcp`, each `[credential]` as `credential`.
+  source; `env` pairs as `env.NAME`, each enabled `mcp_server` as `mcp`, each `[credential]` the repo gets as `credential`.
 
 ## Session limits
 
@@ -96,6 +96,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 
 | Key | Type | Default | Scope | What it does | Details |
 |---|---|---|---|---|---|
+| `cli_match` | string | `ask` | global | `keep` stops `emu run` from comparing the host's agent CLI version with the session's. | [What emu run asks](cli-match.md#what-emu-run-asks) |
 | `image` | string | none (the base image) | repo | Image extension (`emu build NAME`) for container sessions. | [Image extensions](images.md#image-extensions) |
 
 ## Tasks and lead agents
@@ -104,6 +105,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 |---|---|---|---|---|---|
 | `task_net` | string | `llm` | repo | Task egress profile (`llm` or `dev`); `net` does not apply. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_yolo` | bool | `true` | repo | Tasks run in no-prompt mode; no caller can set it. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
+| `task_verify_retries` | integer (0-5) | `0` | repo | Sessions a task may resume to fix a failed `verify`; needs `verify`. | [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back) |
 | `task_tools` | table of lists (`[repo."PATH".task_tools]`, `TOOL = ["model"]`) | none | repo | Tools and models a task start may pick; none without it. `[]` means the default model. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_notify` | bool | `false` | both | macOS notification when a task waits, imports, is refused or ends. | [Notifications](delegated-tasks.md#notifications) |
 | `machine_cap` | integer (1-16) | `2` | global | Concurrent task sessions, ticks and VMs. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
@@ -129,16 +131,16 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `mcp_server.scopes` | list of strings | the server's challenge scope, else none | global | The OAuth scopes `emu mcp login` asks for; at most 32 scope tokens. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 | `mcp_server.unattended_writes` | bool | `false` | global | Lets `emu mcp file --yes` file this server's queued calls without a terminal. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 | `mcp_server.client_id` | string | none | global | A pre-registered OAuth client ID for the login. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `credential` | table of tables (`[credential.NAME]`) | none | global | Host credential for one HTTPS host, used by `--net dev` sessions without holding the token; at most 8. | [Credentials](logging-in.md#host-credentials-credential) |
+| `credential` | table of tables (`[credential.NAME]`) | none | global | Host credential for one HTTPS host, used without holding the token by the `--net dev` sessions of repos that list it in `credentials`; at most 8. | [Credentials](logging-in.md#host-credentials-credential) |
 | `credential.host` | string | none (required) | global | The one exact host the forwarder sends to; not a provider's API host. | [Credentials](logging-in.md#host-credentials-credential) |
 | `credential.source` | string | none (required) | global | The env-file variable that holds the value; not a provider key. | [Credentials](logging-in.md#host-credentials-credential) |
 | `credential.header` | string | `Authorization` | global | The header that carries the value. | [Credentials](logging-in.md#host-credentials-credential) |
 | `credential.scheme` | string | `Bearer ` for `Authorization`, else empty | global | The value's prefix in `header`. | [Credentials](logging-in.md#host-credentials-credential) |
-| `credential.paths` | list of strings | `["/"]` | global | Path prefixes (ending in `/`) or exact paths the forwarder sends; `GET` and `HEAD` only. | [Credentials](logging-in.md#host-credentials-credential) |
+| `credential.paths` | list of strings | none (required) | global | Path prefixes (ending in `/`) or exact paths the forwarder sends; `GET` and `HEAD` only. | [Credentials](logging-in.md#host-credentials-credential) |
 | `credential.headers` | list of strings | none | global | Client headers forwarded beyond the built-in read set. | [Credentials](logging-in.md#host-credentials-credential) |
 | `credential.url_env` | list of strings | none (at least one) | global | Session variables set to the forwarder's base URL. | [Credentials](logging-in.md#host-credentials-credential) |
 | `credential.token_env` | list of strings | none | global | Session variables set to the placeholder `emu-proxy-held`. | [Credentials](logging-in.md#host-credentials-credential) |
-| `credentials` | list of strings | every `[credential]` table | repo | Subset of credentials the repo gets; `[]` for none. | [Credentials](logging-in.md#host-credentials-credential) |
+| `credentials` | list of strings | none | repo | The `[credential]` tables the repo's sessions get. | [Credentials](logging-in.md#host-credentials-credential) |
 | `credential_paths` | table of lists (`[repo."PATH".credential_paths]`, `NAME = ["/path/"]`) | the table's own `paths` | repo | Narrower paths, each equal to or under the table's. | [Credentials](logging-in.md#host-credentials-credential) |
 
 ## VM and Linux route

@@ -197,6 +197,18 @@ func TestEmuVerifyAddsTheIncludePathsAndTheBase(t *testing.T) {
 	}
 }
 
+// The clone gets the host's tags, as the import's run does, and none the agent made.
+func TestEmuVerifyHasTheHostsTags(t *testing.T) {
+	f := newVerifyFixture(t, `echo "tags=$(git tag | tr '\n' ' ')"; git describe`, nil)
+	f.git(t, "-C", f.repo, "tag", "-a", "-m", "first", "v1")
+	tag := f.git(t, "-C", f.repo, "rev-parse", "refs/tags/v1")
+	writeFile(t, filepath.Join(f.repo, ".git", "emu-host-tags"), tag+" refs/tags/v1\n", 0o644)
+	f.git(t, "-C", f.repo, "tag", "mine")
+	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "\ntags=v1 \nv1\n") {
+		t.Errorf("rc %d, want the host's v1 alone\n%s", rc, out)
+	}
+}
+
 // One run at a time: a lock held by a live process refuses with 125 (could not start); one left by a process that is
 // gone is taken over.
 func TestEmuVerifyRunsOneAtATime(t *testing.T) {

@@ -8,12 +8,44 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/testinstance"
 )
+
+// A verify run's HOME is an anonymous volume, removed with the container (#476): the agent user owns it, the entrypoint
+// seeds rustup in it, and 1.25 GiB fit in it with 1 GiB of memory. The command prints the volume's directory on the
+// engine's disk, which names it.
+func TestContainerVerifyHomeIsAThrowawayVolume(t *testing.T) {
+	needContainerRoute(t)
+	repo := newRepo(t, "go.mod")
+	// No single quote: the command goes into a TOML literal string.
+	check := `set -e; test -O "$HOME"; cargo --version >/dev/null; test -d "$RUSTUP_HOME/toolchains"; ` +
+		`head -c 1342177280 /dev/zero > "$HOME/fill"; echo "filled=$(stat -c %s "$HOME/fill")"; ` +
+		`grep " /home/agent " /proc/self/mountinfo`
+	cfg := t.TempDir()
+	policy := fmt.Sprintf("[repo.%q]\nmem = \"1g\"\nverify = '%s'\n", repo, check)
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMU_CONFIG", cfg)
+
+	r := run(t, repo, "verify", "--json") // the text report leaves out a passing run's output
+	if r.rc != 0 || !strings.Contains(r.out, "filled=1342177280") {
+		t.Fatalf("a verify run that writes 1.25 GiB into HOME did not pass (%d)\n%s", r.rc, r.out)
+	}
+	m := regexp.MustCompile(`/volumes/([0-9a-f]{64})/_data /home/agent `).FindStringSubmatch(r.out)
+	if m == nil {
+		t.Fatalf("HOME is not an anonymous volume\n%s", r.out)
+	}
+	left, err := exec.Command("docker", "volume", "ls", "--quiet", "--filter", "name="+m[1]).Output()
+	if err != nil || strings.TrimSpace(string(left)) != "" {
+		t.Errorf("the run's HOME volume is still there: %q, %v", left, err)
+	}
+}
 
 // verifyNetworks are the names of the verify runs' networks the tests' instance has.
 func verifyNetworks() (string, error) {

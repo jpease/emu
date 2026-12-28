@@ -219,9 +219,45 @@ func (s SeedSource) Tips() []string {
 	return refs
 }
 
-// MakeBundle writes src's history from repo to path: its Tips.
+// Tag is a tag of the host repo: its full ref name, and the object it names (an annotated tag's own object).
+type Tag struct{ Object, Ref string }
+
+// TagsMergedInto are the tags `git tag --merged` reports for tips: those naming a commit in the tips' history. They add
+// no commit to a bundle of tips. A tag on another branch is not among them (#470, DECISIONS D-008).
+func TagsMergedInto(ctx context.Context, repo string, tips []string) ([]Tag, error) {
+	args := []string{"for-each-ref", "--format=%(objectname) %(refname)"}
+	for _, t := range tips {
+		args = append(args, "--merged="+t)
+	}
+	out, err := Git(ctx, repo, append(args, "refs/tags")...)
+	if err != nil {
+		return nil, sys.Errorf("cannot list the tags of %s: %v", repo, err)
+	}
+	var tags []Tag
+	for l := range strings.Lines(out) {
+		obj, ref, _ := strings.Cut(strings.TrimSuffix(l, "\n"), " ")
+		tags = append(tags, Tag{obj, ref})
+	}
+	return tags, nil
+}
+
+// MakeBundle writes src's history from repo to path: its Tips and the tags merged into them. git reads the refs from
+// stdin, since a repo can have more tags than an argument list holds.
 func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) error {
-	mk := sys.CmdContext(ctx, "git", append([]string{"-C", repo, "bundle", "create", path}, src.Tips()...)...)
+	tips := src.Tips()
+	tags, err := TagsMergedInto(ctx, repo, tips)
+	if err != nil {
+		return err
+	}
+	var refs strings.Builder
+	for _, t := range tips {
+		refs.WriteString(t + "\n")
+	}
+	for _, t := range tags {
+		refs.WriteString(t.Ref + "\n")
+	}
+	mk := sys.CmdContext(ctx, "git", "-C", repo, "bundle", "create", path, "--stdin")
+	mk.Stdin = strings.NewReader(refs.String())
 	mk.Stderr = os.Stderr
 	if sys.RunCmd(ctx, mk) != nil {
 		return sys.Errorf("git bundle failed")

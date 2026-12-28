@@ -184,6 +184,29 @@ func (r VerifyResult) state() string {
 	return "passed"
 }
 
+// Outcome says how a flagged run ended, after its command's name, in text for the agent.
+func (d VerifyDoc) Outcome() string {
+	switch {
+	case d.TimedOut:
+		return "ran into its time limit"
+	case d.Exit != nil && *d.Exit != 0:
+		return fmt.Sprintf("exited %d", *d.Exit)
+	}
+	return "exited 0, but its test report shows a failure the base's does not"
+}
+
+// NotTheAgents says why a flagged run is not for the agent to fix: the command never started, or dependency fetches
+// failed. "" for any other.
+func (d VerifyDoc) NotTheAgents() string {
+	switch {
+	case d.State == "could_not_start":
+		return "verify could not start"
+	case d.FetchErrors > 0:
+		return "dependency fetches failed during verify"
+	}
+	return ""
+}
+
 // hint is the one line shown with a command that exited 126 or 127: those statuses usually mean a program the command
 // calls is missing or not executable, but any command can exit with them, so this is advice and the result is still
 // failed. "" for any other result, and for a manual run, which is the reproduction the hint points at.
@@ -286,6 +309,9 @@ type Verification struct {
 	ScratchRepo func() (string, error) // makes the empty directory emu land's combined verify builds its throwaway repo in; nil is a directory in os.TempDir
 	Push        bool                   // the repo's policy sets push_remote and push_repo: the land step offered is emu land --push
 	Task        string                 // import only: the task whose workspace this is, for the --task of the commands the report prints; "" for the repo's own
+	// Resume is the command that resumes the workspace's latest conversation on text, "" when there is none to resume;
+	// import of the repo's own workspace only.
+	Resume func(text string) string
 
 	// The inputs a session of the repo gets from host policy, as the policy states them (so emu review and emu import
 	// agree on Key without the host checks below):
@@ -446,7 +472,7 @@ func VerifyStore(stateDir string, slug repopkg.Slug) string {
 }
 
 // notConfigured is why a branch is not verified when the policy sets no verify command.
-const notConfigured = "no verify command: the repo's [repo] table in policy.toml sets no verify key (emu policy show --help)"
+const notConfigured = "no verify command: the repo's [repo] table in policy.toml sets no verify key (emu verify --suggest proposes one)"
 
 // loadVerifyResults reads a results file, by commit; a missing file is none.
 func loadVerifyResults(path string) (map[string]VerifyResult, error) {
@@ -525,7 +551,7 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 // verifyText is import's verify summary: one block per branch, or one line when the policy sets no command.
 func verifyText(heads []head, rs []VerifyResult, kept []bool, v Verification) string {
 	if v.Command == "" {
-		return "verify not run on any branch: no verify key in policy.toml's [repo] table\n"
+		return "verify not run on any branch: no verify key in policy.toml's [repo] table\n" + sys.TryLine("emu verify --suggest") + "\n"
 	}
 	var b strings.Builder
 	reach := "network: emu's registry proxy only"
@@ -544,7 +570,39 @@ func verifyText(heads []head, rs []VerifyResult, kept []bool, v Verification) st
 			b.WriteString("     (kept from an earlier import of this commit)\n")
 		}
 	}
+	b.WriteString(resumeLine(heads, rs, v))
 	return b.String()
+}
+
+// resumeLine names the command that sends the first flagged result back to the agent; "" when nothing is flagged, a
+// flag is not the agent's to fix, or there is no conversation to resume. The agent runs emu-verify for the output, so
+// the command holds no session text but the branch's name.
+func resumeLine(heads []head, rs []VerifyResult, v Verification) string {
+	if v.Resume == nil {
+		return ""
+	}
+	text := ""
+	for i := range rs {
+		if !rs[i].Flags() {
+			continue
+		}
+		d := verifyDoc(&rs[i])
+		if d.NotTheAgents() != "" {
+			return ""
+		}
+		if text == "" {
+			text = fmt.Sprintf("The import gate failed on your branch %s: `%s` %s. Run $EMU_CONTEXT/emu-verify to see the failure, fix it and commit.",
+				sys.SanitizeLine(heads[i].branch), sys.SanitizeLine(v.Command), d.Outcome())
+		}
+	}
+	if text == "" {
+		return ""
+	}
+	command := v.Resume(text)
+	if command == "" {
+		return ""
+	}
+	return "to send the failure back to the agent:\n" + sys.TryLine(command) + "\n"
 }
 
 // withVerify gives each head the result review shows for its tip: the stored run of v's command on exactly that

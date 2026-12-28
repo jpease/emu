@@ -114,13 +114,15 @@ type policySettings struct {
 	MCPDev  *bool                          `toml:"mcp_dev"`  // also for --net dev sessions
 	MCPPins map[string]map[string][]string `toml:"mcp_pins"` // per server: argument name -> allowed values
 
-	// Credentials narrows the [credential] tables to a subset ([] for none); CredentialPaths narrows one's paths
+	// Credentials lists the [credential] tables the repo's sessions get; CredentialPaths narrows one's paths
 	// (policy_credential.go).
 	Credentials     *[]string           `toml:"credentials"`
 	CredentialPaths map[string][]string `toml:"credential_paths"`
 
 	TaskNet  *string `toml:"task_net"`  // the profile the repo's tasks start on (policy_task.go)
 	TaskYolo *bool   `toml:"task_yolo"` // whether the repo's tasks run the tool's no-prompt mode (policy_task.go)
+	// TaskVerifyRetries is how many sessions a task's runner may resume on a failed verify (policy_task.go).
+	TaskVerifyRetries *int `toml:"task_verify_retries"`
 	// TaskTools lists, per tool, the models a task of the repo may pick with emu task start --tool/--model (policy_task.go);
 	// any so a value that is not a table of lists is an error, not an empty table.
 	TaskTools any `toml:"task_tools"`
@@ -142,7 +144,7 @@ func repoOnlyKeys(s policySettings) []string {
 		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil},
 		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
 		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
-		{"task_yolo", s.TaskYolo != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
+		{"task_yolo", s.TaskYolo != nil}, {"task_verify_retries", s.TaskVerifyRetries != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
 		{"push_allow_ci_changes", s.PushAllowCI != nil}, {"ci_paths", s.CIPaths != nil}} {
 		if k.set {
 			out = append(out, k.name)
@@ -160,6 +162,7 @@ type policyDoc struct {
 	vmDoc
 	VMDir      *string                   `toml:"vm_dir"`
 	Quiet      *string                   `toml:"quiet"`
+	CLIMatch   *string                   `toml:"cli_match"`
 	GHHost     *string                   `toml:"gh_host"`
 	HomeSeed   []homeSeedDoc             `toml:"home_seed"`
 	MCPServer  map[string]mcpServerDoc   `toml:"mcp_server"`
@@ -183,6 +186,10 @@ type Policy struct {
 	LinuxVMMem sys.Mem
 	// Quiet is the daily window in which scheduled runs skip their tick; global only, as one host runs them all.
 	Quiet sys.QuietWindow
+	// KeepCLIs is cli_match = "keep": emu run does not compare the host's agent CLI with the session's. Global only, as
+	// a match serves every repo (policy_climatch.go).
+	KeepCLIs    bool
+	cliMatchSet bool // the file sets cli_match
 	// GHHost is the GitHub host the host's gh is pinned to; "" is github.com. Global only (policy_issues.go).
 	GHHost string
 	// VMRuntimes are the simulator runtimes the golden carries, "27.2" (iOS) or "watchOS 27.2"; none: the host's newest ready iOS one.
@@ -192,8 +199,7 @@ type Policy struct {
 	HomeSeed []homeseed.Entry
 	// MCPServers are the [mcp_server.NAME] tables by name; a repo's mcp key picks from them (MCP).
 	MCPServers map[string]MCPServer
-	// credentials are the [credential.NAME] tables by name; every repo gets them unless its table narrows them
-	// (Credentials).
+	// credentials are the [credential.NAME] tables by name; a repo gets those its credentials key lists (Credentials).
 	credentials map[string]driver.Credential
 	machineCap  int // machine_cap; 0: unset (policy_task.go)
 }
@@ -239,10 +245,11 @@ type settings struct {
 	mcp           []string                       // mcp: server names, checked against [mcp_server] tables
 	mcpDev        bool                           // mcp_dev
 	mcpPins       map[string]map[string][]string // mcp_pins
-	creds         []string                       // credentials; nil: not set, every [credential] table
+	creds         []string                       // credentials; nil: not set
 	credPaths     map[string][]string            // credential_paths
 	taskNet       *proxy.NetProfile              // task_net; nil: llm
 	taskYolo      *bool                          // task_yolo; nil: true
+	taskRetries   int                            // task_verify_retries, checked
 	taskNotify    *bool                          // task_notify; nil: not set at this level
 	taskTools     map[string][]string            // task_tools, checked; nil: unset
 	allowLLM      []proxy.Host                   // a [repo] table's allow_llm, checked (D-182); the global one is Policy.AllowLLM
@@ -372,6 +379,7 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 	}
 	errs = append(append(append(errs, p.parseVM(name, doc.vmDoc)...), p.parseHomeSeed(name, doc.HomeSeed)...), p.parseQuiet(name, doc.Quiet)...)
 	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
+	errs = append(errs, p.parseCLIMatch(name, doc.CLIMatch)...)
 	errs = append(errs, p.parseMachineCap(name, doc.MachineCap)...)
 	errs = append(errs, p.parseMCPServers(name, doc.MCPServer)...)
 	errs = append(append(errs, p.parseCredentials(name, doc.Credential)...), p.checkRepoNames(name, concerns)...)
@@ -548,6 +556,7 @@ func resolveRepoOnly(s policySettings, r *settings, check func(key string, err e
 	resolveCredentialRepo(s, r, check)
 	r.taskNet = resolveTaskNet(s.TaskNet, check)
 	r.taskYolo = s.TaskYolo
+	r.taskRetries = resolveTaskVerifyRetries(s.TaskVerifyRetries, s.Verify != nil, check)
 	r.taskNotify = s.TaskNotify
 	r.taskTools = resolveTaskTools(s.TaskTools, check)
 	resolvePush(s, r, check)

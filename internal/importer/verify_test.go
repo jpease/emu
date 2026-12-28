@@ -189,10 +189,43 @@ func TestImportBundleVerify(t *testing.T) {
 	}
 }
 
+// A failed gate on the repo's own workspace names the command that resumes the agent with the failure. One that passed,
+// that could not start or whose dependency fetches failed, and a workspace with no conversation, name none.
+func TestImportNamesTheResumeCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		f          *fakeVerifier
+		none       bool
+	}{
+		{"failing", "`just check-repo` exited 2. Run $EMU_CONTEXT/emu-verify", &fakeVerifier{exit: 2}, false},
+		{"timed out", "`just check-repo` ran into its time limit. ", &fakeVerifier{exit: 137, timedOut: true}, false},
+		{"passing", "", &fakeVerifier{}, false},
+		{"could not start", "", &fakeVerifier{exit: 125, notStarted: true}, false},
+		{"registry failure", "", &fakeVerifier{exit: 1, fetchErrs: 1}, false},
+		{"no conversation", "", &fakeVerifier{exit: 2}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, _, bundle, _ := agentWork(t)
+			v := verification(t, tc.f)
+			v.Resume = func(text string) string {
+				if tc.none {
+					return ""
+				}
+				return "emu run claude -- " + text
+			}
+			out := importWith(t, host, bundle, v)
+			if _, line, ok := strings.Cut(out, "  try: emu run claude -- The import gate failed on your branch main: "); ok != (tc.want != "") || !strings.HasPrefix(line, tc.want) {
+				t.Errorf("resume command shown %v, want %q:\n%s", ok, tc.want, out)
+			}
+		})
+	}
+}
+
 // emu import with no verify key says once that nothing was verified, and emu review says it per branch.
 func TestImportBundleVerifyNotConfigured(t *testing.T) {
 	host, _, bundle, _ := agentWork(t)
-	if out := importWith(t, host, bundle, Verification{}); !strings.Contains(out, "verify not run on any branch: no verify key") {
+	if out := importWith(t, host, bundle, Verification{}); !strings.Contains(out, "verify not run on any branch: no verify key") ||
+		!strings.Contains(out, "\n  try: emu verify --suggest\n") {
 		t.Errorf("import does not say verify did not run:\n%s", out)
 	}
 	heads, _ := importedHeads(host, "refs/agent/s")

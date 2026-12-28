@@ -49,6 +49,10 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - A series merges. `--apply` takes a single `--branch`.
   - The control surface asks for one branch per `task_land_request`. While two or more requests are open, it returns `emu land REPO`, which plans the series itself ([below](#landing-what-is-ready)).
 - **Nothing skips it.** `emu land` takes no `--yes` or `--force`, does not ask at a terminal and reads no environment variable for it. `--no-input` does not skip the window. A missing helper refuses: `error: emu-confirm beside emu: ...`. The confirmation is the review a landing needs, so a tip `emu review --branch` never showed may land.
+- **On a Linux host** `emu land` always refuses, since `emu-confirm` is a macOS window. Nothing stands in for it.
+  - The refusal's `try:` line is the merge command `emu review --branch` prints, with hooks, filters and merge drivers off. Read the diff first, then run it yourself.
+  - For a series the line merges each commit in order. With `--new-branch` it makes that branch first.
+  - It always merges, also when you asked for `--apply`. A refused `--push` names no command.
 - **Refusals.** Nothing changes when:
   - the branch is already in the checked-out branch;
   - HEAD is not on a branch;

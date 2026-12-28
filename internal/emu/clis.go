@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/jpease/emu/internal/clipin"
@@ -13,6 +14,7 @@ import (
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	vmdriver "github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/policy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -120,6 +122,10 @@ type cliHook struct {
 	route cliRoute
 	probe func(ctx context.Context, t tool.Tool) (version, bin string)
 	trial bool // --golden NAME: warn only, never build
+	keep  bool // cli_match = "keep": the host's CLI is neither probed nor asked about
+	// policyFile is the policy file's path, for messages, and setKeep sets cli_match = "keep" in it.
+	policyFile string
+	setKeep    func() error
 }
 
 // cliCheck is emu run's agent CLI check, run by runIn for an attended run only: emu task runs and the trial session
@@ -128,7 +134,12 @@ var cliCheck = func(ctx context.Context, c *config.Config, d driver.Driver, o *d
 	if _, ok := clipin.Package(o.Tool); !ok {
 		return nil
 	}
+	p, err := policy.Load(c)
+	if err != nil {
+		return err
+	}
 	h := cliHook{store: clipin.Open(c.HostStateDir), con: sys.StdConsole(), route: cliRouteFor(c, d.Kind(), o),
+		keep: p.KeepCLIs, policyFile: filepath.Join(c.ConfigDir, policy.PolicyFile), setKeep: func() error { return policy.SetKeepCLIs(c) },
 		// Skip the repo and emu's own state and temp directories, where exported workspaces and staged files live.
 		probe: clipin.NewProber(c.HostStateDir, root.String(), c.StateDir, c.TmpDir).HostVersion, trial: o.Golden != ""}
 	return h.run(ctx, o.Tool)
@@ -139,13 +150,14 @@ const (
 	keepPin = iota
 	keepQuiet
 	matchHost
+	neverAsk
 )
 
 // run checks t: it says what the store dropped or suspended, offers to rebuild the route's artifact when it is behind
-// the active pins, then compares the host's t with the version the session runs and, when they differ, asks whether to
-// keep it, keep it and stop asking for that host version, or match the host. Without a terminal, with --no-input or
-// with a trial golden it only warns. After a refused or failed match it says why and asks whether to go on with the
-// version the session had; anything but yes stops the run.
+// the active pins, then, unless h.keep, compares the host's t with the version the session runs and, when they differ,
+// asks whether to keep it, keep it and stop asking for that host version, match the host, or never ask again. Without a
+// terminal, with --no-input or with a trial golden it only warns. After a refused or failed match it says why and asks
+// whether to go on with the version the session had; anything but yes stops the run.
 func (h cliHook) run(ctx context.Context, t tool.Tool) error {
 	st, active, err := h.load()
 	if err != nil {
@@ -155,6 +167,9 @@ func (h cliHook) run(ctx context.Context, t tool.Tool) error {
 	rebuilt, err := h.offerRebuild(ctx, active, canAsk)
 	if err != nil {
 		return err
+	}
+	if h.keep {
+		return nil
 	}
 	runs := h.route.runs(t, active, rebuilt)
 	host, bin := h.probe(ctx, t)
@@ -229,6 +244,12 @@ func (h cliHook) answer(ctx context.Context, choice int, t tool.Tool, host, runs
 			return err
 		}
 		sys.Say(h.con.Out, sys.StepLine, "running %s %s; emu will not ask about %s %s again\n  %s %s asks again", t, runs, t, host, clipin.ResetCommand, t)
+	case neverAsk:
+		if err := h.setKeep(); err != nil {
+			sys.Say(h.con.Out, sys.WarnLine, "cli_match is not set: %v; running %s %s\n  fix: add %s at the top of %s", err, t, runs, policy.KeepCLIsLine, h.policyFile)
+			return nil
+		}
+		sys.Say(h.con.Out, sys.StepLine, "running %s %s; emu will not ask about host versions again\n  %s in %s; remove it to be asked", t, runs, policy.KeepCLIsLine, h.policyFile)
 	case matchHost:
 		if err := h.route.match(ctx, t, host); err != nil {
 			var me clipin.MatchError
@@ -297,9 +318,9 @@ func pinsNamed(a clipin.Active) string {
 	return "emu's pins"
 }
 
-// ask puts the three-way question and reads one line: 2 keeps and stops asking, 3 matches, anything else (an empty
-// line, end of input) keeps the version the session runs. It says which of the two versions emu has tested: its own
-// pin, and no other.
+// ask puts the question and reads one line: 2 keeps and stops asking for this host version, 3 matches, 4 keeps and
+// never asks again, anything else (an empty line, end of input) keeps the version the session runs. It says which of
+// the two versions emu has tested: its own pin, and no other.
 func (h cliHook) ask(t tool.Tool, host, runs, bin string, active clipin.Active) (int, error) {
 	m, err := clipin.ParseManifest(active.Embedded.Package)
 	if err != nil {
@@ -319,8 +340,8 @@ func (h cliHook) ask(t tool.Tool, host, runs, bin string, active clipin.Active) 
 	}
 	width := max(len(host), len(runs))
 	h.say("%s version mismatch\n\n  This host:     %-*s  (%s)\n  This session:  %-*s  (%s)\n\n", t, width, host, bin, width, runs, ran)
-	h.say("  1) Use %s (default)\n  2) Use %s and don't ask again about %s\n  3) Use %s%s. First rebuilds\n     %s.\n\nChoose [1/2/3]: ",
-		runs, runs, host, host, untested, h.route.cost)
+	h.say("  1) Use %s (default)\n  2) Use %s and don't ask again about %s\n  3) Use %s%s. First rebuilds\n     %s.\n  4) Use %s and never ask about host versions\n\nChoose [1/2/3/4]: ",
+		runs, runs, host, host, untested, h.route.cost, runs)
 	line, err := readLine(h.con.In)
 	if err != nil {
 		return keepPin, nil
@@ -330,6 +351,8 @@ func (h cliHook) ask(t tool.Tool, host, runs, bin string, active clipin.Active) 
 		return keepQuiet, nil
 	case "3":
 		return matchHost, nil
+	case "4":
+		return neverAsk, nil
 	}
 	return keepPin, nil
 }

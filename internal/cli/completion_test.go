@@ -24,6 +24,7 @@ var miniRoot = commandSpec{name: "emu", sub: []commandSpec{
 		{name: "one", summary: "first", operands: []valueHint{text("N")}},
 		{name: "two", summary: "second"},
 	}},
+	{name: "adv", summary: "rare", advanced: true},
 }}
 
 const miniZsh = `#compdef emu
@@ -43,11 +44,18 @@ _emu() {
         'go:it'\''s a go'
         'grp:group'
       )
-      _describe -t commands 'emu command' commands ;;
+      local -a advanced=(
+        'adv:rare'
+      )
+      local ret=1
+      _describe -t commands 'emu command' commands && ret=0
+      _describe -t advanced-commands 'emu advanced command' advanced && ret=0
+      return ret ;;
     args)
       case $line[1] in
         go) _emu_go ;;
         grp) _emu_grp ;;
+        adv) _emu_adv ;;
       esac ;;
   esac
 }
@@ -97,6 +105,11 @@ _emu_grp_two() {
     '(- *)'{-h,--help}'[print usage]'
 }
 
+_emu_adv() {
+  _arguments \
+    '(- *)'{-h,--help}'[print usage]'
+}
+
 
 if [ "$funcstack[1]" = "_emu" ]; then
   _emu "$@"
@@ -122,6 +135,7 @@ complete -c emu -f
 complete -c emu -n '__fish_use_subcommand' -s h -l help -d 'print usage'
 complete -c emu -n '__fish_use_subcommand' -a 'go' -d 'it\'s a go'
 complete -c emu -n '__fish_use_subcommand' -a 'grp' -d 'group'
+complete -c emu -n '__fish_use_subcommand' -a 'adv' -d 'advanced: rare'
 complete -c emu -n '__emu_at leaf go' -s h -l help -d 'print usage'
 complete -c emu -n '__emu_at leaf go' -l fast -d 'no value'
 complete -c emu -n '__emu_at leaf go' -l size -r -d 'a [size]'
@@ -135,6 +149,7 @@ complete -c emu -n '__emu_at group grp' -a 'one' -d 'first'
 complete -c emu -n '__emu_at group grp' -a 'two' -d 'second'
 complete -c emu -n '__emu_at leaf grp one' -s h -l help -d 'print usage'
 complete -c emu -n '__emu_at leaf grp two' -s h -l help -d 'print usage'
+complete -c emu -n '__emu_at leaf adv' -s h -l help -d 'print usage'
 `
 
 func TestCompletionScript(t *testing.T) {

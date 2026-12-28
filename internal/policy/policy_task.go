@@ -70,6 +70,26 @@ func (p *Policy) TaskYolo(root string) bool {
 	return true
 }
 
+// maxTaskVerifyRetries bounds task_verify_retries: each retry is a whole session and a verify run, with nobody watching.
+const maxTaskVerifyRetries = 5
+
+// resolveTaskVerifyRetries checks the repo-only task_verify_retries key: how many times a task's runner resumes the
+// agent on a failed verify (D-624). Like verify_timeout it needs a verify command. nil is 0, the default.
+func resolveTaskVerifyRetries(v *int, hasVerify bool, check func(key string, err error)) int {
+	switch {
+	case v == nil:
+		return 0
+	case *v < 0 || *v > maxTaskVerifyRetries:
+		check("task_verify_retries", fmt.Errorf("must be 0 to %d, got %d", maxTaskVerifyRetries, *v))
+	case !hasVerify:
+		check("task_verify_retries", errors.New("needs a verify command: set verify in the same [repo] table"))
+	}
+	return *v
+}
+
+// TaskVerifyRetries is how many sessions a task's runner may resume on a failed verify in the repo at root; 0 is none.
+func (p *Policy) TaskVerifyRetries(root string) int { return p.table(root).taskRetries }
+
 // TaskToolNames are the tools the repo at root's task_tools lists, sorted; none when it sets no task_tools.
 func (p *Policy) TaskToolNames(root string) []string {
 	return slices.Sorted(maps.Keys(p.table(root).taskTools))
@@ -96,7 +116,8 @@ func (p *Policy) TaskToolsList(root string) string {
 	return formatTaskTools(p.table(root).taskTools)
 }
 
-// TaskSettings are task_net, task_yolo and machine_cap as `emu policy show` prints them for the repo at root.
+// TaskSettings are task_net, task_yolo, task_verify_retries and machine_cap as `emu policy show` prints them for the
+// repo at root.
 func (p *Policy) TaskSettings(root string) []Effective {
 	t := p.table(root)
 	net := Effective{"task_net", string(proxy.NetLLM), FromDefault}
@@ -107,11 +128,15 @@ func (p *Policy) TaskSettings(root string) []Effective {
 	if t.taskYolo != nil {
 		yolo = Effective{"task_yolo", strconv.FormatBool(*t.taskYolo), FromRepo}
 	}
+	retries := Effective{"task_verify_retries", strconv.Itoa(t.taskRetries), FromDefault}
+	if t.taskRetries != 0 {
+		retries.Source = FromRepo
+	}
 	capSrc := FromDefault
 	if p.machineCap != 0 {
 		capSrc = FromGlobal
 	}
-	out := []Effective{net, yolo, {"machine_cap", strconv.Itoa(p.MachineCap()), capSrc}}
+	out := []Effective{net, yolo, retries, {"machine_cap", strconv.Itoa(p.MachineCap()), capSrc}}
 	if t.taskTools != nil {
 		out = append(out, Effective{"task_tools", formatTaskTools(t.taskTools), FromRepo})
 	}

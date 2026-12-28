@@ -35,8 +35,8 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
   terminal or with `--no-input` (see [Unattended use](../guides/unattended-use.md)). For another repository's workspace
   (see [Workspaces](workspaces.md)) it also discards the HOME, and the question says so.
 - **Agent CLI version:** an attended `emu run` offers to match the host's `<tool> --version` when it differs from the
-  session's; without a terminal it warns. `emu task` never checks. See
-  [Matching the host's agent CLI versions](cli-match.md).
+  session's; without a terminal it warns. The policy key `cli_match = "keep"` turns this off. `emu task` never checks.
+  See [Matching the host's agent CLI versions](cli-match.md).
 - **Stale image or golden:** an attended `emu run` of an agent tool whose image or Linux golden is not built from the
   pins in use offers to rebuild it. Declined, or without a terminal, the session refuses, naming the command. On the
   Linux VM route the rebuild takes many minutes. See [Stale images](images.md#stale-images).
@@ -112,7 +112,8 @@ Docker. An unexpected argument exits 2 with the synopsis and a pointer to `--hel
 
 `emu`, `emu -h` and `emu --help` print a short overview: the daily-loop commands and how to see more.
 
-- `emu help all` prints the full listing.
+- `emu help all` prints the full listing, with the [advanced commands](commands.md#advanced-commands) in a group at its
+  end.
 - `emu help CMD` is `emu CMD --help` (`emu help vm golden` works).
 - `emu --version` is `emu version`.
 - An unknown command prints an error, a one-line usage and, for a close spelling, `did you mean: run?`, then exits 2.

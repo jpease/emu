@@ -68,8 +68,8 @@ func TestShowHandoffOtherwise(t *testing.T) {
 func TestGuideTellsTheAgentToWriteTheHandoffNote(t *testing.T) {
 	t.Parallel()
 	for _, want := range []string{"~/" + ghctx.HandoffName, "at most 16 KiB", "what you finished", "which step needs the host"} {
-		if !strings.Contains(guide.Text, want) {
-			t.Errorf("guide lacks %q", want)
+		if !strings.Contains(guide.Linux, want) || !strings.Contains(guide.MacOS, want) {
+			t.Errorf("a guide lacks %q", want)
 		}
 	}
 	if ghctx.HandoffFile != "/home/agent/"+ghctx.HandoffName {
@@ -78,7 +78,7 @@ func TestGuideTellsTheAgentToWriteTheHandoffNote(t *testing.T) {
 }
 
 // The guide's default caps are the ones emu run applies and emu policy init writes: a number changed there must change
-// the guide.
+// the guide. The macOS guide states no CPU or memory default.
 func TestGuideStatesTheRunDefaults(t *testing.T) {
 	t.Parallel()
 	o, _, err := ScanRunArgs(nil)
@@ -91,14 +91,15 @@ func TestGuideStatesTheRunDefaults(t *testing.T) {
 		t.Fatalf("defaults %v and %v are no longer whole hours and GiB; reword the guide", o.Timeout, mem)
 	}
 	idle := time.Duration(ScheduleIdleTimeout) / time.Minute
-	for _, want := range []string{
-		fmt.Sprintf("%s CPUs", o.CPUs),
-		fmt.Sprintf("%d GiB of memory", int64(mem)/int64(sys.GiB)),
-		fmt.Sprintf("%d hours of wall time", hours),
-		fmt.Sprintf("after %d minutes without output", idle),
-	} {
-		if !strings.Contains(guide.Text, want) {
-			t.Errorf("guide lacks %q", want)
+	both := []string{fmt.Sprintf("%d hours of wall time", hours), fmt.Sprintf("after %d minutes without output", idle)}
+	for _, want := range both {
+		if !strings.Contains(guide.MacOS, want) {
+			t.Errorf("macOS guide lacks %q", want)
+		}
+	}
+	for _, want := range append(both, fmt.Sprintf("%s CPUs", o.CPUs), fmt.Sprintf("%d GiB of memory", int64(mem)/int64(sys.GiB))) {
+		if !strings.Contains(guide.Linux, want) {
+			t.Errorf("Linux guide lacks %q", want)
 		}
 	}
 }

@@ -17,14 +17,14 @@ import (
 const maxCredentials = 8
 
 // credentialDoc is one [credential.NAME] table as written (#242). The table is global only: which hosts the owner's
-// tokens reach is never a repo's choice. A [repo] table can only narrow it: credentials picks a subset,
-// credential_paths narrower paths.
+// tokens reach is never a repo's choice. A [repo] table takes the ones its credentials key lists, and credential_paths
+// can only narrow their paths.
 type credentialDoc struct {
 	Host     *string  `toml:"host"`      // the fixed HTTPS host the forwarder sends to
 	Source   *string  `toml:"source"`    // the env-file variable that holds the value
 	Header   *string  `toml:"header"`    // the header that carries it; default Authorization
 	Scheme   *string  `toml:"scheme"`    // the value's prefix in Header; default "Bearer " for Authorization, else ""
-	Paths    []string `toml:"paths"`     // path prefixes (ending in /) or exact paths; default ["/"]
+	Paths    []string `toml:"paths"`     // path prefixes (ending in /) or exact paths; at least one
 	Headers  []string `toml:"headers"`   // client headers forwarded beyond the built-in set
 	URLEnv   []string `toml:"url_env"`   // session variables set to the base URL; at least one
 	TokenEnv []string `toml:"token_env"` // session variables set to the placeholder
@@ -77,10 +77,10 @@ func resolveCredential(name string, d credentialDoc) (driver.Credential, error) 
 	} else if strings.EqualFold(c.Header, "Authorization") {
 		c.Scheme = "Bearer "
 	}
-	if c.Paths == nil {
-		c.Paths = []string{"/"}
-	}
-	if c.Host != "" {
+	switch {
+	case len(c.Paths) == 0:
+		errs = append(errs, errors.New(`paths: required, the path prefixes the forwarder sends, such as paths = ["/repos/OWNER/"] (["/"] is every path)`))
+	case c.Host != "":
 		errs = append(errs, c.Check())
 	}
 	switch {
@@ -147,7 +147,8 @@ func resolveCredentialRepo(s policySettings, r *settings, check func(key string,
 }
 
 // checkCredentialNames refuses the credentials of the [repo] table at path naming no [credential] table or one twice,
-// and credential_paths for a credential the repo does not get or wider than the table's paths.
+// and credential_paths for a credential a set credentials key leaves out or wider than the table's paths. Without the
+// credentials key the credential_paths have no effect: an error there would stop every repo's runs (D-116).
 func (p *Policy) checkCredentialNames(name, path string) []error {
 	var errs []error
 	r := p.repos[path]
@@ -188,17 +189,13 @@ func narrows(q string, ps []string) bool {
 	return slices.ContainsFunc(ps, func(p string) bool { return q == p || strings.HasSuffix(p, "/") && strings.HasPrefix(q, p) })
 }
 
-// Credentials are the host credentials root's sessions get, by name: every [credential] table, or the repo's
-// credentials subset, with the repo's credential_paths in place of the table's paths. root is the repo's resolved
-// root. Values are not read here (driver.HoldCredentials).
+// Credentials are the host credentials root's sessions get, by name: the [credential] tables the repo's credentials
+// key lists, with the repo's credential_paths in place of a table's paths; none without the key. root is the repo's
+// resolved root. Values are not read here (driver.HoldCredentials).
 func (p *Policy) Credentials(root string) []driver.Credential {
 	t := p.table(root)
-	names := slices.Sorted(maps.Keys(p.credentials))
-	if t.creds != nil {
-		names = slices.Sorted(slices.Values(t.creds))
-	}
-	out := make([]driver.Credential, 0, len(names))
-	for _, n := range names {
+	out := make([]driver.Credential, 0, len(t.creds))
+	for _, n := range slices.Sorted(slices.Values(t.creds)) {
 		c := p.credentials[n]
 		c.Paths = slices.Clone(c.Paths)
 		if ps := t.credPaths[n]; len(ps) > 0 {
@@ -210,20 +207,27 @@ func (p *Policy) Credentials(root string) []driver.Credential {
 }
 
 // credentialEffective lists root's credentials as `emu policy show` prints them, one line each: name, host, paths and
-// the env-file source, from the global table or narrowed by the repo's.
+// the env-file source. A repo without the credentials key gets the line to add when the file declares any credential.
 func (p *Policy) credentialEffective(root string) []Effective {
-	t := p.table(root)
+	if len(p.credentials) == 0 {
+		return nil
+	}
+	t, table, ok := p.repoTable(root)
+	if !ok {
+		table = root
+	}
+	switch {
+	case t.creds == nil:
+		names := slices.Sorted(maps.Keys(p.credentials))
+		return []Effective{{"credentials", fmt.Sprintf("(none; to use them, add credentials = %s to [repo.%q])",
+			PathList("", names, "").Value, table), FromDefault}}
+	case len(t.creds) == 0:
+		return []Effective{{"credentials", "(none)", FromRepo}}
+	}
 	var out []Effective
 	for _, c := range p.Credentials(root) {
-		src := FromGlobal
-		if t.creds != nil || len(t.credPaths[c.Name]) > 0 {
-			src = FromRepo
-		}
 		out = append(out, Effective{"credential", fmt.Sprintf("%s %s %s (from %s; --net dev only)", c.Name, c.Host,
-			strings.Join(c.Paths, " "), c.Source), src})
-	}
-	if t.creds != nil && len(t.creds) == 0 && len(p.credentials) > 0 {
-		out = append(out, Effective{"credentials", "(none)", FromRepo})
+			strings.Join(c.Paths, " "), c.Source), FromRepo})
 	}
 	return out
 }

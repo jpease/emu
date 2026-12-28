@@ -66,6 +66,8 @@ type Host struct {
 	Notify func(title, body string) error
 	// notifyRoot is the repo whose policy a runner's notifications follow; unset outside Runner, which notifies nothing.
 	notifyRoot string
+	// verifyRetries is how many sessions this runner resumed on a failed verify (verifyretry.go).
+	verifyRetries int
 	// What status and result read about a task: the state of each branch imported from its workspace, the import
 	// report of each, the outbox's draft count and the raw handoff note (at most ghctx.MaxHandoffBytes+1 bytes).
 	Branches func(t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error)
@@ -739,7 +741,8 @@ func parseRunnerSlot(args []string) (o RunnerOptions, rest []string, err error) 
 // schedule tick does, imports a clean run's work with no override (rule R8). A refused import leaves the task refused,
 // paused until the owner's emu import --task succeeds; a session that failed, or that emu task cancel stopped, leaves
 // it ended and imports nothing. The workspace stays in every case. A queued task that cancel took off the queue
-// returns before it takes a slot.
+// returns before it takes a slot. An import whose verify fails is followed by a session resumed on the failure, on the
+// same slot, up to the repo's task_verify_retries (verifyRetry, D-624).
 func Runner(h Host, o RunnerOptions) error {
 	r, t, err := h.findTaskIn(o.RepoArg, o.Name)
 	if err != nil {
@@ -774,11 +777,24 @@ func Runner(h Host, o RunnerOptions) error {
 	if err := h.resetFor(t, o); err != nil {
 		return err
 	}
-	return h.runAndImport(ctx, t, root, opts)
+	for {
+		next, err := h.runAndImport(ctx, t, root, opts)
+		if next == nil {
+			return err
+		}
+		h.verifyRetries++
+		t, opts = next.task, next.opts
+		// A cancel that signalled this process while runAndImport still ignored the signal left only its mark.
+		if cur, ok := workspace.FindTask(h.C, t.Parent, t.Name); ok && cur.Slug == t.Slug && cur.Status.Cancel {
+			h.record(t, workspace.TaskStatus{State: workspace.TaskEnded, Detail: cancelledDetail, Cancel: true})
+			return nil
+		}
+	}
 }
 
-// runAndImport runs task t's session on opts and settles the task, importing a clean run (afterSession).
-func (h Host) runAndImport(ctx context.Context, t workspace.Task, root repo.Path, opts *driver.RunOptions) error {
+// runAndImport runs task t's session on opts and settles the task, importing a clean run (afterSession), or returns the
+// session to run next.
+func (h Host) runAndImport(ctx context.Context, t workspace.Task, root repo.Path, opts *driver.RunOptions) (*resumption, error) {
 	// The log sits on the host volume, so it gets one bounded copy of all the session and the import print, as a
 	// schedule tick's does. The runner's own lines go to h.Out beside it, from this goroutine and the capture's.
 	h.Out = &lockedWriter{w: h.Out}
@@ -802,7 +818,8 @@ func (h Host) runAndImport(ctx context.Context, t workspace.Task, root repo.Path
 	}
 	// The session is over: a cancel from here on leaves the runner to its import. Before the import has its objects the
 	// cancel still ends the runner, with nothing imported; after that it only cuts the import's verify run short.
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM, syscall.SIGHUP)
+	ignored := make(chan os.Signal, 1)
+	signal.Notify(ignored, syscall.SIGTERM, syscall.SIGHUP)
 	if err := stopActivity(); err != nil {
 		h.log(t, "could not keep the session's recent activity for emu task status: "+err.Error())
 	}
@@ -816,7 +833,11 @@ func (h Host) runAndImport(ctx context.Context, t workspace.Task, root repo.Path
 		}
 		return err
 	}
-	return h.afterSession(t, root, opts, rc, reason, capture.Failure(), err)
+	next, err := h.afterSession(t, root, opts, rc, reason, capture.Failure(), err)
+	if next != nil {
+		signal.Stop(ignored) // a cancel ends the next session as it ends the first
+	}
+	return next, err
 }
 
 // relay is h.Relay into logged, which it then flushes.
@@ -1068,15 +1089,16 @@ func (h Host) claim(t workspace.Task) (workspace.Task, error) {
 // driver.SessionStartFailed) is marked so that the task can be tried again under its name (TaskStatus.StartFailed,
 // D-231) and records no cause; one that ran and exited non-zero records the provider's cause, and send may continue it
 // (TaskStatus.Resumable, D-280, D-281). A cancel's end keeps its mark, whatever the exit status, and send may continue
-// it too (D-563).
-func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) error {
+// it too (D-563). An imported task whose verify failed may instead go on: the resumption is its next session, and the
+// task is then running, not settled.
+func (h Host) afterSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) (*resumption, error) {
 	return h.settleSession(t, root, opts, rc, reason, failure, err)
 }
 
 // settleSession is afterSession's recording of the task's end.
 // The guest's memory kill (opts.GuestOOM) goes in the same write as the settled state, so a reader never sees the
 // task ended without it.
-func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) error {
+func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOptions, rc int, reason string, failure tool.Failure, err error) (*resumption, error) {
 	oom := ""
 	if opts != nil {
 		oom = opts.GuestOOM
@@ -1088,16 +1110,16 @@ func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOp
 	cur, ok := workspace.FindTask(h.C, t.Parent, t.Name)
 	switch {
 	case !ok || cur.Slug != t.Slug:
-		return sys.Errorf("task %s (workspace %s) was removed while it ran", t.Name, t.Slug)
+		return nil, sys.Errorf("task %s (workspace %s) was removed while it ran", t.Name, t.Slug)
 	case cur.Status.Cancel:
 		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: cancelledDetail, Exit: exitOf(rc, err), Cancel: true})
-		return nil
+		return nil, nil
 	case err != nil:
 		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: "the session did not start: " + err.Error(), StartFailed: true})
-		return err
+		return nil, err
 	case driver.SessionStartFailed(rc):
 		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: fmt.Sprintf("the session did not start (exit status %d)", rc), Exit: &rc, StartFailed: true})
-		return sys.ExitError{Code: rc}
+		return nil, sys.ExitError{Code: rc}
 	case rc != 0:
 		end := workspace.TaskStatus{State: workspace.TaskEnded, Exit: &rc, EndReason: reason}
 		if reason == "" { // a limit of emu's that ended the session is its cause, whatever the tool printed last
@@ -1105,33 +1127,39 @@ func (h Host) settleSession(t workspace.Task, root repo.Path, opts *driver.RunOp
 		}
 		end.Detail = exitedDetail(rc, reason, opts, end)
 		record(end)
-		return sys.ExitError{Code: rc}
+		return nil, sys.ExitError{Code: rc}
 	}
 	return h.settleClean(t, cur, root, rc, oom, record)
 }
 
 // settleClean settles task t, read as cur, after a session that exited 0 and was not cancelled then: it waits for an
 // answer or is imported. Reading the handoff note takes long enough for a cancel to arrive, so the mark is read again
-// after it; one that lands later still is record's to keep.
-func (h Host) settleClean(t, cur workspace.Task, root repo.Path, rc int, oom string, record func(workspace.TaskStatus)) error {
+// after it; one that lands later still is record's to keep. After an import whose verify failed it returns the session
+// to run next instead, when there is one (verifyRetry).
+func (h Host) settleClean(t, cur workspace.Task, root repo.Path, rc int, oom string, record func(workspace.TaskStatus)) (*resumption, error) {
 	waits := h.waits(cur)
 	if after, ok := workspace.FindTask(h.C, t.Parent, t.Name); ok && after.Slug == t.Slug && after.Status.Cancel {
 		record(workspace.TaskStatus{State: workspace.TaskEnded, Detail: cancelledDetail, Exit: &rc, Cancel: true})
-		return nil
+		return nil, nil
 	}
 	if waits {
 		h.wait(cur, rc, oom)
-		return nil
+		return nil, nil
 	}
 	h.log(t, "the session exited 0; importing")
 	if err := h.Import(t); err != nil {
 		record(workspace.TaskStatus{State: workspace.TaskRefused, Detail: err.Error(), Exit: &rc})
 		h.log(t, "the task is paused until the owner imports it")
 		_, _ = fmt.Fprintln(h.Out, sys.TryLine(sys.SanitizeLine("emu import --task "+t.Name.String()+" "+sys.ShellQuote(root.String()))))
-		return err
+		return nil, err
+	}
+	if after, ok := workspace.FindTask(h.C, t.Parent, t.Name); ok && after.Slug == t.Slug {
+		if next := h.verifyRetry(after, root); next != nil {
+			return next, nil
+		}
 	}
 	record(workspace.TaskStatus{State: workspace.TaskImported, Exit: &rc})
-	return nil
+	return nil, nil
 }
 
 // waits reports whether the session that just exited 0 ended its turn to ask: its handoff note, the session's own and

@@ -28,7 +28,7 @@ func TestTaskKeys(t *testing.T) {
 	if p.TaskYolo("/r/app") || !p.TaskYolo("/r/lib") || !p.TaskYolo("/r/none") {
 		t.Errorf("task_yolo app %v, lib %v, no table %v; want false, true, true", p.TaskYolo("/r/app"), p.TaskYolo("/r/lib"), p.TaskYolo("/r/none"))
 	}
-	want := []Effective{{"task_net", "dev", FromRepo}, {"task_yolo", "false", FromRepo}, {"machine_cap", "3", FromGlobal}}
+	want := []Effective{{"task_net", "dev", FromRepo}, {"task_yolo", "false", FromRepo}, {"task_verify_retries", "0", FromDefault}, {"machine_cap", "3", FromGlobal}}
 	if es := p.TaskSettings("/r/app"); !slices.Equal(es, want) {
 		t.Errorf("settings %v, want %v", es, want)
 	}
@@ -44,6 +44,10 @@ func TestTaskKeys(t *testing.T) {
 		{"bad task_net", "[repo.\"/r/app\"]\ntask_net = \"wide\"", "task_net"},
 		{"global task_yolo", "task_yolo = false", "task_yolo: only allowed inside a [repo"},
 		{"bad task_yolo", "[repo.\"/r/app\"]\ntask_yolo = \"yes\"", "task_yolo"},
+		{"global task_verify_retries", "task_verify_retries = 1", "task_verify_retries: only allowed inside a [repo"},
+		{"task_verify_retries without verify", "[repo.\"/r/app\"]\ntask_verify_retries = 1", "task_verify_retries: needs a verify command"},
+		{"negative task_verify_retries", "[repo.\"/r/app\"]\nverify = \"x\"\ntask_verify_retries = -1", "task_verify_retries: must be 0 to 5"},
+		{"many task_verify_retries", "[repo.\"/r/app\"]\nverify = \"x\"\ntask_verify_retries = 6", "task_verify_retries: must be 0 to 5"},
 		{"repo machine_cap", "[repo.\"/r/app\"]\nmachine_cap = 2", "unknown key"},
 		{"zero machine_cap", "machine_cap = 0", "machine_cap: must be 1 to 16"},
 		{"huge machine_cap", "machine_cap = 99", "machine_cap: must be 1 to 16"},
@@ -51,6 +55,20 @@ func TestTaskKeys(t *testing.T) {
 		if _, err := ParsePolicy("p.toml", tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want an error containing %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+// task_verify_retries is 0 unless the repo's table sets it.
+func TestTaskVerifyRetries(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/r/app\"]\nverify = \"just check\"\ntask_verify_retries = 2\n[repo.\"/r/lib\"]\nverify = \"just check\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app, lib := p.TaskVerifyRetries("/r/app"), p.TaskVerifyRetries("/r/lib"); app != 2 || lib != 0 {
+		t.Errorf("app %d, lib %d; want 2 and 0", app, lib)
+	}
+	if es := p.TaskSettings("/r/app"); !slices.Contains(es, Effective{"task_verify_retries", "2", FromRepo}) {
+		t.Errorf("settings %v", es)
 	}
 }
 

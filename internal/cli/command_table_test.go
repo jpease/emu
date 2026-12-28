@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"fmt"
+	"os"
 	"reflect"
 	"regexp"
 	"slices"
@@ -207,6 +209,41 @@ func TestOverviewListsEveryCommand(t *testing.T) {
 		}
 		if !regexp.MustCompile(`(?m)(^  |\| )` + regexp.QuoteMeta(want) + `\b`).MatchString(adminUsage) {
 			t.Errorf("overview does not list %q", want)
+		}
+	}
+}
+
+// emu help all and docs/reference/commands.md list the commands the table marks as advanced under one heading, after
+// the others.
+func TestAdvancedCommandsAreGrouped(t *testing.T) {
+	var advanced []string
+	for _, c := range commandRoot.sub {
+		if c.advanced {
+			advanced = append(advanced, c.name)
+		}
+	}
+	slices.Sort(advanced)
+	if want := []string{"host", "lead", "mcp", "outbox", "schedule", "task"}; !slices.Equal(advanced, want) {
+		t.Fatalf("advanced commands %q, want %q", advanced, want)
+	}
+	doc, err := os.ReadFile("../../docs/reference/commands.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, list := range []struct{ name, text, heading, entry string }{
+		{"emu help all", adminUsage, "\nAdvanced commands", "(?m)(^  |\\| )%s\\b"},
+		{"docs/reference/commands.md", string(doc), "\n## Advanced commands\n", "(?m)^\\| `%s\\b"},
+	} {
+		common, rest, ok := strings.Cut(list.text, list.heading)
+		if !ok {
+			t.Errorf("%s has no %q", list.name, list.heading)
+			continue
+		}
+		for _, c := range commandRoot.sub {
+			entry := regexp.MustCompile(fmt.Sprintf(list.entry, regexp.QuoteMeta(c.name)))
+			if inCommon, inRest := entry.MatchString(common), entry.MatchString(rest); inCommon == c.advanced || inRest != c.advanced {
+				t.Errorf("%s: %s is listed before the heading %v, after it %v; advanced %v", list.name, c.name, inCommon, inRest, c.advanced)
+			}
 		}
 	}
 }

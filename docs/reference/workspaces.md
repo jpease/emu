@@ -93,7 +93,7 @@ A branch's `allowed_actions` follow [Review JSON](review.md#review-json-emu-revi
 
 Unimported work is what `emu import` has not brought back to the host repo:
 
-- commits that no ref of the host repo reaches, on the workspace's branches, tags, stash entries, HEAD and linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`.
+- commits that no ref of the host repo reaches, on the workspace's branches, the tags the agent made or moved, stash entries, HEAD and linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`.
 - a seeded commit the host has since dropped from every ref.
 - uncommitted changes, in the clone or a linked worktree.
 - git repositories nested in the clone or a linked worktree (a test fixture made with `git init`, a scaffolder's output, a cloned dependency).
@@ -112,7 +112,7 @@ A worktree's branches import like any other. On the container and macOS VM route
 
 - each linked worktree's uncommitted work, committed on top of its HEAD to `emu-wip-worktree/<name>` (`<name>` is its directory under `.git/worktrees`), leaving out the same build output and context paths. A clean worktree adds nothing. A detached worktree whose commits no branch holds exports its HEAD there.
 - each stash entry as `emu-stash/<n>`, newest first.
-- each tag whose commit no branch holds as `emu-tag/<name>`.
+- each tag the agent made or moved whose commit no branch holds, as `emu-tag/<name>`.
 
 The clone's own `emu-wip-export` never includes a worktree inside it. These branches are rewritten at every export, so `emu-wip-worktree/*` belongs to emu.
 

@@ -68,10 +68,10 @@ const verifyOutputCap = 8 << 10
 // object store, fetches the one-ref thin bundle of the host repo that arrives on stdin (the ref's commits that are not
 // in the seed; empty when there are none), checks out the imported commit in /work/repo under the branch's
 // name, and runs the command there. $5, the ref the policy base branch is given (repo.BaseRefOf), is set to the commit
-// the seed's base file names when set. What the host's
-// policy adds to the checkout crosses beside the bundle: the include paths as /in/inc.tar, extracted over the checkout
-// as a session's include copy is, and the siblings as read-only mounts. The host's Git LFS objects of the commit's
-// tree cross the same way, as /in/lfs.tar (VerifyLFSTar), set up before the checkout (wsscript.LFSApply) so the
+// the seed's base file names when set, and the host's tags on the seed's history are created from its tags file
+// (importer.VerifySeedTagsFile). What the host's policy adds to the checkout crosses beside the bundle: the include
+// paths as /in/inc.tar, extracted over the checkout as a session's include copy is, and the siblings as read-only
+// mounts. The host's Git LFS objects of the commit's tree cross the same way, as /in/lfs.tar (VerifyLFSTar), set up before the checkout (wsscript.LFSApply) so the
 // checkout gives those files their content. A checkout that is not exactly the commit fails before the command starts.
 //
 // Standard output is the status channel and standard error is the output: the script moves fd 1 to fd 2 and keeps
@@ -96,6 +96,9 @@ echo /seed/objects > .git/objects/info/alternates
 if [ -s /work/emu-verify.bundle ]; then git fetch -q --no-tags /work/emu-verify.bundle "$ref"; fi
 rm -f /work/emu-verify.bundle
 if [ -n "${5:-}" ]; then git update-ref "$5" "$(cat /seed/base)"; fi
+if [ -f /seed/tags ]; then
+  awk '{ print "create " $2 " " $1 }' /seed/tags | git update-ref --stdin || echo "emu: warning: the host's tags are missing from this checkout"
+fi
 if [ -f /in/lfs.tar ]; then LFS_TAR=/in/lfs.tar; fi
 ` + wsscript.LFSApply + `
 git checkout -q -B "$branch" "$commit"

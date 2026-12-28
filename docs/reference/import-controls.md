@@ -20,7 +20,7 @@ Work that is not on a normal branch is kept too:
 | --- | --- |
 | Uncommitted work | `emu-wip-export` |
 | Commits on a detached HEAD or in an unfinished rebase | `emu-detached-head` / `emu-rebasing-head` (the import says so) |
-| Stash entries, and commits only a tag holds | `emu-stash/<n>`, `emu-tag/<name>` |
+| Stash entries, and commits only a tag of the agent's holds | `emu-stash/<n>`, `emu-tag/<name>` |
 | Uncommitted work of a `git worktree` inside the clone | `emu-wip-worktree/<name>` (see [Workspaces](workspaces.md#worktrees-in-a-session)) |
 
 The head branch names are emu's own: commits that only a branch already so named holds move to
@@ -164,6 +164,9 @@ click it). With `--apply` it stages the changes for you to commit and sign inste
 It refuses a moved branch or tip, an unclean host tree, a conflict and a quarantined repo. A killed landing is undone by
 `emu land --abort` or finished by a rerun ([Landing a commit](landing.md#landing-a-commit)).
 
+On a Linux host there is no such window, so `emu land` lands nothing. It refuses with the hooks-off merge command to run
+yourself ([Merging safely](#merging-safely)).
+
 ### Checks on imported commits
 
 emu runs some checks on imported commits, in three places. Some checks it does not run at all.
@@ -202,8 +205,8 @@ regenerated on the host, on the imported SHA.
 ### GitHub access
 
 `api.github.com` stays denied in `--net dev`, and a session has no `gh` and no GitHub token. The one exception to the
-denial is a `[credential]` table you declare for that host: dev sessions then read it through the key forwarder, and
-still hold no token ([Host credentials](logging-in.md#host-credentials-credential)).
+denial is a `[credential]` table you declare for that host: the dev sessions of a repo that lists it read the host
+through the key forwarder, and still hold no token ([Host credentials](logging-in.md#host-credentials-credential)).
 
 On the container and macOS VM routes, the host reads issues and PRs for the session with its own `gh`, and files the
 session's drafts after the owner confirms each (see [GitHub issues and the outbox](github-outbox.md)).
