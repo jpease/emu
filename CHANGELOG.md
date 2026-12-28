@@ -10,6 +10,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - Sessions, `emu sync` and the import's verify run have the tags on the seeded history, so `git describe` works. An
   import does not bring them back (#470).
+- The repo policy key `llm_registry` lets `llm` sessions and tasks install packages through emu's read-only registry
+  proxy, with no GitHub. It is off by default: the package names a session asks for reach the upstream registries, and a
+  Go module path can reach a server its author runs (#474).
 - `emu ls` and `task_info` show how much of each limit is in use: `machine_cap`, the VM slots, `linux_vm_mem` and free
   disk. `emu ls` also names each holder (#441).
 - A VM start is refused while macOS reports critical memory pressure; `emu run --wait` queues it. emu warns when
@@ -46,6 +49,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 ### Changed
 
 - On a Linux host, `emu land` still refuses, and now prints the merge command with hooks off for you to run (#446).
+- At the end of a session `emu run` asks one question, `Review and land now?`. A yes imports the work, prints the diff
+  and opens the confirmation window. `emu land --import` does the same later (#452).
 - `machine_cap` counts only tasks and schedule ticks. Open VM sessions no longer refuse a task or skip a tick (#434).
 - A session starts only when the disk has 4 GiB above `min_free` for each live session and for itself (#440).
 - A new workspace's clone commits as `agent <agent@localhost>`, so imported commits carry that author. Set
@@ -92,6 +97,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu doctor --task` says task sessions over the Linux VM memory cap are refused, as they are (#430). Its memory check
   counts `docker_mem` for repos with `docker = true`, and rounds each session's memory up to whole GiB (#431).
 - The Linux VM pages no longer suggest that `idle_timeout` ends an interactive session (#429).
+- npm packages without a prebuilt binary compile in Linux sessions and in the import's verify run. The image now has
+  Node's headers (#464).
 - The session guide on a macOS VM names the tools the golden has, and every guide says that an import brings
   uncommitted changes as `emu-wip-export` (#462).
 - On a Linux host, the import's verify run no longer fails when dependencies fill a 1 GiB HOME. HOME is a volume that is
