@@ -104,7 +104,7 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 	if mcp != nil {
 		banner += "\n  MCP servers " + strings.Join(mcp.plan.Names(), ", ") + " through " + mcp.name
 	}
-	banner += driver.IdleBanner(o.IdleTimeout, h.tty)
+	banner += driver.RegistryBanner(o.Net, o.LLMRegistry) + driver.IdleBanner(o.IdleTimeout, h.tty)
 	return containerPlan{id: id, deadline: deadline, class: proxy.ClassFor(o.Tool, held.Providers()), args: a, env: env,
 		keys: keys, mcp: mcp, banner: banner, tty: h.tty}, nil
 }
@@ -145,7 +145,7 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 	jobs := max(int(cpus), 1)
 	mem := o.MemOr(containerMem).Docker()
 	memBytes := int64(o.MemOr(containerMem))
-	no := noProxy(o.Net, keys, mcp)
+	no := noProxy(o.HasRegistry(), keys, mcp)
 	var keyEnv []string
 	if keys != nil {
 		keyEnv = append(keys.keys.SessionEnv(keys.url), driver.CredentialEnv(keys.creds, keys.url)...)
@@ -171,9 +171,9 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 	}
 	a = append(a, "-e", "NO_PROXY="+no, "-e", "no_proxy="+no, "-e", "NODE_USE_ENV_PROXY=1",
 		"-e", "CARGO_BUILD_JOBS="+strconv.Itoa(jobs))
-	// Policy env first, in a fixed order, then emu's own variables, which policy cannot name, then a dev session's
-	// GOPROXY and the session's git settings unless policy sets them. The forwarder's variables replace any policy
-	// value: docker would pass both.
+	// Policy env first, in a fixed order, then emu's own variables, which policy cannot name, then the session's
+	// registry and git settings unless policy sets them. The forwarder's variables replace any policy value: docker
+	// would pass both.
 	for _, kv := range slices.Concat(driver.SessionEnv(o, driver.RouteContainer, o.CPUs, memBytes),
 		driver.RegistryEnv(o, proxy.GoProxyURL), driver.GitConfigEnv(o, proxy.GoProxyURL, containerHooks)) {
 		if !setsName(keyEnv, kv) {
@@ -198,11 +198,11 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 // shmArgs is the /dev/shm size option of a session and of a verify run alike.
 func shmArgs(shm sys.Mem) []string { return []string{"--shm-size", shm.Docker()} }
 
-// noProxy is a session's NO_PROXY: loopback, the proxy (which it reaches directly), on dev the Go module proxy, and
-// the session's own key forwarder and MCP gateway, each when it has one.
-func noProxy(n proxy.NetProfile, keys *keyPlan, mcp *mcpPlan) string {
+// noProxy is a session's NO_PROXY: loopback, the proxy (which it reaches directly), with registry the Go module proxy,
+// and the session's own key forwarder and MCP gateway, each when it has one.
+func noProxy(registry bool, keys *keyPlan, mcp *mcpPlan) string {
 	no := "localhost,127.0.0.1,::1," + proxy.ProxyHost
-	if n == proxy.NetDev {
+	if registry {
 		no += "," + proxy.GoProxyHost
 	}
 	if keys != nil {

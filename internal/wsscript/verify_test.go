@@ -195,16 +195,18 @@ func TestEmuVerifyAppliesTheStagedEnvironment(t *testing.T) {
 	}
 }
 
-// On an llm session it says before the command that dependency installs will fail; a dev session gets no such line.
-func TestEmuVerifySaysAnLLMSessionCannotInstall(t *testing.T) {
-	f := newVerifyFixture(t, "echo COMMAND-$((1+1))", nil)
+// A session without the registry proxy is told before the command that dependency installs will fail. One that has it
+// gets no such line, on llm too.
+func TestEmuVerifySaysASessionCannotInstall(t *testing.T) {
 	const note = "the command cannot install dependencies in this llm session"
+	f := newVerifyFixture(t, "echo COMMAND-$((1+1))", map[string]string{VerifyNoRegistryFile: ""})
 	out, _ := f.run(t, []string{"EMU_NET=llm"})
 	if before, _, ok := strings.Cut(out, "\nCOMMAND-2\n"); !ok || !strings.Contains(before, note) {
 		t.Errorf("no note before the command's output\n%s", out)
 	}
-	if out, _ := f.run(t, []string{"EMU_NET=dev"}); strings.Contains(out, note) {
-		t.Errorf("a dev session got the note\n%s", out)
+	f = newVerifyFixture(t, "echo COMMAND-$((1+1))", nil)
+	if out, _ := f.run(t, []string{"EMU_NET=llm"}); strings.Contains(out, note) {
+		t.Errorf("a session with the registry proxy got the note\n%s", out)
 	}
 }
 

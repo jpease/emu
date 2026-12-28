@@ -87,8 +87,10 @@ type sessionPlan struct {
 	keys      tool.HeldKeys       // the keys the host's key forwarder holds for the session (keyproxy.go); nil for none
 	creds     []driver.Credential // the host credentials the forwarder holds for a dev session, values read; nil for none
 	net       proxy.NetProfile
-	class     proxy.Class  // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
-	hosts     []proxy.Host // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
+	// llmRegistry is the repo's policy llm_registry: an llm session's tunnel forwards guestGoProxy too.
+	llmRegistry bool
+	class       proxy.Class  // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
+	hosts       []proxy.Host // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
 	// registryOnly makes the tunnel forward guestGoProxy, and the slot's verify listener only for hosts: a verify run's (verify.go).
 	registryOnly bool
 	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
@@ -202,6 +204,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	}
 	d.planInstalled(&p, s)
 	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
+	p.llmRegistry = o.LLMRegistry
 	p.hosts, p.loginExpires = o.RepoHosts(), s.LoginExpires
 	d.planMCP(&p, s.MCP)
 	d.planLimits(ctx, &p, o, m.Repo)
@@ -347,8 +350,11 @@ func (p sessionPlan) banner() string {
 			b += ", no image source but what the proxy's lists allow"
 		}
 	}
-	return b + driver.IdleBanner(p.idle, p.tty)
+	return b + driver.RegistryBanner(p.net, p.llmRegistry) + driver.IdleBanner(p.idle, p.tty)
 }
+
+// hasRegistry reports whether the session's tunnel forwards the guest's guestGoProxy to the registry proxy.
+func (p sessionPlan) hasRegistry() bool { return p.net == proxy.NetDev || p.llmRegistry }
 
 // phase decides what a signal to emu does.
 type phase int
@@ -985,10 +991,10 @@ func (s *session) endSlotHosts(ctx context.Context) {
 // openTunnel forwards the guest's 127.0.0.1:3128 to the proxy VM's listener for the session's slot, profile and class,
 // through the relay's socket for it on the host, and nothing else out (design 5.2, #186, D-188, D-463, D-511): the
 // guest cannot change the slot, profile or class, and egress ends with this ssh. With a held key it also forwards the
-// guest's guestKeys to the key forwarder's socket, and on dev the guest's guestGoProxy to the Go module proxy, with
-// Docker also its guestImageMirror to the proxy's image route (D-471). The same ssh forwards the session's published
-// ports in, from its host address only (#108), so
-// they close with it at the session's end. A verify run's tunnel (registryOnly) forwards the guest's guestGoProxy
+// guest's guestKeys to the key forwarder's socket, and with hasRegistry the guest's guestGoProxy to the Go module
+// proxy; a dev session with Docker also gets its guestImageMirror forwarded to the proxy's image route (D-471). The
+// same ssh forwards the session's published ports in, from its host address only (#108), so they close with it at the
+// session's end. A verify run's tunnel (registryOnly) forwards the guest's guestGoProxy
 // (with verify_docker its guestImageMirror too) and, when the run has verify_allow hosts (D-191), its guestPort to the
 // slot's verify listener; without them its guestPort leads nowhere.
 func (s *session) openTunnel(ctx context.Context) error {
@@ -1040,7 +1046,7 @@ func (s *session) proxyForwards(to func(guest string, port int) string) sshMode 
 	if s.mcp != nil {
 		m.mcp = mcpForward(s.mcp.sock)
 	}
-	if s.p.net == proxy.NetDev {
+	if s.p.hasRegistry() {
 		m.goproxy = to(guestGoProxy, goproxy.Port)
 	}
 	return m
@@ -1069,7 +1075,7 @@ func (s *session) closeTunnel() {
 // failure: the session is refused either way, as the allowed path was not shown to work.
 func (s *session) selfCheck(ctx context.Context) error {
 	sys.Info("checking the guest's egress (%s profile, %s)", s.p.net, s.p.class)
-	err := s.g.ssh(ctx, s.p.admin, s.lay().selfCheckCommand(s.p.net, s.p.class), cmdIO{})
+	err := s.g.ssh(ctx, s.p.admin, s.lay().selfCheckCommand(s.p.net, s.p.hasRegistry(), s.p.class), cmdIO{})
 	if exited(s.tunnel) {
 		s.tunnelUp.End(errTunnelExited)
 	}

@@ -24,9 +24,10 @@ const selfCheckConnect = `connect() { timeout 8 bash -c 'p=${1#http://}; exec 3<
 
 // selfCheckScript runs in a helper container on the session's network, as the VM route's guest self-check does:
 // direct internet, external DNS and the network's .1 address must fail; the other profile's listener and the key
-// forwarders' listener must not serve the session; the Go module proxy must answer on dev and be unreachable on llm;
-// and each CONNECT through the session's own listener must get the status proxy.SelfChecks gives for its profile and
-// class (its own vendor's hosts pass, other vendors' API hosts and, with a held key, its own are refused). Arguments:
+// forwarders' listener must not serve the session; the Go module proxy must answer a session that has the registry
+// proxy and be unreachable for any other; and each CONNECT through the session's own listener must get the status
+// proxy.SelfChecks gives for its profile and class (its own vendor's hosts pass, other vendors' API hosts and, with a
+// held key, its own are refused). Arguments:
 // the network's .1 address, own proxy URL, other proxy URL, keys listener URL, the host the two foreign listeners are
 // tried with, the Go module proxy's probe (proxy.GoProxyCheck), then HOST=STATUS per check. One "self-check ok:",
 // "self-check FAIL:" or "self-check UPSTREAM:" line per check (selfCheckLines counts the ok ones). A failure is told by
@@ -113,14 +114,14 @@ func gatewayOf(subnet string) (string, error) {
 }
 
 // selfCheckArgs is the `docker run` of the check: the session's image, hardening and limits on its network, no
-// volumes, no proxy variables.
-func selfCheckArgs(name, network, image string, p proxy.NetProfile, c proxy.Class, gateway string) []string {
+// volumes, no proxy variables. registry is whether the session reaches the Go module proxy.
+func selfCheckArgs(name, network, image string, p proxy.NetProfile, registry bool, c proxy.Class, gateway string) []string {
 	a := []string{"run", "--rm"}
 	a = append(a, helperLimitArgs(name, time.Now())...)
 	a = append(a, "--network", network, "--entrypoint", "bash")
 	a = append(a, HardenArgs()...)
 	a = append(a, image, "-c", selfCheckScript, "emu", gateway, ProxyURL(p), ProxyURL(otherProfile(p)), sessionKeysURL(),
-		foreignProbe(c), proxy.GoProxyCheck(p, proxy.GoProxyURL))
+		foreignProbe(c), proxy.GoProxyCheck(registry, proxy.GoProxyURL))
 	for _, ch := range proxy.SelfChecks(p, c) {
 		a = append(a, ch.Arg())
 	}
@@ -171,8 +172,8 @@ func confinementVerdict(out string, runErr error, p proxy.NetProfile, c proxy.Cl
 type checkRunner func(args []string) (string, error)
 
 // runSelfCheck runs the check on network and returns the refusal, if any. The output is also shown on stderr.
-func runSelfCheck(run checkRunner, network, image string, p proxy.NetProfile, c proxy.Class, gateway string) error {
-	out, err := run(selfCheckArgs(helperName(), network, image, p, c, gateway))
+func runSelfCheck(run checkRunner, network, image string, p proxy.NetProfile, registry bool, c proxy.Class, gateway string) error {
+	out, err := run(selfCheckArgs(helperName(), network, image, p, registry, c, gateway))
 	fmt.Fprint(os.Stderr, out)
 	return confinementVerdict(out, err, p, c, selfCheckLines(proxy.SelfChecks(p, c)))
 }
@@ -197,12 +198,13 @@ func networkGateway(ctx context.Context, network string) (string, error) {
 	return gatewayOf(string(out))
 }
 
-// checkSessionNetwork is the fail-closed start check of a container session of class c on its network.
-func checkSessionNetwork(ctx context.Context, network, image string, p proxy.NetProfile, c proxy.Class) error {
+// checkSessionNetwork is the fail-closed start check of a container session of class c on its network. registry is
+// whether the session reaches the Go module proxy.
+func checkSessionNetwork(ctx context.Context, network, image string, p proxy.NetProfile, registry bool, c proxy.Class) error {
 	gw, err := networkGateway(ctx, network)
 	if err != nil {
 		return err
 	}
 	sys.Info("checking the session network's egress (%s profile, %s)", p, c)
-	return runSelfCheck(dockerCheckRunner(ctx), network, image, p, c, gw)
+	return runSelfCheck(dockerCheckRunner(ctx), network, image, p, registry, c, gw)
 }

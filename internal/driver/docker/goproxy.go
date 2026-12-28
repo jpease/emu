@@ -40,8 +40,8 @@ func EnsureProxy(ctx context.Context, c *config.Config, live func(context.Contex
 	return ReconnectProxy(ctx)
 }
 
-// joinGoProxy joins the Go module proxy to a dev session's network, where the session reaches it as
-// proxy.GoProxyURL. An llm session's network never gets it.
+// joinGoProxy joins the Go module proxy to a session's network, where the session reaches it as proxy.GoProxyURL. An
+// llm session's network gets it only with the repo's policy llm_registry.
 func joinGoProxy(ctx context.Context, network string) error {
 	return joinNet(ctx, network, proxy.GoProxyContainer(), "")
 }

@@ -66,6 +66,8 @@ type policySettings struct {
 	BuildOutput []string          `toml:"build_output"` // extra gitignore directory patterns of build output
 	// HostGitIdentity gives a new clone the host repo's user.name and user.email (D-631).
 	HostGitIdentity *bool `toml:"host_git_identity"`
+	// LLMRegistry lets the repo's llm sessions reach emu's registry proxy (D-641).
+	LLMRegistry *bool `toml:"llm_registry"`
 
 	AcceptRisky []string `toml:"accept_risky_paths"` // risky paths whose changes emu import lets through
 	BlockPaths  []string `toml:"block_paths"`        // extra paths whose changes block emu import
@@ -138,6 +140,7 @@ func repoOnlyKeys(s policySettings) []string {
 		name string
 		set  bool
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
+		{"llm_registry", s.LLMRegistry != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"publish", s.Publish != nil},
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
@@ -224,6 +227,7 @@ type settings struct {
 	context       []string
 	base          *repo.BranchName
 	hostIdentity  bool // host_git_identity
+	llmRegistry   bool // llm_registry
 	buildOut      []string
 	accept        []string // accept_risky_paths, cleaned
 	block         []string // block_paths, cleaned
@@ -540,6 +544,7 @@ func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 // resolveRepoOnly validates the repo-only keys with their own checks into r.
 func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
 	r.hostIdentity = s.HostGitIdentity != nil && *s.HostGitIdentity
+	r.llmRegistry = s.LLMRegistry != nil && *s.LLMRegistry
 	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
 	r.block = resolveRiskyPaths("block_paths", s.BlockPaths, check)
 	r.issues = resolveIssuesRepo(s.IssuesRepo, check)
@@ -905,6 +910,9 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	list(PathList, "build_output", o.BuildOutput, FromRepo)
 	list(hostList, "allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
 	list(hostList, "allow_dev", hostNames(o.RepoAllowDev), FromRepo)
+	if o.LLMRegistry {
+		out = append(out, Effective{"llm_registry", "true", FromRepo})
+	}
 	out = append(append(append(out, p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
@@ -928,7 +936,7 @@ func seedEffective(o *driver.RunOptions) []Effective {
 // applyRepoTable sets o's repo-only settings from the repo's table and returns its env as applyEnv lists it.
 func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.RepoInclude, o.Context, o.Base, o.BuildOutput = table.include, table.context, table.base, table.buildOut
-	o.HostGitIdentity = table.hostIdentity
+	o.HostGitIdentity, o.LLMRegistry = table.hostIdentity, table.llmRegistry
 	o.IssuesRepo = table.issues
 	o.AllowPublicTracker = table.publicTracker
 	o.Image = table.image

@@ -13,6 +13,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -187,9 +188,17 @@ func (q imageRequest) path() string {
 }
 
 // Images is the image route's handler, which cmd/emu-goproxy serves on ImagePort. It logs each request as ServeHTTP
-// does.
+// does, and refuses clients in Config.NoImages (403).
 func (s *Server) Images() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.logged(w, r, s.serveImage) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a, err := netip.ParseAddrPort(r.RemoteAddr); err == nil && s.cfg.NoImages.Contains(a.Addr().Unmap()) {
+			s.logged(w, r, func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "this session has no image route", http.StatusForbidden)
+			})
+			return
+		}
+		s.logged(w, r, s.serveImage)
+	})
 }
 
 // serveImage refuses every method but GET and HEAD (405) and every path but the three of parseImagePath (404), and

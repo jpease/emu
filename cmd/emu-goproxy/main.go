@@ -1,8 +1,8 @@
 // Command emu-goproxy is emu's Go module proxy (internal/goproxy, #237): the one shared container emu-goproxy in the
-// proxy's compose project, which dev sessions reach as GOPROXY. It serves the module proxy protocol, the checksum
+// proxy's compose project, which sessions reach as GOPROXY. It serves the module proxy protocol, the checksum
 // database and the package registries on --port, and the read-only image route, whose root is the registry API's
-// /v2/, on --image-port (DECISIONS D-430). It caches under --cache and fetches only through the egress proxy
-// HTTPS_PROXY names (Squid's goproxy listener).
+// /v2/, on --image-port (DECISIONS D-430), which refuses clients in the network EMU_GOPROXY_NO_IMAGES names (D-641).
+// It caches under --cache and fetches only through the egress proxy HTTPS_PROXY names (Squid's goproxy listener).
 //
 // usage: emu-goproxy [--port N] [--image-port N] [--cache DIR] | --check [--port N] [--image-port N]
 //
@@ -15,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -56,7 +57,13 @@ func run(args []string) error {
 	if err := checkWritable(*dir); err != nil {
 		return err
 	}
-	proxy := goproxy.New(goproxy.Default(*dir, egress))
+	cfg := goproxy.Default(*dir, egress)
+	if v := os.Getenv("EMU_GOPROXY_NO_IMAGES"); v != "" {
+		if cfg.NoImages, err = netip.ParsePrefix(v); err != nil {
+			return fmt.Errorf("EMU_GOPROXY_NO_IMAGES: %w", err)
+		}
+	}
+	proxy := goproxy.New(cfg)
 	errs := make(chan error, 2)
 	for p, h := range map[int]http.Handler{*port: proxy, *imagePort: proxy.Images()} {
 		srv := &http.Server{Addr: ":" + strconv.Itoa(p), Handler: h, ReadHeaderTimeout: 10 * time.Second}

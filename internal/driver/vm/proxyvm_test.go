@@ -329,6 +329,12 @@ func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
 	if m := s.tunnelMode(); m.goproxy != "" || m.keys != "" || m.mcp != "" {
 		t.Errorf("an llm session without sidecars: %+v", m)
 	}
+	s.p.llmRegistry = true
+	if m := s.tunnelMode(); m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) || m.mirror != "" ||
+		m.forward != guestPort+":"+pv.sock(proxy.VMListener(3, proxy.NetLLM, s.p.class).Port) {
+		t.Errorf("an llm session with llm_registry: %+v; want the llm listener and the registry proxy alone", m)
+	}
+	s.p.llmRegistry = false
 	s.p.registryOnly, s.p.hosts = true, []proxy.Host{"a.example"}
 	m = s.tunnelMode()
 	if m.forward != guestPort+":"+pv.sock(proxy.VMVerifyListener(3).Port) || m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) {

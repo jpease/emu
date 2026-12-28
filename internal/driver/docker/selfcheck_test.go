@@ -16,7 +16,7 @@ import (
 
 func TestSelfCheckArgs(t *testing.T) {
 	codex := proxy.ClassOf(tool.ToolCodex, false)
-	a := selfCheckArgs("emu-helper-1", "emu-x-net", "emu:latest", proxy.NetLLM, codex, "10.0.0.1")
+	a := selfCheckArgs("emu-helper-1", "emu-x-net", "emu:latest", proxy.NetLLM, false, codex, "10.0.0.1")
 	for _, want := range []string{"--rm", "--read-only", "--user", "emu-x-net", "--entrypoint", "emu:latest", "10.0.0.1",
 		"api.openai.com", "http://emu-proxy:3128", "http://emu-proxy:3129", "http://emu-proxy:3130",
 		"api.openai.com=200", "github.com=403", "api.anthropic.com=403", "generativelanguage.googleapis.com=403",
@@ -33,7 +33,7 @@ func TestSelfCheckArgs(t *testing.T) {
 	}
 	// After the script: gateway, own, other, keys listener, the probe host, the Go module proxy's probe, then the
 	// per-host checks.
-	d := selfCheckArgs("n", "net", "img", proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true), "10.0.0.1")
+	d := selfCheckArgs("n", "net", "img", proxy.NetDev, true, proxy.ClassOf(tool.ToolClaude, true), "10.0.0.1")
 	i := slices.Index(d, "emu")
 	want := []string{"10.0.0.1", "http://emu-proxy:3129", "http://emu-proxy:3128", "http://emu-proxy:3130", "api.anthropic.com",
 		"http://emu-goproxy:3150/sumdb/sum.golang.org/supported=200",
@@ -43,9 +43,14 @@ func TestSelfCheckArgs(t *testing.T) {
 		t.Errorf("held claude dev check args = %q, want %q", got, want)
 	}
 	// shell probes the foreign listeners with Anthropic's API host and passes no vendor host.
-	s := selfCheckArgs("n", "net", "img", proxy.NetLLM, proxy.ClassOf(tool.ToolShell, false), "10.0.0.1")
+	s := selfCheckArgs("n", "net", "img", proxy.NetLLM, false, proxy.ClassOf(tool.ToolShell, false), "10.0.0.1")
 	if !slices.Contains(s, "api.anthropic.com") || slices.ContainsFunc(s, func(a string) bool { return strings.HasSuffix(a, "=200") }) {
 		t.Errorf("shell llm check args = %q", s)
+	}
+	// With llm_registry the registry proxy must answer, and GitHub is refused as without it.
+	r := selfCheckArgs("n", "net", "img", proxy.NetLLM, true, proxy.ClassOf(tool.ToolShell, false), "10.0.0.1")
+	if !slices.Contains(r, "http://emu-goproxy:3150/sumdb/sum.golang.org/supported=200") || !slices.Contains(r, "github.com=403") {
+		t.Errorf("shell llm check args with the registry proxy = %q", r)
 	}
 }
 
@@ -99,7 +104,7 @@ func TestRunSelfCheckRefusesOnFakeDocker(t *testing.T) {
 		got = args
 		return okLines(4) + "self-check FAIL: direct 1.1.1.1:443 connected\n", errors.New("exit status 1")
 	}
-	err := runSelfCheck(bad, "emu-x-net", "emu:latest", proxy.NetDev, claude, "10.1.2.1")
+	err := runSelfCheck(bad, "emu-x-net", "emu:latest", proxy.NetDev, true, claude, "10.1.2.1")
 	if err == nil || !strings.Contains(err.Error(), "direct 1.1.1.1:443 connected") {
 		t.Fatalf("err = %v", err)
 	}
@@ -108,11 +113,11 @@ func TestRunSelfCheckRefusesOnFakeDocker(t *testing.T) {
 	}
 	n := selfCheckLines(proxy.SelfChecks(proxy.NetDev, claude))
 	good := func([]string) (string, error) { return okLines(n), nil }
-	if err := runSelfCheck(good, "emu-x-net", "emu:latest", proxy.NetDev, claude, "10.1.2.1"); err != nil {
+	if err := runSelfCheck(good, "emu-x-net", "emu:latest", proxy.NetDev, true, claude, "10.1.2.1"); err != nil {
 		t.Errorf("passing check refused: %v", err)
 	}
 	short := func([]string) (string, error) { return okLines(n - 1), nil }
-	if err := runSelfCheck(short, "emu-x-net", "emu:latest", proxy.NetDev, claude, "10.1.2.1"); err == nil {
+	if err := runSelfCheck(short, "emu-x-net", "emu:latest", proxy.NetDev, true, claude, "10.1.2.1"); err == nil {
 		t.Error("a check missing one host passed")
 	}
 }

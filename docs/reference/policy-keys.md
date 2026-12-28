@@ -48,6 +48,7 @@ Each takes the same value as the `emu run` flag of the same name, checked the sa
 |---|---|---|---|---|---|
 | `allow_dev` | list of strings | none | both | Extra exact hosts for `dev` sessions (macOS VM included). A `[repo]` value covers that repo alone, with no reload. | [Adding hosts](allowlist.md#adding-hosts), [Hosts for one repo](allowlist.md#hosts-for-one-repo) |
 | `allow_llm` | list of strings | none | both | Extra exact hosts for both profiles and every tool. A `[repo]` value covers that repo alone. | [Adding hosts](allowlist.md#adding-hosts), [Hosts for one repo](allowlist.md#hosts-for-one-repo) |
+| `llm_registry` | bool | `false` | repo | `llm` sessions and tasks install packages through emu's registry proxy. The package names and versions they ask for reach the upstream registries, so an injected agent can send data out in them. | [Registries for llm sessions](allowlist.md#registries-for-llm-sessions) |
 
 A `[repo]` table refuses hosts the read-only registry proxy or image route serves.
 

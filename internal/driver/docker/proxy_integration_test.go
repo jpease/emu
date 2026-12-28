@@ -250,7 +250,7 @@ func TestSessionCannotResolveExternalNames(t *testing.T) {
 			if err == nil {
 				t.Fatalf("an external name resolved inside the session network:\n%s", out)
 			}
-			if err := checkSessionNetwork(context.Background(), net, image, proxypkg.NetLLM, c); err != nil {
+			if err := checkSessionNetwork(context.Background(), net, image, proxypkg.NetLLM, false, c); err != nil {
 				t.Errorf("the start check refused a correctly built network: %v", err)
 			}
 		})
@@ -262,7 +262,7 @@ func TestSelfCheckRefusesNetworkWithoutInternal(t *testing.T) {
 	proxyName := startTestSquid(t)
 	c := proxypkg.ClassOf(tool.ToolClaude, false)
 	net := sessionNetworkForCheck(t, proxyName, proxypkg.NetLLM, c, true)
-	err := checkSessionNetwork(context.Background(), net, config.EnvOr("EMU_IMAGE", "emu:latest"), proxypkg.NetLLM, c)
+	err := checkSessionNetwork(context.Background(), net, config.EnvOr("EMU_IMAGE", "emu:latest"), proxypkg.NetLLM, false, c)
 	if err == nil || !strings.Contains(err.Error(), "self-check failed") {
 		t.Fatalf("err = %v, want a self-check refusal", err)
 	}
@@ -273,7 +273,7 @@ func TestSelfCheckRefusesNetworkWithoutInternal(t *testing.T) {
 func TestSelfCheckRefusesWrongClassNetwork(t *testing.T) {
 	proxyName := startTestSquid(t)
 	net := sessionNetworkForCheck(t, proxyName, proxypkg.NetLLM, proxypkg.ClassOf(tool.ToolClaude, false), false)
-	err := checkSessionNetwork(context.Background(), net, config.EnvOr("EMU_IMAGE", "emu:latest"), proxypkg.NetLLM,
+	err := checkSessionNetwork(context.Background(), net, config.EnvOr("EMU_IMAGE", "emu:latest"), proxypkg.NetLLM, false,
 		proxypkg.ClassOf(tool.ToolClaude, true))
 	if err == nil || !strings.Contains(err.Error(), "api.anthropic.com") {
 		t.Fatalf("err = %v, want a refusal naming api.anthropic.com", err)

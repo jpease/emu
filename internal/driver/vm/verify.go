@@ -63,7 +63,7 @@ func (l layout) verifySelfCheck(hosts []proxy.Host) string {
 			probe = "example.invalid=403"
 		}
 	}
-	return bashScript(nil, l.selfCheck(), proxy.GoProxyCheck(proxy.NetDev, goproxyURL), probe)
+	return bashScript(nil, l.selfCheck(), proxy.GoProxyCheck(true, goproxyURL), probe)
 }
 
 // verifyLimitOr is job's command's time limit: driver.VerifyLimit unless the tests set a shorter one.

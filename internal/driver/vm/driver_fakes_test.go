@@ -300,7 +300,7 @@ func newRig(t *testing.T) *rig {
 	for _, n := range []proxy.NetProfile{proxy.NetDev, proxy.NetLLM} {
 		for _, s := range tool.ToolTable() {
 			for _, held := range []bool{false, true} {
-				r.labels[macLayout.selfCheckCommand(n, proxy.ClassOf(s.Tool, held))] = "self-check " + string(n)
+				r.labels[macLayout.selfCheckCommand(n, n == proxy.NetDev, proxy.ClassOf(s.Tool, held))] = "self-check " + string(n)
 			}
 		}
 	}

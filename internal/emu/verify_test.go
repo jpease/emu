@@ -15,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/wsscript"
 )
@@ -153,6 +154,15 @@ func TestStageVerify(t *testing.T) {
 		st, serr := os.Stat(p)
 		if err != nil || serr != nil || string(got) != want.body || st.Mode().Perm() != want.mode {
 			t.Errorf("%s: %v %v %q %v", name, err, serr, got, st)
+		}
+	}
+	for _, o := range []*driver.RunOptions{{Verify: "x", Net: proxy.NetLLM}, {Verify: "x", Net: proxy.NetLLM, LLMRegistry: true}, {Verify: "x", Net: proxy.NetDev}} {
+		d := t.TempDir()
+		if err := stageVerify(d, registry, o); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(d, wsscript.VerifyNoRegistryFile)); (err == nil) == o.HasRegistry() {
+			t.Errorf("%s, llm_registry %v: the no-registry file: %v", o.Net, o.LLMRegistry, err)
 		}
 	}
 	raised := t.TempDir()

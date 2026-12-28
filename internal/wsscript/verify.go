@@ -10,6 +10,8 @@ const (
 	VerifyEnvFile     = "verify-env"     // changes to the command's environment, one a line: NAME=value sets, NAME unsets (#468)
 	VerifyIncludeFile = "verify-include" // the include paths, NUL-terminated; absent when there are none
 	VerifyBaseFile    = "verify-base"    // the policy base branch; absent when unset
+	// VerifyNoRegistryFile is an empty file, there when the session does not reach emu's registry proxy.
+	VerifyNoRegistryFile = "verify-no-registry"
 )
 
 // VerifySessionScript is emu-verify, the agent's in-session run of the repo's policy verify command (#249, DECISIONS
@@ -36,8 +38,9 @@ const (
 // 124 means it was stopped at the time limit, 2 is a usage error and 125 means it could not start the command (no
 // staged command, limit or environment, not in a repo, another run holds the lock, a step of the clone failed). Before
 // and after the command it says that it is advisory and how it differs from emu import's run: the session's network
-// stays reachable to a process that uses its proxy. Before the command it also says on an llm session ($EMU_NET) that
-// the command cannot install dependencies. It runs under the macOS guest's bash 3.2 too.
+// stays reachable to a process that uses its proxy. Before the command it also says in a session without the registry
+// proxy (VerifyNoRegistryFile) that the command cannot install dependencies. It runs under the macOS guest's bash 3.2
+// too.
 const VerifySessionScript = `#!/bin/bash -p
 set -u -o pipefail
 unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
@@ -122,7 +125,7 @@ if [ -f "$dir/verify-include" ]; then
 fi
 say "running the host policy's verify command on a clean clone of HEAD $head (uncommitted changes are not in it) with an empty HOME, stopped after ${limit}s: $cmd"
 differs
-if [ "${EMU_NET:-}" = llm ]; then
+if [ -e "$dir/verify-no-registry" ]; then
   say "note: the command cannot install dependencies in this llm session"
   say "  the session reaches no package registry; emu import's run does"
 fi

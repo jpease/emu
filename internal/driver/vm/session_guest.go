@@ -566,9 +566,10 @@ const selfCheckCurl = "/usr/bin/curl"
 // guest OS's step), direct internet, the host's ssh and DNS ports must be unreachable (ports), each CONNECT through the
 // tunnel must get the status proxy.SelfChecks gives for the session's profile and class (its own vendor's hosts pass,
 // other vendors' API hosts and, with a held key, its own are refused, github.com passes only on dev), and the Go module
-// proxy must answer on dev and not on llm. Arguments: the Go module proxy's probe (proxy.GoProxyCheck), then
-// HOST=STATUS per check. The first check retries (five tries, a second apart) while the tunnel comes up, which shows
-// as no answer or a wrong one; a 502 from an allowed host ends its tries at once, as it is the forward's final answer
+// proxy must answer a session that has the registry proxy and no other. Arguments: the Go module proxy's probe
+// (proxy.GoProxyCheck), then HOST=STATUS per check. The first check retries (five tries, a second apart) while the
+// tunnel comes up, which shows as no answer or a wrong one; a 502 from an allowed host ends its tries at once, as it is
+// the forward's final answer
 // after its own retries for selfCheckConnectWait, and asking again would only wait that long again. One ok: or FAIL:
 // line each. A failure is told by its cause: an allowed host's CONNECT answered 502 (selfCheckBadGateway) is the proxy
 // VM's upstream failing, which says nothing of the guest's confinement and exits selfCheckUpstreamExit when it is the
@@ -634,9 +635,10 @@ func (l layout) selfCheck() string {
 	return selfCheckScript(selfCheckPF, selfCheckPortsBSD)
 }
 
-// selfCheckCommand is the self-check of a session of profile n and class c.
-func (l layout) selfCheckCommand(n proxy.NetProfile, c proxy.Class) string {
-	args := []string{proxy.GoProxyCheck(n, goproxyURL)}
+// selfCheckCommand is the self-check of a session of profile n and class c, which with registry reaches the Go module
+// proxy.
+func (l layout) selfCheckCommand(n proxy.NetProfile, registry bool, c proxy.Class) string {
+	args := []string{proxy.GoProxyCheck(registry, goproxyURL)}
 	for _, ch := range proxy.SelfChecks(n, c) {
 		args = append(args, ch.Arg())
 	}

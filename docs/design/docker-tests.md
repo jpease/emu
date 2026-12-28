@@ -121,10 +121,11 @@ escapes have used is reached through an unprivileged user namespace.
   same subnet (D-182).
 - Squid refuses private destinations on every allow rule (D-019, "Amended (#338)"). So a client that sends a request
   for a name on the session network through `HTTP_PROXY` is refused; `noProxy` lists the names a session reaches
-  directly: loopback, the proxy, the registry proxy on `dev`, the key forwarder and the MCP gateway.
+  directly: loopback, the proxy, the registry proxy when it has one, the key forwarder and the MCP gateway.
 - Package registries are reached only through `emu-goproxy`, a read-only proxy that answers GET and HEAD
   (`internal/goproxy/registry.go`; D-111, D-117). Their hosts are on no session's list, because an allowlist by host
-  cannot tell a download from a publish (D-117, "Reason"). An `llm` session has no registry proxy at all.
+  cannot tell a download from a publish (D-117, "Reason"). An `llm` session has the
+  registry proxy only with its repo's `llm_registry`, and then no image route (D-641).
 - A task starts on `--net llm` unless the repo's `task_net` key gives its tasks `dev` (D-127,
   `internal/policy/policy_task.go`). A caller cannot widen it (D-137).
 - Before the tool starts, `runSelfCheck` runs `selfCheckScript` in a helper on the session's network: direct TCP and

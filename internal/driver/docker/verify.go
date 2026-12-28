@@ -44,7 +44,7 @@ func verifyArgs(job importer.VerifyJob, name, image, network string, deadline De
 		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 			a = append(a, "-e", k+"="+ProxyURL(proxy.NetDev))
 		}
-		no := noProxy(proxy.NetDev, nil, nil)
+		no := noProxy(true, nil, nil)
 		a = append(a, "-e", "NO_PROXY="+no, "-e", "no_proxy="+no, "-e", "NODE_USE_ENV_PROXY=1")
 	}
 	for _, kv := range slices.Concat(job.Env, driver.VerifyRegistryEnv(job.Env, proxy.GoProxyURL)) {
