@@ -11,8 +11,14 @@ A repo's workspace persists. A second `emu run` resumes it with the clone, commi
   or while the workspace holds commits that `emu import` hasn't brought back. `--force` discards those too.
 
 When host HEAD has moved since the seed or last sync, `emu run` prints a `note:` naming both commits and the commands
-above. It reads only the host repo, ignores uncommitted changes, and is silent without a record of the workspace, after
-`--branch`, and when HEAD went back to a commit the workspace has.
+above. The note ignores uncommitted changes. It is silent without a record of the workspace and after `--branch`.
+
+It is also silent when the workspace has every new commit:
+
+- HEAD went back to a commit the workspace has.
+- `emu land` brought the workspace's own branches back, by fast-forward or merge commit.
+
+A commit you make yourself gives the note. That includes the commit after `emu land --apply`.
 
 `--branch NAME` applies only to the first run or to `--fresh`. On an existing workspace emu ignores it and says so.
 

@@ -3,11 +3,14 @@ package emu
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/importer"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
@@ -36,7 +39,7 @@ func TestNoteHostHead(t *testing.T) {
 	ctx := context.Background()
 	o := &driver.RunOptions{}
 	note := func(prev string, seeded bool) string {
-		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, hostHead(ctx, root), prev, seeded) })
+		return captureStderr(t, func() { noteHostHead(c, o, root, slug, hostHead(ctx, root), prev, seeded) })
 	}
 	recorded := func() string {
 		head, _ := workspace.HostHead(c, slug)
@@ -117,4 +120,72 @@ func TestRunSessionRecordsTheHeadOnceTheCloneIsMade(t *testing.T) {
 			t.Errorf("seeded %v: recorded %q, want %q; printed %q", seeded, head, want, got)
 		}
 	}
+}
+
+// resumeNote is what a run that resumes a clone of r's workspace seeded at prev prints.
+func (r *landRepo) resumeNote(t *testing.T, prev string) string {
+	t.Helper()
+	ctx := context.Background()
+	root := repopkg.Path{Root: r.host}
+	return captureStderr(t, func() {
+		noteHostHead(r.c, &driver.RunOptions{}, root, repopkg.SlugFor(r.host), hostHead(ctx, root), prev, false)
+	})
+}
+
+// landFeat lands r's reviewed branch feat.
+func (r *landRepo) landFeat(t *testing.T) {
+	t.Helper()
+	useConfirmer(t, &fakeConfirmer{ok: importer.Confirmed{Commits: []string{r.tip}, Method: workspace.ConfirmedPassword, Target: importer.TargetLocal}})
+	if err := r.land(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func oldClone(note string) bool { return strings.Contains(note, "this session sees an old clone") }
+
+// A landing is not news to the workspace it came from: neither a fast-forward nor emu's own merge commit.
+func TestNoteHostHeadAfterALanding(t *testing.T) {
+	t.Run("fast-forward", func(t *testing.T) {
+		r := newLandRepo(t)
+		r.landFeat(t)
+		if got := r.resumeNote(t, r.head); got != "" {
+			t.Errorf("printed %q", got)
+		}
+		gitT(t, r.host, "commit", "-q", "--allow-empty", "-m", "outside")
+		if got := r.resumeNote(t, r.head); !oldClone(got) {
+			t.Errorf("after an outside commit printed %q", got)
+		}
+	})
+	// synced is a host commit the workspace holds, so the landing is a merge with nothing else new.
+	merged := func(t *testing.T) (r *landRepo, synced string) {
+		r = newLandRepo(t)
+		gitT(t, r.host, "commit", "-q", "--allow-empty", "-m", "host")
+		synced = gitT(t, r.host, "rev-parse", "HEAD")
+		r.landFeat(t)
+		if parents := strings.Fields(gitT(t, r.host, "rev-list", "--parents", "-n1", "HEAD")); len(parents) != 3 {
+			t.Fatalf("the landing is no merge: %q", parents)
+		}
+		return r, synced
+	}
+	t.Run("merge", func(t *testing.T) {
+		r, synced := merged(t)
+		if got := r.resumeNote(t, synced); got != "" {
+			t.Errorf("printed %q", got)
+		}
+		// The host commit made before the landing is one the workspace seeded at r.head lacks.
+		if got := r.resumeNote(t, r.head); !oldClone(got) {
+			t.Errorf("with an outside commit before the landing printed %q", got)
+		}
+	})
+	t.Run("changed merge", func(t *testing.T) {
+		r, synced := merged(t)
+		if err := os.WriteFile(filepath.Join(r.host, "extra.txt"), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitT(t, r.host, "add", "-A")
+		gitT(t, r.host, "commit", "-q", "--amend", "--no-edit")
+		if got := r.resumeNote(t, synced); !oldClone(got) {
+			t.Errorf("printed %q", got)
+		}
+	})
 }
