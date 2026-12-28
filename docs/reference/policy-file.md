@@ -77,7 +77,7 @@ route = "container"                      # container | macos: replaces Apple-rep
 docker = true                            # a Docker engine for the repo's sessions and tasks; repo only; Linux VM route only
 verify_docker = true                     # a Docker engine for its verify runs; repo only, needs verify (not docker); likewise
 docker_mem = "4g"                        # that engine's memory, default the sessions' mem; repo only, needs docker or verify_docker
-allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's dev sessions alone; no reload needed
+allow_dev = ["repo.spring.io"]           # extra hosts for this repo's dev sessions alone; no reload needed
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
 task_yolo = false                        # the repo's tasks run the tool without its no-prompt mode; default true; repo only
@@ -231,7 +231,7 @@ Each is an error inside a `[repo]` table.
 - `accept_risky_paths` and `verify`, when set;
 - `push_remote` and `push_repo` (with a note when only one is set), `push_allow_ci_changes` when true and `ci_paths`;
 - the route (`route container # policy [repo]`, `# flag` under `--force-linux`, `# default` when detected);
-- the repo's `allow_llm` and `allow_dev` (`allow_dev repo.maven.apache.org # policy [repo]`), then the global extra hosts.
+- the repo's `allow_llm` and `allow_dev` (`allow_dev repo.spring.io # policy [repo]`), then the global extra hosts.
 
 `--json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 

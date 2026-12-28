@@ -95,7 +95,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   [repo."/abs/path/to/repo"]
   tool = "codex"
   timeout = "2h"
-  allow_dev = ["repo.maven.apache.org"]   # this repo's dev sessions alone; no reload
+  allow_dev = ["repo.spring.io"]       # this repo's dev sessions alone; no reload
   llm_registry = true                  # llm sessions and tasks install packages; the names they ask for leave; default false
   include = ["vendor"]                 # copied into the workspace at every emu run, like --include; a flag adds
   context = ["AGENTS.md", ".claude"]   # untracked context: refreshed every session, git-ignored, never exported

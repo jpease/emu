@@ -141,7 +141,7 @@ func TestShippedTemplatesLoad(t *testing.T) {
 			t.Errorf("template %s: build args %q lack the tag", e.Name(), args)
 		}
 	}
-	if want := []string{"audio-rust", "moon", "neovim-lua", "python-dev", "shell-prompt", "web-test"}; !slices.Equal(names, want) {
+	if want := []string{"audio-rust", "dotnet", "java", "moon", "neovim-lua", "python-dev", "ruby", "shell-prompt", "web-test"}; !slices.Equal(names, want) {
 		t.Errorf("templates %q, want %q", names, want)
 	}
 }

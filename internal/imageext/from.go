@@ -13,7 +13,7 @@ import (
 // default. A test in internal/driver keeps the list in step with the driver's registry settings.
 var PassedArgs = []string{"GOPROXY", "npm_config_registry", "pnpm_config_registry", "npm_config_audit",
 	"YARN_NPM_REGISTRY_SERVER", "YARN_UNSAFE_HTTP_WHITELIST", "BUN_CONFIG_REGISTRY", "PIP_INDEX_URL", "PIP_TRUSTED_HOST",
-	"UV_DEFAULT_INDEX", "HEX_MIRROR"}
+	"UV_DEFAULT_INDEX", "HEX_MIRROR", "EMU_REGISTRY_URL", "MVNW_REPOURL"}
 
 // FromImage is an image a build of a Dockerfile pulls.
 type FromImage struct {

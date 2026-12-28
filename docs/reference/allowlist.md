@@ -66,14 +66,16 @@ routes. `allow_llm` applies on both profiles, `allow_dev` on `dev` only.
 
 ```toml
 [repo."/abs/path/to/repo"]
-allow_dev = ["repo.maven.apache.org"]
+allow_dev = ["repo.spring.io"]
 allow_llm = ["huggingface.co"]
 ```
 
 - The hosts are checked like the global keys.
 - A registry host that emu's read-only registry proxy serves is refused: `registry.npmjs.org`, `registry.yarnpkg.com`,
-  `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io`, `static.crates.io` and `hex.pm`. A session that
-  reached one directly could also publish there.
+  `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io`, `static.crates.io`, `hex.pm`,
+  `plugins.gradle.org`, `rubygems.org`, and the hosts that only take uploads: `central.sonatype.com`,
+  `ossrh-staging-api.central.sonatype.com` and `www.nuget.org`. A session that reached one directly could also publish
+  there.
 - The image registry's hosts, which emu's read-only image route serves ([Container images](#container-images)), are
   refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
   `production.cloudfront.docker.com` and `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`.
@@ -189,6 +191,8 @@ The repo's policy `env` overrides any of them.
 | pip | `PIP_INDEX_URL=<proxy>/pypi/simple/`, `PIP_TRUSTED_HOST` |
 | uv | `UV_DEFAULT_INDEX` |
 | mix, rebar3 | `HEX_MIRROR=<proxy>/hex` |
+| Maven, Gradle, Bundler, gem, NuGet | `EMU_REGISTRY_URL=<proxy>`, which the settings files of the image extension read ([Maven, RubyGems and NuGet](#maven-rubygems-and-nuget)) |
+| `./mvnw` | `MVNW_REPOURL=<proxy>/maven/central` |
 | cargo | source replacement `crates-io` → `sparse+<proxy>/crates/` in `/.cargo/config.toml` in the image and `/Users/.cargo/config.toml` in the macOS golden (an older golden needs provisioning again). A repo's own `.cargo/config.toml` wins. |
 
 The proxy serves GET and HEAD only, for:
@@ -252,6 +256,50 @@ maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while th
 - Index documents stream through the rewrite instead of being held in memory.
 - A download counts against the 10 GiB cache cap while it is still a temporary file. A download that would pass the
   cap is refused with 502, and its temporary file is removed.
+
+## Maven, RubyGems and NuGet
+
+The base image has no JDK, Ruby or .NET. The [image extension](images.md#image-extensions) templates `java`, `ruby` and
+`dotnet` add them, with settings that take the packages from the same `emu-goproxy` container. It serves, GET and HEAD
+only:
+
+| Registry | Path below `<proxy>` | Passed through, uncached | Cached |
+|---|---|---|---|
+| Maven Central (`repo.maven.apache.org`) | `/maven/central/` | an artifact's `maven-metadata.xml` and its checksums | the files of a released version |
+| Gradle plugin portal (`plugins.gradle.org`) | `/maven/gradle-plugins/` | the same | the same |
+| RubyGems (`rubygems.org`) | `/rubygems/` | the compact index (`versions`, `names`, `info/NAME`) and the `specs.4.8.gz` lists | gems and their specifications |
+| NuGet (`api.nuget.org`) | `/nuget/v3/index.json` | version lists, registration pages and known vulnerabilities | `.nupkg` and `.nuspec` files |
+
+The bounds are those of the other registries ([Load](#npm-pypi-and-cratesio)). The portal redirects some files to
+`plugins-artifacts.gradle.org` or Maven Central, and the proxy follows these redirects itself.
+
+**How each client gets there.**
+
+| Client | Setting in the template |
+|---|---|
+| Maven 3.9 and later, also the one `./mvnw` downloads | `MAVEN_ARGS=-gs /etc/emu-maven-settings.xml`: a mirror of `central` |
+| Gradle | an init script in the image's Gradle: it points `mavenCentral()`, `gradlePluginPortal()` and their addresses at the proxy |
+| Bundler, gem | `rubygems/defaults/operating_system.rb`: Bundler's mirror of `https://rubygems.org`, and gem's default source. `Gemfile.lock` keeps `https://rubygems.org/` |
+| `dotnet restore`, `build`, `test`, `add package` | `RestoreConfigFile=/etc/emu-nuget.config`, whose one source is the proxy |
+
+**Publishing fails.** The proxy answers `mvn deploy`, `gem push --host` and any other upload with 405. The NuGet service
+index names no address to push to. The registries' own hosts are on no session's list.
+
+**Limits.**
+
+- **`./gradlew`** fails: it downloads Gradle from `services.gradle.org`, and no setting moves that. Run `gradle`, with
+  `GRADLE_VERSION` in the extension's `pins` set to the wrapper's version.
+- **`mvn wrapper:wrapper`** in a session writes the proxy's address into `maven-wrapper.properties`. The import's secret
+  scan stops such a commit.
+- **Another Maven repository** (`repo.spring.io`, a company's) needs its host in `allow_dev`. Java ignores
+  `HTTPS_PROXY`, so also pass `-Dhttps.proxyHost` and `-Dhttps.proxyPort` with the host and port of that variable to
+  `mvn` or `gradle`.
+- **Another NuGet source** in the repo's `nuget.config` is not read by a restore: it asks nuget.org for a private
+  package's name too. `RestoreConfigFile = ""` in the policy's `[repo.env]` table makes a restore read the repo's file
+  again, and then it does not reach nuget.org.
+- **`dotnet tool install` and `restore`** ignore `RestoreConfigFile`: add `--configfile "$RestoreConfigFile"`. An
+  MSBuild SDK that `global.json` or a project names by version is asked of nuget.org directly, and fails.
+- Snapshots, Android's `google()` repository and NuGet searches are not served.
 
 ## GitHub
 
@@ -321,9 +369,9 @@ by default and has no global form.
 llm_registry = true
 ```
 
-- **What it gives.** Go modules, npm, PyPI, crates.io, Hex and rustup, read-only, with the settings of the two sections
-  above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to. Private
-  Hex organizations fail.
+- **What it gives.** Go modules, npm, PyPI, crates.io, Hex, rustup, Maven, RubyGems and NuGet, read-only, with the
+  settings of the sections above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to.
+  Private Hex organizations fail.
 - **What stays closed.** GitHub and the proxy's [GitHub route](#github), every registry's own host and the hosts on
   `allow-dev.txt` are refused as before. Dependencies fetched by git fail. The [image route](#container-images) refuses
   these sessions.

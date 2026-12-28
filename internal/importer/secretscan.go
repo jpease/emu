@@ -106,7 +106,7 @@ var secretScanner scanRunner = execRunner{name: "gitleaks"}
 // session wrote with it breaks outside the session, as uv.lock would without the session's clean filter.
 const gitleaksConfig = "[extend]\nuseDefault = true\n\n[[rules]]\nid = \"emu-registry-proxy-url\"\n" +
 	"description = \"a URL of a session's registry proxy, which works only inside the session\"\n" +
-	"regex = '''(?:emu-goproxy:3150|127\\.0\\.0\\.1:3131)/(?:npm|pypi|crates)/'''\n"
+	"regex = '''(?:emu-goproxy:3150|127\\.0\\.0\\.1:3131)/(?:npm|pypi|crates|maven|rubygems|nuget)/'''\n"
 
 // gitleaksGitEnv is added to the environment of the git that gitleaks runs: the repository is gitDir, with no hook
 // and no fsmonitor. The host's config can neither leave out a root commit's diff nor write names unquoted.

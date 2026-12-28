@@ -1,0 +1,17 @@
+# Pins of the java image extension: each line is a build argument of its Dockerfile, recorded on the built image as a
+# label emu.pin.NAME.
+
+# Eclipse Temurin: the release tag without jdk- (github.com/adoptium/temurin25-binaries). The sums are those of the
+# linux x64 and aarch64 JDK's .sha256.txt files in that release. Match the Java version the repo builds with.
+JDK_VERSION=25.0.5.1+2
+JDK_SHA256_AMD64=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
+JDK_SHA256_ARM64=c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984
+
+# Maven 3.9 or later: the .sha512 file beside apache-maven-VERSION-bin.tar.gz on downloads.apache.org.
+MAVEN_VERSION=3.9.16
+MAVEN_SHA512=831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6
+
+# Gradle: services.gradle.org/distributions/gradle-VERSION-bin.zip.sha256. Match gradle/wrapper/gradle-wrapper.properties:
+# a session runs this gradle in place of ./gradlew, which cannot download its own.
+GRADLE_VERSION=9.9.4
+GRADLE_SHA256=b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b

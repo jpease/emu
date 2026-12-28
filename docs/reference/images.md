@@ -180,6 +180,9 @@ when no extension NAME is defined):
 - `web-test`: Chromium and Playwright's libraries, PostgreSQL with `emu-pg`, pnpm, dotenvx, goose, ast-grep, nc.
 - `audio-rust`: ALSA/JACK/GL/X11/XCB headers, python3-dev.
 - `shell-prompt`: fish 4.x, zsh, actionlint, prek, starship, the Windows GNU target and mingw-w64.
+- `java`: Eclipse Temurin JDK, Maven and Gradle. `ruby`: Ruby with Bundler, built from source. `dotnet`: the .NET SDK.
+  Each takes its packages from emu's registry proxy
+  ([Maven, RubyGems and NuGet](allowlist.md#maven-rubygems-and-nuget)).
 - `python-dev`, `neovim-lua` and `moon`.
 
 The README has per-template notes and sizes. To use one, copy it to `~/.config/emu/images/`, edit `pins` to the repo's

@@ -71,14 +71,14 @@ func RegistryBanner(n proxy.NetProfile, llmRegistry bool) string {
 }
 
 // RegistryEnv is a dev session's package-manager settings, pointing each at emu's proxy at url (the Go module proxy,
-// which also serves npm, PyPI, crates.io and Hex read-only): GOPROXY (then direct, which is git, and so GitHub through
+// which also serves npm, PyPI, crates.io, Hex, Maven, RubyGems and NuGet read-only): GOPROXY (then direct, which is git, and so GitHub through
 // the proxy, for a module the public proxy lacks), npm's, pnpm's (npm_config_registry for pnpm 10 and earlier,
 // pnpm_config_registry for 11), yarn's and bun's registry, and pip's and uv's index, and Hex's mirror, then the
 // settings that take GitHub downloads there (gitHubVars). A variable the repo's policy env sets wins, so `GOPROXY =
 // "direct"` keeps working. An llm session gets none, as it cannot reach the proxy, or with llm_registry the settings of
 // a run with no web proxy (offlineRegistryEnv). GOSUMDB stays the default, sum.golang.org, which the go command then
-// asks through the proxy (no session reaches it directly). Cargo takes its source replacement from a config file, not a
-// variable (image/cargo-config.toml). uv has no mirror setting and writes the proxy's URLs into uv.lock, so git gets
+// asks through the proxy (no session reaches it directly). Cargo takes its source replacement from a config file
+// (image/cargo-config.toml). uv has no mirror setting and writes the proxy's URLs into uv.lock, so git gets
 // the attributes file RegistryAttributes and its emu-registry clean filter (GitConfigEnv), which maps them back to
 // PyPI's on `git add`.
 func RegistryEnv(o *RunOptions, url string) []string {
@@ -207,6 +207,10 @@ func registryVars(url string) []string {
 		"PIP_TRUSTED_HOST=" + host,
 		"UV_DEFAULT_INDEX=" + url + "/pypi/simple/",
 		"HEX_MIRROR=" + url + "/hex", // Hex's packages, and what mix local.hex and mix local.rebar install
+		// Maven, Gradle, RubyGems and NuGet take no address from a variable of their own. The settings files of the image
+		// extension templates java, ruby and dotnet read this one.
+		"EMU_REGISTRY_URL=" + url,
+		"MVNW_REPOURL=" + url + "/maven/central", // where ./mvnw downloads Maven
 	}
 }
 

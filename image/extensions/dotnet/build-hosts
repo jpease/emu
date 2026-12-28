@@ -1,0 +1,3 @@
+# Hosts this extension's build reaches besides emu's dev allowlist, on macOS, where the build goes through the proxy VM.
+# No session reaches them.
+builds.dotnet.microsoft.com

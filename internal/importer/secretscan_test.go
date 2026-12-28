@@ -352,6 +352,7 @@ func TestGitleaksFindsRegistryProxyURL(t *testing.T) {
 	base := gitT(t, host, "rev-parse", "HEAD")
 	commitFile(t, agent, "uv.lock", "source = { registry = \"http://emu-goproxy:3150/pypi/simple/\" }\n")
 	commitFile(t, agent, ".npmrc", "registry=http://127.0.0.1:3131/npm/\n")
+	commitFile(t, agent, "maven-wrapper.properties", "distributionUrl=http://emu-goproxy:3150/maven/central/org/apache/maven/x.zip\n")
 	commitFile(t, agent, "ok.txt", "https://pypi.org/simple http://127.0.0.1:3131/elsewhere\n")
 	head := gitT(t, agent, "rev-parse", "HEAD")
 	gitT(t, host, "fetch", "-q", agent, "main:refs/agent/s/main")
@@ -363,8 +364,8 @@ func TestGitleaksFindsRegistryProxyURL(t *testing.T) {
 		}
 	}
 	slices.Sort(files)
-	if s.state != scanDone || !slices.Equal(files, []string{".npmrc", "uv.lock"}) {
-		t.Errorf("scan %+v: proxy URL findings in %q, want .npmrc and uv.lock", s, files)
+	if s.state != scanDone || !slices.Equal(files, []string{".npmrc", "maven-wrapper.properties", "uv.lock"}) {
+		t.Errorf("scan %+v: proxy URL findings in %q, want .npmrc, maven-wrapper.properties and uv.lock", s, files)
 	}
 }
 

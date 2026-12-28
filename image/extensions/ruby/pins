@@ -1,0 +1,6 @@
+# Pins of the ruby image extension: each line is a build argument of its Dockerfile, recorded on the built image as a
+# label emu.pin.NAME.
+
+# The sha256 of ruby-VERSION.tar.gz in cache.ruby-lang.org/pub/ruby/index.txt. Match the repo's .ruby-version.
+RUBY_VERSION=4.0.10
+RUBY_SHA256=b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1
