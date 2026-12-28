@@ -13,13 +13,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/clipin"
 	"github.com/jpease/emu/internal/clipin/clipintest"
 	"github.com/jpease/emu/internal/config"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/registry"
@@ -268,5 +271,116 @@ func TestMatchLinuxVMFailureKeepsTheExtension(t *testing.T) {
 				t.Errorf("%s is %s, %v; want the extension the new golden holds", web.Tag(), im.ID(), err)
 			}
 		})
+	}
+}
+
+// twoExtensions is a host whose newest Linux golden holds the image extensions web and rust, both built on the base
+// there, with the definitions under its config directory.
+func twoExtensions(t *testing.T) (*config.Config, *imageBuilds, map[imageext.Name]string) {
+	t.Helper()
+	c := &config.Config{TmpDir: t.TempDir(), HostStateDir: t.TempDir(), ConfigDir: t.TempDir(), Image: "emu:latest"}
+	vmDir := t.TempDir()
+	writeFile(t, filepath.Join(c.ConfigDir, policy.PolicyFile), "vm_dir = "+strconv.Quote(vmDir)+"\n")
+	st := imageStore(c)
+	assets, _, err := dockerdriver.EffectiveImageAssets(c.HostStateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := storeImage(t, st, map[string]string{dockerdriver.LabelAssets: assets}, "matched base")
+	_ = st.Tag(c.Image, base)
+	golden := filepath.Join(vmDir, linuxGoldenPrefix+"abcdef012345.bundle")
+	writeFile(t, linuxKnownHosts(golden), "")
+	if err := os.Mkdir(golden, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gi := goldenImages{Base: goldenImage{Ref: c.Image, Guest: testImageID("a")}}
+	ids := map[imageext.Name]string{}
+	for _, n := range []imageext.Name{"rust", "web"} {
+		writeFile(t, filepath.Join(imageext.Dir(c.ConfigDir, n), "Dockerfile"), "ARG BASE\nFROM ${BASE}\n")
+		writeFile(t, filepath.Join(imageext.Dir(c.ConfigDir, n), "pins"), "")
+		ext := storeImage(t, st, nil, "base", string(n))
+		_ = st.Tag(n.Tag(), ext)
+		ids[n] = ext.ID()
+		gi.Extensions = append(gi.Extensions, goldenImage{Ref: n.Tag(), Ext: string(n), Guest: testImageID("b")})
+	}
+	if err := writeGoldenImages(golden, gi); err != nil {
+		t.Fatal(err)
+	}
+	ib := newImageBuilds(c)
+	events := &[]string{}
+	ib.start = func(context.Context) (imageBuilder, error) {
+		return extBuilder{fakeBuilder{events: events, t: t, printed: "codex-cli 0.179.0\n"}, st}, nil
+	}
+	ib.pull = func(_ context.Context, ref registry.Ref) (registry.Image, error) {
+		return registry.Image{Ref: ref}, nil
+	}
+	return c, ib, ids
+}
+
+// loadable reports, for each of the golden's extensions, whether a golden made now takes it: built on the base tag.
+func loadable(c *config.Config, ib *imageBuilds) []string {
+	var out []string
+	for _, n := range []imageext.Name{"rust", "web"} {
+		if imageext.StoreImages(ib.st).Check(context.Background(), c.ConfigDir, n, c.Image) == imageext.Current {
+			out = append(out, string(n))
+		}
+	}
+	return out
+}
+
+// A match on the Linux VM route rebuilds every extension the golden holds before it makes the new golden, so other
+// repos' sessions still start (#515). One that cannot be built keeps the old golden and is named, with every tag as
+// it was.
+func TestMatchLinuxVMRebuildsTheGoldensExtensions(t *testing.T) {
+	c, ib, _ := twoExtensions(t)
+	var got []string
+	ib.golden = func(context.Context, *clipin.Active) error { got = loadable(c, ib); return nil }
+	if err := ib.matchLinux(context.Background(), tool.ToolCodex, "0.179.0", "web"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{"rust", "web"}) {
+		t.Errorf("the new golden takes %q, want rust and web", got)
+	}
+
+	c, ib, ids := twoExtensions(t)
+	writeFile(t, filepath.Join(imageext.Dir(c.ConfigDir, "rust"), "Dockerfile"), "FROM debian\n")
+	ib.golden = func(context.Context, *clipin.Active) error {
+		t.Error("a golden was made without rust")
+		return nil
+	}
+	err := ib.matchLinux(context.Background(), tool.ToolCodex, "0.179.0", "web")
+	if err == nil || !strings.Contains(err.Error(), "image extension rust") {
+		t.Errorf("a match with an extension that cannot be built: %v", err)
+	}
+	for n, id := range ids {
+		if im, err := ib.st.Local(n.Tag()); err != nil || im.ID() != id {
+			t.Errorf("%s is %s, %v; want %s as before", n.Tag(), im.ID(), err, id)
+		}
+	}
+	if a, _, _ := clipin.Load(c.HostStateDir); a.Overridden() {
+		t.Errorf("the override was written: %v", a.Overrides)
+	}
+}
+
+// The rebuild the Linux VM route offers for a golden behind the pins takes its other extensions with it too.
+func TestRebuildLinuxVMRebuildsTheGoldensExtensions(t *testing.T) {
+	c, ib, _ := twoExtensions(t)
+	for _, h := range dockerdriver.HelperImages {
+		ref, err := h.Ref(shipped.Assets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = ib.st.Tag(ref, storeImage(t, ib.st, nil, "helper"))
+	}
+	var got []string
+	ib.golden = func(context.Context, *clipin.Active) error { got = loadable(c, ib); return nil }
+	ib.start = func(context.Context) (imageBuilder, error) {
+		return extBuilder{fakeBuilder{events: &[]string{}, t: t}, ib.st}, nil
+	}
+	if err := ib.rebuildLinux(context.Background(), "web"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{"rust", "web"}) {
+		t.Errorf("the new golden takes %q, want rust and web", got)
 	}
 }

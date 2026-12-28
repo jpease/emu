@@ -71,7 +71,7 @@ A match rebuilds only the artifact this session runs:
 | Route | What it rebuilds |
 | --- | --- |
 | Container (Linux host) | The base image (`emu:latest`), then the image extension the repo's policy names, if any. |
-| Linux VM (macOS) | The base image in a build VM, the repo's image extension, then the Linux golden (`emu vm golden linux`). |
+| Linux VM (macOS) | The base image in a build VM, the repo's image extension and the others the Linux golden holds, then the Linux golden (`emu vm golden linux`). |
 | macOS VM | A new macOS golden (`emu vm golden provision`). |
 
 The steps:
@@ -87,14 +87,19 @@ The steps:
 
 A match that fails before the override is written writes nothing and puts `emu:latest` back on the image it named. A
 golden is replaced only when a new one is made. On the Linux VM route a failure before the golden is made also restores
-the repo's image extension. An extension rebuilt before another failure (container route, or a Linux VM override that
-cannot be written) reads as built on an earlier base until `emu build refresh`.
+the image extensions it rebuilt. An extension rebuilt before another failure (container route, or a Linux VM override
+that cannot be written) reads as built on an earlier base until `emu build refresh`.
 
 If the override cannot be written because the pins changed meanwhile, a golden made for the match stays, and emu says so:
 the next `emu run` on that route offers to rebuild it.
 
-Only this repo's image extension is rebuilt. Your other extensions keep their CLIs until `emu build refresh` (and, for
-the Linux VM route, `emu vm golden linux`); emu says so.
+On the container route only this repo's image extension is rebuilt. Your other extensions keep their CLIs until
+`emu build refresh`, and emu says so.
+
+On the Linux VM route the new golden serves the other repos too, so a match also rebuilds each extension the current
+golden holds. If one cannot be rebuilt, the match is refused, the golden is kept and emu names the extension. The
+rebuild `emu run` offers for a golden behind the pins does the same. An extension whose definition you removed is left
+out.
 
 A match takes a few minutes for the container image, longer for the Linux golden and an hour or more for a macOS golden.
 On the VM routes the golden serves every repo on that route. The override applies to the whole host.

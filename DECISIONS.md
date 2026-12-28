@@ -9573,6 +9573,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Rebuilding every artifact on a match (a match from one route would stop the others' sessions until each was
     rebuilt; each route rebuilds its own when next run instead).
   - The per-instance config directory as the store (the macOS golden and the image cache are shared by instances).
+- **Amended (#515, owner):** on the Linux VM route a match, and the rebuild offered for a golden behind the pins, also
+  rebuild every image extension the current golden holds and that is still defined, before the new golden is made. A
+  golden made without one would refuse that repo's sessions. When one cannot be rebuilt, the old golden is kept and
+  the extension named. A match then puts every tag back.
 
 ### The lead agent reads what a task can run and reach with `task_info`, from the policy at each call (#246; D-525 amended) {#D-557}
 
