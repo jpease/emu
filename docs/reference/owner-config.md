@@ -12,6 +12,7 @@ A session's HOME is per repo and starts empty, without the instructions, skills 
 - The refresh deletes only paths it placed, from a host record (`$EMU_STATE/home-seed/<slug>` for docker, `home-seed.applied` in the VM store), never anything the session wrote. `emu rm` drops the record with HOME.
   - Files the session or tool writes beside seeded ones stay, such as a login next to seeded settings.
   - A seeded path the session turned into a directory is replaced whole.
+  - A directory that the deleted copies leave empty is deleted too, so a listed directory can become a file or a symlink on the host.
   - A regular file or directory at a new destination that emu did not place (such as settings the tool wrote before you listed it) is left, named on stderr, and the session start is refused. Delete it in HOME to let the seed land. A context file that holds only emu's pointer to its guide, which every container session writes, is replaced.
   - A symlink or a file in the way of a seeded path (as parent or destination) is removed and replaced, never followed, so a session cannot keep its own copy that way. A failed removal refuses the start.
   - A recorded path below a symlink or non-directory is not deleted through it.
