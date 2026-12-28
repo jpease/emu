@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jpease/emu/internal/driver"
@@ -352,6 +353,41 @@ func TestFetchFile(t *testing.T) {
 	ents, _ := os.ReadDir(dir)
 	if len(ents) != 1 {
 		t.Errorf("tools dir holds %d files; the mismatching download must be deleted", len(ents))
+	}
+}
+
+// Two provisions fetch into one tools directory at once, so each download has a file of its own (#514).
+func TestFetchFileConcurrent(t *testing.T) {
+	body := "release bytes"
+	h := sha256.Sum256([]byte(body))
+	p := pin{"https://github.com/x/just.tgz", hex.EncodeToString(h[:])}
+	dir := filepath.Join(t.TempDir(), "tools")
+	var running sync.WaitGroup
+	running.Add(2)
+	f := &fakeRunner{reply: func(c call) (string, error) {
+		out := c.args[slices.Index(c.args, "-o")+1]
+		err := os.WriteFile(out, []byte(body), 0o600)
+		running.Done()
+		running.Wait() // both downloads are on disk before either is checked
+		return "", err
+	}}
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			file, err := fetchFile(context.Background(), f, dir, "vm_tools just@1.40.0", p)
+			if err == nil {
+				err = checkDigest(file, p.sha256)
+			}
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Errorf("tools dir holds %d files, want the download alone", len(ents))
 	}
 }
 

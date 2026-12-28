@@ -492,7 +492,8 @@ func (e *env) fetchTools(ctx context.Context, tools []policy.VMTool) (map[string
 	return files, nil
 }
 
-// fetchFile downloads p for what (named in messages) into dir as its sha256, unless it is there.
+// fetchFile downloads p for what (named in messages) into dir as its sha256, unless it is there. Each download has a
+// temporary file of its own, as two provisions share dir.
 func fetchFile(ctx context.Context, r runner, dir, what string, p pin) (string, error) {
 	file := filepath.Join(dir, p.sha256)
 	if err := checkDigest(file, p.sha256); err == nil {
@@ -503,16 +504,21 @@ func fetchFile(ctx context.Context, r runner, dir, what string, p pin) (string, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	tmp := file + ".part"
-	_ = os.Remove(tmp)
+	part, err := os.CreateTemp(dir, p.sha256+".*.part")
+	if err != nil {
+		return "", err
+	}
+	tmp := part.Name()
+	defer func() { _ = os.Remove(tmp) }() // gone already once renamed
+	if err := part.Close(); err != nil {
+		return "", err
+	}
 	sys.Info("provision: downloading %s from %s", what, p.url)
 	if err := r.run(ctx, "/usr/bin/curl", []string{"-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
 		"--retry", "3", "-o", tmp, "--", p.url}, cmdIO{}); err != nil {
-		_ = os.Remove(tmp)
 		return "", fmt.Errorf("download %s: %w", what, err)
 	}
 	if err := checkDigest(tmp, p.sha256); err != nil {
-		_ = os.Remove(tmp)
 		return "", sys.Errorf("%s: %v\n  the pin is wrong or the release changed", what, err)
 	}
 	return file, os.Rename(tmp, file)
