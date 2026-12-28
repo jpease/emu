@@ -406,6 +406,10 @@ If that export fails, the session is refused, naming `emu import` and `emu run -
 
 `emu rm --force` deletes the whole workspace.
 
+While `vm_dir` is missing (its volume is not mounted), emu cannot see such a clone but keeps its record. `emu import`,
+`emu run` and `emu clean --home` refuse, `emu gc` keeps the workspace and `emu rm` needs `--force`. Each names `vm_dir`.
+Mount the volume, then run the command again.
+
 A session killed while still starting (the first 20 to 30 s, before its workspace was in the guest) leaves a clone with
 nothing the store lacks. The next `emu run`, `emu rm`, `emu reap` or `--fresh` deletes it with a note, and `emu import`
 reads the store without booting it.

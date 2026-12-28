@@ -108,8 +108,8 @@ func (w wsDir) writeMeta(m meta) error {
 	return config.WriteAtomic(w.path(metaFile), append(b, '\n'), 0o600)
 }
 
-// begin clears the records of the earlier sessions' clones before a session makes its own, which may take the same
-// name (a pid comes round again). It writes nothing when there is none.
+// begin clears the records of the earlier sessions' clones: before a session makes its own, which may take the same
+// name (a pid comes round again), and once --fresh dropped what they held. It writes nothing when there is none.
 func (w wsDir) begin() error {
 	m, err := w.readMeta()
 	if err != nil || (m.Started == "" && m.Exported == "") {
@@ -381,7 +381,8 @@ func (w wsDir) readStatus() (workspace.ProbeRun, bool, error) {
 	return workspace.ProbeRun{Out: p.Out, RC: p.RC}, true, nil
 }
 
-// dropClone is --fresh in the store: the clone's files and everything queued or applied go; home.tar and meta stay.
+// dropClone is --fresh in the store: the clone's files, everything queued or applied and the records of the clones go;
+// home.tar and the repo's identity stay.
 func (w wsDir) dropClone() error {
 	for _, f := range []string{repoTar, exportBundle, statusFile} {
 		if err := os.Remove(w.path(f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -391,7 +392,10 @@ func (w wsDir) dropClone() error {
 	if err := os.RemoveAll(w.applied("")); err != nil {
 		return err
 	}
-	return os.RemoveAll(w.pending(""))
+	if err := os.RemoveAll(w.pending("")); err != nil {
+		return err
+	}
+	return w.begin()
 }
 
 // dropHome is clean --home in the store: home.tar, the record of what home_seed placed in it and a staged home_seed

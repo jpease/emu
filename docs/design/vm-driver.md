@@ -564,6 +564,11 @@ This section covers what happens to a VM session that ends without a clean stop.
     before its workspace went in, prints nothing: the store has what it held.
 
   Nothing deletes it automatically.
+
+  While `vm_dir` is missing (an unmounted volume) or unset, the clone cannot be listed, but `meta.json` still names it
+  as started and not as exported. `Status` then reports the workspace as unexported with the missing `vm_dir` as the
+  reason, `Inventory` leaves it unsized, and `Export`, the outbox, `clean --home` and a session's start refuse. A
+  `Destroy` after `--force` drops the record too, so `emu reap` deletes the clone once `vm_dir` is back.
 - **`emu run` killed during the start** (#371), before the `started` record. The clone holds nothing the store lacks.
   The guest may have no repo yet, a half-extracted tree, or a host key that its identity check swapped and the host
   never pinned (no `known_hosts` in the bundle). Booting it to export would fail, or would export a truncated tree

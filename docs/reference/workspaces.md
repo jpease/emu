@@ -223,5 +223,6 @@ A shallow clone has no identity to record: git reports its cut commits as roots,
 A moved repo gets a new slug, so a new workspace. The old one shows as `unknown (repo moved or deleted)`. To keep its work, move the repo back, run `emu import`, then `emu rm`, or save bundles with `emu rm --archive DIR <slug>`.
 
 A workspace whose session left its clone unexported shows as `unknown (a session left its clone unexported; emu import recovers it)`.
+While `vm_dir` is missing, for example on an unmounted volume, it shows as `unknown (a session left its clone <clone> unexported, and vm_dir is missing: <path>)`. `emu import`, `emu outbox` and `emu clean --home` refuse it until `vm_dir` is back. `emu rm` needs `--force`, which gives up the clone's work.
 
 `ls` lists volumes not named `emu-ws-<slug>` or `emu-home-<slug>` separately. Remove them with `docker volume rm`. On the macOS VM route these entries are paths: stray session clones, scratch bundles from a provision, doctor or verify run, and other files in `vm_dir` or the workspace store. `emu reap` deletes a scratch bundle once its process is gone. No emu command removes the others, so delete the directory once no emu VM is running. `emu ls --json` lists both kinds in `other_volumes`.

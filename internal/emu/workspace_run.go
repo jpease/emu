@@ -147,6 +147,10 @@ func workStatesOn(ctx context.Context, c *config.Config, backends []driver.Drive
 				states[i] = workspace.WorkState{Unknown: err.Error()}
 				continue
 			}
+			if runs[k].Why != "" {
+				states[i] = workspace.WorkState{Unknown: runs[k].Why}
+				continue
+			}
 			states[i] = workspace.ProbeOutcome(runs[k].Out, runs[k].RC, hosts[i].host)
 		}
 	}

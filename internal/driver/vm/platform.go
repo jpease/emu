@@ -1,7 +1,9 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -156,12 +158,15 @@ func (d *Driver) hasGolden(vmDir string) bool {
 	return err != nil || newest(gs) != ""
 }
 
-// notSetUp says why this platform's VM route does not exist yet: vm_dir is unset or holds no golden image. It is
-// checked before the proxy starts, so a repo that only needs another route does not wait for compose first. Empty when
-// the route is set up.
+// notSetUp says why this platform's VM route does not exist yet: vm_dir is unset, missing or holds no golden image. It
+// is checked before the proxy starts, so a repo that only needs another route does not wait for compose first. Empty
+// when the route is set up.
 func (d *Driver) notSetUp(vmDir string) string {
 	if vmDir == "" {
-		return "vm_dir is not set in policy.toml (a directory on an APFS volume)"
+		return missingVMDir(vmDir) + " (a directory on an APFS volume)"
+	}
+	if _, err := os.Stat(vmDir); errors.Is(err, fs.ErrNotExist) {
+		return missingVMDir(vmDir)
 	}
 	if d.hasGolden(vmDir) {
 		return ""

@@ -355,7 +355,7 @@ func (d *Driver) Inventory(_ context.Context, _ bool) ([]workspace.Info, []strin
 		if err != nil {
 			return fail(err)
 		}
-		info.Sized = len(sc.leftover) == 0
+		info.Sized = !sc.unexported()
 		out = append(out, info)
 	}
 	return out, others, nil
@@ -646,14 +646,18 @@ func (d *Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (i
 }
 
 // Export writes the store's export.bundle to the job, capped at job.Limit. An unexported clone a session left
-// behind is booted and exported into the store first (design 4.7); a clone killed before its workspace was in is not
-// booted, and the store's export is read as it is. ErrNoClone when the store holds no export.
+// behind is booted and exported into the store first (design 4.7), or refuses the export while vm_dir is missing; a
+// clone killed before its workspace was in is not booted, and the store's export is read as it is. ErrNoClone when the
+// store holds no export.
 func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.ExportJob) error {
 	if err := d.settle(idle.Slug); err != nil {
 		return err
 	}
 	sc, err := d.clonesFor(idle.Slug)
 	if err != nil {
+		return err
+	}
+	if err := sc.refuseAway(idle.Slug); err != nil {
 		return err
 	}
 	if len(sc.leftover) > 0 {
@@ -748,7 +752,8 @@ func copyCapped(src, dst string, limit sys.Size) (over bool, err error) {
 }
 
 // Status answers from the store, without booting anything: the probe the last export stored, compared by the
-// workflow with the host as it is now.
+// workflow with the host as it is now. A workspace whose started clone was not exported is ProbeUnexported, also while
+// vm_dir is missing and the clone cannot be seen.
 func (d *Driver) Status(_ context.Context, jobs []driver.StatusJob) ([]workspace.ProbeRun, error) {
 	runs := make([]workspace.ProbeRun, len(jobs))
 	for i, j := range jobs {
@@ -756,8 +761,8 @@ func (d *Driver) Status(_ context.Context, jobs []driver.StatusJob) ([]workspace
 		if err != nil {
 			return nil, err
 		}
-		if len(sc.leftover) > 0 {
-			runs[i] = workspace.ProbeRun{RC: workspace.ProbeUnexported}
+		if sc.unexported() {
+			runs[i] = workspace.ProbeRun{RC: workspace.ProbeUnexported, Why: sc.away}
 			continue
 		}
 		r, ok, err := d.ws(j.Slug).readStatus()
@@ -805,10 +810,9 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 		if err := d.settle(idle.Slug); err != nil {
 			return err
 		}
-	}
-	// A leftover clone holds a newer HOME and unimported work; the next import or run recovers both into the store.
-	if scope == driver.ScopeHome && len(sc.leftover) > 0 {
-		return sys.Refuse(fmt.Sprintf("%s has a stopped clone not yet recovered into the store (%s)", idle.Slug, strings.Join(sc.leftover, ", ")), "emu import")
+		if err := sc.refuseHome(idle.Slug); err != nil {
+			return err
+		}
 	}
 	if err := d.removeUnstarted(sc.discard); err != nil {
 		return err
@@ -818,11 +822,7 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 			return err
 		}
 	}
-	// Only a started, never exported clone held work the store lacks; its name, which carries the pid of the session
-	// that made it, is all the record keeps of that session.
-	for _, c := range sc.leftover {
-		sys.Info("discarded %s: a clone never exported; its work is gone", c)
-	}
+	sc.noteDiscarded(idle.Slug)
 	w := d.ws(idle.Slug)
 	switch scope {
 	case driver.ScopeClone:
