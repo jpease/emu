@@ -35,9 +35,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640
@@ -783,6 +783,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     to drain a body a stalled client never sends.
   - The deadline is cleared after a good read, so a response streams as long as the provider sends
     (`TestStalledBodyReleased`, `TestBodySlotsFull`, `TestStreamingResponseOutlivesBodyDeadline`).
+- **Amended (D-663):** the bytes of all bodies and the JSON values of each are bounded too.
 - **Amended (#407):**
   - A `code_interpreter` tool's `container` passes only as a new one (`{"type": "auto"}`) with no `file_ids`. A string
     (a stored container), another container type, stored files and any other JSON type are refused.
@@ -10566,3 +10567,23 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A rotation from `emu reap`. It would need a docker call, or an ssh into the proxy VM, every 10 s, and a host where
     the reaper is not scheduled would have none.
   - Keeping the host's rotation too. Two rotations at once would replace `access.log.0` with an almost empty log.
+
+### The key forwarder's request bodies share a memory budget {#D-663}
+
+- **Decision (implementer):** what a session sends cannot take the key forwarder past its container's 256 MiB.
+  - Provider bodies hold at most 64 MiB together, counted from before a body is read until it has been sent upstream.
+    One that does not fit gets 503 with `Retry-After`. A body without a length counts as 64 MiB while it is read.
+  - A body holds at most 250,000 JSON values (else 413), and one body is checked at a time.
+  - The check reads the body in place (`encoding/json/jsontext`) and decodes only the part of a string it keeps.
+  - Request headers are at most 64 KiB, and the Go runtime has a soft limit of 208 MiB.
+- **Reason:** the 16 slots of D-026's amendment covered the read alone. Each body then stayed in memory until its
+  response ended, and the check copied it. One 32 MiB body of `{}` elements was enough to get the forwarder killed.
+- **Measured (container of 256 MiB and one CPU, 12 clients sending 32 MiB bodies of seven shapes, a stalled egress proxy,
+  8 git packs held):** the forwarder before this change was killed by the first shape, plain strings. After it, none of
+  the shapes killed it (MEASURED).
+- **Consequence:** the number of connections is not bounded. A session that opens very many can still end its own
+  forwarder, and so lose its model key, but reaches nothing else.
+- **Rejected:**
+  - A slot held until the response ends, as for git packs. Answers stream for minutes, so agents working in parallel
+    would be refused.
+  - A larger container. One crafted body took more than any size worth giving it.

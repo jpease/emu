@@ -7,7 +7,6 @@
 package keyproxy
 
 import (
-	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -21,6 +20,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -254,7 +255,7 @@ func (r route) queryRefusal(raw string) string {
 
 // bodyRefusal reads req's body up to maxBody and applies the route's body policy: a GET carries none, a POST one JSON
 // object the check admits. A compressed body is refused: the check reads plain JSON only. The read holds one of g's
-// slots and must finish within g's timeout.
+// slots and must finish within g's timeout. An admitted body counts against g's budget until it has been sent.
 func (r route) bodyRefusal(w http.ResponseWriter, req *http.Request, p pathRule, g *bodyGate) (int, string) {
 	if ce := req.Header.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
 		return http.StatusUnsupportedMediaType, "a compressed request body is not forwarded"
@@ -263,14 +264,28 @@ func (r route) bodyRefusal(w http.ResponseWriter, req *http.Request, p pathRule,
 	if why != "" {
 		return code, why
 	}
+	if code, why = r.checkBody(b, p, g); why != "" {
+		_ = req.Body.Close() // nothing sends it
+	}
+	return code, why
+}
+
+// checkBody applies the route's body policy to b. One body of a forwarder is checked at a time: what the check builds
+// is not in g's budget.
+func (r route) checkBody(b []byte, p pathRule, g *bodyGate) (int, string) {
 	if p.method == http.MethodGet {
 		if len(b) > 0 {
 			return http.StatusBadRequest, "a GET request carries no body"
 		}
 		return 0, ""
 	}
+	g.checking.Lock()
+	defer g.checking.Unlock()
 	o, err := parseBody(b)
-	if err != nil {
+	switch {
+	case errors.Is(err, errTooManyValues):
+		return http.StatusRequestEntityTooLarge, err.Error()
+	case err != nil:
 		return http.StatusBadRequest, err.Error()
 	}
 	c := &checker{tools: r.tools}
@@ -281,35 +296,92 @@ func (r route) bodyRefusal(w http.ResponseWriter, req *http.Request, p pathRule,
 	return 0, ""
 }
 
-// Limits on request bodies being read: a client that sends headers and then stalls must not pin up to maxBody bytes
-// of the forwarder's memory for the whole session. Responses are not bounded: model output streams for minutes.
+// Limits on request bodies: a client that sends headers and then stalls must not pin up to maxBody bytes of the
+// forwarder's memory for the whole session, and all bodies together must fit its container. Responses are not bounded:
+// model output streams for minutes, and none of it is kept.
+//
+// The container has 256 MiB (docker's keyArgs). maxHeld and the packs' 32 MiB (maxGitPacks) leave 160 MiB for the check
+// of one body (up to about 65 MiB, with maxValues), the program and what the garbage collector has not freed yet
+// (MemoryLimit).
 const (
 	maxBodies   = 16               // bodies read at once; the next request gets 503
 	bodyTimeout = 60 * time.Second // time a whole body may take to arrive
+	maxHeld     = 64 << 20         // bytes of provider bodies held at once, until each is sent; the next request gets 503
 )
 
-// bodyGate bounds the request bodies a forwarder reads at once and the time each takes.
+// MemoryLimit is the forwarder's soft memory limit (debug.SetMemoryLimit): near its container's 256 MiB the garbage
+// collector runs instead of letting the freed bodies add up.
+const MemoryLimit = 208 << 20
+
+// bodyGate bounds the request bodies a forwarder reads at once, the time each takes and the bytes they hold.
 type bodyGate struct {
-	slots   chan struct{}
-	timeout time.Duration
+	slots    chan struct{}
+	timeout  time.Duration
+	checking sync.Mutex   // held while a body is checked
+	max      int64        // bytes of bodies held at once; 0 for no limit
+	held     atomic.Int64 // bytes of bodies held now
 }
 
-func newBodyGate(n int, timeout time.Duration) *bodyGate {
-	return &bodyGate{slots: make(chan struct{}, n), timeout: timeout}
+func newBodyGate(n int, timeout time.Duration, maxBytes int64) *bodyGate {
+	return &bodyGate{slots: make(chan struct{}, n), timeout: timeout, max: maxBytes}
+}
+
+// hold counts n more bytes as held, unless they do not fit.
+func (g *bodyGate) hold(n int64) bool {
+	if now := g.held.Add(n); g.max > 0 && now > g.max {
+		g.held.Add(-n)
+		return false
+	}
+	return true
+}
+
+// heldBody is a request body in memory. Once it has been read to its end, or closed, it drops the bytes and frees them
+// in the gate: a response may stream for minutes after its request was sent. The transport may close it while it still
+// reads.
+type heldBody struct {
+	mu   sync.Mutex
+	b    []byte // what is left to read
+	free func() // nil once called
+}
+
+func (h *heldBody) Read(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.free == nil {
+		return 0, io.EOF
+	}
+	n := copy(p, h.b)
+	if h.b = h.b[n:]; len(h.b) == 0 {
+		h.drop()
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func (h *heldBody) Close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.drop()
+	return nil
+}
+
+func (h *heldBody) drop() {
+	if h.free != nil {
+		h.b = nil
+		h.free()
+		h.free = nil
+	}
 }
 
 // begin takes a slot and sets the read deadline on req's connection for a body about to be read; release gives
-// both back (the deadline is cleared, so it cannot cut the response, which may stream long after). A request with no
-// body takes nothing; release(false) leaves the deadline expired (see abandonBody). When the gate is full, why is set and the request is refused with code.
-func (g *bodyGate) begin(w http.ResponseWriter, req *http.Request) (release func(ok bool), code int, why string) {
-	if req.Body == nil || req.Body == http.NoBody {
-		return func(bool) {}, 0, ""
-	}
+// both back (the deadline is cleared, so it cannot cut the response, which may stream long after). release(false)
+// leaves the deadline expired (see abandonBody). When the gate is full, why is set and the request is refused with
+// code.
+func (g *bodyGate) begin(w http.ResponseWriter) (release func(ok bool), code int, why string) {
 	select {
 	case g.slots <- struct{}{}:
 	default:
-		abandonBody(w)
-		return nil, http.StatusServiceUnavailable, "too many request bodies in flight"
+		return nil, http.StatusServiceUnavailable, g.full(w)
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(g.timeout)) // unsupported on a recorder; a real connection supports it
@@ -319,6 +391,13 @@ func (g *bodyGate) begin(w http.ResponseWriter, req *http.Request) (release func
 		}
 		<-g.slots
 	}, 0, ""
+}
+
+// full is why a request is refused whose body has no room now, and tells the client to try again.
+func (g *bodyGate) full(w http.ResponseWriter) string {
+	abandonBody(w)
+	w.Header().Set("Retry-After", "1")
+	return "too many request bodies in flight; try again shortly"
 }
 
 // abandonBody ends the connection after the response to a request whose body is left unread: it asks the client to
@@ -331,19 +410,36 @@ func abandonBody(w http.ResponseWriter) {
 
 // read reads req's body through g, gunzipped with gz, and leaves the bytes it returns in req.Body, without the
 // Content-Encoding they no longer have. A body over limit bytes, as sent or gunzipped, is refused, as is one that does
-// not arrive in time.
+// not arrive in time. The bytes count as held from before they are read until req.Body has been read or closed; when
+// they do not fit, the request is refused.
 func (g *bodyGate) read(w http.ResponseWriter, req *http.Request, limit int64, gz bool) ([]byte, int, string) {
 	tooLarge := fmt.Sprintf("the request body is larger than %d MiB", limit>>20)
 	if req.ContentLength > limit {
 		return nil, http.StatusRequestEntityTooLarge, tooLarge
 	}
-	release, code, why := g.begin(w, req)
+	if req.Body == nil || req.Body == http.NoBody {
+		return nil, 0, ""
+	}
+	size, room := req.ContentLength, req.ContentLength
+	if size < 0 || gz {
+		size, room = -1, 2*limit // the buffer and the larger one it is copied to as it grows
+	}
+	if !g.hold(room) {
+		return nil, http.StatusServiceUnavailable, g.full(w)
+	}
+	release, code, why := g.begin(w)
 	if why != "" {
+		g.held.Add(-room)
 		return nil, code, why
 	}
 	sent := &io.LimitedReader{R: req.Body, N: limit + 1}
-	b, err := readBody(sent, limit, gz)
+	b, err := readBody(sent, size, limit, gz)
 	release(err == nil)
+	keep := int64(cap(b))
+	if err != nil || int64(len(b)) > limit {
+		keep = 0
+	}
+	g.held.Add(keep - room)
 	switch {
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		abandonBody(w)
@@ -353,13 +449,27 @@ func (g *bodyGate) read(w http.ResponseWriter, req *http.Request, limit int64, g
 	case err != nil:
 		return nil, http.StatusBadRequest, "the request body could not be read"
 	}
-	req.Body, req.ContentLength, req.TransferEncoding = io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
-	req.Header.Del("Content-Encoding")
+	g.handOver(req, b, keep)
 	return b, 0, ""
 }
 
-// readBody is r's bytes, gunzipped with gz, up to one past limit.
-func readBody(r io.Reader, limit int64, gz bool) ([]byte, error) {
+// handOver makes b, which counts as keep bytes held, req's body.
+func (g *bodyGate) handOver(req *http.Request, b []byte, keep int64) {
+	req.Body, req.ContentLength, req.TransferEncoding = &heldBody{b: b, free: func() { g.held.Add(-keep) }}, int64(len(b)), nil
+	if len(b) == 0 {
+		_ = req.Body.Close()
+		req.Body = http.NoBody
+	}
+	req.Header.Del("Content-Encoding")
+}
+
+// readBody is r's bytes: size of them, or with size -1 all, gunzipped with gz, up to one past limit.
+func readBody(r io.Reader, size, limit int64, gz bool) ([]byte, error) {
+	if size >= 0 {
+		b := make([]byte, size)
+		_, err := io.ReadFull(r, b)
+		return b, err
+	}
 	if gz {
 		z, err := gzip.NewReader(r)
 		if err != nil {
@@ -426,7 +536,7 @@ func NewAllowing(held []Held, tools []ProviderTool, betas []string, egress *url.
 	}
 	var rs []route
 	var hs []http.Handler
-	g := newBodyGate(maxBodies, bodyTimeout)
+	g := newBodyGate(maxBodies, bodyTimeout, maxHeld)
 	for i, h := range held {
 		r, ok := routes[h.Provider]
 		if !ok {
@@ -488,7 +598,7 @@ func withBeta(values []string, beta string) string {
 }
 
 func newHandler(r route, upstream *url.URL, key string, rt http.RoundTripper, logTo *log.Logger) http.Handler {
-	return newGatedHandler(r, upstream, key, rt, logTo, newBodyGate(maxBodies, bodyTimeout))
+	return newGatedHandler(r, upstream, key, rt, logTo, newBodyGate(maxBodies, bodyTimeout, maxHeld))
 }
 
 // newGatedHandler is newHandler reading request bodies through g, which a forwarder shares among its providers.
@@ -585,12 +695,16 @@ func (w *statusWriter) code() int {
 // Port is the forwarder's default TCP port.
 const Port = 8080
 
-// Server serves h with no error log (its messages can carry request details) and a header read timeout. Responses have
-// no write timeout: model output streams for minutes.
+// maxHeader bounds a request's headers; Go's default is 1 MiB on each connection.
+const maxHeader = 64 << 10
+
+// Server serves h with no error log (its messages can carry request details), a header read timeout and maxHeader.
+// Responses have no write timeout: model output streams for minutes.
 func Server(h http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 30 * time.Second,
+		MaxHeaderBytes:    maxHeader,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 }

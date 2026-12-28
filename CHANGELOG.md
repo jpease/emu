@@ -105,6 +105,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - The logs Docker keeps of the key forwarder, the MCP gateway, the proxy and the registry proxy have a size limit, and a
   logged request's method and path are cut to a fixed length.
+- Large or crafted model requests no longer end a session's key forwarder by using up its memory. Requests it has no room
+  for get a 503 to retry, and a request body of more than 250,000 JSON values gets a 413.
 - The proxy's `access.log` is rotated while the proxy runs. It was checked only when an emu command started the proxy or
   read the log, so it could grow without limit between those.
 - `emu run` no longer says a session sees an old clone after you land that workspace's own work with `emu land` (#449).

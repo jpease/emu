@@ -3,6 +3,7 @@ package keyproxy
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -31,99 +32,156 @@ type object struct {
 	vals []any
 }
 
+// maxValues is how many JSON values a body may hold, object keys not counted. The checks keep a value of a few bytes as
+// some tens of bytes of Go structures, so without it one body of 32 MiB of "{}," takes more than the container has. A
+// CLI's longest conversations stay far below it.
+const maxValues = 250_000
+
+// errTooManyValues refuses a body of more than maxValues.
+var errTooManyValues = fmt.Errorf("the body holds more than %d JSON values", maxValues)
+
 // parseBody parses a request body that must be one JSON object in UTF-8. An object with the same key twice is
-// refused: providers differ in which copy they read.
+// refused: providers differ in which copy they read. It reads b in place, and what it returns does not refer to b.
 func parseBody(b []byte) (*object, error) {
 	if !utf8.Valid(b) {
 		return nil, errors.New("the body is not UTF-8")
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, fmt.Errorf("the body is not JSON: %w", err)
-	}
-	if d, ok := tok.(json.Delim); !ok || d != '{' {
+	// An escaped lone surrogate, which JavaScript clients send, is not UTF-8 either once decoded; it is let through.
+	// object compares the keys itself.
+	p := &parser{dec: jsontext.NewDecoder(bytes.NewBuffer(b), jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))}
+	if k := p.dec.PeekKind(); k != '{' && k != jsontext.KindInvalid {
 		return nil, errors.New("the body is not a JSON object")
 	}
-	o, err := parseObject(dec, 1)
+	v, err := p.value(0)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+	if _, err := p.dec.ReadToken(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("the body holds more than one JSON value")
 	}
-	return o, nil
+	return v.(*object), nil
 }
 
-func parseValue(dec *json.Decoder, tok json.Token, depth int) (any, error) {
-	switch t := tok.(type) {
-	case json.Delim:
+// parser reads one body; values counts what it has read, against maxValues.
+type parser struct {
+	dec    *jsontext.Decoder
+	values int
+}
+
+func notJSON(err error) error { return fmt.Errorf("the body is not JSON: %w", err) }
+
+// value reads the next value, which lies below depth arrays and objects.
+func (p *parser) value(depth int) (any, error) {
+	if p.values++; p.values > maxValues {
+		return nil, errTooManyValues
+	}
+	k := p.dec.PeekKind()
+	if k == '{' || k == '[' {
 		if depth >= maxDepth {
 			return nil, fmt.Errorf("the body nests deeper than %d levels", maxDepth)
 		}
-		if t == '{' {
-			return parseObject(dec, depth+1)
+		if _, err := p.dec.ReadToken(); err != nil {
+			return nil, notJSON(err)
 		}
-		if t == '[' {
-			return parseArray(dec, depth+1)
+		if k == '{' {
+			return p.object(depth + 1)
 		}
-		return nil, fmt.Errorf("the body is not JSON: unexpected %v", t)
-	case string:
-		if len(t) > maxKept {
-			return strings.Clone(t[:maxKept]), nil
-		}
-		return t, nil
+		return p.array(depth + 1)
 	}
-	return tok, nil
+	raw, err := p.dec.ReadValue() // a part of the body, not a copy
+	if err != nil {
+		return nil, notJSON(err)
+	}
+	switch k {
+	case '"':
+		return keptString(raw)
+	case 't', 'f':
+		return k == 't', nil
+	case 'n':
+		return nil, nil
+	}
+	return json.Number(raw[:min(len(raw), maxKept)]), nil
 }
 
-func parseObject(dec *json.Decoder, depth int) (*object, error) {
+// linearKeys is how many keys an object has before a new key is looked up in a map instead of among them.
+const linearKeys = 16
+
+func (p *parser) object(depth int) (*object, error) {
 	o := &object{}
-	seen := map[string]bool{}
-	for {
-		tok, err := dec.Token()
+	var seen map[string]bool
+	for p.dec.PeekKind() != '}' {
+		raw, err := p.dec.ReadValue()
 		if err != nil {
-			return nil, fmt.Errorf("the body is not JSON: %w", err)
+			return nil, notJSON(err)
 		}
-		if d, ok := tok.(json.Delim); ok && d == '}' {
-			return o, nil
+		var k string
+		if err := json.Unmarshal(raw, &k); err != nil {
+			return nil, notJSON(err)
 		}
-		k, ok := tok.(string)
-		if !ok {
-			return nil, errors.New("the body is not JSON: an object key is not a string")
-		}
-		if seen[k] {
+		if seen[k] || seen == nil && slices.Contains(o.keys, k) {
 			return nil, fmt.Errorf("the key %s appears twice in one object", quote(k))
 		}
-		seen[k] = true
-		if tok, err = dec.Token(); err != nil {
-			return nil, fmt.Errorf("the body is not JSON: %w", err)
-		}
-		v, err := parseValue(dec, tok, depth)
+		v, err := p.value(depth)
 		if err != nil {
 			return nil, err
 		}
 		o.keys, o.vals = append(o.keys, k), append(o.vals, v)
+		if seen != nil {
+			seen[k] = true
+		} else if len(o.keys) == linearKeys {
+			seen = make(map[string]bool, 2*linearKeys)
+			for _, k := range o.keys {
+				seen[k] = true
+			}
+		}
 	}
+	if _, err := p.dec.ReadToken(); err != nil {
+		return nil, notJSON(err)
+	}
+	return o, nil
 }
 
-func parseArray(dec *json.Decoder, depth int) ([]any, error) {
+func (p *parser) array(depth int) ([]any, error) {
 	a := []any{}
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, fmt.Errorf("the body is not JSON: %w", err)
-		}
-		if d, ok := tok.(json.Delim); ok && d == ']' {
-			return a, nil
-		}
-		v, err := parseValue(dec, tok, depth)
+	for p.dec.PeekKind() != ']' {
+		v, err := p.value(depth)
 		if err != nil {
 			return nil, err
 		}
 		a = append(a, v)
 	}
+	if _, err := p.dec.ReadToken(); err != nil {
+		return nil, notJSON(err)
+	}
+	return a, nil
+}
+
+// keptString is the first maxKept bytes of the string whose JSON form is raw. It decodes only as much of a long one as
+// that takes: six bytes of JSON (a \u escape) make at least one of the string.
+func keptString(raw []byte) (string, error) {
+	const enough = 6 * maxKept
+	if len(raw) > 2*enough {
+		end := 1
+		for end <= enough {
+			switch {
+			case raw[end] != '\\':
+				end++
+			case raw[end+1] == 'u':
+				end += 6
+			default:
+				end += 2
+			}
+		}
+		raw = append(slices.Clone(raw[:end]), '"')
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", notJSON(err)
+	}
+	if len(s) > maxKept {
+		s = strings.Clone(s[:maxKept])
+	}
+	return s, nil
 }
 
 // quote is s for a refusal message: quoted, and cut to 64 bytes.
