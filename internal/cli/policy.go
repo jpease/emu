@@ -116,6 +116,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   docker = true                        # a Docker engine for the repo's sessions and tasks; Linux VM route only
   verify_docker = true                 # a Docker engine for its verify runs (needs verify, not docker); refused likewise
   docker_mem = "4g"                    # that engine's memory (default: the sessions' mem; needs docker or verify_docker)
+  services.redis = { image = "redis:8", port = 6379, ready = "redis-cli ping" }   # runs in that engine before the tool; env = {...} is no place for a secret
   verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (both routes)
   verify_report = "junit:build/junit.xml"   # the test report verify writes; import compares it with the base's, flags only new failures
   verify_timeout = "2h"                # verify's time limit, 5m to 4h (default 30m), on both routes and in emu-verify
@@ -141,7 +142,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 env, include, context, base, host_git_identity, allow_presets, llm_registry, raw_terminal, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
-apt, publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
+apt, publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem, services,
 provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:
 repo-only; must come before a [repo."PATH".env] table.

@@ -20,6 +20,7 @@ import (
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 )
@@ -253,6 +254,18 @@ func TestLinuxVMDockerImageRoute(t *testing.T) {
 if curl -s -o /dev/null --noproxy '*' --max-time 5 http://`+guestImageMirror+`/v2/; then echo "llm: the image route answers"; exit 1; fi
 c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com/ || true)
 test "$c" = 403 || { echo "llm: CONNECT github.com: $c"; exit 1; }`))
+	x.noVMLeft(slug)
+}
+
+// A repo's declared Redis answers on 127.0.0.1 when the session's tool starts (D-747), and runs in the agent's engine.
+func TestLinuxVMDockerServices(t *testing.T) {
+	x := newLinuxIT(t)
+	root, slug := x.dockerRepo("docker-services")
+	o := shell(proxy.NetDev, `set -eu
+test "$(bash -c 'exec 3<>/dev/tcp/127.0.0.1/6379; printf "PING\r\n" >&3; read -r -t 5 l <&3; echo "$l"' | tr -d '\r')" = +PONG
+test "$(docker inspect -f '{{.State.Running}}' emu-service-redis)" = true`)
+	o.Services = []service.Service{{Name: "redis", Image: "redis:8", Port: 6379, Ready: "redis-cli ping"}}
+	x.mustRun(root, o)
 	x.noVMLeft(slug)
 }
 

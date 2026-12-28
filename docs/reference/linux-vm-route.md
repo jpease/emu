@@ -203,6 +203,48 @@ one ([Policy file](policy-file.md)).
   includes the Linux image's sources, and the report names the images held at the end
   (`with Docker images NAME@DIGEST`).
 
+### Services a repo declares
+
+A repo that needs a database or a cache declares it in its `[repo]` table. emu starts it in the session's own Docker
+engine, so it needs `docker = true` and works on this route alone. A session on any other route is refused with the
+reason.
+
+```toml
+[repo."/abs/path/to/repo"]
+docker = true
+
+[repo."/abs/path/to/repo".services.redis]
+image = "redis:8"
+port = 6379
+ready = "redis-cli ping"
+
+[repo."/abs/path/to/repo".services.db]
+image = "postgres:17"
+port = 5432
+ready = "pg_isready -h 127.0.0.1 -U postgres"
+env = { POSTGRES_PASSWORD = "postgres" }
+```
+
+- **What the tool finds.** Each service answers at `127.0.0.1` on its `port` when the tool starts. `port` is the one the
+  service listens on in its container. The container is `emu-service-NAME`, so `docker logs emu-service-redis` shows its
+  log.
+- **Ready.** `ready` is a shell command that emu runs in the service's container until it succeeds. Without it, a
+  service is ready once its port accepts a connection and keeps it open. A service has 60 seconds after its start.
+- **Not ready.** The session starts anyway. A warning names each service that was not pulled, did not start, exited or
+  was not ready in time, with the last line it printed.
+- **Images.** They pull by the rules of [the engine](#docker-in-a-session): on `dev`, public images of Docker Hub and
+  `ghcr.io`. An `llm` session, and so a task without `task_net = "dev"`, has no image source, and its services do not
+  start.
+- **No secrets.** `env` is text of the policy file, and every session of the repo can read it. A password there is for a
+  throwaway database. emu refuses a value that looks like a token.
+- **Lifetime.** Services share the engine's memory (`docker_mem`). They and their data go with the session's VM, so each
+  session starts with empty ones.
+- **Limits.** At most 8 services. A port is from 1024, and 3128 to 3132 are emu's own.
+
+With `verify_docker = true` a verify run gets the same services before its command starts. A run whose service is not
+ready is "not run", with the reason, and does not flag the branch. A changed declaration makes the next import run the
+command again.
+
 ### Slots and the memory cap
 
 Linux VMs do not count against the two macOS VMs. They take one of four slots of their own

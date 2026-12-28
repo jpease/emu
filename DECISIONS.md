@@ -34,7 +34,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-747
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716
@@ -42,12 +42,12 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-740, D-745
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-740, D-745, D-747
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-746
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-746, D-747
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
@@ -1304,6 +1304,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#111):** on the Linux VM route a repo's `docker = true` gives its sessions a rootless engine of the
   agent's own in their VM, outside the session container's profile, which stays unchanged (D-470). Every other session
   still has no daemon or socket.
+- **Amended (#473):** a repo with that engine can declare services, which emu starts in it before the tool (D-747).
 
 ### Licensed read-only datasets stay host-only (#89) {#D-047}
 
@@ -8493,6 +8494,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** publishing the route on the host at the port base plus 120 and forwarding to that port (this entry's
   first version, before #110): the Linux VM route no longer uses the Docker stack's proxy, and a host port is reachable
   by every local process.
+- **Amended (#473):** the engine also gets a `hosts.toml` for `ghcr.io`, whose images the route now serves (D-746).
 
 ### Nested containers reach the network only through the session's proxy, at slirp4netns's gateway (#111) {#D-472}
 
@@ -8540,6 +8542,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `busybox@sha256:…`; the same repo with the file the command tests removed was flagged.
 - **Consequence:** container and macOS VM routes leave a `verify_docker` run unready, as before (D-360). Tags resolve
   at run time, so the same commit can verify differently another day; the image list shows what it ran with.
+- **Amended (#473):** the run gets the repo's declared services too. One that is not ready makes it "not run" (D-747).
 
 ### `docker_mem` is added to the Linux VM's memory (#111) {#D-474}
 
@@ -11148,3 +11151,27 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - A listener for each registry: another port through the proxy VM and the session's tunnel for each one.
   - A path prefix for each registry (`override_path`): the `ns` query comes with every request already.
+
+### A repo declares services, which emu starts in the session's own Docker engine (#473; D-046 amended) {#D-747}
+
+- **Decision (owner):** `[repo."PATH".services.NAME]` with an image, a port, an environment and an optional readiness
+  command. The services run in the session's own engine, so they need `docker = true` and the Linux VM route. emu starts
+  them before the tool and says what is not ready. A verify run gets them with `verify_docker`. The environment is
+  policy text and holds no secret.
+- **Decision (implementer):**
+  - One script starts all services at once over the admin's login (`internal/service`). A service has 60 seconds to
+    become ready after its start, and its pull 10 minutes.
+  - Without a readiness command the port is asked. The engine's port forward accepts a connection while nothing listens
+    behind it and then closes it, so a service is ready once a connection stays open for a second or brings data.
+  - A session starts without a service that is not ready, with a warning. A verify run is not run, since its result
+    would say nothing about the commit.
+  - The declarations are part of the verify run's key.
+  - The secret rule of `env` refuses names such as `POSTGRES_PASSWORD`, which database images require. A
+    service's environment is checked for token-shaped values alone.
+  - One port, the same inside and outside, from 1024: the engine is the agent's, which may not listen below that.
+- **Reason:** the agent or the owner set the same database up again in each repo.
+- **Consequence:** an `llm` session has no image source, so its services do not start.
+- **Rejected:**
+  - A helper such as `emu-pg` for each service: it would serve every Linux route, at the cost of a program per service.
+  - Refusing the session when a service is not ready: the agent can often repair or do without it.
+  - Restarting a service that exits: the reason for the exit would be lost to the agent.

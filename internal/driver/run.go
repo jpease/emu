@@ -15,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -97,17 +98,19 @@ type RunOptions struct {
 	Force       bool             // --fresh discards unimported work
 	Branch      *repo.BranchName // nil: the branch the host repo has checked out
 	ForceLinux  bool
-	Wait        bool             // --wait: queue for a VM slot instead of being refused
-	Held        *slotfile.Held   // what a task or a tick took for the session before it (Driver.Room); nil: the session takes its own
-	Golden      string           // --golden: the trial golden a macOS VM session clones (emu vm golden provision --trial); "" is the newest golden
-	Include     []string         // --include paths
-	RepoInclude []string         // the repo's policy include, copied before the --include paths
-	Siblings    []string         // the repo's policy siblings: host directories beside it, copied read-only into the session
-	Docker      bool             // the repo's policy docker: in-session Docker, on the Linux VM route only (D-360, D-470)
-	DockerMem   *sys.Mem         // the repo's policy docker_mem: the Docker engine's memory; nil is the session's mem
-	Context     []string         // the repo's policy context: one-way copies refreshed every session (container and VM routes)
-	HomeSeed    []homeseed.Entry // the global policy home_seed: host files copied into HOME every session
-	Base        *repo.BranchName // the repo's policy base: trunk seeded as refs/remotes/origin/<base>
+	Wait        bool           // --wait: queue for a VM slot instead of being refused
+	Held        *slotfile.Held // what a task or a tick took for the session before it (Driver.Room); nil: the session takes its own
+	Golden      string         // --golden: the trial golden a macOS VM session clones (emu vm golden provision --trial); "" is the newest golden
+	Include     []string       // --include paths
+	RepoInclude []string       // the repo's policy include, copied before the --include paths
+	Siblings    []string       // the repo's policy siblings: host directories beside it, copied read-only into the session
+	Docker      bool           // the repo's policy docker: in-session Docker, on the Linux VM route only (D-360, D-470)
+	DockerMem   *sys.Mem       // the repo's policy docker_mem: the Docker engine's memory; nil is the session's mem
+	// Services are the repo's policy services, which that engine runs before the tool starts (D-747).
+	Services []service.Service
+	Context  []string         // the repo's policy context: one-way copies refreshed every session (container and VM routes)
+	HomeSeed []homeseed.Entry // the global policy home_seed: host files copied into HOME every session
+	Base     *repo.BranchName // the repo's policy base: trunk seeded as refs/remotes/origin/<base>
 	// Trunk is a task's default trunk (D-330): the branch origin/HEAD names (repo.DefaultTrunk), which its seed bundles
 	// when the repo's policy sets no Base. nil for any other session, and for a task with no such branch.
 	Trunk *repo.BranchName

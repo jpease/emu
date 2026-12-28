@@ -116,8 +116,8 @@ on the Mac, so they hold even with an administrator in the guest (`--admin`).
 
 ## What a session cannot do
 
-By default a session has no Docker daemon and no socket, and emu runs no supervised service containers. A repo that
-needs them either turns Docker on (below) or marks these stages host-only:
+By default a session has no Docker daemon and no socket, and emu runs no service containers. A repo that needs them
+either turns Docker on (below) or marks these stages host-only:
 
 - `docker compose` (up, config checks, e2e stacks);
 - `docker build`, `docker run`, `docker exec`, `docker info`;
@@ -125,7 +125,8 @@ needs them either turns Docker on (below) or marks these stages host-only:
   cross-platform checks, runner images.
 
 A database or other server a gate needs can run as a process inside the session, installed through the per-repo image
-extension. The `web-test` template's `emu-pg` starts PostgreSQL.
+extension. The `web-test` template's `emu-pg` starts PostgreSQL. On the Linux VM route, with Docker on, emu can start
+[services the repo declares](reference/linux-vm-route.md#services-a-repo-declares) instead.
 
 ### Docker in a session
 
@@ -136,6 +137,10 @@ verify runs. Only the Linux VM route on macOS serves it. Every other route refus
 - The VM is the boundary. Nested containers share only the session VM's kernel. They reach no other session and no host
   Docker. A kernel escape reaches only its own VM, which has no network device.
 - Nested containers leave only through the session's proxy and lists.
+- A service the repo's policy declares is such a container. Its environment is policy text that the session can read, so
+  put no secret there.
+- On `dev` the engine pulls public images of Docker Hub and `ghcr.io` through emu's read-only image route. A push fails:
+  the registries' hosts are on no list. The names of the images it asks for leave the host.
 - Nested `--memory` and `--cpus` are not enforced. The VM's memory, with `docker_mem` added, bounds everything.
 - What containers write is returned to the agent before export, so it reaches `emu import` like other work.
 

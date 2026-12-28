@@ -90,7 +90,7 @@ func TestPolicyDockerRejects(t *testing.T) {
 // whose session VMs start their own engine (D-470), refuses neither key.
 func TestDockerRefusal(t *testing.T) {
 	for _, key := range []string{"docker", "verify_docker"} {
-		if err := DockerRefusal(key, workspace.KindLinuxVM); err != nil {
+		if err := DockerRefusal(key, true, workspace.KindLinuxVM); err != nil {
 			t.Errorf("the Linux VM route refuses %s: %v", key, err)
 		}
 	}
@@ -104,7 +104,10 @@ func TestDockerRefusal(t *testing.T) {
 		{"macOS VM route", "docker", workspace.KindMacOS, []string{"macOS VM route has no Docker engine", `route = "container"`}},
 		{"macOS VM route, verify run", "verify_docker", workspace.KindMacOS, []string{"macOS VM route has no Docker engine"}},
 	} {
-		err := DockerRefusal(tc.key, tc.kind)
+		if with := DockerRefusal(tc.key, true, tc.kind).Error(); !strings.Contains(with, "remove "+tc.key+" and services from") {
+			t.Errorf("%s: a repo with services is refused with %q", tc.name, with)
+		}
+		err := DockerRefusal(tc.key, false, tc.kind)
 		var r sys.Refusal
 		if !errors.As(err, &r) || r.Try != "" {
 			t.Errorf("%s: %#v is not a refusal without a try line", tc.name, err)

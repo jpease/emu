@@ -65,7 +65,8 @@ const linuxTools = `- There is no ` + "`gh`, `sudo`" + ` or apt (no root, no pac
   and ` + "`docker build`" + ` work, and ports you publish answer on 127.0.0.1. Containers you start reach the network only
   through the session's proxy, as you do; a stack whose services call each other by name lists those names in its own
   NO_PROXY. On ` + "`dev`" + ` images come from emu's image route (public Docker Hub and ghcr.io images only); on ` + "`llm`" + ` a pull fails
-  unless the owner allowed the registry's hosts.
+  unless the owner allowed the registry's hosts. Services the owner declared for this repo run in that engine already, as
+  ` + "`emu-service-NAME`" + `, each on its port at 127.0.0.1: see ` + "`docker ps -a`" + `.
 `
 
 const macOSTools = `- There is no ` + "`gh`, `sudo` or `docker`" + `, no root and no system package manager. The machine always has Xcode with its

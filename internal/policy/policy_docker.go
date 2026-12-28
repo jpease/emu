@@ -15,7 +15,7 @@ import (
 // Linux VM route: its sessions and verify runs are refused (DECISIONS D-360, D-470, D-512).
 const dockerRefused = " (refused: only the Linux VM route has an engine)"
 
-// resolveDocker checks the repo-only docker, verify_docker and docker_mem keys (DECISIONS D-360,
+// resolveDocker checks the repo-only docker, verify_docker, docker_mem and services keys (DECISIONS D-360,
 // docs/design/docker-tests.md section 7): in-session Docker for the repo's sessions and tasks and for its verify runs,
 // and the memory of that engine. verify_docker needs verify (not docker), docker_mem needs one of the two switches on
 // (D-092: a key that cannot act is an error), and neither switch goes with route = "macos", whose sessions and verify
@@ -48,6 +48,7 @@ func resolveDocker(s policySettings, r *settings, check func(key string, err err
 			}
 		}
 	}
+	r.services = resolveServices(s.Services, r.docker || r.verifyDocker, check)
 }
 
 // DockerRefusal is why a session (key docker) or a verify run (key verify_docker) of a repo whose policy turns the
@@ -55,9 +56,14 @@ func resolveDocker(s policySettings, r *settings, check func(key string, err err
 // their own engine (DECISIONS D-470). The container route, a Linux host's alone since D-512, refuses (D-012, D-360):
 // it has no engine VM (a macOS design, so an engine there runs on the host's own kernel) and no reaper emu installs to
 // stop an engine at its deadline. The macOS VM route has no Docker engine at all. The refusal names the
-// precondition; no command gets past it, only taking the key out of the policy does.
-func DockerRefusal(key string, kind workspace.Kind) error {
-	fix := "remove " + key + " from the repo's table in policy.toml"
+// precondition; no command gets past it, only taking the key out of the policy does. services says that the repo
+// declares services, which need the key and go with it.
+func DockerRefusal(key string, services bool, kind workspace.Kind) error {
+	keys := key
+	if services {
+		keys += " and services"
+	}
+	fix := "remove " + keys + " from the repo's table in policy.toml"
 	var what string
 	switch kind {
 	case workspace.KindLinuxVM:
@@ -82,10 +88,10 @@ func dockerClientVar(n string) bool {
 	return slices.Contains(dockerClientNames, n) || strings.HasPrefix(n, "TESTCONTAINERS_")
 }
 
-// DockerSettings are root's docker, verify_docker and docker_mem as `emu policy show` prints them for a repo whose
+// DockerSettings are root's docker, verify_docker, docker_mem and services as `emu policy show` prints them for a repo whose
 // sessions run on a backend of kind: each switch only when the repo's table turns it on, with the note that it is
-// refused on every route but the Linux VM route, and docker_mem when set or, with a switch on, its default mem, the
-// memory the repo's sessions get.
+// refused on every route but the Linux VM route, docker_mem when set or, with a switch on, its default mem, the
+// memory the repo's sessions get, and a line for each declared service.
 func (p *Policy) DockerSettings(root string, mem sys.Mem, kind workspace.Kind) []Effective {
 	t := p.table(root)
 	note := dockerRefused
@@ -106,6 +112,9 @@ func (p *Policy) DockerSettings(root string, mem sys.Mem, kind workspace.Kind) [
 		out = append(out, Effective{"docker_mem", t.dockerMem.String(), FromRepo})
 	case len(out) > 0:
 		out = append(out, Effective{"docker_mem", mem.String() + " (as mem)", FromDefault})
+	}
+	for _, s := range t.services {
+		out = append(out, Effective{"service." + s.Name, s.String(), FromRepo})
 	}
 	return out
 }

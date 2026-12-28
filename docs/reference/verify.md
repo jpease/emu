@@ -194,6 +194,8 @@ A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch 
   - `GOPROXY` has no `direct`. With GitHub in `verify_allow`, a fetch from it fails here in a session whose own list lacks it, and can pass at import.
   - The session's other variables stay set, such as `CARGO_BUILD_JOBS`.
   - With `docker` and no `verify_docker`, the command reaches the session's Docker engine.
+  - With declared [services](linux-vm-route.md#services-a-repo-declares) it reaches those of the session, with the data the
+    agent left in them.
   - On the macOS VM route HOME is empty. Import's run has the golden's HOME.
   - The include paths are the session's copies, and nothing is stored or reviewed.
 - Its status is the command's. 124: stopped at the time limit. 125: it could not start the command (no verify command, time limit or environment file, outside a repo, another run holds the lock, a clone step failed). 2: usage error.

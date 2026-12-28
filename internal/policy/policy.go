@@ -28,6 +28,7 @@ import (
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -111,6 +112,8 @@ type policySettings struct {
 	Docker       *bool   `toml:"docker"`
 	VerifyDocker *bool   `toml:"verify_docker"`
 	DockerMem    *string `toml:"docker_mem"`
+	// Services are the containers emu starts in that engine before the tool or the verify command (policy_services.go).
+	Services map[string]serviceDoc `toml:"services"`
 
 	Siblings []string `toml:"siblings"` // host directories beside the repo, copied read-only into the session (policy_siblings.go)
 
@@ -153,7 +156,7 @@ func repoOnlyKeys(s policySettings) []string {
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
 		{"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
 		{"route", s.Route != nil}, {"siblings", s.Siblings != nil},
-		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil},
+		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil}, {"services", s.Services != nil},
 		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
 		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
 		{"task_yolo", s.TaskYolo != nil}, {"task_verify_retries", s.TaskVerifyRetries != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
@@ -254,6 +257,7 @@ type settings struct {
 	docker        bool                           // docker = true (policy_docker.go)
 	verifyDocker  bool                           // verify_docker = true
 	dockerMem     *sys.Mem                       // docker_mem; nil when unset
+	services      []service.Service              // services, checked, by name
 	siblings      []string                       // cleaned, relative to the repo root
 	unattended    []string                       // unattended_overrides, checked for the level
 	tools         []keyproxy.ProviderTool        // provider_tools, in vocabulary order
@@ -1016,6 +1020,9 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.RepoPublish = table.publish
 	o.Siblings = table.siblings
 	o.Docker, o.DockerMem = table.docker, table.dockerMem
+	if table.docker {
+		o.Services = table.services
+	}
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
 	o.Verify, o.VerifyTimeout, o.VerifyAllow = table.verify, table.verifyTimeout.Duration(), table.verifyAllow
@@ -1070,13 +1077,19 @@ type RepoKeys struct {
 	CIPaths          []string     // ci_paths: CI configuration besides .github/workflows and .github/actions
 	VerifyDocker     bool         // verify_docker: the verify command asks for a Docker engine (the Linux VM route only, D-470)
 	DockerMem        *sys.Mem     // docker_mem: that engine's memory; nil when unset (the repo's mem)
+	// VerifyServices are services, when verify_docker gives the verify runs an engine to start them in.
+	VerifyServices []service.Service
 }
 
 // Repo is root's repo-only keys; root is the repo's resolved root.
 func (p *Policy) Repo(root string) RepoKeys {
 	t := p.table(root)
+	var services []service.Service
+	if t.verifyDocker {
+		services = t.services
+	}
 	return RepoKeys{Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
-		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem,
+		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem, VerifyServices: services,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
 

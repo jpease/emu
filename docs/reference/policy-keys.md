@@ -158,6 +158,11 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `docker` | bool | `false` | repo | Docker engine for sessions and tasks; Linux VM route only; refused with `route = "macos"`. | [Docker in a session](linux-vm-route.md#docker-in-a-session) |
 | `verify_docker` | bool | `false` | repo | Docker engine for verify runs; needs `verify`; same routes. | [Docker in a session](linux-vm-route.md#docker-in-a-session) |
 | `docker_mem` | size string | the `mem` the repo's sessions get | repo | Engine memory; needs one of those. | [Docker in a session](linux-vm-route.md#docker-in-a-session) |
+| `services` | table of tables (`[repo."PATH".services.NAME]`) | none | repo | Containers the engine runs before the tool or the verify command starts; NAME is 1-32 of `a-z`, `0-9`, `-`; at most 8. Needs `docker` or `verify_docker`. | [Services](linux-vm-route.md#services-a-repo-declares) |
+| `services.image` | string | none (required) | repo | The image reference, such as `redis:8`. | [Services](linux-vm-route.md#services-a-repo-declares) |
+| `services.port` | integer (1024-65535) | none (required) | repo | The port the service listens on, published at the same port of `127.0.0.1`. | [Services](linux-vm-route.md#services-a-repo-declares) |
+| `services.env` | table of strings | none | repo | The service's environment. Not for secrets. | [Services](linux-vm-route.md#services-a-repo-declares) |
+| `services.ready` | string | none (its port is asked) | repo | A shell command that succeeds in the service's container once it is ready. | [Services](linux-vm-route.md#services-a-repo-declares) |
 | `vm_mem` | size string (at least `1g`) | half the host's memory | global | Memory cap over all macOS, Linux and proxy VMs of every instance. A value above the host's memory gives a warning. | [Slots](linux-vm-route.md#slots-and-the-memory-cap) |
 | `vm_dir` | string (absolute path) | `~/.local/share/emu/vm` (`emu-NAME` for an instance NAME) | global | APFS directory for the VM images. emu makes the default itself, mode 700. | [Settings](../apple.md#required-settings-and-pre-run-checks) |
 | `vm_runtimes` | list of strings | the host's newest ready iOS runtime | global | Golden simulator runtimes, `"VERSION"` (iOS) or `"PLATFORM VERSION"`. | [Simulator runtimes](../apple.md#simulator-runtimes) |

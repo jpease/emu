@@ -571,9 +571,10 @@ deadline and holds only emu's own containers.
 
 ### Per-session hosts
 
-A repo table's `allow_dev`, `allow_llm` and `allow_presets` ([Hosts for one repo](#hosts-for-one-repo)) need no digest change and no
-restart. emu writes a rule per live session, keyed to a container session's subnet or a macOS VM slot's listeners, and
-a host list of its own, under `$EMU_STATE/proxy/sessions/`. `squid.conf` includes them after the held-key refusals.
+A repo table's `allow_dev`, `allow_llm` and `allow_presets` ([Hosts for one repo](#hosts-for-one-repo)) need no digest
+change and no restart. emu writes a rule per live session, keyed to a container session's subnet or a macOS VM slot's
+listeners, and a host list of its own, under `$EMU_STATE/proxy/sessions/`. `squid.conf` includes them after the held-key
+refusals.
 
 `emu run` changes them once the session's network exists and before its container starts, or once a VM session's clone
 has booted and before its tunnel opens, and again when the session ends. It then runs `squid -k parse` and
