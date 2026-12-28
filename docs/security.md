@@ -152,7 +152,7 @@ prompt-injected agent can use a token supplied in the content it reads to:
   session, chatgpt.com from a codex session, `www.googleapis.com` (a front for many Google APIs) from a gemini session;
 - upload to a host you added with `allow_dev` or `allow_llm`, if that host takes uploads.
 
-Publishing to npm, PyPI or crates.io, and pushing to GitHub, are closed: their hosts are reached only through emu's
+Publishing to npm, PyPI, crates.io or Hex, and pushing to GitHub, are closed: their hosts are reached only through emu's
 read-only registry proxy. A `github.com` you list yourself in `allow_dev` opens the push.
 
 Reading GitHub still leaks, slowly. A `dev` session chooses the names it asks for (an owner, a repository, a ref, a

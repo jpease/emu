@@ -33,7 +33,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-706
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713
@@ -5775,6 +5775,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   engine's sources, so an earlier result runs again once.
 - **Amended (#442):** the proxy has a GitHub route, which refuses a verify run (D-711). A git dependency still fails
   there.
+- **Amended (registry proxy for Hex):** sessions get `HEX_MIRROR` too, and `hex.pm`, `repo.hex.pm` and `builds.hex.pm`
+  leave `allow-dev.txt`. The proxy serves what `mix local.hex` and `mix local.rebar` install. Private organizations stop
+  working (D-714). `RUSTUP_DIST_SERVER` stays with the runs that reach nothing else.
 
 ### A repo's own `allow_dev` and `allow_llm` reach its container sessions alone, by per-session ACLs (#17) {#D-182}
 
@@ -10774,3 +10777,20 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** a Dockerfile's build step could push to GitHub with a token the Dockerfile brings.
 - **Rejected:** the proxy's GitHub route in Dockerfiles. On a Linux host a build has no such proxy, so every Dockerfile
   would need both addresses.
+
+### Hex comes through the registry proxy, and private organizations wait for a credential (D-181 amended) {#D-714}
+
+- **Decision (owner):** `hex.pm`, `repo.hex.pm` and `builds.hex.pm` leave `allow-dev.txt`. The registry proxy serves
+  what `mix local.hex`, `mix local.rebar` and `mix deps.get` read, and every session with the proxy gets `HEX_MIRROR`.
+- **Decision (implementer):**
+  - The installs under `/hex/installs/` come from `builds.hex.pm`, uncached. The accepted names are the lists and files
+    of Elixir 1.15 and later.
+  - `keys/intermediate`, `keys/signing` and the response header `X-Hex-Freshness` pass, because Hex 2.8.0 refuses a
+    registry resource without them.
+  - A repo table may not list `hex.pm`, like the registries' hosts of D-117.
+  - A build VM gets `builds.hex.pm` and `repo.hex.pm` on its slot, as `image/Dockerfile` installs Hex without a mirror.
+- **Reason:** `hex.pm` takes uploads, and Squid cannot tell a download from one.
+- **Consequence:** private organizations, Hex's API and `mix hex.docs fetch` do not work in a session. Hex sends no
+  credential to a `HEX_MIRROR`, so organizations need a `[credential]` that covers `repo.hex.pm`.
+- **Rejected:** leaving the two download hosts on the list. Without `HEX_MIRROR` a session would work, but its requests
+  would skip the cache and differ from the import's verify run.

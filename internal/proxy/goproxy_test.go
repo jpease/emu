@@ -40,7 +40,7 @@ func TestRenderSquidConfGoProxy(t *testing.T) {
 	}
 	if got := goproxyList(); got != "# The Go module proxy's upstream hosts (internal/goproxy); emu writes this file.\n"+
 		"proxy.golang.org\nsum.golang.org\nstorage.googleapis.com\nregistry.npmjs.org\npypi.org\nfiles.pythonhosted.org\nindex.crates.io\nstatic.crates.io\n"+
-		"repo.hex.pm\nstatic.rust-lang.org\nregistry-1.docker.io\nauth.docker.io\nproduction.cloudflare.docker.com\nproduction.cloudfront.docker.com\n"+
+		"repo.hex.pm\nbuilds.hex.pm\nstatic.rust-lang.org\nregistry-1.docker.io\nauth.docker.io\nproduction.cloudflare.docker.com\nproduction.cloudfront.docker.com\n"+
 		"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com\n"+
 		"github.com\ncodeload.github.com\nraw.githubusercontent.com\nobjects.githubusercontent.com\nrelease-assets.githubusercontent.com\n"+
 		"media.githubusercontent.com\ngithub-cloud.githubusercontent.com\ngithub-cloud.s3.amazonaws.com\n" {
@@ -49,8 +49,8 @@ func TestRenderSquidConfGoProxy(t *testing.T) {
 }
 
 // The Go module, registry and GitHub hosts left the dev list: sessions reach them through the proxy only, and the zip
-// host, which takes uploads, was never on it (#237, #243, #442). Hex's repository and rustup's dist server stay on it: the proxy
-// serves them for verify runs, and sessions still reach them directly (D-181).
+// host, which takes uploads, was never on it (#237, #243, #442). rustup's dist server, which takes none,
+// stays on it: the proxy serves it for verify runs, and sessions still reach it directly (D-181).
 func TestAllowDevHasNoGoHosts(t *testing.T) {
 	b, err := os.ReadFile("../../proxy/allow-dev.txt")
 	if err != nil {
@@ -58,9 +58,12 @@ func TestAllowDevHasNoGoHosts(t *testing.T) {
 	}
 	set := baseEntries(string(b))
 	for _, h := range goproxy.Hosts() {
-		if direct := h == goproxy.HexHost || h == goproxy.RustupHost; direct != covered(set, Host(h)) {
+		if direct := h == goproxy.RustupHost; direct != covered(set, Host(h)) {
 			t.Errorf("allow-dev.txt allows %s: %v, want %v", h, !direct, direct)
 		}
+	}
+	if covered(set, "hex.pm") || !RegistryHost("hex.pm") {
+		t.Error("hex.pm, which takes uploads, is on allow-dev.txt or a repo table may list it")
 	}
 }
 

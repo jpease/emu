@@ -15,9 +15,6 @@ static.rust-lang.org
 # TypeScript / Node: packages come through emu's registry proxy (npm_config_registry, #243).
 cdn.playwright.dev
 
-# Elixir (Hex)
-hex.pm
-repo.hex.pm
-builds.hex.pm
+# Elixir: no host here. Hex comes through emu's registry proxy (HEX_MIRROR); hex.pm takes uploads.
 
 # Python: no host here. Packages come through emu's registry proxy (PIP_INDEX_URL, UV_DEFAULT_INDEX, #243).

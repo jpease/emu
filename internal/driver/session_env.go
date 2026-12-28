@@ -71,15 +71,16 @@ func RegistryBanner(n proxy.NetProfile, llmRegistry bool) string {
 }
 
 // RegistryEnv is a dev session's package-manager settings, pointing each at emu's proxy at url (the Go module proxy,
-// which also serves npm, PyPI and crates.io read-only): GOPROXY (then direct, which is git, and so GitHub through the
-// proxy, for a module the public proxy lacks), npm's, pnpm's (npm_config_registry for pnpm 10 and earlier, pnpm_config_registry for 11), yarn's and bun's registry, and pip's and uv's
-// index, then the settings that take GitHub downloads there (gitHubVars). A variable the repo's policy env sets wins, so `GOPROXY = "direct"` keeps working. An llm session gets none,
-// as it cannot reach the proxy, or with llm_registry the settings of a run with no web proxy (offlineRegistryEnv).
-// GOSUMDB stays the default, sum.golang.org, which the go command then asks through the proxy (no session reaches it
-// directly). Cargo takes its source replacement from a config file, not a variable
-// (image/cargo-config.toml). uv has no mirror setting and writes the proxy's URLs into uv.lock, so git gets the
-// attributes file RegistryAttributes and its emu-registry clean filter (GitConfigEnv), which maps them back to PyPI's
-// on `git add`.
+// which also serves npm, PyPI, crates.io and Hex read-only): GOPROXY (then direct, which is git, and so GitHub through
+// the proxy, for a module the public proxy lacks), npm's, pnpm's (npm_config_registry for pnpm 10 and earlier,
+// pnpm_config_registry for 11), yarn's and bun's registry, and pip's and uv's index, and Hex's mirror, then the
+// settings that take GitHub downloads there (gitHubVars). A variable the repo's policy env sets wins, so `GOPROXY =
+// "direct"` keeps working. An llm session gets none, as it cannot reach the proxy, or with llm_registry the settings of
+// a run with no web proxy (offlineRegistryEnv). GOSUMDB stays the default, sum.golang.org, which the go command then
+// asks through the proxy (no session reaches it directly). Cargo takes its source replacement from a config file, not a
+// variable (image/cargo-config.toml). uv has no mirror setting and writes the proxy's URLs into uv.lock, so git gets
+// the attributes file RegistryAttributes and its emu-registry clean filter (GitConfigEnv), which maps them back to
+// PyPI's on `git add`.
 func RegistryEnv(o *RunOptions, url string) []string {
 	switch {
 	case o.Net == proxy.NetDev:
@@ -107,9 +108,8 @@ func offlineRegistryEnv(o *RunOptions, url string) []string {
 }
 
 // VerifyRegistryEnv is a verify run's package-manager settings for emu's proxy at url (D-181): a dev session's
-// (registryVars), then HEX_MIRROR and RUSTUP_DIST_SERVER, which a session does not get: it reaches repo.hex.pm and
-// static.rust-lang.org directly, and HEX_MIRROR would also send `mix local.hex` and private Hex organizations to the
-// proxy, which serves neither. A variable the repo's [repo.env] table (policyEnv, as NAME=value) sets wins, as in a
+// (registryVars), then RUSTUP_DIST_SERVER, which a session does not get: it reaches static.rust-lang.org directly. A
+// variable the repo's [repo.env] table (policyEnv, as NAME=value) sets wins, as in a
 // session. A verify run gets no git settings: it commits nothing.
 func VerifyRegistryEnv(policyEnv []string, url string) []string {
 	o := &RunOptions{Net: proxy.NetDev, Env: make(map[string]string, len(policyEnv))}
@@ -117,7 +117,7 @@ func VerifyRegistryEnv(policyEnv []string, url string) []string {
 		name, value, _ := strings.Cut(kv, "=")
 		o.Env[name] = value
 	}
-	return unlessPolicyEnv(o, append(registryVars(url), "HEX_MIRROR="+url+"/hex", "RUSTUP_DIST_SERVER="+url+"/rustup"))
+	return unlessPolicyEnv(o, append(registryVars(url), "RUSTUP_DIST_SERVER="+url+"/rustup"))
 }
 
 // SessionVerifyEnv is how the session's emu-verify changes the environment of the policy command (D-145), as the lines
@@ -206,6 +206,7 @@ func registryVars(url string) []string {
 		"PIP_INDEX_URL=" + url + "/pypi/simple/",
 		"PIP_TRUSTED_HOST=" + host,
 		"UV_DEFAULT_INDEX=" + url + "/pypi/simple/",
+		"HEX_MIRROR=" + url + "/hex", // Hex's packages, and what mix local.hex and mix local.rebar install
 	}
 }
 

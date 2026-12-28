@@ -27,14 +27,14 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// The Debian archive (D-512) and GitHub's hosts (D-713) are a build VM's alone: every build slot has them, and no
+// The Debian archive (D-512), GitHub's hosts (D-713) and Hex's (D-714) are a build VM's alone: every build slot has them, and no
 // shipped list a session's slot or listener takes names them.
 func TestBuildHostsAreBuildOnly(t *testing.T) {
 	got, err := buildHosts(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	only := slices.Concat(debianArchive, gitHubDownloads)
+	only := slices.Concat(debianArchive, gitHubDownloads, hexDownloads)
 	for _, h := range only {
 		if !slices.Contains(got, proxy.Host(h)) {
 			t.Errorf("a build slot lacks %s: %v", h, got)
@@ -181,7 +181,7 @@ func TestBuildImagesBuildsHelpersOfflineFirst(t *testing.T) {
 		}
 		helpers = append(helpers, "build "+ref+" offline=true")
 	}
-	want := slices.Concat([]string{"start"}, helpers, []string{"stop proxy", "online [" + strings.Join(slices.Concat(debianArchive, gitHubDownloads), " ") + "]", "build emu:latest offline=false", "close"})
+	want := slices.Concat([]string{"start"}, helpers, []string{"stop proxy", "online [" + strings.Join(slices.Concat(debianArchive, gitHubDownloads, hexDownloads), " ") + "]", "build emu:latest offline=false", "close"})
 	var pulls, rest []string
 	for _, e := range events {
 		if p, ok := strings.CutPrefix(e, "pull "); ok {
@@ -418,7 +418,7 @@ func TestBuildHostsDoNotOutliveTheirBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	base := strings.Join(slices.Concat(debianArchive, gitHubDownloads), " ")
+	base := strings.Join(slices.Concat(debianArchive, gitHubDownloads, hexDownloads), " ")
 	want := []string{"online [" + base + "]", "allow [" + base + " www.postgresql.org]", "allow [" + base + "]"}
 	if !slices.Equal(events, want) {
 		t.Errorf("events %q; want %q", events, want)

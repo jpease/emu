@@ -64,7 +64,7 @@ An include path or sibling the host refuses (missing, or holding credentials) me
 **Its network** (on the macOS VM route, see below). The run's only network is one emu makes for it, `emu-verify-...-vnet`, whose only other member is `emu-goproxy`, the read-only registry proxy. There is no web proxy and no key forwarder on it, and the proxy refuses the run its [GitHub route](allowlist.md#github).
 
 - It is internal, takes a /28 from a slice of the `dev` pool that no session uses, and carries the run's `emu.deadline` label. emu removes it when the run ends, and `emu reap` removes one a killed import left.
-- The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio) and [Go modules](allowlist.md#go-modules)), plus `HEX_MIRROR=http://emu-goproxy:3150/hex` and `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. `[repo.env]` overrides any of them.
+- The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio) and [Go modules](allowlist.md#go-modules)), plus `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. `[repo.env]` overrides any of them.
 - So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. HOME has no caches, so each run downloads again, from the proxy's cache where it can.
 - Package caches and a pinned toolchain land in HOME. They take space on Docker's disk and do not count against the run's memory.
 - uv has no mirror setting: `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's throwaway checkout. Use `uv sync`, not `uv sync --locked` or `--frozen`.
@@ -181,7 +181,7 @@ A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch 
 - It takes no arguments and runs the command written beside it, never one named in the environment or the repo.
 - It fetches HEAD into a clean clone beside the repo (`.emu-verify-repo` on the work volume, not `/tmp`), adds the policy `base` as `origin/<base>`, and copies the `include` paths from the working copy. Uncommitted changes are not in it.
 - It runs the command with `bash -c`, an empty scratch HOME and `EMU_VERIFY=1`, under the session's own caps, in a process group of its own.
-- The command starts with the import run's registry settings, `HEX_MIRROR` and `RUSTUP_DIST_SERVER` included, and with no web proxy and none of the session's git and [GitHub](allowlist.md#github) settings. So a fetch from GitHub or another host outside the registries fails here as it does at import. `[repo.env]` overrides the registry settings, as at import.
+- The command starts with the import run's registry settings, `RUSTUP_DIST_SERVER` included, and with no web proxy and none of the session's git and [GitHub](allowlist.md#github) settings. So a fetch from GitHub or another host outside the registries fails here as it does at import. `[repo.env]` overrides the registry settings, as at import.
 - With `verify_allow`, the command keeps the session's web proxy.
 - In an `llm` session without the repo's `llm_registry` it says before the command that the command cannot install dependencies.
 - At the import run's time limit (staged beside it as `verify-timeout`) it sends `SIGTERM` to the group, and `SIGKILL` ten seconds later. Whatever is left in the group is ended when the command ends.

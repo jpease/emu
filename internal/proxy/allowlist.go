@@ -137,10 +137,10 @@ func mergeAllowlist(base string, extras []Host) string {
 // extrasHeader introduces the policy's extra hosts in a rendered allowlist.
 const extrasHeader = "# Added from allow_dev / allow_llm in the user's policy.toml.\n"
 
-// registryHosts are the hosts D-117 took off the dev list: the read-only registry proxy serves them, so a session
+// registryHosts are the hosts D-117 took off the dev list, and Hex's API, which takes uploads (D-714): the read-only registry proxy serves them, so a session
 // installs from them without being able to publish there.
 var registryHosts = []Host{"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
-	"crates.io", "index.crates.io", "static.crates.io"}
+	"crates.io", "index.crates.io", "static.crates.io", "hex.pm"}
 
 // imageHosts are the image registry's hosts (D-430): emu's read-only image route serves them, so a Docker engine pulls
 // from them without being able to push there.

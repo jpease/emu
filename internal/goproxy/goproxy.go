@@ -10,7 +10,8 @@
 //
 // The same server is emu's read-only package registry proxy (D-117, registry.go): npm under /npm/, PyPI under
 // /pypi/ and crates.io's sparse index under /crates/, so a dev session installs packages without reaching a registry
-// host it could publish to. It also serves Hex's repository under /hex/ and rustup's dist server under /rustup/ (D-181),
+// host it could publish to. It also serves Hex's repository and installs under /hex/ (D-714) and rustup's dist server
+// under /rustup/ (D-181),
 // for the verify run, whose network reaches this proxy and nothing else. For dev sessions it serves GitHub read-only
 // under /github/ (D-710, github.go), so none reaches a host it could push to.
 package goproxy
@@ -49,7 +50,7 @@ const (
 // Hosts are the hosts the proxy reaches: the goproxy listener's allowlist.
 func Hosts() []string {
 	return []string{ModuleHost, SumDBHost, ZipHost, NPMHost, PyPIHost, PyPIFilesHost, CratesIndexHost, CratesStaticHost,
-		HexHost, RustupHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageCloudFrontHost, ImageR2Host,
+		HexHost, HexBuildsHost, RustupHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageCloudFrontHost, ImageR2Host,
 		GitHubHost, GitHubArchiveHost, GitHubRawHost, GitHubObjectsHost, GitHubReleaseAssetsHost, GitHubMediaHost,
 		GitHubCloudHost, GitHubCloudS3Host}
 }
@@ -77,6 +78,7 @@ type Config struct {
 	CratesIndex    *url.URL // https://index.crates.io
 	CratesStatic   *url.URL // https://static.crates.io
 	Hex            *url.URL // https://repo.hex.pm
+	HexBuilds      *url.URL // https://builds.hex.pm
 	Rustup         *url.URL // https://static.rust-lang.org
 	Images         *url.URL // the image registry's API, served by Images(): https://registry-1.docker.io
 	ImageToken     *url.URL // its anonymous token service: https://auth.docker.io/token
@@ -108,6 +110,7 @@ func Default(dir string, egress *url.URL) Config {
 		CratesIndex:    &url.URL{Scheme: "https", Host: CratesIndexHost},
 		CratesStatic:   &url.URL{Scheme: "https", Host: CratesStaticHost},
 		Hex:            &url.URL{Scheme: "https", Host: HexHost},
+		HexBuilds:      &url.URL{Scheme: "https", Host: HexBuildsHost},
 		Rustup:         &url.URL{Scheme: "https", Host: RustupHost},
 		Images:         &url.URL{Scheme: "https", Host: ImageHost},
 		ImageToken:     &url.URL{Scheme: "https", Host: ImageTokenHost, Path: "/token"},
@@ -173,7 +176,7 @@ func New(cfg Config) *Server {
 		slots: make(chan struct{}, maxFills), queueWait: defaultQueueWait, flights: map[string]*flight{},
 		tokens: map[string]pullToken{}}
 	allowed := append([]string{origin(cfg.Modules)}, cfg.Redirects...)
-	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic, cfg.Hex, cfg.Rustup,
+	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic, cfg.Hex, cfg.HexBuilds, cfg.Rustup,
 		cfg.Images} {
 		if u != nil {
 			allowed = append(allowed, origin(u)) // a registry may redirect within itself (PyPI's name normalization)
@@ -403,9 +406,16 @@ func acquire(ctx context.Context, slots chan struct{}, wait time.Duration) (rele
 	return nil, &failure{http.StatusServiceUnavailable, "proxy busy"}
 }
 
-// pass streams u's answer, at most limit bytes, without caching it.
-func (s *Server) pass(w http.ResponseWriter, r *http.Request, u *url.URL, limit int64) {
+// pass streams u's answer, at most limit bytes, without caching it, with the headers named in keep besides its type.
+func (s *Server) pass(w http.ResponseWriter, r *http.Request, u *url.URL, limit int64, keep ...string) {
 	resp, err := s.fetch(r.Context(), r.Method, u, "")
+	if err == nil && resp.StatusCode == http.StatusOK {
+		for _, name := range keep {
+			if v := resp.Header.Get(name); v != "" {
+				w.Header().Set(name, v)
+			}
+		}
+	}
 	relay(w, resp, err, limit)
 }
 

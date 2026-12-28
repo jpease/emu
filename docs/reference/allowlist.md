@@ -72,8 +72,8 @@ allow_llm = ["huggingface.co"]
 
 - The hosts are checked like the global keys.
 - A registry host that emu's read-only registry proxy serves is refused: `registry.npmjs.org`, `registry.yarnpkg.com`,
-  `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io` and `static.crates.io`. A session that reached
-  one directly could also publish there.
+  `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io`, `static.crates.io` and `hex.pm`. A session that
+  reached one directly could also publish there.
 - The image registry's hosts, which emu's read-only image route serves ([Container images](#container-images)), are
   refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
   `production.cloudfront.docker.com` and `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`.
@@ -188,6 +188,7 @@ The repo's policy `env` overrides any of them.
 | bun | `BUN_CONFIG_REGISTRY` |
 | pip | `PIP_INDEX_URL=<proxy>/pypi/simple/`, `PIP_TRUSTED_HOST` |
 | uv | `UV_DEFAULT_INDEX` |
+| mix, rebar3 | `HEX_MIRROR=<proxy>/hex` |
 | cargo | source replacement `crates-io` → `sparse+<proxy>/crates/` in `/.cargo/config.toml` in the image and `/Users/.cargo/config.toml` in the macOS golden (an older golden needs provisioning again). A repo's own `.cargo/config.toml` wins. |
 
 The proxy serves GET and HEAD only, for:
@@ -202,20 +203,31 @@ login, publish, yank and the PyPI root index are not served.
 
 **Hex and rustup.** The proxy also serves, GET and HEAD only:
 
-- Hex's repository at `/hex/`, as `HEX_MIRROR` expects: `/hex/names`, `/hex/versions` and `/hex/packages/NAME` pass
-  through uncached, and `/hex/tarballs/NAME-VERSION.tar` is cached. Organizations' repositories, Hex installs and the
-  API are not served.
+- Hex at `/hex/`, as `HEX_MIRROR` expects:
+  - `names`, `versions`, `packages/NAME`, `keys/intermediate` and `keys/signing` pass through uncached from
+    `repo.hex.pm`;
+  - `tarballs/NAME-VERSION.tar` is cached;
+  - under `installs/`, the lists and files of `mix local.hex` and `mix local.rebar` pass through from `builds.hex.pm`.
 - rustup's dist server at `/rustup/`, as `RUSTUP_DIST_SERVER` expects: `/rustup/dist/channel-rust-CHANNEL.toml` (and
   its `.sha256` and `.asc`) pass through uncached, and every file under a release date, `/rustup/dist/YYYY-MM-DD/FILE`,
   is cached.
 
-It fetches them from `repo.hex.pm` and `static.rust-lang.org` (both on `allow-goproxy.txt`) and passes the bytes
-unchanged, so Hex still checks the registry's signature and each tarball's checksum, and rustup its hashes. A verify
-run, the command of a session's `emu-verify` (see
+It passes the bytes unchanged, with the header Hex checks a resource's age by. So Hex still checks the registry's
+signature and each tarball's checksum, mix the hash of what it installs, and rustup its hashes.
+
+Every session and run that has the registry proxy gets `HEX_MIRROR`. `hex.pm` takes uploads, so neither it nor its
+download hosts are on `allow-dev.txt`. A `dev` session reaches `static.rust-lang.org` directly, as it takes no uploads.
+A verify run, the command of a session's `emu-verify` (see
 [Verifying imported branches](verify.md#verifying-imported-branches)) and an `llm` session with
-[`llm_registry`](#registries-for-llm-sessions) get `HEX_MIRROR` and `RUSTUP_DIST_SERVER`. A `dev` session reaches
-`repo.hex.pm` and `static.rust-lang.org` directly through the dev listener: `HEX_MIRROR` would also send `mix local.hex` and private Hex
-organizations to the proxy, which serves neither.
+[`llm_registry`](#registries-for-llm-sessions) also get `RUSTUP_DIST_SERVER`.
+
+What does not work with Hex in a session:
+
+- **Private organizations.** Their packages (`organization: "acme"`) are not served, and no login reaches `hex.pm`. They
+  stay out until a [`[credential]`](logging-in.md#host-credentials-credential) covers them, which has not been
+  set up or tested. Until then vendor them.
+- Whatever asks Hex's API: `mix hex.publish`, `mix hex.user`, `mix hex.info`, `mix hex.search`.
+- `mix hex.docs fetch`.
 
 **Lockfiles.** npm's `package-lock.json` keeps `registry.npmjs.org` URLs, and pnpm's lockfile and Cargo.lock name no
 proxy. uv has no mirror setting, so it rewrites `uv.lock` to the proxy's URLs. The git of a session with the registry
@@ -310,8 +322,8 @@ llm_registry = true
 ```
 
 - **What it gives.** Go modules, npm, PyPI, crates.io, Hex and rustup, read-only, with the settings of the two sections
-  above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to. `mix local.hex` and Hex
-  organizations fail.
+  above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to. Private
+  Hex organizations fail.
 - **What stays closed.** GitHub and the proxy's [GitHub route](#github), every registry's own host and the hosts on
   `allow-dev.txt` are refused as before. Dependencies fetched by git fail. The [image route](#container-images) refuses
   these sessions.

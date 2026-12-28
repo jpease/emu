@@ -245,7 +245,7 @@ It does not get the session's HOME or the workspace volume. So a `.venv` or `nod
 there.
 
 Its only network reaches emu's read-only registry proxy, with the registry settings a `dev` session gets plus
-`HEX_MIRROR` and `RUSTUP_DIST_SERVER` (D-181). So the command can install from the committed lockfile itself
+`RUSTUP_DIST_SERVER` (D-181). So the command can install from the committed lockfile itself
 (`npm ci`, `uv sync`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin), and an extension is no
 longer needed only to hold a repo's dependencies. It still is for what the proxy does not serve: git dependencies, a
 download from any other host, or a toolchain and caches too large for the run's 1 GiB HOME.

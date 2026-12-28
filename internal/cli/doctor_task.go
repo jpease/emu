@@ -64,7 +64,7 @@ var langReach = map[repo.Lang]struct{ name, dev, llm string }{
 		"pip and uv use emu's registry proxy (PIP_INDEX_URL, UV_DEFAULT_INDEX)"},
 	repo.LangRust: {"rust crates", "cargo uses emu's registry proxy; rustup reaches static.rust-lang.org",
 		"cargo and rustup use emu's registry proxy"},
-	repo.LangElixir: {"hex packages", "mix reaches hex.pm and repo.hex.pm", "mix uses emu's registry proxy (HEX_MIRROR)"},
+	repo.LangElixir: {"hex packages", "mix uses emu's registry proxy (HEX_MIRROR)", "mix uses emu's registry proxy (HEX_MIRROR)"},
 	repo.LangSwift:  {"swift packages", "SwiftPM fetches from GitHub through emu's registry proxy, and CocoaPods its CDN on the macOS VM route", ""},
 }
 

@@ -506,11 +506,16 @@ var debianArchive = []string{"deb.debian.org", "security.debian.org"}
 var gitHubDownloads = []string{goproxy.GitHubHost, goproxy.GitHubArchiveHost, goproxy.GitHubRawHost, goproxy.GitHubObjectsHost,
 	goproxy.GitHubReleaseAssetsHost}
 
-// buildHosts are a build VM's slot hosts, added to the dev profile's lists: the Debian archive's, GitHub's
-// downloads and extra, the running build's own. A build pulls no image in the guest (takeFroms), so it needs no registry's.
+// hexDownloads are the hosts mix installs Hex, rebar3 and packages from in a Dockerfile that does not take HEX_MIRROR, as
+// image/Dockerfile does not (D-714). Neither takes uploads.
+var hexDownloads = []string{goproxy.HexBuildsHost, goproxy.HexHost}
+
+// buildHosts are a build VM's slot hosts, added to the dev profile's lists: the Debian archive's, GitHub's and Hex's
+// downloads and extra, the running build's own. A build pulls no image in the guest (takeFroms), so it needs no
+// registry's.
 func buildHosts(extra []proxy.Host) ([]proxy.Host, error) {
 	var hosts []proxy.Host
-	for _, n := range slices.Concat(debianArchive, gitHubDownloads) {
+	for _, n := range slices.Concat(debianArchive, gitHubDownloads, hexDownloads) {
 		h, err := proxy.ParseHost(n)
 		if err != nil {
 			return nil, err
