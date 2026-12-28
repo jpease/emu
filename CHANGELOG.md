@@ -103,6 +103,32 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu rm`, `emu gc --delete` and `emu import` no longer treat a VM workspace as clean while `vm_dir`'s volume is not
+  mounted and a session's clone was never exported (#486).
+- After `emu run --force-linux`, `emu import` and `emu sync` act on the Linux workspace too. Its branches import as
+  `emu-linux-vm/<branch>` (#487).
+- `emu run --fresh` over another repository's workspace drops the old HOME on both routes (#498).
+- On the VM routes, a `home_seed` or `context` path dropped from the policy is deleted even when a session start failed in
+  between (#518).
+- A `home_seed` directory that becomes a file or symlink on the host no longer refuses every later session start (#509).
+- A file of an ignored name that a session staged with `git add -f` counts as unimported work and is exported (#519).
+- `emu lead` exits with 128 plus the signal's number when a signal ends the tool (#513).
+- `emu mcp`'s `try:` lines name the repo (#511).
+- `emu outbox --show` reports why a draft is refused when another route has none (#512).
+- After `emu pins reset TOOL`, the note about suspended overrides names the reset (#497).
+- With a mise shim on `PATH`, `emu run` no longer takes mise's version for the agent CLI's (#495).
+- `@/` or `@~/` in `~/.claude/CLAUDE.md` no longer makes `emu lead claude` deny writes to its own paths (#496).
+- `emu secrets set` refuses a symlinked env file (#506).
+- Accepting `emu lead`'s `issues_repo` offer in a linked worktree keeps the main checkout's tasks in view (#510).
+- A `[repo]` path in another letter case than the directory's name fails the policy load and names the right one. Before,
+  the table was never applied (#494).
+- A refused `emu land` no longer removes a file you just created (#488).
+- In a container session Ctrl-P reaches the tool at once, and Ctrl-P Ctrl-Q no longer ends the session (#502).
+- The registry proxy no longer serves an index or file that was cut off upstream as a complete answer (#503).
+- `emu mcp tools`, `emu mcp file` and sessions work with MCP servers that open a stream with an empty event (#504).
+- `emu reap` no longer empties the sibling copies of a running session in a repo directory named `emu-verify` (#501).
+- Sessions, verify runs and helpers start on a Docker host with fewer CPUs than `cpus` (#500).
+- A verify run on a Linux host is stopped at `min_free` and reported as not run (#483).
 - `emu import` works for a repo whose path contains `[` (#485).
 - An import that cannot run verify keeps an earlier flagged result (#489).
 - Merging the host's branch no longer lists the host's own files under hidden characters (#490).
