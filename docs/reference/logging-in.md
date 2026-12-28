@@ -288,7 +288,7 @@ plaintext env file is still read; emu warns once per run that it is plaintext an
 
 `emu secrets set NAME` writes one secret from standard input (`pbpaste | emu secrets set ANTHROPIC_API_KEY`): one line,
 its newline trimmed. It is refused on a terminal, so the value is not typed into the shell history, and on a plaintext
-env file: run `emu secrets encrypt` first. The write is crash-safe: emu checks that the new file decrypts to the old
+env file: run `emu secrets encrypt` first. It refuses a symbolic link, as `emu secrets encrypt` does. The write is crash-safe: emu checks that the new file decrypts to the old
 secrets plus the new value before it renames it over the old one. Any failure, or a kill in the middle, keeps the old
 file, and the command fails. `dotenvx set` by hand also works, but it writes a world-readable file and is not atomic.
 

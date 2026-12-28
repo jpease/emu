@@ -1,6 +1,7 @@
 package secretstore
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -220,6 +221,36 @@ func TestSetReplacesAndKeepsOthers(t *testing.T) {
 	}
 	if st, _ := os.Stat(f.s.Path); st.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v", st.Mode().Perm())
+	}
+}
+
+// A symlinked env file is refused: the rename would leave the old secrets in the file the link names.
+func TestSetRefusesASymlink(t *testing.T) {
+	f := newFixture(t)
+	f.writePlain(t)
+	if err := f.s.Encrypt(); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(f.dir, "dotfiles-env")
+	if err := os.Rename(f.s.Path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, f.s.Path); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%s is a symbolic link to %s; move that file to %s first", f.s.Path, target, f.s.Path)
+	if err := f.s.Set("TOKEN", "new"); err == nil || err.Error() != want {
+		t.Errorf("Set = %v, want %q", err, want)
+	}
+	if got, err := os.Readlink(f.s.Path); err != nil || got != target {
+		t.Errorf("the link is now %q, %v", got, err)
+	}
+	if after, err := os.ReadFile(target); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("the link's target changed: %v", err)
 	}
 }
 
