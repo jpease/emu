@@ -97,15 +97,39 @@ func zshCommand(b *strings.Builder, path []string, c commandSpec) {
 
 const zshHelpSpec = `'(- *)'{-h,--help}'[` + helpDesc + `]'`
 
-// zshGroupBody completes a group's sub command names, then hands the rest of the line to the sub command's function.
+// zshCommands is the zsh array called name of the sub commands subs, as _describe takes it.
+func zshCommands(b *strings.Builder, name string, subs []commandSpec) {
+	fmt.Fprintf(b, "      local -a %s=(\n", name)
+	for _, s := range subs {
+		fmt.Fprintf(b, "        %s\n", zshQuote(zshEscapeName(s.name)+":"+s.summary))
+	}
+	b.WriteString("      )\n")
+}
+
+// zshGroupBody completes a group's sub command names, the advanced ones under a tag of their own, then hands the rest
+// of the line to the sub command's function.
 func zshGroupBody(b *strings.Builder, path []string, c commandSpec) {
 	b.WriteString("  local curcontext=\"$curcontext\" state state_descr line\n  typeset -A opt_args\n")
 	fmt.Fprintf(b, "  _arguments -C \\\n    %s \\\n    '1:command:->command' \\\n    '*::argument:->args'\n", zshHelpSpec)
-	b.WriteString("  case $state in\n    command)\n      local -a commands=(\n")
+	b.WriteString("  case $state in\n    command)\n")
+	var common, advanced []commandSpec
 	for _, s := range c.sub {
-		fmt.Fprintf(b, "        %s\n", zshQuote(zshEscapeName(s.name)+":"+s.summary))
+		if s.advanced {
+			advanced = append(advanced, s)
+		} else {
+			common = append(common, s)
+		}
 	}
-	fmt.Fprintf(b, "      )\n      _describe -t commands %s commands ;;\n    args)\n      case $line[1] in\n", zshQuote(strings.Join(path, " ")+" command"))
+	zshCommands(b, "commands", common)
+	group := strings.Join(path, " ")
+	if len(advanced) == 0 {
+		fmt.Fprintf(b, "      _describe -t commands %s commands ;;\n", zshQuote(group+" command"))
+	} else {
+		zshCommands(b, "advanced", advanced)
+		fmt.Fprintf(b, "      local ret=1\n      _describe -t commands %s commands && ret=0\n", zshQuote(group+" command"))
+		fmt.Fprintf(b, "      _describe -t advanced-commands %s advanced && ret=0\n      return ret ;;\n", zshQuote(group+" advanced command"))
+	}
+	b.WriteString("    args)\n      case $line[1] in\n")
 	for _, s := range c.sub {
 		fmt.Fprintf(b, "        %s) _%s_%s ;;\n", s.name, strings.Join(path, "_"), s.name)
 	}
@@ -199,7 +223,11 @@ func fishCommand(b *strings.Builder, path []string, c commandSpec) {
 	rule := func(args string) { fmt.Fprintf(b, "complete -c emu -n %s %s\n", fishQuote(here), args) }
 	rule("-s h -l help -d " + fishQuote(helpDesc))
 	for _, s := range c.sub {
-		rule("-a " + fishQuote(s.name) + " -d " + fishQuote(s.summary))
+		desc := s.summary
+		if s.advanced { // fish shows candidates in one list, so the description names the group
+			desc = "advanced: " + desc
+		}
+		rule("-a " + fishQuote(s.name) + " -d " + fishQuote(desc))
 	}
 	for _, f := range c.flags {
 		rule("-l " + strings.TrimPrefix(f.name, "--") + fishValue(f.value) + " -d " + fishQuote(f.desc))

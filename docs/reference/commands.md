@@ -11,11 +11,11 @@ Contents:
 - [Inspect and review](#inspect-and-review)
 - [Workspaces and cleanup](#workspaces-and-cleanup)
 - [Network and allowlist](#network-and-allowlist)
-- [Credentials and MCP servers](#credentials-and-mcp-servers)
+- [Credentials](#credentials)
 - [VM and images](#vm-and-images)
-- [Lead agents and tasks](#lead-agents-and-tasks)
-- [Schedules](#schedules)
 - [Admin and diagnostics](#admin-and-diagnostics)
+- [Advanced commands](#advanced-commands): [issue drafts](#issue-drafts), [MCP servers](#mcp-servers),
+  [lead agents and tasks](#lead-agents-and-tasks), [schedules](#schedules)
 
 ## Run and land work
 
@@ -32,7 +32,6 @@ Contents:
 | --- | --- | --- |
 | `review [--json] [--task NAME] [--branch NAME] [repo]` | Lists imported branches or shows one's commits and diff, running no repo code. | [Reviewing imported work](review.md#the-branch-view) |
 | `verify [--json] [--task NAME] [--branch NAME] [repo]` | Runs `verify` on `HEAD` or an imported branch; exits 1 when flagged. | [Verifying imported branches](verify.md#verifying-imported-branches) |
-| `outbox [--task NAME \| --lead] [--json \| --show NAME \| --file [--yes (--sum NAME=SHA256 ... \| --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]` | Lists, shows or sends (host `gh`, after confirmation) session issue drafts, or the lead's with `--lead`. | [Listing drafts](github-outbox.md#listing-drafts-emu-outbox), [Sending drafts](github-outbox.md#sending-drafts-emu-outbox---file) |
 | `log [--json] [repo]` | Prints the repo's session record. | [Reading the record](session-record.md#reading-the-record) |
 
 ## Workspaces and cleanup
@@ -59,7 +58,7 @@ Contents:
 | `reload` | Restarts the proxy after you edit the global `allow_dev` or `allow_llm`. | [Reloading the proxy](allowlist.md#reloading-the-proxy) |
 | `policy check [--json] HOST [--net llm\|dev] [--repo PATH]` | Says whether each profile allows HOST, and which entry decides. | [Checking a host](allowlist.md#checking-a-host) |
 
-## Credentials and MCP servers
+## Credentials
 
 | Command | What it does | Section |
 | --- | --- | --- |
@@ -68,15 +67,6 @@ Contents:
 | `login rm [--force] codex\|omp` | Revokes the stored login at the provider and deletes it, after asking. | [codex login](logging-in.md#the-shared-codex-login), [omp login](logging-in.md#the-shared-omp-login) |
 | `secrets encrypt` | Encrypts the env file `~/.config/emu/env` at rest with dotenvx, its private key in the login Keychain (once). | [Encrypting the env file](logging-in.md#encrypting-the-env-file) |
 | `secrets set NAME` | Sets one secret in the encrypted env file from standard input. | [Encrypting the env file](logging-in.md#encrypting-the-env-file) |
-| `mcp login [--new-issuer] NAME` | OAuth login to a policy MCP server; tokens stay on the host. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp logout NAME` | Revokes and deletes an MCP server's login. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp status` | Lists the policy's MCP servers and their logins, never a token. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp tools NAME [--approve [TOOL...]]` | Lists a server's tools, class and approval; `--approve` approves them. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp log [repo] [--task NAME] [--json]` | Prints the repo's MCP audit log, never arguments or tokens. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp queue [repo] [--task NAME] [--json]` | Lists queued MCP write calls. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp show ID [repo] [--task NAME]` | Prints one queued MCP call with its arguments exactly as stored. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp file [repo] [ID...] [--task NAME] [--yes]` | Runs queued MCP calls on the host after confirming each at a terminal. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp drop ID [repo] [--task NAME]` | Deletes one queued MCP call without running it. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 
 ## VM and images
 
@@ -96,7 +86,44 @@ Contents:
 | `vm proxy status` | Shows whether this instance's proxy VM (Squid, the Go module proxy and the key forwarders of the VM routes) runs. | [The proxy VM](linux-vm-route.md#the-proxy-vm) |
 | `vm proxy stop` | Shuts this instance's proxy VM down; the next VM session starts it again. | [The proxy VM](linux-vm-route.md#the-proxy-vm) |
 
-## Lead agents and tasks
+## Admin and diagnostics
+
+| Command | What it does | Section |
+| --- | --- | --- |
+| `doctor [--json] [--task REPO]`, `doctor --task REPO --hooks`, `doctor --legacy` | Checks host requirements and prints fixes; `--task` checks REPO's task setup, `--hooks` its commit hooks, `--legacy` old workspace volumes. | [Checking the host](doctor.md) |
+| `policy init` | Writes a starter `policy.toml` in the config directory with every default commented out; refuses to overwrite a file. | [Policy file](policy-file.md) |
+| `policy show [--json] [repo]` | Prints the run defaults `policy.toml` gives the repo, with their sources. | [Checking the result](policy-file.md#checking-the-result-emu-policy-show) |
+| `reap` | Stops containers past `--timeout` or below `--min-free`, removes orphan forwarders and exported macOS clones. | [Session watchers](environment.md#session-watchers) |
+| `install [--dry-run]` | On macOS, copies emu and the binaries beside it into `~/.local/bin` and loads the reap LaunchAgent. | [Installing](../install.md#installing) |
+| `completion zsh\|fish` | Prints a shell completion script. | [Shell completion](environment.md#shell-completion) |
+| `version` | Prints the version, commit and embedded asset digest. | [Implementation and environment](environment.md#implementation-and-environment) |
+
+## Advanced commands
+
+The run, import, review and land loop needs none of these. They serve lead agents, delegated tasks, schedules, remote
+MCP servers and issue drafts.
+
+### Issue drafts
+
+| Command | What it does | Section |
+| --- | --- | --- |
+| `outbox [--task NAME \| --lead] [--json \| --show NAME \| --file [--yes (--sum NAME=SHA256 ... \| --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]` | Lists, shows or sends (host `gh`, after confirmation) session issue drafts, or the lead's with `--lead`. | [Listing drafts](github-outbox.md#listing-drafts-emu-outbox), [Sending drafts](github-outbox.md#sending-drafts-emu-outbox---file) |
+
+### MCP servers
+
+| Command | What it does | Section |
+| --- | --- | --- |
+| `mcp login [--new-issuer] NAME` | OAuth login to a policy MCP server; tokens stay on the host. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp logout NAME` | Revokes and deletes an MCP server's login. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp status` | Lists the policy's MCP servers and their logins, never a token. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp tools NAME [--approve [TOOL...]]` | Lists a server's tools, class and approval; `--approve` approves them. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp log [repo] [--task NAME] [--json]` | Prints the repo's MCP audit log, never arguments or tokens. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp queue [repo] [--task NAME] [--json]` | Lists queued MCP write calls. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp show ID [repo] [--task NAME]` | Prints one queued MCP call with its arguments exactly as stored. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp file [repo] [ID...] [--task NAME] [--yes]` | Runs queued MCP calls on the host after confirming each at a terminal. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp drop ID [repo] [--task NAME]` | Deletes one queued MCP call without running it. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+
+### Lead agents and tasks
 
 | Command | What it does | Section |
 | --- | --- | --- |
@@ -113,7 +140,7 @@ Contents:
 | `task cancel NAME [repo]` | Stops the task's session (or ends a waiting task) and keeps its workspace. | [Ending a task](delegated-tasks.md#ending-cancelling-and-forgetting-a-task) |
 | `task forget (NAME \| --names NAMES \| --landed) [repo]` | Removes finished tasks' workspaces and records, and imported refs once landed. | [Ending a task](delegated-tasks.md#ending-cancelling-and-forgetting-a-task) |
 
-## Schedules
+### Schedules
 
 | Command | What it does | Section |
 | --- | --- | --- |
@@ -121,15 +148,3 @@ Contents:
 | `schedule ls [--json]` | Lists schedules: timer, repo, stored `emu run` arguments, last result. | [Managing schedules](../guides/scheduled-runs.md#managing-schedules) |
 | `schedule rm [--force] NAME` | Unloads a schedule's LaunchAgent and deletes it (its log is kept). | [Managing schedules](../guides/scheduled-runs.md#managing-schedules) |
 | `schedule resume NAME` | Runs a schedule again after a refused import paused it. | [Managing schedules](../guides/scheduled-runs.md#managing-schedules) |
-
-## Admin and diagnostics
-
-| Command | What it does | Section |
-| --- | --- | --- |
-| `doctor [--json] [--task REPO]`, `doctor --task REPO --hooks`, `doctor --legacy` | Checks host requirements and prints fixes; `--task` checks REPO's task setup, `--hooks` its commit hooks, `--legacy` old workspace volumes. | [Checking the host](doctor.md) |
-| `policy init` | Writes a starter `policy.toml` in the config directory with every default commented out; refuses to overwrite a file. | [Policy file](policy-file.md) |
-| `policy show [--json] [repo]` | Prints the run defaults `policy.toml` gives the repo, with their sources. | [Checking the result](policy-file.md#checking-the-result-emu-policy-show) |
-| `reap` | Stops containers past `--timeout` or below `--min-free`, removes orphan forwarders and exported macOS clones. | [Session watchers](environment.md#session-watchers) |
-| `install [--dry-run]` | On macOS, copies emu and the binaries beside it into `~/.local/bin` and loads the reap LaunchAgent. | [Installing](../install.md#installing) |
-| `completion zsh\|fish` | Prints a shell completion script. | [Shell completion](environment.md#shell-completion) |
-| `version` | Prints the version, commit and embedded asset digest. | [Implementation and environment](environment.md#implementation-and-environment) |

@@ -112,7 +112,8 @@ Docker. An unexpected argument exits 2 with the synopsis and a pointer to `--hel
 
 `emu`, `emu -h` and `emu --help` print a short overview: the daily-loop commands and how to see more.
 
-- `emu help all` prints the full listing.
+- `emu help all` prints the full listing, with the [advanced commands](commands.md#advanced-commands) in a group at its
+  end.
 - `emu help CMD` is `emu CMD --help` (`emu help vm golden` works).
 - `emu --version` is `emu version`.
 - An unknown command prints an error, a one-line usage and, for a close spelling, `did you mean: run?`, then exits 2.

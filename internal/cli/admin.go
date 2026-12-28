@@ -1,7 +1,7 @@
 package cli
 
 // shortUsage is what `emu`, `emu --help` and `emu help` print: the loop commands, one line each. adminUsage, behind
-// `emu help all`, is the full listing.
+// `emu help all`, is the full listing: the commands the table marks as advanced come last, under their own heading.
 const shortUsage = `emu - enclosing mechanism for untrusted agents.
 
 usage: emu <command> [args]
@@ -31,7 +31,6 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   review [--json] [--task NAME] [--branch NAME] [repo]   list imported branches (a task's with --task), or show one's commits and diff without running repo code
   land [--json] --branch NAME [--task NAME] [--apply] [repo]   merge (or with --apply stage) one imported commit into the checked-out branch after
                    your confirmation in emu's own window (Touch ID or login password); land --abort [repo] undoes an interrupted one
-  outbox [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]   list, show or send (with the host's gh to issues_repo, after confirmation; --yes needed without a terminal) the issue drafts a session wrote: create, comment, add-label, remove-label, close
   sync [--branch NAME] [repo]   fetch the host's branch into refs/host/ in the repo's workspace (refused while a session is live)
   verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (registry proxy only), against HEAD or an imported branch; exits 1 when its result flags the commit
   build [--local] refresh | all | base [NAME ...] | NAME ...   rebuild what is out of date, or build the agent image (emu:latest) and its image extensions (see emu build --help)
@@ -56,15 +55,6 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   transcripts rm [--force] REPO   delete a repo's archived transcripts, after asking; nothing else deletes them, emu rm included
   secrets encrypt  encrypt the env file ~/.config/emu/env at rest with dotenvx, its private key in the login Keychain (once; see emu secrets encrypt --help)
   secrets set NAME set one secret in the encrypted env file from standard input
-  mcp login [--new-issuer] NAME   log in to a policy.toml MCP server with OAuth in the host's browser; the tokens stay on the host
-  mcp logout NAME  revoke and delete an MCP server's login
-  mcp status       list the policy's MCP servers and their logins, never a token
-  mcp tools NAME [--approve [TOOL...]]   list an MCP server's tools, their policy class and approval; --approve approves the current definitions
-  mcp log [repo] [--task NAME] [--json]   print the MCP gateway's audit log of the repo: requests, queued calls and their filing, never arguments or tokens
-  mcp queue [repo] [--task NAME] [--json]   list the MCP write calls sessions queued for you to confirm
-  mcp show ID [repo] [--task NAME]   print one queued MCP call with its arguments exactly as stored
-  mcp file [repo] [ID...] [--task NAME] [--yes]   run queued MCP calls on the host after confirming each at a terminal
-  mcp drop ID [repo] [--task NAME]   delete one queued MCP call without running it
   reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
   install [--dry-run]   macOS: copy emu and the binaries beside it into ~/.local/bin and load the reap LaunchAgent (just install runs this after building)
   doctor [--json] [--task REPO [--hooks]] [--legacy]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also emu-vm, vm-pf, srt, the reap LaunchAgent, and Xcode and Swift, which are optional: only a build from source needs them) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches, and --hooks tries its commit hooks in a session; exits 1 when a required check is missing
@@ -78,6 +68,36 @@ Shared logins (held on the host; a session never gets the refresh token; see emu
   login add [--force] codex|omp       log in from the host (codex's device code, or the host's omp); every session of that tool of every repo uses the login
   login ls [--json]                   list the stored logins: account, email, access token expiry, last refresh
   login rm [--force] codex|omp        revoke the stored login at the provider and delete it, after asking
+
+macOS VM route (Apple-platform repos' sessions: host setup and golden image):
+  vm install                          install the root-owned pf helper vm-pf and the sudoers rule that runs it (needs sudo; run once)
+  vm uninstall                        remove them (refused while vm-pf's pf rules are loaded)
+  vm doctor                           verify vm-pf and its sudoers rule match this emu binary, show the pf state, check emu-vm's entitlement, then check the golden image (boots a throwaway clone)
+  vm open [--allow-host HOST] [--admin] [--share DIR]  open a throwaway clone of the newest golden in a window, to test by hand
+  vm golden create [--manual] [--ui-automation on|off] [IPSW]  install macOS into vm_dir/base.bundle and set up its admin account (--manual: by hand in a window; --ui-automation: whether macOS UI tests can run in sessions)
+  vm golden provision [--trial NAME]  provision a clone of the base over ssh and publish it as the newest golden (--trial: build a trial golden instead)
+  vm golden rm NAME                   delete a trial golden, or an older golden
+  vm golden ls                        list the golden images in vm_dir and mark the one sessions clone
+  vm golden linux [--file ARCHIVE] [--disk-gb N]   pull and verify the pinned Linux guest image and make the Linux golden from it, with the session image
+  vm proxy status                     show whether this instance's proxy VM (the VM routes' Squid, Go module proxy and key forwarders) runs
+  vm proxy stop                       shut this instance's proxy VM down; the next VM session starts it again
+
+Advanced commands, for lead agents, delegated tasks, schedules, MCP servers and issue drafts. The run, import, review and
+land loop needs none of them.
+
+Issue drafts (see emu outbox --help):
+  outbox [--json | --show NAME | --file [--yes (--sum NAME=SHA256 ... | --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]   list, show or send (with the host's gh to issues_repo, after confirmation; --yes needed without a terminal) the issue drafts a session wrote: create, comment, add-label, remove-label, close
+
+Remote MCP servers (through emu's gateway; see emu mcp login --help):
+  mcp login [--new-issuer] NAME   log in to a policy.toml MCP server with OAuth in the host's browser; the tokens stay on the host
+  mcp logout NAME  revoke and delete an MCP server's login
+  mcp status       list the policy's MCP servers and their logins, never a token
+  mcp tools NAME [--approve [TOOL...]]   list an MCP server's tools, their policy class and approval; --approve approves the current definitions
+  mcp log [repo] [--task NAME] [--json]   print the MCP gateway's audit log of the repo: requests, queued calls and their filing, never arguments or tokens
+  mcp queue [repo] [--task NAME] [--json]   list the MCP write calls sessions queued for you to confirm
+  mcp show ID [repo] [--task NAME]   print one queued MCP call with its arguments exactly as stored
+  mcp file [repo] [ID...] [--task NAME] [--yes]   run queued MCP calls on the host after confirming each at a terminal
+  mcp drop ID [repo] [--task NAME]   delete one queued MCP call without running it
 
 Scheduled runs (macOS launchd; see emu schedule add --help):
   schedule add NAME (--every DUR | --at HH:MM) [--repo DIR] [--notify] [--max-load N] [--quiet HH:MM-HH:MM] [--yes] -- RUN_ARGS...   after showing the stored command lines and
@@ -113,19 +133,6 @@ Delegated tasks (a lead agent's sessions; see emu task start --help and docs/des
                    the srt settings that confine the tool itself; edits no global tool configuration
   host check [repo]                   check the profiles, that each tool in the repo runs under srt, and list what a profile
                    cannot restrict; exits non-zero on a tool running unconfined or a profile that drifted
-
-macOS VM route (Apple-platform repos' sessions: host setup and golden image):
-  vm install                          install the root-owned pf helper vm-pf and the sudoers rule that runs it (needs sudo; run once)
-  vm uninstall                        remove them (refused while vm-pf's pf rules are loaded)
-  vm doctor                           verify vm-pf and its sudoers rule match this emu binary, show the pf state, check emu-vm's entitlement, then check the golden image (boots a throwaway clone)
-  vm open [--allow-host HOST] [--admin] [--share DIR]  open a throwaway clone of the newest golden in a window, to test by hand
-  vm golden create [--manual] [--ui-automation on|off] [IPSW]  install macOS into vm_dir/base.bundle and set up its admin account (--manual: by hand in a window; --ui-automation: whether macOS UI tests can run in sessions)
-  vm golden provision [--trial NAME]  provision a clone of the base over ssh and publish it as the newest golden (--trial: build a trial golden instead)
-  vm golden rm NAME                   delete a trial golden, or an older golden
-  vm golden ls                        list the golden images in vm_dir and mark the one sessions clone
-  vm golden linux [--file ARCHIVE] [--disk-gb N]   pull and verify the pinned Linux guest image and make the Linux golden from it, with the session image
-  vm proxy status                     show whether this instance's proxy VM (the VM routes' Squid, Go module proxy and key forwarders) runs
-  vm proxy stop                       shut this instance's proxy VM down; the next VM session starts it again
 `
 
 // Usage text for one command, printed with a UsageError instead of the whole list above.

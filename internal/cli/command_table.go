@@ -51,10 +51,13 @@ type flagSpec struct {
 
 // commandSpec is one row of the command table, the single description of the command-line surface: ParseCommand
 // walks it, and the completion scripts are generated from it. A command with sub is a group that only dispatches.
-// hidden holds commands ParseCommand accepts that no listing or completion shows: emu starts them itself.
+// hidden holds commands ParseCommand accepts that no listing or completion shows: emu starts them itself. advanced
+// marks a command the run, import, review and land loop does not need: the listings and completions show those in a
+// group of their own (D-622).
 type commandSpec struct {
 	name     string
 	summary  string
+	advanced bool
 	usage    string
 	flags    []flagSpec  // besides -h/--help, which every command takes
 	operands []valueHint // in order
@@ -132,7 +135,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		},
 	},
 	{
-		name: "outbox", summary: "list, show or file the session's issue drafts", usage: outboxUsage, parse: parseOutboxCommand,
+		name: "outbox", advanced: true, summary: "list, show or file the session's issue drafts", usage: outboxUsage, parse: parseOutboxCommand,
 		operands: []valueHint{dir("repo")},
 		flags: []flagSpec{
 			{"--task", text("NAME"), "the drafts of the repo's task NAME instead of the repo's own"},
@@ -291,7 +294,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			parse: parseSecretsSet, operands: []valueHint{text("NAME")},
 		},
 	}},
-	{name: "mcp", summary: "remote MCP servers through emu's gateway: login, tools, queued writes", usage: mcpUsage, sub: []commandSpec{
+	{name: "mcp", advanced: true, summary: "remote MCP servers through emu's gateway: login, tools, queued writes", usage: mcpUsage, sub: []commandSpec{
 		{
 			name: "login", summary: "log in to a policy MCP server with OAuth in the host's browser", usage: mcpLoginUsage,
 			parse: parseMCPLogin, operands: []valueHint{text("NAME")},
@@ -333,7 +336,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			flags: []flagSpec{{"--task", text("NAME"), "the queue of the repo's task NAME instead of the repo's own"}},
 		},
 	}},
-	{name: "schedule", summary: "unattended emu runs on a timer (macOS launchd)", usage: scheduleUsage, sub: []commandSpec{
+	{name: "schedule", advanced: true, summary: "unattended emu runs on a timer (macOS launchd)", usage: scheduleUsage, sub: []commandSpec{
 		{
 			name: "add", summary: "install a LaunchAgent that runs emu run, then emu import", usage: scheduleAddUsage,
 			parse: parseScheduleAdd, operands: []valueHint{text("NAME")},
@@ -363,7 +366,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 	}, hidden: []commandSpec{
 		{name: "tick", summary: "one timer firing of a schedule (the LaunchAgent runs it)", usage: scheduleTickUsage, parse: parseScheduleTick, operands: []valueHint{text("NAME")}},
 	}},
-	{name: "task", summary: "delegated tasks: a session that runs without its caller and imports its own work", usage: taskUsage, sub: []commandSpec{
+	{name: "task", advanced: true, summary: "delegated tasks: a session that runs without its caller and imports its own work", usage: taskUsage, sub: []commandSpec{
 		{
 			name: "start", summary: "start a task detached on the repo's policy tool, caps and --net llm", usage: taskStartUsage,
 			parse: parseTaskStart, operands: []valueHint{text("NAME"), dir("repo")},
@@ -422,7 +425,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 	}, hidden: []commandSpec{
 		{name: "runner", summary: "the detached process emu task start leaves running", usage: taskRunnerUsage, parse: parseTaskRunner},
 	}},
-	{name: "host", summary: "what a lead agent reaches emu through: the task control surface", usage: hostUsage, sub: []commandSpec{
+	{name: "host", advanced: true, summary: "what a lead agent reaches emu through: the task control surface", usage: hostUsage, sub: []commandSpec{
 		{
 			name: "serve", summary: "serve the repo's task tools to a lead agent on an owner-only socket", usage: hostServeUsage,
 			parse: parseHostServe, operands: []valueHint{dir("repo")},
@@ -444,7 +447,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		},
 	}},
 	{
-		name: "lead", summary: "start a lead agent: it plans and hands work to sandboxed workers, and cannot edit or run anything itself", usage: leadUsage,
+		name: "lead", advanced: true, summary: "start a lead agent: it plans and hands work to sandboxed workers, and cannot edit or run anything itself", usage: leadUsage,
 		parse: parseLead, operands: []valueHint{choice("tool", "claude", "codex", "omp"), dir("repo")},
 	},
 	{
