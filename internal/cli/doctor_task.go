@@ -137,8 +137,8 @@ func langChecks(t taskDoctor, net proxy.NetProfile, table string) []doctorCheck 
 }
 
 // memoryCheck warns when mem x machine_cap, with the proxy VM every Linux session also holds, exceeds the Linux VM
-// route's memory cap: the machine_cap sessions cannot all run at once, and the rest queue. No line when it fits, when
-// mem or machine_cap is unset or the cap is unknown.
+// route's memory cap: the machine_cap sessions cannot all run at once. A task session does not wait for VM memory, so
+// the extra ones are refused. No line when it fits, when mem or machine_cap is unset or the cap is unknown.
 func memoryCheck(t taskDoctor) []doctorCheck {
 	mem, ok := effectiveOf(t.settings, "mem")
 	capSetting, ok2 := effectiveOf(t.policy.TaskSettings(t.root), "machine_cap")
@@ -162,8 +162,8 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 		source = "linux_vm_mem"
 	}
 	return []doctorCheck{{Route: doctorTasks, Name: "memory", State: checkMissing,
-		Brief: "memory: tasks cannot all run at once, so some queue",
-		Detail: fmt.Sprintf("mem %s (%s) x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB Linux VM cap (%s): sessions queue",
+		Brief: "memory: extra task sessions are refused",
+		Detail: fmt.Sprintf("mem %s (%s) x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB Linux VM cap (%s): task sessions over the cap are refused; emu task start --wait does not wait for VM memory",
 			mem.Value, mem.Source, capSetting.Value, capSetting.Source, proxyGB, want, limit, source),
 		Fix: fmt.Sprintf("lower mem or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", limit)}}
 }
