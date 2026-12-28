@@ -525,7 +525,7 @@ func sizeOf(mem *sys.Mem, cpus string, minGB uint64, what string) (vmSize, error
 	if err != nil || n <= 0 {
 		return vmSize{}, sys.Errorf("policy cpus %q is not a positive number", cpus)
 	}
-	gib := (uint64(*mem) + uint64(sys.GiB) - 1) / uint64(sys.GiB)
+	gib := wholeGiB(*mem)
 	if gib < minGB {
 		return vmSize{}, sys.Errorf("mem %s is below %d GiB, the least %s boots with", *mem, minGB, what)
 	}

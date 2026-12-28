@@ -34,7 +34,10 @@ type taskDoctor struct {
 	settings []policy.Effective
 	// hookPolicy is the commit hook keys and include paths policy.Apply set for the repo.
 	hookPolicy hookPolicy
-	langs      []repo.Lang
+	// docker and dockerMem are the repo's docker and docker_mem as policy.Apply set them.
+	docker    bool
+	dockerMem *sys.Mem
+	langs     []repo.Lang
 	// hooks are the commit hooks the host repo runs (readHostHooks), and hooksErr why they could not be read.
 	hooks    []hostHook
 	hooksErr error
@@ -136,8 +139,8 @@ func langChecks(t taskDoctor, net proxy.NetProfile, table string) []doctorCheck 
 	return out
 }
 
-// memoryCheck warns when mem x machine_cap, with the proxy VM every Linux session also holds, exceeds the Linux VM
-// route's memory cap: the machine_cap sessions cannot all run at once. A task session does not wait for VM memory, so
+// memoryCheck warns when the VMs of machine_cap sessions (vm.SessionMemGB), with the proxy VM every Linux session also
+// holds, exceed the Linux VM route's memory cap: the sessions cannot all run at once. A task session does not wait for VM memory, so
 // the extra ones are refused. No line when it fits, when mem or machine_cap is unset or the cap is unknown.
 func memoryCheck(t taskDoctor) []doctorCheck {
 	mem, ok := effectiveOf(t.settings, "mem")
@@ -152,8 +155,8 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 		return nil
 	}
 	const proxyGB = 2 // the instance's proxy VM (vm.proxyVMMemGB)
-	// Sum in bytes and round up: a mem that is not whole GiB (1536m) must not be rounded down before it is multiplied.
-	want := (uint64(size)*uint64(n)+uint64(sys.GiB)-1)/uint64(sys.GiB) + proxyGB
+	session, _ := vm.SessionMemGB(sys.Mem(size), t.docker, t.dockerMem)
+	want := session*uint64(n) + proxyGB
 	if want <= limit {
 		return nil
 	}
@@ -161,11 +164,19 @@ func memoryCheck(t taskDoctor) []doctorCheck {
 	if fromPolicy {
 		source = "linux_vm_mem"
 	}
+	sizes, lower := fmt.Sprintf("mem %s (%s)", mem.Value, mem.Source), "mem"
+	if t.docker {
+		engine := mem.Value + " (as mem)"
+		if t.dockerMem != nil {
+			engine = t.dockerMem.String() + " (repo)"
+		}
+		sizes, lower = fmt.Sprintf("(%s + docker_mem %s)", sizes, engine), "mem, docker_mem"
+	}
 	return []doctorCheck{{Route: doctorTasks, Name: "memory", State: checkMissing,
 		Brief: "memory: extra task sessions are refused",
-		Detail: fmt.Sprintf("mem %s (%s) x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB Linux VM cap (%s): task sessions over the cap are refused; emu task start --wait does not wait for VM memory",
-			mem.Value, mem.Source, capSetting.Value, capSetting.Source, proxyGB, want, limit, source),
-		Fix: fmt.Sprintf("lower mem or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", limit)}}
+		Detail: fmt.Sprintf("%s x machine_cap %s (%s) + %d GiB proxy VM = %d GiB, over the %d GiB Linux VM cap (%s): task sessions over the cap are refused; emu task start --wait does not wait for VM memory",
+			sizes, capSetting.Value, capSetting.Source, proxyGB, want, limit, source),
+		Fix: fmt.Sprintf("lower %s or machine_cap, or raise linux_vm_mem (now %d GiB) in policy.toml", lower, limit)}}
 }
 
 // issuesRepoCheck reports the repo's issues_repo: without it task_start refuses `issues`, a lead's issue_read and
@@ -355,6 +366,8 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 		policy:     p,
 		settings:   settings,
 		hookPolicy: hookPolicyOf(&opts),
+		docker:     opts.Docker,
+		dockerMem:  opts.DockerMem,
 		langs:      repo.BuildOf(ctx, dir, nil).Langs,
 		hooks:      hooks,
 		hooksErr:   hooksErr,
