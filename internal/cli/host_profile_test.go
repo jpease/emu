@@ -16,6 +16,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/hostprofile"
+	"github.com/jpease/emu/internal/sys"
 )
 
 func TestParseHostSetup(t *testing.T) {
@@ -317,6 +318,20 @@ func startUnderSRT(t *testing.T, ignore, script string) (done <-chan error) {
 func ctrlC() {
 	_ = syscall.Kill(syscall.Getpid(), syscall.SIGINT)
 	time.Sleep(300 * time.Millisecond)
+}
+
+// A tool that a signal ends gives the shell's status for it, 128 plus the signal's number.
+func TestRunUnderSRTReportsTheSignalThatEndedTheTool(t *testing.T) {
+	done := startUnderSRT(t, "HUP", "kill -TERM $$")
+	select {
+	case err := <-done:
+		var exit sys.ExitError
+		if !errors.As(err, &exit) || exit.Code != 128+int(syscall.SIGTERM) {
+			t.Errorf("got %v, want exit status 143", err)
+		}
+	case <-time.After(ctrlCWait):
+		t.Fatal("the run did not end with its tool")
+	}
 }
 
 // A tool that does not act on the terminal's Ctrl-C must not trap the owner: the first press is left to the tool, a
