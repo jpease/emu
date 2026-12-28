@@ -134,12 +134,13 @@ func (r mcpRepo) owner() string {
 	return "task " + r.task.String() + " of " + r.root
 }
 
-// command is the emu mcp command line verb args for this queue: for a task's, --task NAME and then the repo.
+// command is the emu mcp command line verb args for this queue: --task NAME for a task's, and then the repo.
 func (r mcpRepo) command(verb string, args ...string) string {
 	words := append([]string{"emu", "mcp", verb}, args...)
 	if r.task != nil {
-		words = append(words, "--task", r.task.String(), r.root)
+		words = append(words, "--task", r.task.String())
 	}
+	words = append(words, r.root)
 	return sys.NewAction("", words...).Command
 }
 
