@@ -58,7 +58,8 @@ version. If a matched version fails, undo it with [`emu pins reset`](#undoing-a-
 | `emu task` sessions and the `emu doctor --task REPO --hooks` trial session | Never checked; they run what the artifact holds. |
 
 The check runs `<tool> --version` in an empty temporary directory that is also its HOME, with only `PATH` in its
-environment and stdin closed, and reads stdout only. The answer is cached until the binary's path, size or modification time changes. A binary
+environment and stdin closed, and reads stdout only. The answer is cached until the binary's path, size or modification
+time changes. A command that is a symlink to a file of another name, as a mise shim is, is run every time. A binary
 under the repo or under `$EMU_STATE` or `$EMU_TMP` is never run.
 
 A version manager's shim (mise, asdf) therefore sees neither the repo's `.tool-versions` or `.mise.toml` nor your
