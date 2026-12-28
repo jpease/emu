@@ -25,7 +25,7 @@ class H(BaseHTTPRequestHandler):
         if "/v1/messages" in p:
             out = json.dumps({"id": "msg_x", "type": "message", "role": "assistant", "model": "m", "content": [{"type": "text", "text": "hi"}], "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 1}}).encode()
             self._send(200, out, "application/json")
-        elif "/v1/responses" in p:
+        elif "/v1/responses" in p or "/backend-api/codex/responses" in p:
             ev = 'event: response.completed\ndata: {"type":"response.completed","response":{"id":"r","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}\n\n'
             self._send(200, ev.encode(), "text/event-stream")
         elif "streamGenerateContent" in p:
@@ -46,9 +46,13 @@ subprocess.run(["git", "init", "-q", "/work/repo"], check=True)
 base = dict(os.environ, EMU_SESSION="1", DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
 if BIN:
     base["PATH"] = BIN + ":" + base["PATH"]
+os.makedirs("/tmp/codex-login", exist_ok=True)
+with open("/tmp/codex-login/auth.json", "w") as f:
+    json.dump({"auth_mode": "apikey", "OPENAI_API_KEY": "emu-proxy-held"}, f)
 runs = {
     "claude": (["claude", "-p", "hello"], {"CLAUDE_CODE_OAUTH_TOKEN": "emu-proxy-held", "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"}),
     "codex": (["codex", "-c", 'openai_base_url="http://127.0.0.1:8080/v1"', "-c", 'web_search="disabled"', "exec", "hello"], {"OPENAI_API_KEY": "emu-proxy-held"}),
+    "codex-login": (["codex", "-c", 'openai_base_url="http://127.0.0.1:8080/backend-api/codex"', "-c", 'web_search="disabled"', "exec", "hello"], {"CODEX_HOME": "/tmp/codex-login"}),
     "gemini": (["gemini", "-p", "hello"], {"GEMINI_API_KEY": "emu-proxy-held", "GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:8080", "GEMINI_CLI_SYSTEM_SETTINGS_PATH": "/etc/emu-gemini-held-key.json", "GEMINI_CLI_TRUST_WORKSPACE": "true"}),
 }
 for name, (argv, env) in runs.items():

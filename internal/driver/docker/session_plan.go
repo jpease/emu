@@ -34,7 +34,7 @@ type containerHost struct {
 	login     string   // host directory emu run staged the shared login's session files into; "" for none
 	hooks     string   // host directory holding the session's commit hooks (stageHooks); "" for none
 	precheck  string   // host directory holding the session's import pre-check (stagePrecheck); "" for none
-	// loginKey is the shared login's access token when the forwarder holds it (omp); nil otherwise.
+	// loginKey is the shared login's access token, which the forwarder holds; nil for none.
 	loginKey *tool.HeldKey
 
 	mcp      *mcprun.Plan // the session's MCP gateway as emu run decided it; nil for none

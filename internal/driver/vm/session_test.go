@@ -1476,7 +1476,7 @@ func TestSelfCheckFailureRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
 			r.seed()
-			check := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolClaude, false))
+			check := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolClaude, false), nil)
 			fail := r.d.fx.r
 			r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
 				if name == sshPath && args[len(args)-1] == check {
@@ -1595,21 +1595,21 @@ func TestMacOSTunnelEndsOnTheSlotListener(t *testing.T) {
 // The guest's self-check gets the Go module proxy's probe, then one HOST=STATUS argument per proxy.SelfChecks entry of
 // its profile and class.
 func TestSelfCheckCommand(t *testing.T) {
-	held := macLayout.selfCheckCommand(proxy.NetLLM, false, proxy.ClassOf(tool.ToolCodex, true))
-	for _, want := range []string{"auth.openai.com=200", "api.openai.com=403", "github.com=403", "api.anthropic.com=403",
+	held := macLayout.selfCheckCommand(proxy.NetLLM, false, proxy.ClassOf(tool.ToolCodex, true), nil)
+	for _, want := range []string{"auth.openai.com=403", "chatgpt.com=403", "api.openai.com=403", "github.com=403", "api.anthropic.com=403",
 		"generativelanguage.googleapis.com=403", "http://127.0.0.1:3131/sumdb/sum.golang.org/supported=000"} {
 		if !strings.Contains(held, want) {
 			t.Errorf("held codex llm check lacks %s: %s", want, held)
 		}
 	}
-	if shell := macLayout.selfCheckCommand(proxy.NetLLM, false, proxy.ClassOf(tool.ToolShell, false)); strings.Contains(shell, "=200") {
+	if shell := macLayout.selfCheckCommand(proxy.NetLLM, false, proxy.ClassOf(tool.ToolShell, false), nil); strings.Contains(shell, "=200") {
 		t.Errorf("a shell llm session must reach no host the check tries: %s", shell)
 	}
-	keyed := macLayout.selfCheckCommand(proxy.NetLLM, true, proxy.ClassOf(tool.ToolShell, false))
+	keyed := macLayout.selfCheckCommand(proxy.NetLLM, true, proxy.ClassOf(tool.ToolShell, false), nil)
 	if !strings.Contains(keyed, "/sumdb/sum.golang.org/supported=200") || !strings.Contains(keyed, "github.com=403") {
 		t.Errorf("an llm session with llm_registry must reach the Go module proxy and no GitHub: %s", keyed)
 	}
-	if dev := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false)); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 github.com=200") {
+	if dev := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false), nil); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 github.com=200") {
 		t.Errorf("a dev session must reach the Go module proxy, its probe first: %s", dev)
 	}
 	if strings.Count(macLayout.selfCheck(), `ok "`) != 5 {
@@ -1645,7 +1645,7 @@ func TestSelfCheckGuestPF(t *testing.T) {
 			t.Errorf("%s: %q, %v; want prefix %q", tc.name, out, err, tc.want)
 		}
 	}
-	if !strings.Contains(macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false)), "emu-guest-pf") {
+	if !strings.Contains(macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false), nil), "emu-guest-pf") {
 		t.Error("the self-check does not run the filter step")
 	}
 }

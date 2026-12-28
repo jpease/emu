@@ -203,7 +203,8 @@ type policyCheckDoc struct {
 // for mcp. Source is the allowlist file or the policy.toml key that decides it, and Entry the entry that matches, both
 // "" when none does. ForwarderOnly says the host is the provider API host of a tool whose key the key forwarder holds:
 // a held-key session reaches it only through the forwarder (Allowed is then true); HeldKeyForwarderOnly says the same
-// for a session that holds a key while the entry allows the host to every other session. Detail is the line's text.
+// for a session that holds a key while the entry allows the host to every other session, and HeldKeyDenied that such a
+// session does not reach it at all. Detail is the line's text.
 type policyCheckRow struct {
 	Profile              string `json:"profile"`
 	Tool                 string `json:"tool"`
@@ -212,6 +213,7 @@ type policyCheckRow struct {
 	Entry                string `json:"entry"`
 	ForwarderOnly        bool   `json:"forwarder_only"`
 	HeldKeyForwarderOnly bool   `json:"held_key_forwarder_only"`
+	HeldKeyDenied        bool   `json:"held_key_denied"`
 	Detail               string `json:"detail"`
 }
 
@@ -249,7 +251,7 @@ func (o policyCheckCommand) rows(c *config.Config, p *policy.Policy) (proxy.Host
 }
 
 // report prints one line per profile and tool: whether that tool's sessions reach the host, which entry decides it,
-// and, for the provider API host of a tool the key forwarder holds a key for, that a held-key session reaches it only
+// and, for a tool the key forwarder holds a key for, whether a held-key session is denied the host or reaches it only
 // through its forwarder.
 func (o policyCheckCommand) report(w io.Writer, c *config.Config, p *policy.Policy) error {
 	_, rows, err := o.rows(c, p)
@@ -299,6 +301,9 @@ func toolRow(c *config.Config, p *policy.Policy, root string, n proxy.NetProfile
 	case m.Allowed && held.Forwarder:
 		row.HeldKeyForwarderOnly = true
 		row.Detail = fmt.Sprintf("%s: %s; with a held key only through the key forwarder", source, m.Entry)
+	case m.Allowed && !held.Allowed:
+		row.HeldKeyDenied = true
+		row.Detail = fmt.Sprintf("%s: %s; denied with a held key", source, m.Entry)
 	case m.Allowed:
 		row.Detail = fmt.Sprintf("%s: %s", source, m.Entry)
 	default:

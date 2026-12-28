@@ -273,7 +273,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			},
 		},
 	}},
-	{name: "login", summary: "the shared logins every session of a tool gets an access token from", usage: loginUsage, sub: []commandSpec{
+	{name: "login", summary: "the shared logins every session of a tool uses through its key forwarder", usage: loginUsage, sub: []commandSpec{
 		{
 			name: "add", summary: "log in from the host and store the login", usage: loginAddUsage, parse: parseLoginAdd,
 			operands: []valueHint{choice("tool", login.Tools()...)},

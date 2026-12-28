@@ -40,9 +40,15 @@ At every codex `emu run` (both routes), emu:
 1. takes the store's lock.
 2. refreshes the login on the host when its access token expires before the session's deadline (`--timeout`) plus 10
    minutes, and writes the new tokens back atomically.
-3. gives the session a private `~/.codex/auth.json` (`"auth_mode": "chatgptAuthTokens"`, the access token, an empty
-   refresh token). This is a read-only file at `/emu-login` in a container, or root-owned at `/private/var/emu-login` in
-   a macOS guest, linked into HOME before codex starts. codex never refreshes or writes such a file.
+3. gives the access token to the session's [key forwarder](#the-key-forwarder), never to the session.
+
+The session gets:
+
+- `~/.codex/auth.json` with the placeholder `emu-proxy-held` as an API key. This is a read-only file at `/emu-login` in a
+  container, or root-owned at `/private/var/emu-login` in a macOS guest, linked into HOME before codex starts.
+- `-c openai_base_url=...` in codex's arguments, which points it at the forwarder.
+
+codex therefore takes itself for an API key client. It shows no plan or usage limits, and lists the models built into it.
 
 Rules:
 
@@ -63,8 +69,8 @@ token. `--json` prints an array, `[]` when there are none, of one object per log
 longer matches its account).
 
 `emu login rm [--force] codex` revokes the refresh token at OpenAI and deletes the store after asking. The revocation
-is best effort: a failure is reported and the command continues. `--force` works as for `add`. Running sessions keep their access token
-until it expires.
+is best effort: a failure is reported and the command continues. `--force` works as for `add`. The key forwarders of
+running sessions keep the access token until it expires.
 
 Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no login stored:
 
@@ -73,8 +79,9 @@ $ emu login ls
 no shared logins; emu login add TOOL adds one (TOOL: codex, omp)
 ```
 
-Every codex session of every repo draws on the one ChatGPT account. A session can spend it until its access token
-expires, but cannot keep, refresh or change it for another repo.
+Every codex session of every repo draws on the one ChatGPT account. A session can spend it through the forwarder until
+the session ends or the access token expires. It cannot read, keep, refresh or change the login. A codex session with the
+shared login reaches no OpenAI host itself, so `codex login` inside it fails.
 
 ## The shared omp login
 
@@ -137,7 +144,7 @@ that holds it, and the session gets the placeholder `emu-proxy-held` and the too
 |---|---|---|
 | Claude | `ANTHROPIC_BASE_URL`, and `CLAUDE_CODE_OAUTH_TOKEN=emu-proxy-held` for a subscription token or `ANTHROPIC_AUTH_TOKEN=emu-proxy-held` for a key | `api.anthropic.com` |
 | Gemini | `GOOGLE_GEMINI_BASE_URL`, `GEMINI_API_KEY=emu-proxy-held`, `GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/emu-gemini-held-key.json` (selects api-key auth and nothing else) | the Gemini API host |
-| Codex | `OPENAI_API_KEY=emu-proxy-held`, and `-c openai_base_url=...` added to codex's arguments, plus `-c web_search="disabled"` unless the repo's `provider_tools` allows `web_search` | `api.openai.com` |
+| Codex | `OPENAI_API_KEY=emu-proxy-held`, or with the shared codex login the placeholder in `~/.codex/auth.json`; `-c openai_base_url=...` added to codex's arguments, plus `-c web_search="disabled"` unless the repo's `provider_tools` allows `web_search` | `api.openai.com`; `chatgpt.com` for the codex login |
 | omp | `ANTHROPIC_BASE_URL`, and `ANTHROPIC_OAUTH_TOKEN=sk-ant-oat01-emu-proxy-held` for a subscription token or `ANTHROPIC_API_KEY=emu-proxy-held` for a key; with the shared omp login, `~/.omp/agent/models.yml` and `PI_CODEX_WEBSOCKET=0` | `api.anthropic.com` as for Claude; `chatgpt.com` for the omp login |
 
 - **Claude.** The forwarder sends a subscription token from `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token, with the
@@ -145,12 +152,12 @@ that holds it, and the session gets the placeholder `emu-proxy-held` and the too
   one from `ANTHROPIC_API_KEY` as `X-Api-Key`. With several in the file, the subscription token is held, then
   `ANTHROPIC_API_KEY`.
 - **Codex.** The forwarder refuses the Responses WebSocket, and codex 0.173.0 falls back to its HTTPS
-  `POST /v1/responses` (observed in a capture).
+  `POST /v1/responses`, or `POST /backend-api/codex/responses` with the codex login (observed in captures).
 - **omp.** The subscription placeholder starts with `sk-ant-oat01-` because omp takes its OAuth path only for a value
   containing `sk-ant-oat`. On `api.anthropic.com` a subscription token gets the OAuth beta, as for Claude. For the omp
-  login, the forwarder allows only `POST /backend-api/codex/responses` and `GET /backend-api/codex/models` on
+  and codex logins, the forwarder allows only `POST /backend-api/codex/responses` and `GET /backend-api/codex/models` on
   `chatgpt.com`, applies the OpenAI body rules, and sets the `chatgpt-account-id` and residency headers from the held
-  token. One forwarder holds both keys and picks the key by path.
+  token. One forwarder holds omp's two keys and picks the key by path.
 
 Gemini folder trust is off in every Gemini session on the docker and macOS VM routes, with or without a held key.
 `emu run gemini` sets `GEMINI_CLI_TRUST_WORKSPACE=true`, because `gemini -p` exits 55 in a folder it does not trust,
@@ -179,7 +186,7 @@ provider.
 | Anthropic | `Anthropic-Version`, `Anthropic-Beta`, `X-Stainless-*`, `X-App`, `X-Claude-Code-*`, `Anthropic-Dangerous-Direct-Browser-Access` |
 | OpenAI | `OpenAI-Beta`, codex's `originator`, `version`, session and thread ids, `X-Codex-*`, `X-OpenAI-Internal-Codex-Responses-Lite` |
 | Gemini | `X-Goog-Api-Client`, `X-Gemini-Api-Privileged-User-Id`, `Accept-Language`, `Sec-Fetch-Mode` |
-| ChatGPT | omp's `originator`, `version`, session and thread ids, `X-Codex-*`, `X-OpenAI-Subagent`, `X-OpenAI-Internal-Codex-Responses-Lite` |
+| ChatGPT | codex's and omp's `originator`, `version`, session and thread ids, `X-Codex-*`, `X-OpenAI-Subagent`, `X-OpenAI-Internal-Codex-Responses-Lite` |
 
 Every other header is dropped, including the client's credentials, `Cookie`, and the headers that move a request to
 another organization, project or workspace (`OpenAI-Organization`, `OpenAI-Project`, `X-Goog-User-Project`,
@@ -243,7 +250,7 @@ are not covered.
 
 Not yet verified:
 
-- Behaviour with real keys.
+- Behaviour with real keys, and of the shared codex login with a real ChatGPT account.
 - Whether the API accepts a `claude setup-token` token through the forwarder is checked only with the owner's real
   token.
 - Whether each provider acts on the refused tool fields is not yet checked against the live APIs.

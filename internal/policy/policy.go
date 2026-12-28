@@ -969,6 +969,7 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	out = append(append(append(append(out, switchEffective(o)...), p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
+	o.AllowLLM, o.AllowDev = p.AllowLLM, p.AllowDev
 	o.Credentials = p.Credentials(repo)
 	out = append(out, p.credentialEffective(repo)...)
 	return out

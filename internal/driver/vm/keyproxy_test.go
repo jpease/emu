@@ -357,6 +357,37 @@ func TestSessionPlanOmpLogin(t *testing.T) {
 	}
 }
 
+// A codex session with the shared login: the forwarder holds the token, and the guest gets the forwarder's URL and an
+// auth.json with the placeholder.
+func TestSessionPlanCodexLogin(t *testing.T) {
+	r := keyRig(t, "")
+	o := r.opts()
+	o.Tool = tool.ToolCodex
+	login, ok := tool.LoginKey(tool.ToolCodex, "eyJ.CHATGPT"+fakeKey+".sig")
+	if !ok {
+		t.Fatal("codex's login is not held")
+	}
+	dir := t.TempDir()
+	p, err := r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug, Login: dir, LoginKey: &login})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keyArgs(p.keys, nil, "/t/k.sock"); !containsSeq(got, []string{"--provider", "chatgpt"}) {
+		t.Errorf("forwarder args %q", got)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "codex-auth.json"))
+	if err != nil || !strings.Contains(string(b), tool.PlaceholderKey) {
+		t.Errorf("auth.json %s, %v", b, err)
+	}
+	if cmd := strings.Join(p.command, " "); !strings.Contains(cmd, `openai_base_url="`+keyURL+`/backend-api/codex"`) ||
+		strings.Contains(cmd+strings.Join(p.env, " ")+string(b), fakeKey) {
+		t.Errorf("guest command %q, env %q", p.command, p.env)
+	}
+	if p.class.String() != "codex-held" {
+		t.Errorf("class %s", p.class)
+	}
+}
+
 func containsSeq(a, want []string) bool {
 	for i := 0; i+len(want) <= len(a); i++ {
 		if slices.Equal(a[i:i+len(want)], want) {

@@ -11,9 +11,10 @@ import (
 
 // Class is what a session's tool adds to its profile's egress (#186): its own vendor's hosts
 // (proxy/allow-llm-<tool>.txt) and no other vendor's, less the provider's API host when the key forwarder holds the
-// session's key, so that the forwarder is the one route to it. A tool without a vendor list (shell) adds nothing. An
-// omp session gets the vendor lists of the providers emu configures it with (#180): claude's for a held Anthropic key,
-// codex's for the held ChatGPT login, each less the host the forwarder sends that provider's requests to.
+// session's key, so that the forwarder is the one route to it. A codex session whose key or ChatGPT login is held adds
+// nothing (D-715). A tool without a vendor list (shell) adds nothing. An omp session gets the vendor lists of the
+// providers emu configures it with (#180): claude's for a held Anthropic key, codex's for the held ChatGPT login, each
+// less the host the forwarder sends that provider's requests to.
 // Squid tells classes apart by the session network's source address on the container route (each class has its own
 // slice of the profile's pool) and by the listener on the macOS VM route (each class has its own published port in
 // each VM slot).
@@ -100,7 +101,7 @@ func ToolClasses(t tool.Tool) []Class {
 func (c Class) String() string {
 	if c.Tool == tool.ToolOmp {
 		var n []string
-		for _, v := range c.lists() {
+		for _, v := range c.vendors() {
 			n = append(n, string(v))
 		}
 		return "omp-" + strings.Join(n, "-")
@@ -121,8 +122,16 @@ func (c Class) index() int {
 	return len(classes) - 1 // shell
 }
 
-// lists are the vendor tools whose lists c has.
+// lists are the vendor tools whose lists c reaches.
 func (c Class) lists() []tool.Tool {
+	if c.Tool == tool.ToolCodex && c.Held {
+		return nil
+	}
+	return c.vendors()
+}
+
+// vendors are the vendor tools whose providers c's sessions use: directly, or through the key forwarder when Held.
+func (c Class) vendors() []tool.Tool {
 	if c.Tool == tool.ToolOmp {
 		var ts []tool.Tool
 		for i, v := range vendorTools {
@@ -174,15 +183,12 @@ func (c Class) HeldProviders() []keyproxy.Provider {
 	}
 	if c.Tool == tool.ToolOmp {
 		var ps []keyproxy.Provider
-		for _, v := range c.lists() {
+		for _, v := range c.vendors() {
 			ps = append(ps, ompProviders[v])
 		}
 		return ps
 	}
-	if p, ok := tool.ForwardedProvider(c.Tool); ok && slices.Contains(vendorTools, c.Tool) {
-		return []keyproxy.Provider{p}
-	}
-	return nil
+	return tool.ForwardedProviders(c.Tool)
 }
 
 // HeldHosts are the upstream hosts of c's HeldProviders.
@@ -310,36 +316,58 @@ type Check struct {
 // Arg is c as a self-check script argument, HOST=STATUS.
 func (c Check) Arg() string { return string(c.Host) + "=" + strconv.Itoa(c.Want) }
 
-// SelfChecks are the CONNECTs that show a session of profile p and class c gets its own egress and no more: its
-// vendor's API host passes without a held key; with held keys a host of its first list passes and each held
-// provider's upstream is refused; every API host of a vendor whose list it lacks is refused, and github.com passes on
-// dev and is refused on llm. The first check that wants 200, if any, comes first.
-func SelfChecks(p NetProfile, c Class) []Check {
-	var out []Check
-	if held := c.HeldHosts(); len(held) > 0 {
-		out = append(out, Check{heldProbe[c.lists()[0]], 200})
-		for _, h := range held {
-			out = append(out, Check{h, 403})
-		}
-	} else if api := c.APIHost(); api != "" {
-		out = append(out, Check{api, 200})
-	}
-	github := Check{"github.com", 403}
+// vendorHosts are the hosts of each shipped vendor list, which a held class's self-check tries one by one.
+var vendorHosts = map[tool.Tool][]Host{
+	tool.ToolClaude: {"api.anthropic.com", "console.anthropic.com", "platform.claude.com", "claude.ai"},
+	tool.ToolCodex:  {"api.openai.com", "auth.openai.com", "chatgpt.com"},
+	tool.ToolGemini: {"generativelanguage.googleapis.com", "cloudcode-pa.googleapis.com", "accounts.google.com",
+		"oauth2.googleapis.com", "www.googleapis.com"},
+}
+
+// SelfChecks are the CONNECTs that show a session of profile p and class c gets its own egress and no more. Without a
+// held key its vendor's API host passes. With held keys each held provider's upstream is refused; a host of each vendor
+// list it reaches passes, and every host of one it does not reach is refused. The API host of every other vendor is
+// refused. github.com passes on dev and is refused on llm. A host in owner, the allow_llm and allow_dev hosts the
+// policy gives the session, is not checked for a refusal, except a held provider's upstream, which no list lets
+// through. The first check that wants 200, if any, comes first.
+func SelfChecks(p NetProfile, c Class, owner []Host) []Check {
+	held := c.HeldHosts()
+	var pass, refuse []Host
 	if p == NetDev {
-		github.Want = 200
-		out = append([]Check{github}, out...)
+		pass = append(pass, "github.com")
 	} else {
-		out = append(out, github)
+		refuse = append(refuse, "github.com")
+	}
+	if api := c.APIHost(); api != "" && len(held) == 0 {
+		pass = append(pass, api)
 	}
 	for _, t := range vendorTools {
-		if !slices.Contains(c.lists(), t) {
-			out = append(out, Check{apiHost(t), 403})
+		switch {
+		case !slices.Contains(c.vendors(), t):
+			refuse = append(refuse, apiHost(t))
+		case len(held) == 0:
+		case slices.Contains(c.lists(), t):
+			pass = append(pass, heldProbe[t])
+		default:
+			refuse = append(refuse, vendorHosts[t]...)
+		}
+	}
+	var out []Check
+	for _, h := range pass {
+		out = append(out, Check{h, 200})
+	}
+	for _, h := range held {
+		out = append(out, Check{h, 403})
+	}
+	for _, h := range refuse {
+		if !slices.Contains(held, h) && !slices.Contains(owner, h) {
+			out = append(out, Check{h, 403})
 		}
 	}
 	return out
 }
 
-// heldProbe is a host of each vendor list other than its API host: the positive control of a held session's check.
+// heldProbe is a host of a held class's vendor list other than its API host: the positive control of its check.
 var heldProbe = map[tool.Tool]Host{
 	tool.ToolClaude: "platform.claude.com",
 	tool.ToolCodex:  "auth.openai.com",

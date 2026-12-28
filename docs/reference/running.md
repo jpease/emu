@@ -340,13 +340,14 @@ The shapes:
   - `fix` is the command or step that makes a missing check pass (`""` otherwise).
   - `required` says whether a missing check fails the command.
   - `failed` counts the required checks missing. `ok` is `failed == 0`, and emu exits 1 when it is false.
-- **`emu policy check --json`:** `{"host", "results": [{"profile", "tool", "allowed", "source", "entry", "forwarder_only", "held_key_forwarder_only", "detail"}]}`,
+- **`emu policy check --json`:** `{"host", "results": [{"profile", "tool", "allowed", "source", "entry", "forwarder_only", "held_key_forwarder_only", "held_key_denied", "detail"}]}`,
   one result per line of the text report, in its order.
   - `profile` is `llm`, `dev` or `mcp` (the MCP listener, with `tool` `""`).
   - `source` is the allowlist file or `policy.toml` key that decides it, and `entry` the entry that matches (both
     `""` when none does).
   - `forwarder_only`: the host is the provider API host of a tool whose key the key forwarder holds.
   - `held_key_forwarder_only`: a held-key session reaches it only through the forwarder.
+  - `held_key_denied`: a held-key session does not reach it.
   - `detail` is the text line's words.
   - A denied host is an answer: `allowed` is `false` and emu exits 0. A stale-proxy warning stays on stderr.
 - **`emu gc --json`:** `{"delete", "workspaces", "reclaimed_bytes", "reclaimed_exact", "go_mod_cache"}`.

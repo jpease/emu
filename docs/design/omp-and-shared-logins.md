@@ -6,7 +6,8 @@ Status: built.
 
 - The key forwarder holds a Claude subscription token (`CLAUDE_CODE_OAUTH_TOKEN`; section 6, DECISIONS.md D-024). The
   owner verified it live on both routes.
-- The codex login is held on the host (section 6.1, DECISIONS.md D-025).
+- The codex login is held on the host (section 6.1, DECISIONS.md D-025), and its access token by the key forwarder
+  (D-715).
 - The omp tool has a ChatGPT login held on the host (sections 4 and 6.2, DECISIONS.md D-106 and D-107).
 - The codex login and the omp tool are tested with fake tokens only. Section 9's acceptance lines are the owner's live
   checks.
@@ -322,12 +323,11 @@ routes and for omp too.
 | Anthropic (claude, omp) | key forwarder, `CLAUDE_CODE_OAUTH_TOKEN` or an API key from the env file | both clients honour a base URL and a placeholder (section 2.3); the token stays on the host |
 | Gemini API key (gemini) | key forwarder, unchanged | #124 |
 | OpenAI API key (codex) | key forwarder, unchanged | #124 |
-| ChatGPT (codex) | one host-held codex login (section 6.1): emu refreshes it on the host, each session gets an access token only | OAuth with rotating refresh tokens; no session holds the refresh token |
+| ChatGPT (codex) | one host-held codex login (section 6.1): emu refreshes it on the host, the key forwarder holds the access token | codex takes `openai_base_url` for the Codex backend, so the forwarder can stand in for `chatgpt.com` |
 | ChatGPT (omp) | one host-held omp login (section 6.2): the host's `omp token` reads its access token, the key forwarder holds it | omp takes a `models.yml` base URL for openai-codex, so the forwarder can stand in for `chatgpt.com` |
 
-The forwarder holds omp's ChatGPT access token because omp accepts a `models.yml` base URL for openai-codex. codex has
-no such base URL: it talks to `chatgpt.com` directly as a ChatGPT login. So for codex (6.1) the session gets the access
-token itself, and emu, on the host, is the OAuth client that refreshes it.
+The forwarder holds both ChatGPT access tokens because both clients accept a base URL for the Codex backend: omp in
+`models.yml`, codex in `openai_base_url`. emu, on the host, is the OAuth client that refreshes codex's.
 
 Antigravity (omp's `antigravity-cli`) is left out. It downloads Google's agy binary at first use, and pinning agy
 would be a separate step.
@@ -356,7 +356,7 @@ would be a separate step.
 ### 6.1 Codex: one host-held login (built)
 
 Sessions never mount the shared store (security review on #181). One helper on the host holds it, refreshes the token
-before it expires, and gives each session a private `auth.json` without the refresh token.
+before it expires, and gives each session's key forwarder the access token.
 
 The helper is `emu` itself, on the host: `emu login add codex` and every codex `emu run`. No container and no guest
 ever mounts or receives the store.
@@ -380,18 +380,23 @@ ever mounts or receives the store.
   - It refuses a refreshed `id_token` for an account other than the pin, and does not write it.
   - A symlinked or hard-linked `credential.json`, `account` or `lock`, or a symlinked store directory, refuses the
     read and the write. Nothing is written through it.
-- **What the session gets.** A private `auth.json`, written fresh for this session. codex treats it as externally
-  managed (section 3): it never refreshes and never writes it.
-  - Contents: `"auth_mode": "chatgptAuthTokens"`, the access token, `"refresh_token": ""`, the pinned account id, and
-    the access token again in `id_token`, as codex's own constructor for external tokens does. The real `id_token` is
-    never sent, because OpenAI's token exchange accepts it in return for an API key.
+- **What the session gets.** Its key forwarder gets the access token, on the `chatgpt` route of section 6.2. The session
+  gets `-c openai_base_url="<forwarder>/backend-api/codex"` and a private `auth.json` with no token.
+  - Contents: `"auth_mode": "apikey"` and `"OPENAI_API_KEY": "emu-proxy-held"`.
+  - The ChatGPT modes do not work behind the forwarder. codex 0.173.0 then asks `chatgpt.com` itself for the
+    workspace's backend before each request and fails without an answer (`model-provider/src/provider.rs`,
+    `route_responses_api_provider`). Run against a local listener with every other host refused, a `chatgptAuthTokens`
+    login with a fake JWT ended with "workspace routing discovery failed". The API key form sent its
+    `POST /backend-api/codex/responses` and completed the turn.
+  - As an API key client, codex sends no routing hint and no account header. The forwarder adds the account and residency
+    headers from the token's claims.
   - Docker route: the file is written into a per-session temp directory (`login-<pid>.*` under `$EMU_TMP`, which is
     owner-only), bind-mounted read-only at `/emu-login`. Before codex starts, a link step in the container makes
     `~/.codex/auth.json` a symlink to `/emu-login/codex-auth.json`. The rest of `~/.codex` stays per repo. The temp
     directory goes when `emu run` returns, or with the next command's temp sweep if `emu run` was killed.
   - macOS VM route: the same file goes in as a tar that the guest admin's `sudo` installs root-owned and read-only at
     `/private/var/emu-login` (as the GitHub context is installed), followed by the same link step run as the agent
-    without its startup files. `/private/var` is outside the agent's home, so `home.tar` never holds the token; the
+    without its startup files. `/private/var` is outside the agent's home, so `home.tar` never holds the file; the
     link it holds dangles until the next session.
   - In both, a link from an earlier session is removed when no login is staged, and a file a per-repo login left at
     `~/.codex/auth.json` is replaced: that repo's own refresh token leaves its HOME.
@@ -399,13 +404,11 @@ ever mounts or receives the store.
   If even a fresh token expires before the deadline, `emu run` says when codex's login in the session ends. If the
   refresh fails, a session whose current token is still valid starts with a warning naming its expiry; one whose
   token has expired is refused, naming `emu login add codex`. When the token expires in a running session, codex gets
-  a 401, re-reads the file, finds the same token, does not refresh, and reports the failure; the owner restarts the
-  session.
+  a 401 through the forwarder and reports the failure; the owner restarts the session.
 - **With `OPENAI_API_KEY` in the env file** the key forwarder holds the key and the login is not staged: one
   credential per session.
 - **The helper's interface** (`internal/login`) is per tool (codex, omp): a login flow, a refresh, the account and
-  expiry read from the store, the files a session gets (never a refresh token) with the HOME paths they are linked
-  at, and a best-effort revoke. The store, its lock, the pin, the atomic write-back, the staging and both routes'
+  expiry read from the store, the HOME paths a session's files are linked at, and a best-effort revoke. The store, its lock, the pin, the atomic write-back, the staging and both routes'
   delivery are shared.
 
 ### 6.2 omp: one host-held ChatGPT login, held by the forwarder (built)
@@ -475,12 +478,10 @@ session lives in that repo's HOME.
   - Every session shares those limits, so one runaway session can use up the owner's interactive quota.
   - The token lives a year with scope `user:inference`. It sits in the env file or a password manager on the host, as
     keys do.
-- **ChatGPT login, host-held (codex).** No session can read the refresh token or the store. Neither is mounted into a
-  container or copied into a guest, and the session's file has an empty `refresh_token`.
-  - A session can read the access token in its own private file. It can send that token out through an allowlisted
-    host and spend it until it expires. The lifetime is OpenAI's; emu cannot shorten it.
-  - Compared with per-repo logins, every codex session of every repo runs on the one account, and a leaked access
-    token is that account's.
+- **ChatGPT login, host-held (codex).** No session can read the refresh token, the access token or the store. The store is
+  neither mounted into a container nor copied into a guest, and the session's file holds a placeholder.
+  - A session can spend the login through the forwarder's two paths while it runs. It cannot send the token out.
+  - Compared with per-repo logins, every codex session of every repo runs on the one account.
   - **No shared writable state.** Sessions share no file, volume or directory, so there is no account swap, no race
     between pin check and use, no read-write channel between repos and no symlink-following refresh write. The pin
     is read from what the host received at login and refresh, never from a file a session could write.
@@ -489,9 +490,8 @@ session lives in that repo's HOME.
   - **The host's helper is an OAuth client.** It sends the refresh token only to `auth.openai.com`, from the host,
     with the client id codex uses. The store's refresh token is as valuable as a key in the env file and is protected
     the same way (owner-only directory and file).
-- **ChatGPT login, host-held (omp).** As for codex, no session holds a refresh token; unlike codex, no session holds
-  the access token either: the forwarder holds it, and the session spends it only through the forwarder's two paths
-  for its lifetime. No session reaches omp's store, and no omp process serves a session: the host runs `omp login`,
+- **ChatGPT login, host-held (omp).** As for codex, no session holds a refresh or an access token: the forwarder
+  holds the access token, and the session spends it only through the forwarder's two paths for its lifetime. No session reaches omp's store, and no omp process serves a session: the host runs `omp login`,
   `omp token` and `omp auth export` against the owner-only store, with an environment and working directory no session
   can write. omp on the host becomes a dependency of `emu login` and of each omp session start (`omp token`), not of
   the forwarder.
@@ -615,11 +615,11 @@ just build && ./bin/emu build           # the session image; the VM route needs 
 ```
 
 While an interactive codex session runs (`./bin/emu run codex <repo-A>`), check from another terminal that it holds
-no refresh token and no store:
+no token and no store:
 
 ```sh
-docker exec <session> sh -c 'readlink ~/.codex/auth.json; grep -c "\"refresh_token\": \"\"" /emu-login/codex-auth.json'
-                                        # expect /emu-login/codex-auth.json and 1
+docker exec <session> sh -c 'readlink ~/.codex/auth.json; cat /emu-login/codex-auth.json'
+                                        # expect /emu-login/codex-auth.json and the placeholder emu-proxy-held
 docker inspect <session> | grep -c logins/codex   # expect 0: the store is not mounted
 ```
 
@@ -635,5 +635,5 @@ remaining lifetime.
   (step 6's live check).
 - The ChatGPT access token's lifetime. emu reads it from each token's `exp`; the refresh rule and the warning depend
   on it, not on a constant. A capture during spike C shows it.
-- Whether codex 0.172.0's `chatgptAuthTokens` mode, read from the file, works end to end against `chatgpt.com`
-  (spike C). The source reading of section 3 says it does; a fake token cannot show it.
+- Whether the ChatGPT backend accepts codex 0.173.0's requests in the form it sends them with an API key, with the account
+  and residency headers the forwarder adds (spike C). A fake token cannot show it.

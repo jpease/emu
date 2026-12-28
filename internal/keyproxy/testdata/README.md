@@ -17,6 +17,11 @@ placeholder `emu-proxy-held`) and its base URL on the listener:
   web_search="disabled" exec hello`. codex first tried its Responses WebSocket (seven `GET /v1/responses` with
   `Upgrade: websocket`, `openai-beta: responses_websockets=2026-02-06`), which the listener refused with 403 as the
   forwarder does, then fell back to this HTTPS `POST /v1/responses`.
+- `codex-login.json`: the shared codex login's form. `CODEX_HOME` holds an `auth.json` of
+  `{"auth_mode": "apikey", "OPENAI_API_KEY": "emu-proxy-held"}`, and codex runs with `-c
+  openai_base_url="http://127.0.0.1:8080/backend-api/codex" -c web_search="disabled" exec hello`. It tried the WebSocket
+  first here too. This one was captured on 2026-12-28 from codex-cli 0.173.0's macOS arm64 binary under
+  `sandbox-exec`, which let it reach the listener alone. Its working directory is written as `/work/repo`.
 - `gemini.json` and `gemini-router.json`: `GEMINI_API_KEY=emu-proxy-held GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8080
   GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/emu-gemini-held-key.json GEMINI_CLI_TRUST_WORKSPACE=true gemini -p hello`. The
   router is gemini-cli's model-routing classifier (`generateContent` on a flash-lite model, sent first); the turn

@@ -72,5 +72,5 @@ A session's HOME holds none of your tool settings files, which hold hooks, permi
   - Nothing is written to HOME. `--settings` ranks above the clone's settings files and below managed settings; the host's managed settings are not read.
   - A host setting neither key adds no `--settings`.
   - A file that is not a JSON object, or holds either key with the wrong type, is named on stderr and ignored; the session still starts.
-- **codex** (0.173.0): no local setting. The trailer follows your ChatGPT account's attribution setting, which codex asks OpenAI for during a turn. With an API key, or when codex cannot read it, no trailer.
+- **codex** (0.173.0): no local setting. The trailer follows your ChatGPT account's attribution setting, which codex asks OpenAI for during a turn. With an API key, with the shared codex login, or when codex cannot read it, no trailer.
 - **omp** (19.4.1) and **gemini** (0.72.0): no trailer and no setting.

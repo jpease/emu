@@ -153,6 +153,10 @@ type RunOptions struct {
 	// repo's sessions alone (D-182, D-188; RepoHosts).
 	RepoAllowLLM []proxy.Host
 	RepoAllowDev []proxy.Host
+	// AllowLLM and AllowDev are the global policy's allow_llm and allow_dev, which the proxy allows to every session of
+	// the profile (AllowedHosts).
+	AllowLLM []proxy.Host
+	AllowDev []proxy.Host
 	// RawTerminal is the repo's policy raw_terminal: the terminal relay passes the tool's output unfiltered (D-701).
 	RawTerminal bool
 	Extra       []string
@@ -169,6 +173,15 @@ func (o *RunOptions) RepoHosts() []proxy.Host {
 		return o.RepoAllowLLM
 	}
 	return slices.Concat(o.RepoAllowLLM, o.RepoAllowDev)
+}
+
+// AllowedHosts are the hosts the owner's policy allows this session beyond the shipped lists: the global ones of its
+// profile (dev inherits llm's) and RepoHosts.
+func (o *RunOptions) AllowedHosts() []proxy.Host {
+	if o.Net != proxy.NetDev {
+		return slices.Concat(o.AllowLLM, o.RepoHosts())
+	}
+	return slices.Concat(o.AllowLLM, o.AllowDev, o.RepoHosts())
 }
 
 // SessionStartFailed reports whether rc means the tool never ran, so no session ended. Container route: docker run

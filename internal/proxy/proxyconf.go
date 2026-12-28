@@ -104,7 +104,7 @@ func hostList(header string, hosts []Host) (string, int) {
 	return b.String(), len(seen)
 }
 
-// keysList is the keys listener's allowlist: every provider's upstream host (chatgpt.com for omp's ChatGPT login
+// keysList is the keys listener's allowlist: every provider's upstream host (chatgpt.com for a ChatGPT login
 // among them) and the hosts of the policy's credentials, the only hosts a key forwarder sends to.
 func keysList(credentials []Host) string {
 	var b strings.Builder

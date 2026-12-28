@@ -636,10 +636,10 @@ func (l layout) selfCheck() string {
 }
 
 // selfCheckCommand is the self-check of a session of profile n and class c, which with registry reaches the Go module
-// proxy.
-func (l layout) selfCheckCommand(n proxy.NetProfile, registry bool, c proxy.Class) string {
+// proxy. owner are the hosts the owner's policy allows it.
+func (l layout) selfCheckCommand(n proxy.NetProfile, registry bool, c proxy.Class, owner []proxy.Host) string {
 	args := []string{proxy.GoProxyCheck(registry, goproxyURL)}
-	for _, ch := range proxy.SelfChecks(n, c) {
+	for _, ch := range proxy.SelfChecks(n, c, owner) {
 		args = append(args, ch.Arg())
 	}
 	return bashScript(nil, l.selfCheck(), args...)

@@ -37,8 +37,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663
-- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-715
+- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
@@ -669,6 +669,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     channel between repos.
   - Holding the ChatGPT access token in the key forwarder: codex talks to `chatgpt.com` as a ChatGPT login, not
     through a base URL the forwarder could stand in for.
+- **Amended (D-715):** the key forwarder holds the access token. The staged `auth.json` holds a placeholder, and the
+  session holds no token of the login. The store, the refresh and the pin are unchanged.
 
 ### The key forwarder refuses provider-side tools and stored objects (#185) {#D-026}
 
@@ -10729,3 +10731,28 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Answering the requests in emu: the answers differ per terminal, and a wrong one is worse than none.
   - A list of what passes: every new drawing sequence would need a release of emu.
+
+### The key forwarder holds the codex login's access token {#D-715}
+
+- **Decision:** a codex session with the shared login gets no token. Its key forwarder holds the access token on the
+  `chatgpt` route it has for omp (D-107).
+  - The session gets `-c openai_base_url="<forwarder>/backend-api/codex"` and a read-only `~/.codex/auth.json` holding
+    `emu-proxy-held` as an API key.
+  - The login is refreshed on the host, as in D-025. `OPENAI_API_KEY` in the env file still takes the login's place, as
+    codex has one base URL.
+  - The session's listener refuses `chatgpt.com`, `auth.openai.com` and `api.openai.com`. A codex session with a held
+    API key has the same class and the same refusals.
+- **Reason:** a session could read the access token and send it to any allowed host. D-025 took codex to have no base URL
+  for the ChatGPT backend. codex 0.173.0 uses `openai_base_url` for its built-in provider whatever the credential, and
+  treats a base URL ending in `/backend-api/codex` as the Codex backend (`codex-rs/model-provider-info/src/lib.rs`).
+- **Checked:** codex 0.173.0 ran against a local listener, with every other host refused and a placeholder credential. It
+  sent `POST /backend-api/codex/responses`, which the forwarder passes (`internal/keyproxy/testdata/codex-login.json`),
+  and completed the turn. No request was sent to the ChatGPT backend with a real token.
+- **Consequence:**
+  - codex takes itself for an API key client. It has no plan or usage display, no model list from the account, no commit
+    trailer from the account's setting, and no ChatGPT apps.
+  - `emu login rm codex` leaves the token with the forwarders of running sessions until it expires.
+- **Rejected:**
+  - `"auth_mode": "chatgptAuthTokens"` with a made-up JWT: codex asks `chatgpt.com` itself for the workspace's backend
+    before each request and fails without an answer.
+  - `auth.openai.com` left open for a login inside the session: such a login would sit in the session's HOME.

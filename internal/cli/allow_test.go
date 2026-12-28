@@ -24,7 +24,7 @@ func allowConfig(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"allow-llm-claude.txt": "api.anthropic.com\nclaude.example\n",
-		"allow-llm-codex.txt": "api.openai.com\n", "allow-llm-gemini.txt": "gemini.example\n", "allow-dev.txt": "dev.example\n"} {
+		"allow-llm-codex.txt": "api.openai.com\nauth.openai.com\n", "allow-llm-gemini.txt": "gemini.example\n", "allow-dev.txt": "dev.example\n"} {
 		if err := os.WriteFile(filepath.Join(root, "proxy", name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -61,6 +61,8 @@ func TestPolicyCheck(t *testing.T) {
 			"llm  omp    allowed  only through the key forwarder"}},
 		{[]string{"policy", "check", "api.openai.com", "--net", "llm", "--tool", "omp"}, []string{
 			"llm  omp    allowed  proxy/allow-llm-codex.txt: api.openai.com"}},
+		{[]string{"policy", "check", "auth.openai.com", "--net", "llm", "--tool", "codex"}, []string{
+			"llm  codex  allowed  proxy/allow-llm-codex.txt: auth.openai.com; denied with a held key"}},
 		{[]string{"policy", "check", "mine.example", "--tool", "shell"}, []string{"llm  shell  denied",
 			"dev  shell  allowed  " + conf + " allow_dev: mine.example"}},
 		{[]string{"policy", "check", "Nope.example", "--net", "dev", "--tool", "codex"}, []string{"dev  codex  denied   no entry in the dev allowlists of codex sessions"}},
