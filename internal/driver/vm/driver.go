@@ -664,7 +664,7 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
-			return leftoverFailure(sc.leftover[0], workspace.NameOf(d.c, idle.Slug), "its recovery failed", err, "emu import tries it again", "")
+			return d.leftoverFailure(sc.leftover[0], idle.Slug, "its recovery failed", err, d.importCommand(idle.Slug)+" tries it again", "")
 		}
 	}
 	w := d.ws(job.Slug)
@@ -805,7 +805,7 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 		if err := d.settle(idle.Slug); err != nil {
 			return err
 		}
-		if err := sc.refuseHome(idle.Slug, workspace.NameOf(d.c, idle.Slug)); err != nil {
+		if err := sc.refuseHome(idle.Slug, d.importCommand(idle.Slug)); err != nil {
 			return err
 		}
 	}

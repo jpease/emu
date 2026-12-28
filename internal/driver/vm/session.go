@@ -1364,7 +1364,7 @@ func (s *session) seeded(ctx context.Context) (bool, error) {
 func (s *session) seed(ctx context.Context) error {
 	w := s.w
 	if !w.has(w.pending(seedBundle)) {
-		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), "emu run --fresh"+workspace.NameOf(s.d.c, s.p.slug).Flag())
+		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), s.d.dropCommand(s.p.slug))
 	}
 	info, err := w.readSeed()
 	if err != nil {
@@ -1648,7 +1648,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 	switch {
 	case s.clone == "":
 	case keep:
-		sys.Info("kept %s: emu import or the next emu run exports its workspace", s.clone)
+		sys.Info("kept %s: %s or the workspace's next session exports it", s.clone, s.d.importCommand(s.p.slug))
 	default:
 		if err := s.d.fx.removeAll(s.clone); err != nil {
 			sys.Warn("cannot delete %s: %v", s.clone, err)
@@ -1801,7 +1801,7 @@ type exporter struct {
 
 // importTry is the line naming the command that recovers the session's clone.
 func (e *exporter) importTry() string {
-	return sys.TryLine("emu import" + workspace.NameOf(e.s.d.c, e.s.p.slug).Flag())
+	return sys.TryLine(e.s.d.importCommand(e.s.p.slug))
 }
 
 func (e *exporter) over() error {
