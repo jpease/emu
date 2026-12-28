@@ -84,6 +84,13 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   source = "EMU_GIT_READ_TOKEN"
   paths = ["/owner/lib"]              # repositories; ending in / is every one below
 
+  [credential.acme]                   # kind = "npm" or "pypi": sessions install from a private registry; publishing is refused
+  kind = "npm"
+  host = "npm.example.com"
+  source = "EMU_NPM_READ_TOKEN"
+  paths = ["/@acme/"]                 # where its packages and files are
+  scopes = ["@acme"]                  # npm only; pypi takes url_env = ["UV_INDEX"]; index = "/simple/" is pypi's default
+
   [[vm_tools]]                  # the golden's pinned guest tool set, root-owned; global only; one table per tool
   name = "just"                 # kind = "archive" (default): the host downloads url and checks sha256
   version = "1.40.0"

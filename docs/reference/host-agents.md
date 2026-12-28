@@ -47,7 +47,7 @@ What a worker gets per ecosystem (the session HOME starts empty, so nothing is c
 | Ecosystem | `task_net = "llm"` (default) | `task_net = "dev"` |
 |---|---|---|
 | Go | no `GOPROXY` or registry: only workspace modules (`vendor/`) build | `GOPROXY` is emu's module proxy, which also serves `sum.golang.org`; a module it lacks comes by git from GitHub, a private one with a git `[credential]` ([Go modules](allowlist.md#go-modules)) |
-| npm, pnpm, yarn, bun | no registry | emu's registry proxy, install only ([npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio)) |
+| npm, pnpm, yarn, bun | no registry | emu's registry proxy, install only; a private scope with an npm `[credential]` ([npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio)) |
 | Python (pip, uv) | no registry | `PIP_INDEX_URL` and `UV_DEFAULT_INDEX` name emu's registry proxy; poetry needs its own setting |
 | Rust (cargo) | no registry | crates.io through emu's registry proxy; rustup reaches `static.rust-lang.org` |
 | Elixir (mix) | no registry | `HEX_MIRROR` is emu's registry proxy; no private organization ([Hex and rustup](allowlist.md#npm-pypi-and-cratesio)) |

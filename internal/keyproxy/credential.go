@@ -16,15 +16,16 @@ import (
 
 // Credential is one host credential the forwarder holds besides provider keys (#242): a token for a fixed HTTPS host
 // that the session reaches under Path() with a placeholder in place of the token. With Kind KindGit it fetches git
-// repositories (gitHandler), and Header, Scheme and Headers are empty. Otherwise the forwarder sends only GET and
+// repositories (gitHandler), with KindNPM or KindPyPI it installs packages (registryHandler), and for all three Header,
+// Scheme and Headers are empty. Otherwise the forwarder sends only GET and
 // HEAD, without a body, on the declared path prefixes, with only readHeaders and the declared Headers of the
 // client's, and sets Header to Scheme followed by Value. Everything but Value is the policy's declaration and travels
 // on the forwarder's command line (Spec); Value travels on its stdin only.
 type Credential struct {
 	Name    string   `json:"name"`
 	Host    string   `json:"host"`
-	Kind    string   `json:"kind,omitempty"` // "" or KindGit
-	User    string   `json:"user,omitempty"` // KindGit: the user name sent with Value as the password
+	Kind    string   `json:"kind,omitempty"` // "", KindGit, KindNPM or KindPyPI
+	User    string   `json:"user,omitempty"` // the user name sent with Value as the password; "" sends a bearer token
 	Header  string   `json:"header"`
 	Scheme  string   `json:"scheme,omitempty"`
 	Paths   []string `json:"paths"`
@@ -151,18 +152,20 @@ func (c Credential) checkForwarded(name string) error {
 
 // Check refuses a declaration the forwarder could not enforce as written: see CheckCredentialName,
 // CheckCredentialHost and CheckCredentialPath; Header a header name that is Authorization or not one of
-// refusedHeaders, Scheme printable ASCII, at most 32 bytes, and Headers forwardable names; or for KindGit none of the
-// three and a User (checkGit). Value is not checked here (CheckKey).
+// refusedHeaders, Scheme printable ASCII, at most 32 bytes, and Headers forwardable names; or for another kind none of
+// the three (checkGit, checkRegistry). Value is not checked here (CheckKey).
 func (c Credential) Check() error {
 	errs := []error{CheckCredentialName(c.Name), CheckCredentialHost(c.Host)}
 	h := strings.ToLower(c.Header)
 	switch {
 	case c.Kind == KindGit:
 		errs = append(errs, c.checkGit())
+	case IsRegistry(c.Kind):
+		errs = append(errs, c.checkRegistry())
 	case c.Kind != "":
-		errs = append(errs, fmt.Errorf("kind %q is not git, the one kind there is", c.Kind))
+		errs = append(errs, fmt.Errorf("kind %q is not git, npm or pypi", c.Kind))
 	case c.User != "":
-		errs = append(errs, errors.New("user applies to kind git only"))
+		errs = append(errs, errors.New("user applies to the kinds git, npm and pypi only"))
 	case !headerName.MatchString(c.Header):
 		errs = append(errs, fmt.Errorf("header %q is not a header name", c.Header))
 	case h != "authorization" && refusedHeader(h):
@@ -249,6 +252,9 @@ func below(req *http.Request, rest string) *http.Request {
 func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger, packs chan struct{}) http.Handler {
 	if c.Kind == KindGit {
 		return gitHandler(c, upstream, rt, logTo, packs)
+	}
+	if IsRegistry(c.Kind) {
+		return registryHandler{c, upstream, rt, logTo}
 	}
 	value := c.Scheme + c.Value
 	rp := &httputil.ReverseProxy{

@@ -557,6 +557,10 @@ func TestToolScript(t *testing.T) {
 	if rc := run(dir, "/bin/sh", "-c", `[ "$ANTHROPIC_API_KEY" = "a 'quoted' key" ] && exit 7`); rc != 7 {
 		t.Errorf("keys not exported: %d", rc)
 	}
+	writeFile(t, filepath.Join(dir, "env"), envFile([]string{"A=1", driver.ScopeVar("@acme") + "=http://f/it's/"}))
+	if rc := run(dir, "/usr/bin/env", "bash", "-c", `env | grep -qxF "npm_config_@acme:registry=http://f/it's/" && [ "$A" = 1 ] && exit 7`); rc != 7 {
+		t.Errorf("a variable that is no shell identifier: %d", rc)
+	}
 	if exists(filepath.Join(dir, "env")) {
 		t.Error("the env file outlived the tool's start")
 	}

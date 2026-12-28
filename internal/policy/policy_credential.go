@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -20,9 +21,9 @@ const maxCredentials = 8
 // tokens reach is never a repo's choice. A [repo] table takes the ones its credentials key lists, and credential_paths
 // can only narrow their paths.
 type credentialDoc struct {
-	Kind     *string  `toml:"kind"`      // "git" for git fetches (D-660); unset for GET and HEAD
+	Kind     *string  `toml:"kind"`      // "git" for git fetches (D-660), "npm" or "pypi" for a private registry (D-748); unset for GET and HEAD
 	Host     *string  `toml:"host"`      // the fixed HTTPS host the forwarder sends to
-	User     *string  `toml:"user"`      // kind git: the user name sent with the value; default keyproxy.GitUser
+	User     *string  `toml:"user"`      // the three kinds: the user name sent with the value (defaultUser)
 	Source   *string  `toml:"source"`    // the env-file variable that holds the value
 	Header   *string  `toml:"header"`    // the header that carries it; default Authorization
 	Scheme   *string  `toml:"scheme"`    // the value's prefix in Header; default "Bearer " for Authorization, else ""
@@ -30,6 +31,8 @@ type credentialDoc struct {
 	Headers  []string `toml:"headers"`   // client headers forwarded beyond the built-in set
 	URLEnv   []string `toml:"url_env"`   // session variables set to the base URL; at least one
 	TokenEnv []string `toml:"token_env"` // session variables set to the placeholder
+	Index    *string  `toml:"index"`     // npm and pypi: the path of the registry's index, ending in /
+	Scopes   []string `toml:"scopes"`    // npm: the scopes installed from the registry; at least one
 }
 
 // parseCredentials checks every [credential.NAME] table into p.credentials, and refuses a session variable or source
@@ -47,7 +50,7 @@ func (p *Policy) parseCredentials(name string, docs map[string]credentialDoc) []
 			errs = append(errs, fmt.Errorf("%s: [credential.%s]: %w", name, n, err))
 			continue
 		}
-		for _, v := range slices.Concat([]string{c.Source}, c.URLEnv, c.TokenEnv) {
+		for _, v := range slices.Concat([]string{c.Source}, c.URLEnv, c.TokenEnv, c.Scopes) {
 			if o, dup := owner[v]; dup && o != n { // within a table, only source may repeat a session variable
 				errs = append(errs, fmt.Errorf("%s: [credential.%s]: %s is also named by [credential.%s]", name, n, v, o))
 			}
@@ -60,7 +63,8 @@ func (p *Policy) parseCredentials(name string, docs map[string]credentialDoc) []
 
 // resolveCredential checks one table: the forwarder's checks of the declaration (keyproxy.Credential.Check), an exact
 // allowlist host, a source that is not a provider key, and session variables emu does not set itself. A git credential
-// takes no session variable: the session's git settings point at it.
+// takes no session variable: the session's git settings point at it. A registry credential also has an index and, for npm,
+// scopes (resolveRegistry).
 func resolveCredential(name string, d credentialDoc) (driver.Credential, error) {
 	var errs []error
 	c := driver.Credential{Credential: d.declared(name), URLEnv: d.URLEnv, TokenEnv: d.TokenEnv}
@@ -87,23 +91,66 @@ func resolveCredential(name string, d credentialDoc) (driver.Credential, error) 
 	default:
 		c.Source = *d.Source
 	}
+	errs = append(errs, resolveRegistry(d, &c)...)
 	return c, errors.Join(append(errs, checkSessionVars(c)...)...)
+}
+
+// npmScope is a scope as npm names it.
+var npmScope = regexp.MustCompile(`^@[a-z0-9~-][a-z0-9._~-]{0,212}$`)
+
+// defaultIndex is where a registry of each kind has its index unless the policy says otherwise.
+var defaultIndex = map[string]string{keyproxy.KindNPM: "/", keyproxy.KindPyPI: "/simple/"}
+
+// resolveRegistry checks index and scopes into c, and refuses them on a credential of a kind that has none.
+func resolveRegistry(d credentialDoc, c *driver.Credential) []error {
+	var errs []error
+	c.Index, c.Scopes = orElse(d.Index, defaultIndex[c.Kind]), d.Scopes
+	switch {
+	case d.Index == nil:
+	case !keyproxy.IsRegistry(c.Kind):
+		errs = append(errs, errors.New("index applies to the kinds npm and pypi only"))
+	case !strings.HasSuffix(c.Index, "/"):
+		errs = append(errs, fmt.Errorf("index: %q must end in /", c.Index))
+	default:
+		if err := keyproxy.CheckCredentialPath(c.Index); err != nil {
+			errs = append(errs, fmt.Errorf("index: %w", err))
+		}
+	}
+	switch {
+	case c.Kind == keyproxy.KindNPM && len(d.Scopes) == 0:
+		errs = append(errs, errors.New(`scopes: name at least one, such as "@acme"; npm asks the registry for these alone`))
+	case c.Kind != keyproxy.KindNPM && len(d.Scopes) > 0:
+		errs = append(errs, errors.New("scopes apply to kind npm only"))
+	}
+	for i, s := range d.Scopes {
+		switch {
+		case !npmScope.MatchString(s):
+			errs = append(errs, fmt.Errorf("scopes: %q is not a scope, such as @acme", s))
+		case slices.Contains(d.Scopes[:i], s):
+			errs = append(errs, fmt.Errorf("scopes: %s is listed twice", s))
+		}
+	}
+	return errs
 }
 
 // declared is the forwarder's side of the table without its host, with the defaults of its kind.
 func (d credentialDoc) declared(name string) keyproxy.Credential {
 	c := keyproxy.Credential{Name: name, Paths: d.Paths, Headers: d.Headers, Kind: orElse(d.Kind, "")}
-	user, header, scheme := "", "Authorization", ""
-	if c.Kind == keyproxy.KindGit {
-		user, header = keyproxy.GitUser, ""
+	header, scheme := "Authorization", ""
+	if _, fixed := defaultUser[c.Kind]; fixed {
+		header = ""
 	}
-	c.User, c.Header = orElse(d.User, user), orElse(d.Header, header)
+	c.User, c.Header = orElse(d.User, defaultUser[c.Kind]), orElse(d.Header, header)
 	if strings.EqualFold(c.Header, "Authorization") {
 		scheme = "Bearer "
 	}
 	c.Scheme = orElse(d.Scheme, scheme)
 	return c
 }
+
+// defaultUser is the user name of each kind that authenticates by itself, without a header key. npm's "" is a bearer
+// token.
+var defaultUser = map[string]string{keyproxy.KindGit: keyproxy.GitUser, keyproxy.KindNPM: "", keyproxy.KindPyPI: keyproxy.PyPIUser}
 
 // orElse is *v, or def when the key is unset.
 func orElse(v *string, def string) string {
@@ -113,7 +160,8 @@ func orElse(v *string, def string) string {
 	return *v
 }
 
-// checkSessionVars refuses session variables on a git credential, a missing url_env on any other, one listed twice, and
+// checkSessionVars refuses session variables on a git credential, a missing url_env on any other but npm's, whose scopes
+// point its client at the forwarder, one listed twice, and
 // each that checkSessionVar refuses.
 func checkSessionVars(c driver.Credential) []error {
 	var errs []error
@@ -121,7 +169,7 @@ func checkSessionVars(c driver.Credential) []error {
 	switch {
 	case git && len(c.URLEnv)+len(c.TokenEnv) > 0:
 		errs = append(errs, errors.New("url_env and token_env do not apply to kind git; the session's git settings point at the forwarder"))
-	case !git && len(c.URLEnv) == 0:
+	case !git && c.Kind != keyproxy.KindNPM && len(c.URLEnv) == 0:
 		errs = append(errs, errors.New("url_env: name at least one session variable for the base URL"))
 	}
 	seen := map[string]bool{}
@@ -255,8 +303,13 @@ func (p *Policy) credentialEffective(root string) []Effective {
 	var out []Effective
 	for _, c := range p.Credentials(root) {
 		what := "--net dev only"
-		if c.Kind == keyproxy.KindGit {
+		switch c.Kind {
+		case keyproxy.KindGit:
 			what = "git fetch; " + what
+		case keyproxy.KindNPM:
+			what = "npm install of " + strings.Join(c.Scopes, " ") + "; " + what
+		case keyproxy.KindPyPI:
+			what = "Python install; " + what
 		}
 		out = append(out, Effective{"credential", fmt.Sprintf("%s %s %s (from %s; %s)", c.Name, c.Host,
 			strings.Join(c.Paths, " "), c.Source, what), FromRepo})

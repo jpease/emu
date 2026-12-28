@@ -30,6 +30,7 @@ session's tool. A key in the env file or `emu login add` keeps the login on the 
 
 A `[credential]` table lets the `--net dev` sessions of the repos that list it use a host token, read-only, without
 holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
+With `kind = "npm"` or `"pypi"` it installs from a private registry, and publishing is refused.
 With `kind = "git"` it fetches private git repositories. The forwarder then sends request bodies of up to 4 MiB to the
 declared host, on the declared repositories, and never a push. `paths` limits the repository URL, and a host that shares
 objects between forks may serve a related fork's commit by its SHA. Use a token scoped to the declared repositories.

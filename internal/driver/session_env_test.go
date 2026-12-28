@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -83,12 +84,16 @@ func TestSessionVerifyEnv(t *testing.T) {
 	}
 }
 
-// A dev session's git stages a uv.lock that uv wrote against the registry proxy as the lock PyPI's URLs make: the
+// A dev session's git stages a uv.lock that uv wrote against the registry proxy and a private registry's credential as the lock
+// their own URLs make: the
 // image's attributes file and GitConfigEnv's clean filter, on both routes' proxy addresses.
 func TestRegistryCleanFilterRestoresPyPIURLs(t *testing.T) {
 	const lock = `source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/5f/56/a-0.8.0.tar.gz", hash = "sha256:00" }
+source = { registry = "https://py.example.com/simple/" }
+sdist = { url = "https://py.example.com/files/b-1.0.tar.gz", hash = "sha256:01" }
 `
+	creds := []Credential{{Credential: keyproxy.Credential{Name: "wheels", Kind: keyproxy.KindPyPI, Host: "py.example.com", Paths: []string{"/"}}, Index: "/simple/"}}
 	attrs, err := filepath.Abs(filepath.Join("..", "..", "image", "registry.gitattributes"))
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +101,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/5f/56/a-0.8.0.tar.gz", 
 	for _, url := range []string{"http://emu-goproxy:3150", "http://127.0.0.1:3131"} {
 		dir := t.TempDir()
 		env := os.Environ()
-		for _, kv := range GitConfigEnv(&RunOptions{Net: proxy.NetDev}, url, "", nil) {
+		for _, kv := range GitConfigEnv(&RunOptions{Net: proxy.NetDev}, url, "", creds, "http://s-keys:8080") {
 			if kv == "GIT_CONFIG_VALUE_0="+RegistryAttributes {
 				kv = "GIT_CONFIG_VALUE_0=" + attrs // the image's file, here from the source tree
 			}
@@ -104,6 +109,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/5f/56/a-0.8.0.tar.gz", 
 		}
 		session := strings.ReplaceAll(strings.ReplaceAll(lock, "https://pypi.org/simple", url+"/pypi/simple/"),
 			"https://files.pythonhosted.org/", url+"/pypi/files/")
+		session = strings.ReplaceAll(session, "https://py.example.com/", "http://s-keys:8080/cred/wheels/")
 		if err := os.WriteFile(filepath.Join(dir, "uv.lock"), []byte(session), 0o644); err != nil {
 			t.Fatal(err)
 		}

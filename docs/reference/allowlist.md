@@ -286,14 +286,16 @@ proxy therefore sets
 `core.attributesFile=/etc/emu-registry.gitattributes` (via `GIT_CONFIG_COUNT`/`KEY`/`VALUE`) with a clean filter that
 maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while the work tree holds the proxy's, and
 `git status` may list `uv.lock` as modified until it is added. `emu import`'s secret scan has the rule
-`emu-registry-proxy-url`, which stops an import whose commits hold either route's proxy URL in any file.
+`emu-registry-proxy-url`, which stops an import whose commits hold either route's proxy URL, or a credential's address
+at the key forwarder. gitleaks skips `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`, so a URL there passes.
 
 **Limits.**
 
 - A lockfile that pins another host's URL (yarn 1's `registry.yarnpkg.com`) fails until it is re-locked against the
   proxy.
-- Private registries and tokens are not supported. A private git dependency can be fetched with a git
-  [`[credential]`](logging-in.md#private-git-repositories-kind--git).
+- The proxy sends no token. A private npm or Python registry needs a
+  [`[credential]`](logging-in.md#private-npm-and-python-registries-kind--npm-kind--pypi) of its kind, and a private git
+  dependency a [git one](logging-in.md#private-git-repositories-kind--git). Other private registries are not supported.
 - poetry and other tools that ignore these settings need their own configuration.
 
 **Load.** The proxy bounds what one session can make it do:

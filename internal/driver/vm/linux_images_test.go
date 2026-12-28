@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/sys"
@@ -359,6 +360,10 @@ func TestContainerToolScript(t *testing.T) {
 	writeFile(t, env, envFile([]string{"ANTHROPIC_API_KEY=a 'quoted' key"}))
 	if rc := run(dir, "/bin/sh", "-c", `[ "$ANTHROPIC_API_KEY" = "a 'quoted' key" ] && [ "$PWD" = "`+dir+`" ] && exit 7`); rc != 7 {
 		t.Errorf("environment or workspace: %d", rc)
+	}
+	writeFile(t, env, envFile([]string{"A=1", driver.ScopeVar("@acme") + "=http://f/it's/"}))
+	if rc := run(dir, "/usr/bin/env", "bash", "-c", `env | grep -qxF "npm_config_@acme:registry=http://f/it's/" && [ "$A" = 1 ] && exit 7`); rc != 7 {
+		t.Errorf("a variable that is no shell identifier: %d", rc)
 	}
 	if exists(env) {
 		t.Error("the env file outlived the tool's start")

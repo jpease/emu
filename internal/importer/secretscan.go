@@ -102,11 +102,12 @@ var secretScanner scanRunner = execRunner{name: "gitleaks"}
 
 // gitleaksConfig is the only rule set the scan uses: gitleaks' defaults, from a file emu writes, plus one rule of
 // emu's own. Passing it with --config keeps a .gitleaks.toml in the repo from allowlisting anything. The extra rule
-// finds the URL of a dev session's registry proxy (driver.RegistryEnv, #243) in any file: a lockfile or config the
+// finds the URL of a dev session's registry proxy (driver.RegistryEnv, #243) or of a credential at its key forwarder
+// (driver.CredentialEnv) in any file: a lockfile or config the
 // session wrote with it breaks outside the session, as uv.lock would without the session's clean filter.
 const gitleaksConfig = "[extend]\nuseDefault = true\n\n[[rules]]\nid = \"emu-registry-proxy-url\"\n" +
-	"description = \"a URL of a session's registry proxy, which works only inside the session\"\n" +
-	"regex = '''(?:emu-goproxy:3150|127\\.0\\.0\\.1:3131)/(?:npm|pypi|crates|maven|rubygems|nuget)/'''\n"
+	"description = \"a URL of a session's registry proxy or key forwarder, which works only inside the session\"\n" +
+	"regex = '''(?:emu-goproxy:3150|127\\.0\\.0\\.1:3131)/(?:npm|pypi|crates|maven|rubygems|nuget)/|(?:-keys:8080|127\\.0\\.0\\.1:3129)/cred/'''\n"
 
 // gitleaksGitEnv is added to the environment of the git that gitleaks runs: the repository is gitDir, with no hook
 // and no fsmonitor. The host's config can neither leave out a root commit's diff nor write names unquoted.

@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -259,15 +260,26 @@ func (l layout) sizeCommand(patterns []string) string {
 }
 
 // envFile is the session's environment (policy env, the EMU_ variables, the provider keys) as lines the tool script
-// sources with set -a.
+// sources with set -a. A name the shell cannot assign, such as an npm scope's (driver.ScopeVar), goes into the array
+// emu_env, which the script hands to env(1).
 func envFile(env []string) string {
 	var b strings.Builder
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		b.WriteString(k + "=" + sys.ShellQuote(v) + "\n")
+		if shellName.MatchString(k) {
+			b.WriteString(k + "=" + sys.ShellQuote(v) + "\n")
+		} else {
+			b.WriteString("emu_env+=(" + sys.ShellQuote(kv) + ")\n")
+		}
 	}
 	return b.String()
 }
+
+// shellName is a variable name a shell can assign.
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// withEnv runs a tool script's arguments with the variables of emu_env (envFile).
+const withEnv = `/usr/bin/env "${emu_env[@]}" "$@"`
 
 // toolScript starts the tool in the workspace with the session's environment, the file env, which it deletes once
 // read. A missing workspace exits 125 and a missing tool 127, which the workflow reads as "the tool never ran". When
@@ -278,9 +290,10 @@ func toolScript(env string) string {
 	return `cd "$1" || exit 125
 shift
 PATH=/usr/local/bin:$PATH
+emu_env=()
 if [ -f ` + env + ` ]; then set -a; . ` + env + `; set +a; rm -f ` + env + `; fi
 trap : INT QUIT
-"$@"
+` + withEnv + `
 rc=$?
 pg=$(ps -o pgid= -p $$ | tr -d ' ')
 for p in $(ps -A -o pid=,pgid= | awk -v g="$pg" -v me=$$ -v up=$PPID '$2 == g && $1 != me && $1 != up {print $1}'); do
@@ -398,8 +411,9 @@ func (l layout) containerCommand(r containerRun, cmd []string) string {
 func containerToolScript(env string) string {
 	return `cd "$1" || exit 125
 shift
+emu_env=()
 if [ -f ` + env + ` ]; then set -a; . ` + env + `; set +a; rm -f ` + env + `; fi
-exec "$@"`
+exec ` + withEnv
 }
 
 // containerToolCommand runs the session's tool, argv, in r's container.

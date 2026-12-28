@@ -33,16 +33,16 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-747
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-740, D-745, D-747
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-740, D-745, D-747, D-748
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
@@ -3538,6 +3538,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#447):** a table without `paths` is an error, and a repo gets only the tables its `credentials` lists,
   none without the key (D-620).
 - **Amended (#472):** a table with `kind = "git"` fetches git repositories over smart HTTP, which needs `POST` (D-660).
+- **Amended (#472):** with `kind = "npm"` or `"pypi"` it rewrites the addresses in a registry's documents (D-748).
 - **Reason:** a session needed a GitHub read token (and later registry tokens) that it cannot read, the same property
   D-022 gives provider keys. TLS interception stays rejected, so clients reach the host by base URL.
 - **Consequence:**
@@ -3606,6 +3607,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#442):** the same container serves GitHub read-only to dev sessions (D-710). Golden provisioning gets the
   port without it, and no GitHub from the web proxy either (D-711).
 - **Amended (#475):** the proxy also serves Maven Central, the Gradle plugin portal, RubyGems and NuGet (D-741).
+- **Amended (#472):** a private registry needs a `[credential]`, whose forwarder holds the token (D-748).
 
 ### uv.lock goes through a git clean filter in dev sessions; proxy URLs stop the import (#243) {#D-118}
 
@@ -10607,6 +10609,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a credential helper in the session. It would hand the token to the agent.
 - **Amended (#442):** the registry proxy's GitHub route uses the same code for the two requests (`keyproxy.GitFetch`). A
   credential's paths win over it (D-710).
+- **Amended (#472):** private npm and PyPI registries are kinds of their own (D-748).
 
 ### The first attended run offers to seed the owner's instructions (#457) {#D-661}
 
@@ -11175,3 +11178,33 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A helper such as `emu-pg` for each service: it would serve every Linux route, at the cost of a program per service.
   - Refusing the session when a service is not ready: the agent can often repair or do without it.
   - Restarting a service that exits: the reason for the exit would be lost to the agent.
+
+### Private npm and PyPI registries are kinds of credential, and the forwarder rewrites their documents (#472; D-116, D-117, D-660 amended) {#D-748}
+
+- **Decision (owner):** a `[credential]` kind for private npm and PyPI registries. The absolute file URLs of an index
+  document are rewritten to the forwarder and limited to the declared host and paths. Bodies and trailers have the
+  bounds of the git kind. Publishing is refused.
+- **Decision (implementer):**
+  - Two kinds, `npm` and `pypi`. They differ in their documents' media types, in the encoded slash npm sends in a scoped
+    name, and in how the session's client is pointed at the forwarder.
+  - The forwarder makes each upstream request itself, from the path, the query and four headers. No body and no trailer
+    passes.
+  - An answer whose media type is an index document's is streamed with `https://HOST/` replaced by the credential's
+    address. The path rule then applies to every file the client asks for. Any other answer is a file and passes
+    unchanged.
+  - `scopes` is required for npm, and the session gets `npm_config_@SCOPE:registry`. Of npm's settings only this one
+    replaces an address in the repo's `.npmrc`. Its name is no shell identifier, so a VM session's tool script hands it
+    to `env`.
+  - The session gets no Python variable by itself. pip has no index per package, and an extra index lets a public
+    package of the same name win. The owner names the variable in `url_env`.
+  - npm would record the forwarder's address in `package-lock.json`, so such a session sets
+    `omit-lockfile-registry-resolved`. For `uv.lock` the clean filter of D-118 maps the address back.
+  - A redirect to another host goes to the client. The forwarder reaches the declared hosts alone.
+- **Measured:** npm 11, pnpm 10, pip 26 and uv installed from a fake registry through the forwarder's handler on the
+  development host. `npm publish` got the refusal. No real private registry was asked.
+- **Consequence:** `npm ci` fails on a lockfile that holds the registry's own addresses, until it is written again
+  without them.
+- **Rejected:**
+  - The registry proxy with a token: it is shared by every session of the instance, and its cache would hold private
+    packages.
+  - Reading the scopes from `paths`: a GitLab project's path names no scope.
