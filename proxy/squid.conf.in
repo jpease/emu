@@ -77,6 +77,6 @@ shutdown_lifetime 1 seconds
 # slots' requests apart by it, as they all come from the egress network's gateway (D-188).
 logformat emu %ts.%03tu %6tr %>a %Ss/%03>Hs %<st %rm %ru %[un %Sh/%<a %mt %>lp
 access_log stdio:/var/log/squid/access.log logformat=emu
-# One rotated log, access.log.0, so the files stay bounded; emu up and emu reload run `squid -k rotate` when access.log
-# is large (proxy.RotateAccessLog), and emu denied / emu allowed read access.log.0 and then access.log.
+# One rotated log, access.log.0, so the files stay bounded; the proxy's health check runs `squid -k rotate` when a log
+# is large (compose.yaml), and emu denied / emu allowed read access.log.0 and then access.log.
 logfile_rotate 1

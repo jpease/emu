@@ -59,8 +59,10 @@ services:
     pids_limit: 256
     security_opt:
       - no-new-privileges:true
+    # The check also bounds Squid's logs, as Squid has no size limit of its own (D-662): a log above 8 MiB is rotated to
+    # its .0 file (logfile_rotate 1 in squid.conf). The probe comes last, so its result is the check's.
     healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3128"]
+      test: ["CMD", "bash", "-c", "if [ -n \"$$(find /var/log/squid -name '*.log' -size +8192k)\" ]; then squid -k rotate; fi; exec 3<>/dev/tcp/127.0.0.1/3128"]
       interval: 5s
       timeout: 3s
       retries: 10

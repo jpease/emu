@@ -169,11 +169,7 @@ func Recreate(c *config.Config, render func() error) error {
 	}
 	cmd := composeCmd(lock, "compose", "-f", ComposeFile(c), "up", "-d", "--wait", "--force-recreate", "proxy", goProxyService)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return err
-	}
-	RotateAccessLog(context.Background())
-	return nil
+	return cmd.Run()
 }
 
 // upLock is the lock every emu process of the instance holds while it renders the proxy's files and brings the proxy
@@ -202,14 +198,13 @@ func composeCmd(lock config.Lock, args ...string) *exec.Cmd {
 }
 
 // upSteps are Up's docker calls, which the tests replace: the running proxy's digest (RunningDigest), whether to keep an
-// outdated Go module proxy (keepGoProxy), the quick and the full compose run of composeUp, which hold the proxy lock too
-// (composeCmd), and the log rotation.
+// outdated Go module proxy (keepGoProxy), and the quick and the full compose run of composeUp, which hold the proxy lock
+// too (composeCmd).
 type upSteps struct {
 	digest func(context.Context) (digest string, running bool)
 	keepGo func(context.Context, func(context.Context) (int, error)) (bool, error)
 	quick  func(context.Context, config.Lock, []string) bool
 	run    func(context.Context, config.Lock, []string) error
-	rotate func(context.Context)
 }
 
 var dockerSteps = upSteps{
@@ -219,7 +214,6 @@ var dockerSteps = upSteps{
 	run: func(ctx context.Context, lock config.Lock, up []string) error {
 		return sys.RunCmd(ctx, composeCmd(lock, up...))
 	},
-	rotate: RotateAccessLog,
 }
 
 // Up renders the proxy's files (render), then starts the proxy service from them and the Go module proxy (a no-op
@@ -263,7 +257,7 @@ func up(ctx context.Context, c *config.Config, render func() error, live func(co
 	if err != nil {
 		return false, err
 	}
-	return composeUp(ctx, lock, upRuns(ComposeFile(c), recreate, !keep), s.quick, s.run, func() { s.rotate(ctx) })
+	return composeUp(ctx, lock, upRuns(ComposeFile(c), recreate, !keep), s.quick, s.run)
 }
 
 // proxyOutdated reports whether the running proxy (digest) serves older files than the rendered ones and no session
@@ -308,10 +302,9 @@ func upRuns(f string, recreate, withGo bool) [][]string {
 
 // composeUp runs each of runs: quick first, which reports whether the services were already up and healthy, else run;
 // the first that fails is run again with its output shown. A run that recreates nothing is tried without --wait
-// (quickUp), which is what a proxy that is already up needs. rotate runs once, after the runs succeed, only when one
-// of them did real work (the proxy was started, replaced or not yet healthy): a session start that finds the proxy up
-// pays no docker call for it. worked reports the same condition to the caller, also when a run failed.
-func composeUp(ctx context.Context, lock config.Lock, runs [][]string, quick func(context.Context, config.Lock, []string) bool, run func(context.Context, config.Lock, []string) error, rotate func()) (worked bool, err error) {
+// (quickUp), which is what a proxy that is already up needs. worked reports that one of them did real work (the proxy
+// was started, replaced or not yet healthy), also when a run failed.
+func composeUp(ctx context.Context, lock config.Lock, runs [][]string, quick func(context.Context, config.Lock, []string) bool, run func(context.Context, config.Lock, []string) error) (worked bool, err error) {
 	for _, up := range runs {
 		if quick(ctx, lock, up) {
 			continue
@@ -327,9 +320,6 @@ func composeUp(ctx context.Context, lock config.Lock, runs [][]string, quick fun
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 		_ = cmd.Run()
 		return true, sys.Errorf("proxy failed to start")
-	}
-	if worked {
-		rotate()
 	}
 	return worked, nil
 }

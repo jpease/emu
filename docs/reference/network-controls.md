@@ -129,8 +129,9 @@ unverified are in [What the forwarder passes on](logging-in.md#what-the-forwarde
 
 ### Proxy log rotation
 
-The proxy log is rotated once above 8 MiB, to one `access.log.0`, and only at certain commands, so a long-lived proxy
-can grow past that ([Reading the proxy log](allowlist.md#reading-the-proxy-log)).
+The proxy log is rotated once above 8 MiB, to one `access.log.0`, checked every 5 s. A session that floods the proxy
+with requests can so push older entries out of the log
+([Reading the proxy log](allowlist.md#reading-the-proxy-log)).
 
 ## Inbound traffic
 

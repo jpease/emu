@@ -3,7 +3,6 @@ package proxy
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -137,10 +136,9 @@ type LogQuery struct {
 // LogSource is the host's Squid access log: on macOS the proxy VM's, which both VM routes use (D-511), on Linux the
 // Docker stack's (D-512).
 type LogSource struct {
-	Read   func() ([]byte, error) // the lines of the query's kind, as readLogArgs's grep prints them
-	Who    SessionOf              // names each entry's session; nil names none
-	Rotate func()                 // bounds the log once it has been read (RotateAccessLog); nil for nothing
-	Fix    string                 // the command that brings the log back when Read fails
+	Read func() ([]byte, error) // the lines of the query's kind, as readLogArgs's grep prints them
+	Who  SessionOf              // names each entry's session; nil names none
+	Fix  string                 // the command that brings the log back when Read fails
 }
 
 // DockerLogFix is the fix for an unreadable Docker stack log: `emu up` starts the proxy container again.
@@ -153,19 +151,14 @@ const VMLogFix = "emu vm proxy stop; emu up"
 // DockerLog is the Docker stack's proxy log of kind, its sessions named by who.
 func DockerLog(kind string, who SessionOf) LogSource {
 	return LogSource{Who: who,
-		Read:   func() ([]byte, error) { return docker.Docker(readLogArgs(AccessLogDir, kind)...).Output() },
-		Rotate: func() { RotateAccessLog(context.Background()) },
-		Fix:    DockerLogFix}
+		Read: func() ([]byte, error) { return docker.Docker(readLogArgs(AccessLogDir, kind)...).Output() },
+		Fix:  DockerLogFix}
 }
 
 // ProxyLog prints the log entries q selects from src, one per line or, with q.JSON, as one JSON array. A log that
-// cannot be read fails, printing nothing. A count of the entries the background filter dropped goes to stderr. The
-// log is rotated after the read: the entries shown came from the files as they were.
+// cannot be read fails, printing nothing. A count of the entries the background filter dropped goes to stderr.
 func ProxyLog(q LogQuery, src LogSource) error {
 	hidden, err := printProxyLog(os.Stdout, src, q, time.Now())
-	if src.Rotate != nil {
-		src.Rotate()
-	}
 	if err == nil && hidden > 0 {
 		sys.Note("%d macOS VM background request(s) hidden; --all shows them", hidden)
 	}
@@ -173,11 +166,8 @@ func ProxyLog(q LogQuery, src LogSource) error {
 }
 
 // AccessLogDir is where the proxy container keeps squid's access.log, and access.log.0, the log it was rotated to
-// (logfile_rotate 1 in squid.conf.in).
+// (logfile_rotate 1 in squid.conf.in) by the proxy's health check in compose.yaml.
 const AccessLogDir = "/var/log/squid"
-
-// AccessLogCapKiB is the size of access.log above which RotateAccessLog rotates it.
-const AccessLogCapKiB = 8 << 10
 
 // readLogArgs is the docker command that prints the lines of the access log in dir that match kind: the rotated log
 // first, when there is one, then the current one, so the entries stay in time order and the recent ones survive a
@@ -191,26 +181,6 @@ func readLogArgs(dir, kind string) []string { return ReadLogArgs(ProxyContainer(
 func ReadLogArgs(container, dir, kind string) []string {
 	script := `a=` + dir + `/access.log; if [ -e "$a.0" ]; then set -- "$a.0" "$a"; else set -- "$a"; fi; exec grep -haE "$0" "$@"`
 	return []string{"exec", container, "sh", "-c", script, kind}
-}
-
-// rotateLogArgs is the docker command that runs `squid -k rotate` when the access log in dir is above capKiB.
-func rotateLogArgs(dir string, capKiB int) []string {
-	return RotateLogArgs(ProxyContainer(), dir, capKiB)
-}
-
-// RotateLogArgs is rotateLogArgs for the proxy container named container.
-func RotateLogArgs(container, dir string, capKiB int) []string {
-	script := fmt.Sprintf(`if [ -n "$(find %s/access.log -size +%dk 2>/dev/null)" ]; then squid -k rotate; fi`, dir, capKiB)
-	return []string{"exec", container, "sh", "-c", script}
-}
-
-// RotateAccessLog bounds squid's access.log: when it is above AccessLogCapKiB the running proxy rotates it to
-// access.log.0, which replaces the one before. It is called where a docker call is already paid and no session start
-// waits for it: Up when it started or replaced the proxy (never on its fast path), emu reload, and emu denied / emu
-// allowed after they read the log. The log so holds at most about twice the cap, plus what a long-lived proxy writes
-// between those. A proxy that cannot be asked is not an error: the next call tries again.
-func RotateAccessLog(ctx context.Context) {
-	_ = docker.DockerQuiet(ctx, rotateLogArgs(AccessLogDir, AccessLogCapKiB)...)
 }
 
 // printProxyLog prints what src returns, the grep of its log, as q selects it, and reports how many entries it
