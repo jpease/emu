@@ -156,8 +156,8 @@ func writeAndReport(ctx context.Context, out io.Writer, repo string, slug repopk
 		return err
 	}
 	_, _ = fmt.Fprint(out, lfs)
-	rs, kept := verifyBranches(ctx, repo, slug, ns, heads, v)
-	_, _ = fmt.Fprint(out, verifyText(heads, rs, kept, v)+"\n")
+	rs, verifyNotes := verifyBranches(ctx, repo, slug, ns, heads, v)
+	_, _ = fmt.Fprint(out, verifyText(heads, rs, verifyNotes, v)+"\n")
 	refs := importedRefs(repo, ns)
 	notes := changesText(before.changesTo(heads))
 	rec := loadReviewed(v.Reviewed)

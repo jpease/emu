@@ -468,6 +468,43 @@ func TestImportBundleVerifyCouldNotStartRunsAgain(t *testing.T) {
 	}
 }
 
+// A run that did not happen replaces no result that ran for the same commit and key: a flagged manual result, or one
+// with failed dependency fetches, stays stored, flagged and reported, with why this import could not run verify.
+func TestImportBundleVerifyNotRunKeepsTheEarlierResult(t *testing.T) {
+	for name, tc := range map[string]struct {
+		manual    bool
+		fetchErrs int
+	}{"manual": {manual: true}, "failed fetch": {fetchErrs: 3}} {
+		t.Run(name, func(t *testing.T) {
+			host, _, bundle, sha := agentWork(t)
+			f := &fakeVerifier{exit: 1, fetchErrs: tc.fetchErrs}
+			v := verification(t, f)
+			importWith(t, host, bundle, v)
+			if tc.manual {
+				branch, err := repo.ParseBranchName("main")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var exit sys.ExitError
+				if err := VerifyManualTo(io.Discard, false, host, repo.Slug{S: "s"}, nil, &branch, ".", v); !errors.As(err, &exit) {
+					t.Fatalf("manual verify = %v, want exit 1", err)
+				}
+			}
+			f.notRun = "no VM slot: both are in use"
+			out := importWith(t, host, bundle, v)
+			for _, want := range []string{"VERIFY", "FAILED (`just check-repo` on ", "this import could not run verify: no VM slot: both are in use"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("summary lacks %q:\n%s", want, out)
+				}
+			}
+			stored, err := loadVerifyResults(v.Store)
+			if r := stored[sha]; err != nil || !r.Flags() || r.Manual != tc.manual || r.Output == "" || r.Base == nil || !r.Base.Ran {
+				t.Errorf("stored = %+v, %v; want the earlier flagged result and its base", r, err)
+			}
+		})
+	}
+}
+
 // A run that failed while the registry proxy answered it with upstream errors still flags the branch, and the report
 // and --json name the failed fetch apart from a test failure; the next import runs it again rather than keep it. A run
 // that passed despite such errors says nothing of them and is kept (D-181).

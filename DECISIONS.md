@@ -5723,6 +5723,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `fetch_errors`.
   - The flag stands. The result is not kept: the next import runs it again, and a base result with failed fetches is
     not cached.
+  - **Amended (#489):** an import that cannot run verify keeps that result, as it keeps a manual one.
   - A 404 is the registry's own answer, not a failed fetch.
   - **Reason:** the count comes from the proxy's log, which branch code does not write. The output can't be trusted to
     say which failure it was. Branch code can provoke 5xx answers, but that only costs it a rerun; it never lowers a
