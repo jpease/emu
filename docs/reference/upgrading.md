@@ -1,8 +1,9 @@
 # Upgrading
 
-[install.md](../install.md#upgrading) has the upgrade commands (`git pull && just install && emu doctor`, then `emu build
-refresh`; with a release tarball, unpack the new one and run `./emu install` in it instead of the first two). This
-section lists what else an existing install may have to redo, and what to do about a VM session that was killed.
+[install.md](../install.md#upgrading) has the upgrade commands: `git pull && just install && emu doctor`, then `emu build
+refresh`. On Linux `just go-bins && bin/emu install` replaces `just install`. With a release tarball, unpack the new one
+and run `./emu install` in it instead of the first two. This section lists what else an existing install may have to
+redo, and what to do about a VM session that was killed.
 
 **Before you upgrade, with the old build still installed.** If a macOS VM session was killed before it exported, its
 clone is in `vm_dir/sessions/`. Running `emu import` in that repo boots the clone and exports it into the store. A clone

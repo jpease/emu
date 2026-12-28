@@ -30,7 +30,7 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   `just install` binary's checkout has a `HEAD` (any branch) ahead of the binary's revision. It is `skipped`, never
   `missing`. No line appears for other builds, a binary without a VCS revision, or a checkout that is gone, lacks the
   revision or is at it.
-- On Linux emu installs no scheduler. doctor looks for a crontab entry or systemd user timer that runs `emu reap`. If
+- On Linux emu installs no scheduler, and `emu install` prints the crontab line. doctor looks for a crontab entry or systemd user timer that runs `emu reap`. If
   none exists, it gives a crontab line. A systemd user timer works too: `OnBootSec=10s`, `OnUnitActiveSec=10s`, service
   `ExecStart=%h/.local/bin/emu reap`, enabled with `systemctl --user enable --now emu-reap.timer`. Give the job your
   shell's `DOCKER_HOST`, `DOCKER_CONTEXT` and `EMU_*` environment.

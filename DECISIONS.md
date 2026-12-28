@@ -46,7 +46,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
-- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651
+- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-746, D-747
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
@@ -5705,6 +5705,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A universal or Intel build: Intel is untested.
 - **Amended (#112, D-511):** the tarball no longer holds `emu-keyproxy` or `emu-mcpgw`: the macOS VM route's key
   forwarder and MCP gateway run in the proxy VM.
+- **Amended (#428):** a release also has tarballs for `linux_amd64` and `linux_arm64`, and one job attaches all three
+  (D-750).
 
 ### `emu install` copies the binaries and loads the reaper LaunchAgent (#10) {#D-180}
 
@@ -5726,6 +5728,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   files, and the test keeps that list equal to the installed files followed by those two.
 - **Amended (#384):** the reaper's plist copies no `DOCKER_HOST` or `DOCKER_CONTEXT`: emu uses no Docker on macOS
   (D-512).
+- **Amended (#428):** on Linux it copies the files a container session needs and prints how to schedule `emu reap`
+  (D-750).
 
 ### Verify reaches emu's read-only registry proxy and nothing else (#15, replaces D-056's `--network none`) {#D-181}
 
@@ -11313,3 +11317,22 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The registry proxy with a token: it is shared by every session of the instance, and its cache would hold private
     packages.
   - Reading the scopes from `paths`: a GitLab project's path names no scope.
+
+### Linux hosts get release tarballs, and `emu install` there schedules nothing (#428; D-179, D-180 amended) {#D-750}
+
+- **Decision (owner):** a release has a tarball for `linux_amd64` and one for `linux_arm64`, each with a checksum and an
+  attestation, and the docs name `just go-bins` for a build from source. `emu install` on Linux copies the files and
+  prints how to schedule `emu reap`. It installs no unit.
+- **Decision (implementer):**
+  - Each Linux tarball is built on a runner of its own architecture, which then runs it. The binaries are static
+    (`CGO_ENABLED=0`), so the runner's C library does not limit the distributions they run on.
+  - It holds `emu`, `emu-taskctl` and the two Linux `emu-precheck-*` helpers. The Swift tools and the macOS guest's
+    helper have no use there.
+  - One job attests and attaches every tarball after all builds passed. A release never holds a part of them, and the
+    build jobs need no write permission.
+- **Reason:** `go build ./...` with several packages writes no binary, and a bare `go build ./cmd/emu` lacks the helpers
+  that hold its hash. A Linux user had no documented way to a complete emu.
+- **Rejected:**
+  - Cross-compiling both on one runner: the arm64 binary would ship without having run.
+  - A systemd user timer installed by `emu install`: a host may use cron or neither, and the job needs the `DOCKER_*`
+    settings the owner's sessions use.

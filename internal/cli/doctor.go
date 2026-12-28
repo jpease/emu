@@ -273,16 +273,19 @@ func envFileCheck(look func() (string, error)) doctorCheck {
 		Fix: "create it at mode 600, one NAME=value line per key (docs/guides/credentials.md)"}
 }
 
-// linuxReaperCheck reports whether something schedules `emu reap` on Linux. emu installs no scheduler there (`just
-// install` loads the macOS LaunchAgent), so when none is found the check says what to set up. Like the macOS reaper
-// check it is not required: it never changes the exit status.
+// reapCronLine is the crontab line that runs the installed emu reap every minute on a Linux host.
+const reapCronLine = "* * * * * $HOME/.local/bin/emu reap"
+
+// linuxReaperCheck reports whether something schedules `emu reap` on Linux. emu installs no scheduler there, so when
+// none is found the check says what to set up. Like the macOS reaper check it is not required: it never changes the
+// exit status.
 func linuxReaperCheck(scheduled bool) doctorCheck {
 	if scheduled {
 		return doctorCheck{Route: doctorReaper, Name: "scheduled `emu reap`", Detail: "a cron entry or systemd user timer runs it"}
 	}
 	return doctorCheck{Route: doctorReaper, Name: "scheduled `emu reap`", State: checkMissing,
 		Detail: "not scheduled: a session whose emu run is killed keeps running",
-		Fix: "crontab line `* * * * * $HOME/.local/bin/emu reap`, with your shell's DOCKER_* and EMU_* " +
+		Fix: "crontab line `" + reapCronLine + "`, with your shell's DOCKER_* and EMU_* " +
 			"(docs/reference/doctor.md)"}
 }
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -16,19 +17,27 @@ import (
 
 const installUsage = `usage: emu install [--dry-run]
 
-Install emu on this Mac: copy emu and the binaries beside it into ~/.local/bin, then load the com.emu.reap LaunchAgent,
-which stops sessions that outlive their deadline. Run it from the directory that holds the binaries.
+Copy emu and the binaries beside it into ~/.local/bin. Run it from the directory that holds the binaries.
 
-  --dry-run   print what would be copied and the LaunchAgent, and change nothing
+emu reap stops sessions that outlive their deadline. On macOS this command loads the com.emu.reap LaunchAgent, which
+runs it. On Linux it prints how to schedule it and installs no unit.
+
+  --dry-run   print what would be copied and, on macOS, the LaunchAgent, and change nothing
 
 Docs: {docs}/install.md#installing
 `
 
-// installFiles are the binaries emu install copies, in the order just uninstall lists them. emu finds the others
-// beside itself, and a lead tool's MCP configuration names ~/.local/bin/emu-taskctl.
-var installFiles = []string{
-	"emu", "emu-vm", "emu-confirm", "emu-taskctl",
-	"emu-precheck-linux-arm64", "emu-precheck-linux-amd64", "emu-precheck-darwin-arm64",
+// installFiles are the binaries emu install copies on a host that runs goos, on macOS in the order just uninstall lists
+// them. emu finds the others beside itself, and a lead tool's MCP configuration names ~/.local/bin/emu-taskctl. A Linux
+// host has container sessions alone, so it needs neither the Swift tools nor the macOS guest's pre-check.
+func installFiles(goos string) []string {
+	if goos == "darwin" {
+		return []string{
+			"emu", "emu-vm", "emu-confirm", "emu-taskctl",
+			"emu-precheck-linux-arm64", "emu-precheck-linux-amd64", "emu-precheck-darwin-arm64",
+		}
+	}
+	return []string{"emu", "emu-taskctl", "emu-precheck-linux-arm64", "emu-precheck-linux-amd64"}
 }
 
 // retiredFiles are binaries an earlier emu installed that this one no longer ships: the macOS VM route's host key
@@ -49,86 +58,145 @@ func parseInstall(args []string) (Command, error) {
 }
 
 func (o installCommand) Exec(*config.Config) error {
-	if runtime.GOOS != "darwin" {
-		return sys.Errorf("emu install needs macOS: it loads a launchd LaunchAgent, and this host runs %s", runtime.GOOS)
-	}
-	if err := defaultInstanceOnly(instance.Name()); err != nil {
+	i, err := hostInstaller("emu install")
+	if err != nil {
 		return err
+	}
+	return i.run(o.dryRun)
+}
+
+// installer copies a build's binaries into dstDir and, on macOS, loads the reaper that runs from there.
+type installer struct {
+	w      io.Writer
+	goos   string
+	agents schedule.Agents // the scheduler that runs emu reap on macOS; nil on Linux, where the owner schedules it
+	srcDir string          // the directory of the build
+	dstDir string          // ~/.local/bin
+	logDir string          // holds the reaper's log
+	path   string          // the PATH of this shell, which the reaper runs with
+	// environ is the environment the reaper's EMU_* variables come from.
+	environ []string
+	// reapScheduled reports whether cron or a systemd timer runs emu reap (Linux).
+	reapScheduled func(context.Context) bool
+}
+
+// hostInstaller is the installer of the running build on this host, for the command cmd.
+func hostInstaller(cmd string) (installer, error) {
+	i := installer{w: os.Stdout, goos: runtime.GOOS, path: os.Getenv("PATH"), environ: os.Environ(), reapScheduled: reapScheduled}
+	if i.goos == "darwin" {
+		if err := defaultInstanceOnly(cmd, instance.Name()); err != nil {
+			return i, err
+		}
+		var err error
+		if i.agents, err = schedule.StdAgents(); err != nil {
+			return i, err
+		}
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return i, err
 	}
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return err
+		return i, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return i, err
 	}
-	agents, err := schedule.StdAgents()
-	if err != nil {
-		return err
-	}
-	return runInstall(os.Stdout, agents, filepath.Dir(exe), filepath.Join(home, ".local", "bin"),
-		sys.LogDir(home), os.Getenv("PATH"), os.Environ(), o.dryRun)
+	i.srcDir, i.dstDir, i.logDir = filepath.Dir(exe), filepath.Join(home, ".local", "bin"), sys.LogDir(home)
+	return i, nil
 }
 
-// defaultInstanceOnly refuses emu install in a named instance (D-187): the reaper's LaunchAgent, which copies the EMU_*
+// defaultInstanceOnly refuses cmd in a named instance on macOS (D-187): the reaper's LaunchAgent, which copies the EMU_*
 // settings it is installed with, serves the default instance only. A named instance runs `emu reap` itself.
-func defaultInstanceOnly(name string) error {
+func defaultInstanceOnly(cmd, name string) error {
 	if name == "" {
 		return nil
 	}
-	return sys.Refuse(fmt.Sprintf("emu install only sets up the default instance; %s=%s names another",
-		instance.Env, name), instance.Env+"= emu install")
+	return sys.Refuse(fmt.Sprintf("%s only sets up the default instance; %s=%s names another",
+		cmd, instance.Env, name), instance.Env+"= "+cmd)
 }
 
-// runInstall copies the binaries of srcDir into dstDir and loads the reaper's LaunchAgent in a, which runs
-// dstDir/emu. logDir holds its log, path is the PATH it runs with and environ the environment it copies variables
-// from. With dry set it prints the plan and changes nothing.
-func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, logDir, path string, environ []string, dry bool) error {
-	if missing := missingInstallFiles(srcDir); len(missing) > 0 {
-		return sys.Errorf("%s is missing beside emu in %s\n"+
-			"  run emu install from an unpacked release, or build and install in the emu checkout:\n%s", strings.Join(missing, ", "), srcDir, sys.TryLine("just install"))
+// run copies the binaries and sets the reaper going, then says what is left to do. With dry it prints the plan and
+// changes nothing.
+func (i installer) run(dry bool) error {
+	job, err := i.check()
+	if err != nil {
+		return err
 	}
-	job := schedule.ReapJob(filepath.Join(dstDir, "emu"), path, environ, filepath.Join(logDir, "emu-reap.log"))
-	if s := job.Checked(); s != "" {
-		return sys.Errorf("%q holds a character a launchd property list cannot carry", s)
-	}
-	same := sameDir(srcDir, dstDir)
 	if dry {
-		if same {
-			_, _ = fmt.Fprintf(w, "Would copy nothing: emu already runs from %s.\n", dstDir)
-		} else {
-			_, _ = fmt.Fprintf(w, "Would copy %d files from %s into %s.\n", len(installFiles), srcDir, dstDir)
-		}
-		_, _ = fmt.Fprintf(w, "Would load %s from %s:\n\n%s", schedule.ReapLabel, a.Definition(schedule.ReapLabel), job.Plist())
+		i.plan(job)
 		return nil
 	}
-	if !same {
-		if err := copyInstalled(srcDir, dstDir, installFiles); err != nil {
+	if err := i.apply(job); err != nil {
+		return err
+	}
+	if !onPath(i.dstDir, i.path) {
+		sys.Say(i.w, sys.NoteLine, "add %s to PATH first (put this line in your shell's startup file)\n%s", i.dstDir, sys.TryLine(fmt.Sprintf("export PATH=\"%s:$PATH\"", i.dstDir)))
+	}
+	sys.Say(i.w, sys.NoteLine, "next: check the host, then build the images sessions need\n%s\n%s", sys.TryLine("emu doctor"), sys.TryLine("emu build refresh"))
+	return nil
+}
+
+// check refuses an install that cannot be completed, before anything is changed, and returns the reaper's job.
+func (i installer) check() (schedule.Job, error) {
+	if missing := i.missing(); len(missing) > 0 {
+		build := "just install"
+		if i.goos != "darwin" {
+			build = "just go-bins && bin/emu install"
+		}
+		return schedule.Job{}, sys.Errorf("%s is missing beside emu in %s\n"+
+			"  run emu install from an unpacked release, or build and install in the emu checkout:\n%s", strings.Join(missing, ", "), i.srcDir, sys.TryLine(build))
+	}
+	job := schedule.ReapJob(filepath.Join(i.dstDir, "emu"), i.path, i.environ, filepath.Join(i.logDir, "emu-reap.log"))
+	if s := job.Checked(); i.agents != nil && s != "" {
+		return job, sys.Errorf("%q holds a character a launchd property list cannot carry", s)
+	}
+	return job, nil
+}
+
+// plan prints what apply would do.
+func (i installer) plan(job schedule.Job) {
+	if sameDir(i.srcDir, i.dstDir) {
+		_, _ = fmt.Fprintf(i.w, "Would copy nothing: emu already runs from %s.\n", i.dstDir)
+	} else {
+		_, _ = fmt.Fprintf(i.w, "Would copy %d files from %s into %s.\n", len(installFiles(i.goos)), i.srcDir, i.dstDir)
+	}
+	if i.agents != nil {
+		_, _ = fmt.Fprintf(i.w, "Would load %s from %s:\n\n%s", schedule.ReapLabel, i.agents.Definition(schedule.ReapLabel), job.Plist())
+	}
+}
+
+// apply copies the binaries unless emu runs from dstDir already, then loads the reaper or says how to schedule it.
+func (i installer) apply(job schedule.Job) error {
+	if !sameDir(i.srcDir, i.dstDir) {
+		files := installFiles(i.goos)
+		if err := copyInstalled(i.srcDir, i.dstDir, files); err != nil {
 			return err
 		}
-		sys.Say(w, sys.StepLine, "Copied %d files into %s.", len(installFiles), dstDir)
+		sys.Say(i.w, sys.StepLine, "Copied %d files into %s.", len(files), i.dstDir)
 	}
 	for _, f := range retiredFiles {
-		if p := filepath.Join(dstDir, f); fileExists(p) {
-			sys.Say(w, sys.NoteLine, "%s is left from an earlier emu and unused; remove it\n%s", p, sys.TryLine("rm "+p))
+		if p := filepath.Join(i.dstDir, f); fileExists(p) {
+			sys.Say(i.w, sys.NoteLine, "%s is left from an earlier emu and unused; remove it\n%s", p, sys.TryLine("rm "+p))
 		}
 	}
+	if i.agents == nil {
+		if !i.reapScheduled(context.Background()) {
+			sys.Say(i.w, sys.NoteLine, "nothing runs emu reap, which stops a session whose emu run was killed\n"+
+				"  add this line with crontab -e, with your shell's DOCKER_* and EMU_* settings:\n"+
+				"  %s\n  for a systemd user timer, see docs/reference/doctor.md", reapCronLine)
+		}
+		return nil
+	}
 	// Unload the old definition first: bootstrap refuses a label that is already loaded.
-	if err := a.Uninstall(schedule.ReapLabel); err != nil {
+	if err := i.agents.Uninstall(schedule.ReapLabel); err != nil {
 		return err
 	}
-	if err := a.Install(job); err != nil {
+	if err := i.agents.Install(job); err != nil {
 		return err
 	}
-	sys.Say(w, sys.StepLine, "Loaded %s (emu reap every 10 s).", schedule.ReapLabel)
-	if !onPath(dstDir, path) {
-		sys.Say(w, sys.NoteLine, "add %s to PATH first (put this line in ~/.zshrc)\n%s", dstDir, sys.TryLine(fmt.Sprintf("export PATH=\"%s:$PATH\"", dstDir)))
-	}
-	sys.Say(w, sys.NoteLine, "next: check the host, then build the images sessions need\n%s\n%s", sys.TryLine("emu doctor"), sys.TryLine("emu build refresh"))
+	sys.Say(i.w, sys.StepLine, "Loaded %s (emu reap every 10 s).", schedule.ReapLabel)
 	return nil
 }
 
@@ -138,11 +206,11 @@ func fileExists(p string) bool {
 	return err == nil
 }
 
-// missingInstallFiles are the installFiles that dir does not hold.
-func missingInstallFiles(dir string) []string {
+// missing are the installFiles srcDir does not hold.
+func (i installer) missing() []string {
 	var missing []string
-	for _, f := range installFiles {
-		if st, err := os.Stat(filepath.Join(dir, f)); err != nil || !st.Mode().IsRegular() {
+	for _, f := range installFiles(i.goos) {
+		if st, err := os.Stat(filepath.Join(i.srcDir, f)); err != nil || !st.Mode().IsRegular() {
 			missing = append(missing, f)
 		}
 	}

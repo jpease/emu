@@ -17,12 +17,12 @@ steps.
 - A git repo. The agent gets committed work, and with `--uncommitted` your changes to tracked files.
 - A model key or login ([Credentials](docs/guides/credentials.md)).
 
-The release tarball needs nothing else on macOS. Building from source needs Go, `just` and Xcode, and a Linux host also
-needs Docker ([full requirements](docs/install.md#requirements)).
+The release tarball needs nothing else on macOS. A Linux host also needs Docker. Building from source needs Go and
+`just`, and Xcode on macOS ([full requirements](docs/install.md#requirements)).
 
 ## Quickstart
 
-These steps are for macOS.
+These steps are for macOS. [Installing on Linux](docs/install.md#installing-on-linux) has the Linux ones.
 
 ### 1. Install
 
@@ -152,7 +152,7 @@ repos can't build on Linux, so they use a macOS VM ([apple.md](docs/apple.md)).
 |---|---|---|
 | macOS, Apple silicon | Tested. | Everything: both VM routes, `emu land`, `just install`, `emu schedule`. No Docker needed. |
 | macOS, Intel | Untested. | Should work the same, but nobody has checked. |
-| Linux | Container route only. | `emu run`, import, review and verify, in Docker containers. Not available: `emu land` (it needs the macOS confirmation window), the macOS VM route, `emu schedule` and `just install`. CI builds and tests on Linux. |
+| Linux | Container route only. | `emu run`, import, review and verify, in Docker containers. Install from a release tarball (x86-64 or arm64) or build with `just go-bins` ([Installing on Linux](docs/install.md#installing-on-linux)). Not available: `emu land` (it needs the macOS confirmation window), the macOS VM route, `emu schedule` and `just install`. CI builds and tests on Linux. |
 
 ## Documentation
 

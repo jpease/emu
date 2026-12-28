@@ -7,7 +7,9 @@ container route, upgrading, uninstalling and troubleshooting.
 
 ### From the release tarball
 
-- **macOS on Apple silicon.** The one tarball is built for `darwin_arm64`. There is no Linux or Intel Mac build.
+On macOS:
+
+- **Apple silicon** (`darwin_arm64`). There is no Intel Mac build.
 - **8 GB of memory and 25 GB of free disk**
   ([what the host needs](reference/linux-vm-route.md#what-the-host-needs)).
 - Nothing else to install: no Go, `just`, Xcode or Docker. Sessions, the proxy and `emu build` all run in Linux VMs.
@@ -16,10 +18,18 @@ container route, upgrading, uninstalling and troubleshooting.
   tarball and earlier cannot: theirs is built without the macOS 27 SDK.
 - `emu doctor` reports a missing Xcode or Swift 6 as `skipped` (optional).
 
+On Linux:
+
+- **x86-64 or arm64** (`linux_amd64`, `linux_arm64`). The binaries are static, so any distribution runs them. v0.6.1 and
+  earlier have no Linux tarball.
+- **Docker** with buildx and compose, which every session runs in.
+
 ### Building from source
 
-- **macOS.** `just build` and `just install` refuse to run elsewhere (they build Swift tools and load a LaunchAgent).
-  emu is developed on current macOS and uses `launchd`, `pf` and Virtualization.framework.
+On macOS:
+
+- `just build` and `just install` run on macOS only (they build Swift tools and load a LaunchAgent). emu is developed on
+  current macOS and uses `launchd`, `pf` and Virtualization.framework.
 - **[Go](https://go.dev/dl/) 1.27 or newer** (`brew install go`).
 - **[`just`](https://github.com/casey/just)** (`brew install just`).
 - **[Xcode](https://developer.apple.com/xcode/) with Swift 6**, even if you only use containers: `just install` builds
@@ -27,8 +37,8 @@ container route, upgrading, uninstalling and troubleshooting.
   first build. `just install` names missing tools first.
 - Optional, for `just check`: `golangci-lint` and `shellcheck`.
 
-On a Linux host there is no tarball and `just install` refuses. Build emu with Go 1.27 or newer (CI uses
-`go build ./...`).
+On Linux you need Go 1.27 or newer and `just`, plus Docker for the sessions. [Installing on
+Linux](#installing-on-linux) has the commands.
 
 ### For a route or command, however you installed emu
 
@@ -54,14 +64,43 @@ The tarball is ad hoc signed and not notarized. If macOS blocks a browser-downlo
 Run `emu install` from the directory that holds the binaries (an unpacked release, or `bin/` in a build), and keep them
 together: emu finds `emu-vm`, `emu-confirm`, `emu-taskctl` and the `emu-precheck-*` helpers beside itself.
 
-When emu already runs from `~/.local/bin` it copies nothing. Either way it loads the `com.emu.reap` LaunchAgent again
-with the `EMU_*` settings of your shell. The agent runs `emu reap` every 10 seconds, which stops sessions that outlive their deadline.
+When emu already runs from `~/.local/bin` it copies nothing. Either way, on macOS it loads the `com.emu.reap`
+LaunchAgent again with the `EMU_*` settings of your shell. The agent runs `emu reap` every 10 seconds, which stops
+sessions that outlive their deadline.
 
 Two things are shared by the whole machine, so by two clones of emu:
 
 - `just install` replaces the `com.emu.reap` LaunchAgent, whichever clone installed it.
 - `emu build refresh` works on the shared image cache (macOS) or Docker daemon (Linux). It can replace an image another
   install uses, which then rebuilds it on its next session.
+
+### Installing on Linux
+
+From a release tarball, unpack it and run `./emu install` in the unpacked directory. From a clone:
+
+```sh
+just go-bins                              # bin/emu, bin/emu-taskctl and the emu-precheck-* helpers
+bin/emu version
+bin/emu install                           # copies them into ~/.local/bin
+```
+
+`go build ./cmd/emu` alone is not enough: each `emu-precheck-*` helper holds the hash of the `emu` it was built with.
+
+`emu install` copies the files and installs no scheduler. Without one, a session whose `emu run` is killed keeps running
+past its deadline. Add this line with `crontab -e`, with your shell's `DOCKER_*` and `EMU_*` settings:
+
+```text
+* * * * * $HOME/.local/bin/emu reap
+```
+
+[Checking the host](reference/doctor.md) describes a systemd user timer that runs it every 10 seconds instead. Then:
+
+```sh
+emu doctor                                # lists what is missing and the command that fixes it
+emu build refresh                         # the session image and helper images
+```
+
+### The Linux golden on macOS
 
 On macOS, run `emu vm golden linux` next, because both VM routes need a Linux golden. It goes in `~/.local/share/emu/vm`
 unless the policy key [`vm_dir`](reference/policy-keys.md#vm-and-linux-route) names another directory. The macOS VM
@@ -105,6 +144,9 @@ git pull && just install && emu doctor
 emu build refresh
 ```
 
+On Linux, build with `git pull && just go-bins && bin/emu install`. With a release tarball, unpack the new one and run
+`./emu install` in it.
+
 `just install` replaces the binaries in `~/.local/bin` and reloads the reaper, which runs that installed copy and not the
 one in your clone. `emu doctor` reports
 `binary of com.emu.reap` as MISSING when the installed copy differs from the `emu` asking; `just install` fixes it.
@@ -142,6 +184,9 @@ Do these in order: the first need the `emu` binary, and the work in workspaces i
    just uninstall dry-run                    # lists them; just uninstall asks first, just uninstall yes does not
    just uninstall
    ```
+
+   On Linux, remove the line that runs `emu reap` from your crontab (or the systemd timer), then the four binaries:
+   `cd ~/.local/bin && rm emu emu-taskctl emu-precheck-linux-arm64 emu-precheck-linux-amd64`.
 
    The logs in `~/Library/Logs` stay (`emu-reap.log`, `emu-watch.log`, `emu-schedule-*.log`, `emu-task-*.log`):
    `rm ~/Library/Logs/emu-*.log*`.
