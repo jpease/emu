@@ -25,6 +25,7 @@ var commandLines = []struct {
 	{[]string{"sync"}, "usage: emu sync "},
 	{[]string{"verify"}, "usage: emu verify "},
 	{[]string{"review"}, "usage: emu review "},
+	{[]string{"diff"}, "usage: emu diff "},
 	{[]string{"land"}, "usage: emu land "},
 	{[]string{"outbox"}, "usage: emu outbox "},
 	{[]string{"build"}, "usage: emu build "},

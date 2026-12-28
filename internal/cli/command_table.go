@@ -124,6 +124,11 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		},
 	},
 	{
+		name: "diff", summary: "show what a running session has changed so far", usage: diffUsage, parse: parseDiffCommand,
+		operands: []valueHint{dir("repo")},
+		flags:    []flagSpec{{"--workspace", text("NAME"), "show the session in this named workspace instead of the repo's own"}},
+	},
+	{
 		name: "land", summary: "bring reviewed commits into the checked-out branch, or push one, after the owner's confirmation", usage: importer.LandUsage,
 		parse: parseLandCommand, operands: []valueHint{dir("repo")},
 		flags: []flagSpec{

@@ -42,6 +42,7 @@ and `-----END SESSION-AUTHORED <WHAT> <marker>-----` lines. The marker is random
 cannot close the block. The wrapped text is:
 
 - the commit list (`COMMITS`) and diff (`DIFF`) of `emu review --branch`;
+- the work `emu diff` shows (`DIFF`);
 - a verify output tail (`VERIFY OUTPUT`) in `emu import` and `emu review`;
 - an outbox draft's body (`DRAFT BODY`);
 - the agent's handoff note (`HANDOFF NOTE`);

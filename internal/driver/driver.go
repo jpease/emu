@@ -172,6 +172,10 @@ type Driver interface {
 	// Status runs each job's status probe; one run per job, in order. An error means none could run and says why.
 	Status(ctx context.Context, jobs []StatusJob) ([]workspace.ProbeRun, error)
 
+	// Diff reads the work of job.Slug's running session, inside its container or VM (wsscript.DiffScript). It takes no
+	// lock and writes nothing on the host. ErrNoSession when this backend runs none.
+	Diff(ctx context.Context, job DiffJob) (Diff, error)
+
 	// Size is what Clean with the same languages and caches would free.
 	Size(ctx context.Context, slug repo.Slug, b repo.Build) (sys.Size, error)
 	Clean(ctx context.Context, idle workspace.Idle, b repo.Build, caches bool) error

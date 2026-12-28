@@ -141,6 +141,7 @@ volumes. The bundle and the pack fetched from it each take its size.
 
 - `emu review --branch` streams the diff to the pager through the sanitizer, killing git only after 5 minutes without
   output. It caps the reverted-paths section and JSON arrays.
+- `emu diff` takes at most 8 MiB and one minute. Its git runs under the session's own memory, CPU and process limits.
 - A tracked `project.yml` is read only as a regular file of at most 1 MiB, never through a symlink.
 - The registry proxy's cache (`$EMU_STATE/gomod`) is on the host's disk, apart from Docker's. It holds at most 10 GiB,
   downloads in progress included, so parallel downloads cannot grow it past that.

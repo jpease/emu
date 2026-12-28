@@ -633,6 +633,9 @@ func (s *session) start(ctx context.Context) error {
 	if err := s.w.started(filepath.Base(s.clone), s.refreshed); err != nil {
 		return fmt.Errorf("record the started clone: %w", err)
 	}
+	if err := writeReach(s.clone, reach{Host: s.g.host, Socket: s.sock}); err != nil {
+		sys.Warn("emu diff cannot read this session: %v", err)
+	}
 	return nil
 }
 
@@ -657,6 +660,7 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	var id sessionID
 	if leftover != "" {
 		s.clone = leftover
+		dropReach(leftover) // a killed session's
 	} else {
 		if id, err = s.freshClone(ctx); err != nil {
 			return err
@@ -1584,6 +1588,7 @@ func (s *session) endTool(t proc) {
 // finish closes the tunnel, stops the key forwarder and exports, unless the floor was breached or the VM is gone; it
 // reports whether the export is in the store.
 func (s *session) finish(ctx context.Context) bool {
+	dropReach(s.clone)
 	s.closeTunnel()
 	s.stopProxyWatch()
 	s.stopKeys()

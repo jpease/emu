@@ -72,6 +72,12 @@ host.
 config, or a secret finding, blocks the import unless you pass `--accept-risky`.
 [What import blocks and lists](reference/import-controls.md#getting-work-out).
 
+`emu diff` shows a running session's work before any import. git runs inside the session's container or VM, as the
+session's user, because the clone's git configuration is the agent's. The host runs nothing from the clone, writes no
+ref or file, and escapes control characters in what comes back. A hostile session can forge that text, so it proves
+nothing about what an import will hold.
+[What it shows](reference/review.md#a-running-session).
+
 ### Risky-path acceptance
 
 A repo's `accept_risky_paths` key, in your host policy file, names paths whose changes an import lets through.

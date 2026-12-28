@@ -400,7 +400,7 @@ func streamDiff(w io.Writer, f sys.Fence, repo, base, sha string, paths ...strin
 	var idle atomic.Bool
 	timer := time.AfterFunc(time.Hour, func() { idle.Store(true); cancel() })
 	timer.Stop()
-	copyErr := sanitizeStream(w, f, &idleReader{r: out, t: timer, d: diffIdle()})
+	copyErr := SanitizeStream(w, f, &idleReader{r: out, t: timer, d: diffIdle()})
 	if copyErr != nil {
 		cancel() // a write error leaves git blocked on its pipe
 	}
@@ -414,8 +414,8 @@ func streamDiff(w io.Writer, f sys.Fence, repo, base, sha string, paths ...strin
 	return waitErr
 }
 
-// sanitizeStream copies r to w as sys.Sanitize would the whole text, wrapped by f, holding one chunk at a time.
-func sanitizeStream(w io.Writer, f sys.Fence, r io.Reader) error {
+// SanitizeStream copies r to w as sys.Sanitize would the whole text, wrapped by f, holding one chunk at a time.
+func SanitizeStream(w io.Writer, f sys.Fence, r io.Reader) error {
 	begin, end, _ := strings.Cut(f.Wrap("DIFF", "\x00"), "\x00")
 	if _, err := io.WriteString(w, begin); err != nil {
 		return err

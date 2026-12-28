@@ -29,9 +29,9 @@ A repo has one workspace of its own. `emu run --workspace NAME` gives it another
 `app-1a2b3c`, workspace `two` is `app_two-1a2b3c`. Clone, HOME, imported refs, reviewed tips, verify results, outbox and
 MCP queue are its own.
 
-`import`, `review`, `land`, `sync`, `verify --branch`, `outbox`, `mcp log`, `queue`, `show`, `file` and `drop`, `rm` and
-`clean` take `--workspace NAME`. Without it they act on the repo's own workspace. When the repo has others, a note says
-so:
+`import`, `review`, `diff`, `land`, `sync`, `verify --branch`, `outbox`, `mcp log`, `queue`, `show`, `file` and `drop`,
+`rm` and `clean` take `--workspace NAME`. Without it they act on the repo's own workspace. When the repo has others, a
+note says so:
 
 ```text
 note: using the repo's own workspace, app-1a2b3c

@@ -27,10 +27,11 @@ usage: emu <command>   ('emu <command> --help' describes one)
 Every command takes --no-input: it never prompts, and a command that would ask fails with 'error:' and a 'try:' line naming the
 command to run instead. Without a terminal on stdin the same holds. 'emu --no-input <command>' and 'emu <command> --no-input' are the same.
   run [tool] [repo]   run an agent on a clone of the repo; the tool may come from policy.toml (see emu run --help)
-                      --workspace NAME runs a second session at once, in a workspace of its own; import, review, land, sync,
-                      verify, outbox, mcp, rm and clean take the flag too
+                      --workspace NAME runs a second session at once, in a workspace of its own; import, review, diff, land,
+                      sync, verify, outbox, mcp, rm and clean take the flag too
   import [--json] [--accept-risky] [--task NAME] [repo]   bring the agent's work back, or task NAME's (see emu import --help)
   review [--json] [--task NAME] [--branch NAME] [repo]   list imported branches (a task's with --task), or show one's commits and diff without running repo code
+  diff [--workspace NAME] [repo]   show what the running session of the repo has changed since its seed, committed or not; the session keeps running
   land [--json] --branch NAME [--task NAME] [--apply] [repo]   merge (or with --apply stage) one imported commit into the checked-out branch after
                    your confirmation in emu's own window (Touch ID or login password); land --abort [repo] undoes an interrupted one
   land --import [--new-branch] [repo]   import, print each ready branch's diff, then land them behind one confirmation
