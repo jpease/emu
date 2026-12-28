@@ -47,6 +47,7 @@ func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.
 	if err := os.Chmod(bundle, 0o644); err != nil {
 		return err
 	}
+	repopkg.NoteSubmodules(ctx, repo, src, true)
 	lfs := repopkg.StageLFS(ctx, repo, src, filepath.Join(dir, "lfs.tar"), ws)
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", dir+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp", "-e", "REFSPEC="+src.Refspec(),

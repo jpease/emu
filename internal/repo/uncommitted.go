@@ -75,7 +75,7 @@ func (s SeedSource) WithUncommitted(ctx context.Context, repo, dir string) (Seed
 	if len(entries) == 0 {
 		return s, u, nil
 	}
-	tip, err := w.one(repo, "rev-parse", "--verify", s.BundleRef()+"^{commit}")
+	tip, err := commitOf(ctx, repo, s.BundleRef())
 	if err != nil {
 		return fail(err)
 	}
@@ -88,7 +88,11 @@ func (s SeedSource) WithUncommitted(ctx context.Context, repo, dir string) (Seed
 	}
 	u.Files = bytes.Count(changed, []byte{0})
 	s.work = &workCommit{commit: u.Commit, gitDir: dir}
-	return s, u, w.writeRefs(s)
+	refs, err := w.refs(s)
+	if err != nil {
+		return fail(err)
+	}
+	return s, u, writeRefs(ctx, dir, refs)
 }
 
 // workEntry is a file of the work tree or the index as git lists it; mode "" is an absent one.
@@ -116,12 +120,6 @@ func (w workTree) explain(err error, args []string) error {
 		return sys.Errorf("cannot read the uncommitted changes of %s: git %s: %s", w.repo, args[0], strings.TrimSpace(string(exit.Stderr)))
 	}
 	return err
-}
-
-// one is the one line git prints for args on repository at.
-func (w workTree) one(at string, args ...string) (string, error) {
-	out, err := gitWith(w.ctx, at, nil, nil, args...)
-	return strings.TrimSpace(string(out)), w.explain(err, args)
 }
 
 // list is the NUL-terminated names git prints for args.
@@ -346,30 +344,22 @@ func (w workTree) commit(tip string, entries map[string]workEntry) (string, erro
 	return run(WorkCommitMessage, "commit-tree", "--no-gpg-sign", "-p", tip, "-F", "-", tree)
 }
 
-// writeRefs gives w.dir the refs a bundle of s holds: its source at the temporary commit, its base, and the tags on
-// their history.
-func (w workTree) writeRefs(s SeedSource) error {
+// refs is what a bundle of s holds: its source at the temporary commit, its base, and the tags on their history.
+func (w workTree) refs(s SeedSource) ([]Tag, error) {
 	host := s
 	host.work = nil
-	tags, err := TagsMergedInto(w.ctx, w.repo, host.Tips())
+	refs, err := TagsMergedInto(w.ctx, w.repo, host.Tips())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var in strings.Builder
-	fmt.Fprintf(&in, "option no-deref\nupdate %s %s\n", s.BundleRef(), s.work.commit)
 	for _, ref := range s.Tips()[1:] {
-		oid, err := w.one(w.repo, "rev-parse", "--verify", ref+"^{commit}")
+		oid, err := commitOf(w.ctx, w.repo, ref)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		fmt.Fprintf(&in, "create %s %s\n", ref, oid)
+		refs = append(refs, Tag{oid, ref})
 	}
-	for _, t := range tags {
-		fmt.Fprintf(&in, "create %s %s\n", t.Ref, t.Object)
-	}
-	args := []string{"update-ref", "--stdin"}
-	_, err = gitWith(w.ctx, w.dir, nil, strings.NewReader(in.String()), args...)
-	return w.explain(err, args)
+	return append(refs, Tag{s.work.commit, s.BundleRef()}), nil
 }
 
 // CQuote is p quoted as git's --stdin-paths unquotes a line starting with '"', so any byte of a path survives.

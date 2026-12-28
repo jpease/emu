@@ -22,7 +22,8 @@ const (
 //
 // It verifies the repo of the working directory: it fetches that repo's HEAD into a new repository beside it
 // (.emu-verify-repo in the repo's parent, the work volume, not /tmp, and at the repo's depth, so relative sibling
-// paths resolve as they do from the repo), checks it out under the current branch's name, adds the policy base as
+// paths resolve as they do from the repo), checks it out under the current branch's name, with the submodules the host
+// seeded, adds the policy base as
 // refs/remotes/origin/<base> and the host's tags (hosttags.go), and copies the include paths from the working copy over
 // it, as VerifyScript does at import. When the repo has the Git LFS filter, the clone reads LFS objects from the repo's
 // own store (lfs.storage, D-185), as emu import's run gets the host's. It runs the command there with bash -c, stdin
@@ -44,6 +45,7 @@ const (
 const VerifySessionScript = `#!/bin/bash -p
 set -u -o pipefail
 unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+` + SubmoduleFuncs + `
 say() { echo "emu-verify: $*" >&2; }
 nostart() { say "error: could not start the verify command: $*"; exit 125; }
 differs() {
@@ -113,6 +115,12 @@ if [ -n "$branch" ]; then
   git checkout -q -B "$branch" "$head" || nostart "cannot check out $head"
 else
   git checkout -q --detach "$head" || nostart "cannot check out $head"
+fi
+# As in emu import's run, only what the host sent is there: a commit made in a submodule is not.
+if [ -d "${sent%/*}/modules" ]; then
+  echo "${sent%/*}/objects" >>.git/objects/info/alternates
+  find "${sent%/*}/modules" -name shallow -type f -exec cat {} + >.git/emu-shallow
+  emu_submodules HEAD .git/emu-shallow 1 || say "warning: a submodule is missing from the clone"
 fi
 if [ -f "$dir/verify-include" ]; then
   while IFS= read -r -d '' p; do

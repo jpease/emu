@@ -252,24 +252,73 @@ func TagsMergedInto(ctx context.Context, repo string, tips []string) ([]Tag, err
 	return tags, nil
 }
 
-// MakeBundle writes src's history from repo to path: its Tips and the tags merged into them. git reads the refs from
-// stdin, since a repo can have more tags than an argument list holds.
+// MakeBundle writes src's history from repo to path: its Tips, the tags merged into them, and the submodules the host
+// has at the commit those tips record (SubmoduleRefs).
 func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) error {
-	repo = src.gitDir(repo)
+	from := src.gitDir(repo)
 	tips := src.Tips()
-	tags, err := TagsMergedInto(ctx, repo, tips)
+	tags, err := TagsMergedInto(ctx, from, tips)
 	if err != nil {
 		return err
 	}
-	var refs strings.Builder
-	for _, t := range tips {
-		refs.WriteString(t + "\n")
+	subs, err := BorrowSubmodules(ctx, repo, from, tips)
+	if err != nil {
+		return err
 	}
-	for _, t := range tags {
-		refs.WriteString(t.Ref + "\n")
+	defer subs.Remove()
+	refs := tags
+	for _, t := range tips {
+		refs = append(refs, Tag{Ref: t})
+	}
+	if subs.Dir != "" {
+		for i, t := range tips {
+			if refs[len(tags)+i].Object, err = commitOf(ctx, from, t); err != nil {
+				return err
+			}
+		}
+		for _, c := range subs.Commits {
+			refs = append(refs, Tag{c, SubmoduleRefs + c})
+		}
+		for _, c := range subs.Shallow {
+			refs = append(refs, Tag{c, ShallowRefs + c})
+		}
+		if err := writeRefs(ctx, subs.Dir, refs); err != nil {
+			return err
+		}
+		from = subs.Dir
+	}
+	return bundleRefs(ctx, from, refs, path)
+}
+
+func commitOf(ctx context.Context, repo, ref string) (string, error) {
+	out, err := Git(ctx, repo, "rev-parse", "--verify", "-q", ref+"^{commit}")
+	if err != nil {
+		return "", sys.Errorf("%s names no commit in %s", ref, repo)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// writeRefs creates refs in the bare repository dir. HEAD is detached.
+func writeRefs(ctx context.Context, dir string, refs []Tag) error {
+	var in strings.Builder
+	for _, r := range refs {
+		in.WriteString("option no-deref\nupdate " + r.Ref + " " + r.Object + "\n")
+	}
+	if _, err := gitWith(ctx, dir, nil, strings.NewReader(in.String()), "update-ref", "--stdin"); err != nil {
+		return sys.Errorf("cannot write the refs of the seed: %v", err)
+	}
+	return nil
+}
+
+// bundleRefs writes refs of repo and their history to path. git reads the names from stdin, since a repo can have more
+// tags than an argument list holds.
+func bundleRefs(ctx context.Context, repo string, refs []Tag, path string) error {
+	var in strings.Builder
+	for _, r := range refs {
+		in.WriteString(r.Ref + "\n")
 	}
 	mk := sys.CmdContext(ctx, "git", "-C", repo, "bundle", "create", path, "--stdin")
-	mk.Stdin = strings.NewReader(refs.String())
+	mk.Stdin = strings.NewReader(in.String())
 	mk.Stderr = os.Stderr
 	if sys.RunCmd(ctx, mk) != nil {
 		return sys.Errorf("git bundle failed")
@@ -318,37 +367,37 @@ type SyncOptions struct {
 	Workspace WorkspaceName // --workspace; ParseSync leaves it to its caller
 }
 
-// SeedLimits lists what a clone of src's bundle cannot carry: submodule contents (the bundle holds the gitlinks,
-// not the submodules' commits, and a session has no route to fetch them). It reads the committed tree, which is what
-// is seeded. Each entry is one line naming the cause. Git LFS content is copied with the seed (StageLFS), and its
-// note names any object the host lacks.
-func SeedLimits(ctx context.Context, repo string, src SeedSource) []string {
-	var out []string
-	if tree, err := Git(ctx, src.gitDir(repo), "ls-tree", "-r", src.BundleRef()); err == nil {
-		var links []string
-		for _, l := range strings.Split(tree, "\n") {
-			if meta, path, ok := strings.Cut(l, "\t"); ok && strings.HasPrefix(meta, "160000 ") {
-				links = append(links, path)
-			}
-		}
-		if len(links) > 0 {
-			out = append(out, "submodules are not seeded: "+strings.Join(links[:min(len(links), 3)], ", ")+
-				moreSuffix(len(links), 3)+" will be empty directories in the session")
-		}
+// NoteSubmodules says what a seed or, with sync, an emu sync of src does with the submodules its trees record: held
+// ones are read-only copies, which only a seed says, and those the host lacks at the recorded commit, or that sit in
+// another submodule, stay out.
+func NoteSubmodules(ctx context.Context, repo string, src SeedSource, sync bool) {
+	set, err := readSubmodules(ctx, repo, src.gitDir(repo), src.Tips())
+	if err != nil {
+		sys.Warn("cannot read the submodules of %s: %v", repo, err)
+		return
+	}
+	if held := set.paths(); len(held) > 0 && !sync {
+		sys.Note("submodules are read-only in the session: %s\n  emu import does not bring back commits made in them", someOf(held))
+	}
+	if len(set.missing) > 0 {
+		sys.Note("submodules are not seeded: %s\n  this repo has no copy at the recorded commit; the session has empty directories\n%s", someOf(set.missing),
+			sys.TryLine("git -C "+sys.ShellQuote(repo)+" submodule update --init"))
+	}
+	if nested := set.nested(ctx); len(nested) > 0 {
+		sys.Note("nested submodules are not seeded: %s", someOf(nested))
+	}
+}
+
+// someOf is the first three of paths, and how many more there are.
+func someOf(paths []string) string {
+	const most = 3
+	shown := make([]string, min(len(paths), most))
+	for i := range shown {
+		shown[i] = sys.SanitizeLine(paths[i])
+	}
+	out := strings.Join(shown, ", ")
+	if n := len(paths) - most; n > 0 {
+		out += fmt.Sprintf(" and %d more", n)
 	}
 	return out
-}
-
-func moreSuffix(n, shown int) string {
-	if n <= shown {
-		return ""
-	}
-	return fmt.Sprintf(" and %d more", n-shown)
-}
-
-// NoteSeedLimits prints one note per SeedLimits entry.
-func NoteSeedLimits(ctx context.Context, repo string, src SeedSource) {
-	for _, l := range SeedLimits(ctx, repo, src) {
-		sys.Note("%s", l)
-	}
 }

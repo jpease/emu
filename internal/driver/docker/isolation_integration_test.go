@@ -81,6 +81,28 @@ func TestContainerSeedsUncommittedChanges(t *testing.T) {
 	}
 }
 
+// A session has the submodule's files at the recorded commit, and emu rm needs no --force while they are untouched.
+func TestContainerSeedsSubmodules(t *testing.T) {
+	needContainerRoute(t)
+	repo, lib := newRepo(t, "go.mod"), t.TempDir()
+	gitIn(t, lib, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(lib, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, lib, "add", "-A")
+	gitIn(t, lib, "commit", "-qm", "lib")
+	gitIn(t, repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "vendor/lib")
+	gitIn(t, repo, "commit", "-qm", "submodule")
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo "lib=$(cat vendor/lib/lib.txt)"; echo "at=$(git -C vendor/lib rev-parse HEAD)"; echo "remotes=$(git -C vendor/lib remote)"; if echo x >> vendor/lib/lib.txt; then echo write=yes; else echo write=no; fi`)
+	if r.rc != 0 || line(r.out, "lib=") != "lib" || line(r.out, "at=") != gitIn(t, lib, "rev-parse", "HEAD") || line(r.out, "remotes=") != "" || line(r.out, "write=") != "no" {
+		t.Fatalf("rc=%d\n%s", r.rc, r.out)
+	}
+	if r = run(t, repo, "rm"); r.rc != 0 {
+		t.Errorf("emu rm: rc=%d\n%s", r.rc, r.out)
+	}
+}
+
 // Two sessions on one repo run at once, one in a named workspace (D-725): each sees its own clone and HOME, and their
 // commits import to distinct refs. emu rm of one leaves the other's volumes.
 func TestContainerSecondWorkspace(t *testing.T) {

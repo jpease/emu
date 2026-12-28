@@ -8,9 +8,11 @@ package wsscript
 // once the remote is gone. A detached seed stays detached: clone checks out the base as a local branch when it
 // points at the bundle's HEAD, so that branch is dropped again. The clone takes every tag of the bundle, and
 // .git/emu-host-tags records them (hosttags.go). With $LFS_TAR the host's Git LFS objects of the
-// seeded trees go into the clone (LFSApply) and git lfs checkout gives the files their content.
+// seeded trees go into the clone (LFSApply) and git lfs checkout gives the files their content. The submodules the
+// bundle carries are set up last (SubmoduleFuncs).
 const SeedScript = `
 set -e
+` + SubmoduleFuncs + `
 rm -rf /work/.seed /work/repo
 git clone -q ${BRANCH:+-b "$BRANCH"} /in/seed.bundle /work/.seed
 cd /work/.seed
@@ -29,6 +31,7 @@ git config commit.gpgsign false
 if [ -n "$lfs" ]; then
   git lfs checkout || echo "emu: warning: git lfs checkout failed; some Git LFS files may be pointer text" >&2
 fi
+emu_bundled_submodules /in/seed.bundle "" 1 ${BASE:+"refs/remotes/origin/$BASE"}
 mv /work/.seed /work/repo
 `
 

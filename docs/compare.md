@@ -198,7 +198,7 @@ These limits come from emu's own docs.
 - **The allowlist filters by hostname**, so it limits where traffic goes and not which account receives it. A token
   handed over by a prompt injection can send data to the agent's own vendor under another account ([What the allowlist
   does not stop](security.md#what-the-allowlist-does-not-stop)).
-- **It needs a git repo.** Untracked files are not cloned and submodule contents don't arrive
+- **It needs a git repo.** Untracked files are not cloned, and submodules are read-only
   ([Host files never exposed](security.md#host-files-never-exposed),
   [Submodules and Git LFS](security.md#submodules-and-git-lfs)).
 - **It needs a model key or login**, set up first since a session has no browser

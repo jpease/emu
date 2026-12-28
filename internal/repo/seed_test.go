@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,25 +120,47 @@ func commitAll(t *testing.T, dir string) {
 	gitT(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "more")
 }
 
-func TestSeedLimitsPlainRepoIsSilent(t *testing.T) {
+// noted is what NoteSubmodules prints for dir's branch main.
+func noted(t *testing.T, dir string) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	NoteSubmodules(context.Background(), dir, SeedSource{branch: "main"}, false)
+	os.Stderr = old
+	_ = w.Close()
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestNoteSubmodulesPlainRepoIsSilent(t *testing.T) {
 	dir := limitsRepo(t)
 	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.txt text\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	commitAll(t, dir)
-	if got := SeedLimits(context.Background(), dir, SeedSource{branch: "main"}); len(got) != 0 {
-		t.Fatalf("SeedLimits = %q, want none", got)
+	if got := noted(t, dir); got != "" {
+		t.Fatalf("NoteSubmodules says %q, want nothing", got)
 	}
 }
 
-func TestSeedLimitsNamesGitlink(t *testing.T) {
+// A gitlink the host has no copy of is named, and the seed goes on without it.
+func TestNoteSubmodulesNamesGitlink(t *testing.T) {
 	dir := limitsRepo(t)
 	head := gitT(t, dir, "rev-parse", "HEAD")
 	gitT(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+head+",vendor/lib")
 	gitT(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "sub")
-	got := SeedLimits(context.Background(), dir, SeedSource{branch: "main"})
-	if len(got) != 1 || !strings.Contains(got[0], "submodules") || !strings.Contains(got[0], "vendor/lib") {
-		t.Fatalf("SeedLimits = %q, want one submodule note naming vendor/lib", got)
+	if got := noted(t, dir); !strings.Contains(got, "submodules are not seeded: vendor/lib") || strings.Contains(got, "read-only") {
+		t.Fatalf("NoteSubmodules says %q, want vendor/lib named as not seeded", got)
+	}
+	if err := MakeBundle(context.Background(), dir, SeedSource{branch: "main"}, filepath.Join(t.TempDir(), "b")); err != nil {
+		t.Error(err)
 	}
 }
 

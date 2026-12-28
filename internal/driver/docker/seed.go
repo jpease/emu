@@ -118,7 +118,7 @@ func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedS
 		}
 	}()
 	sys.Info("seeding %s from %s (%s)", ws, repo, src)
-	repopkg.NoteSeedLimits(ctx, repo, src)
+	repopkg.NoteSubmodules(ctx, repo, src, false)
 	bundle := seed + "/seed.bundle"
 	if err := repopkg.MakeBundle(ctx, repo, src, bundle); err != nil {
 		return err

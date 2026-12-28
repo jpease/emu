@@ -223,14 +223,31 @@ The listing leaves out the git config and hooks of submodules, attributes in `.g
 
 ### Submodules and Git LFS
 
-A session clones commits and their tags only.
-
-- **Submodule contents** do not arrive. The clone holds the gitlinks, the directories are empty, and a session has no
-  route to fetch them. `emu run` prints a note naming them.
+- **Submodules** arrive at the commit your repo records, with their history, when your repo has a copy of that commit.
+  See [Submodules in a session](#submodules-in-a-session).
 - **Git LFS files** have their content when your repo has their objects. An object your repo lacks stays a pointer, and
   emu prints a note with the count. The session never fetches or pushes LFS objects, and its commits carry pointers. `emu import` copies the objects the
   imported commits add back into your repo, checked against their pointers. See
   [Git LFS in a session](workspaces.md#git-lfs-in-a-session).
+
+### Submodules in a session
+
+emu takes each submodule from your own copy of it: the checked-out one, or the one git keeps under `.git/modules`. It
+sends the recorded commit and its history. emu does this for the seeded branch, and for the policy `base`.
+
+- **Read-only.** The files have no write permission. `emu import` does not bring back a commit or change made in a
+  submodule. `emu run` prints a note that says so.
+- **No remote.** The session cannot fetch or push one. `git submodule update` works for the commits emu sent.
+- **Left out.** A submodule is an empty directory, and a note names it, when your repo has no copy at the recorded
+  commit. Run `git submodule update --init`, then `emu run --fresh`. The submodules of a submodule are always left out.
+- **Shallow.** A shallow copy arrives with the history it has.
+- **Git LFS** files in a submodule are pointers.
+- **`emu sync`** sends the commits the synced branch records. It leaves the work tree alone, so the agent runs
+  `git submodule update` after it merges.
+- **Verify.** The runs of `emu import`, `emu verify` and `emu-verify` have the submodules your checked-out branch and
+  the `base` record. One that the verified commit points elsewhere is an empty directory.
+- **Unimported work.** An untouched submodule does not count. One with a change, an untracked file or a commit of the
+  session counts as a [nested repository](workspaces.md#unimported-work).
 
 ### Native npm addons
 

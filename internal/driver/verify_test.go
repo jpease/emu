@@ -512,3 +512,27 @@ func TestRunVerifyBundlesFromTheThrowawayRepo(t *testing.T) {
 		t.Errorf("the host repo names %q after the run", refs)
 	}
 }
+
+// The run has the submodules the host has at the commits its HEAD records, as a session's clone does. One that the
+// verified commit points elsewhere is an empty directory.
+func TestRunVerifyHasSubmodules(t *testing.T) {
+	lib, host := t.TempDir(), t.TempDir()
+	gitIn(t, lib, "init", "-q", "-b", "main")
+	commitBlob(t, lib, "lib.txt", 10)
+	gitIn(t, host, "init", "-q", "-b", "main")
+	for _, name := range []string{"kept", "moved"} {
+		gitIn(t, host, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "--name", name, lib, "deps/"+name)
+	}
+	gitIn(t, host, "commit", "-q", "-m", "submodules")
+	gitIn(t, host, "checkout", "-q", "-b", "work")
+	gitIn(t, host, "update-index", "--cacheinfo", "160000,"+gitIn(t, host, "rev-parse", "HEAD~0^{tree}")+",deps/moved")
+	gitIn(t, host, "commit", "-q", "-m", "feat")
+	commit := gitIn(t, host, "rev-parse", "HEAD")
+	gitIn(t, host, "checkout", "-q", "main")
+	gitIn(t, host, "update-ref", "refs/agent/s/feat", commit)
+	job := importer.VerifyJob{Repo: host, Slug: repo.SlugFor(host), Ref: "refs/agent/s/feat", Branch: "feat", Commit: commit,
+		Command: `echo "kept=$(ls deps/kept) moved=$(ls -A deps/moved) status=$(git status --porcelain)"`}
+	if r := localVerify(t, job); !r.Executed() || r.Exit != 0 || !strings.Contains(r.Output, "kept=lib.txt moved= status=\n") {
+		t.Errorf("%+v", r)
+	}
+}

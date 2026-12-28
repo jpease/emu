@@ -515,7 +515,7 @@ func (d *Driver) queueSeed(ctx context.Context, w wsDir, s driver.SeedSpec) erro
 		return err
 	}
 	sys.Info("seeding %s from %s (%s) at the session's start", filepath.Base(string(w)), root, src)
-	repo.NoteSeedLimits(ctx, root, src)
+	repo.NoteSubmodules(ctx, root, src, false)
 	repo.StageLFS(ctx, root, src, w.pending(lfsTar), filepath.Base(string(w)))
 	tmp := w.pending(seedBundle + ".tmp")
 	if err := repo.MakeBundle(ctx, root, src, tmp); err != nil {
@@ -594,6 +594,7 @@ func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, 
 		_ = os.Remove(tmp)
 		return sys.InterruptOr(ctx, err)
 	}
+	repo.NoteSubmodules(ctx, root.String(), src, true)
 	// The objects are in place before the bundle that names them, whose presence queues the sync.
 	repo.StageLFS(ctx, root.String(), src, syncLFS(w.pending(name)), idle.Slug.String())
 	spec := w.pending(strings.TrimSuffix(name, syncSuffix) + ".refspec")
