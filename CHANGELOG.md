@@ -13,10 +13,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - The repo policy key `llm_registry` lets `llm` sessions and tasks install packages through emu's read-only registry
   proxy, with no GitHub. It is off by default: the package names a session asks for reach the upstream registries, and a
   Go module path can reach a server its author runs (#474).
-- `emu ls` and `task_info` show how much of each limit is in use: `machine_cap`, the VM slots, `linux_vm_mem` and free
-  disk. `emu ls` also names each holder (#441).
+- `emu ls` and `task_info` show how much of each limit is in use: `machine_cap`, the VM slots, `vm_mem` or
+  `container_mem`, and free disk. `emu ls` also names each holder (#441).
 - A VM start is refused while macOS reports critical memory pressure; `emu run --wait` queues it. emu warns when
-  `linux_vm_mem` is above the host's memory (#437).
+  `vm_mem` is above the host's memory (#437).
+- On a Linux host, session and verify containers share a memory budget: the Docker engine's memory minus 2 GiB. A
+  session over it is refused naming the holders, or queued with `--wait` (#439).
+- A `[credential]` table with `kind = "git"` lets a repo's `dev` sessions clone and fetch the private repositories it
+  lists, without holding the token. Pushes are refused (#472).
+- The first `emu run` at a terminal offers to copy your own instructions, skills, commands and agents into sessions
+  (`home_seed`) (#457).
 - The policy key `task_verify_retries` sends a failed verify back to the task's agent, up to that many times. The
   default is 0. `emu import` prints the command that does the same for your own session (#469).
 - `emu verify --suggest` proposes a `verify` line from the `check` or `test` recipe of the repo's justfile. It writes
@@ -51,6 +57,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - On a Linux host, `emu land` still refuses, and now prints the merge command with hooks off for you to run (#446).
 - At the end of a session `emu run` asks one question, `Review and land now?`. A yes imports the work, prints the diff
   and opens the confirmation window. `emu land --import` does the same later (#452).
+- **Breaking:** `vm_mem` replaces `linux_vm_mem` and caps the memory of all macOS, Linux and proxy VMs together. A
+  policy that sets `linux_vm_mem` is refused until you rename the key. The field in `emu ls --json` and `task_info` has
+  the new name too (#433).
+- `emu task start` takes the task's machine slot, session slot and memory in one step. When any is full it is refused,
+  or queued with `--wait`, and a schedule's tick skips (#432).
 - `machine_cap` counts only tasks and schedule ticks. Open VM sessions no longer refuse a task or skip a tick (#434).
 - A session starts only when the disk has 4 GiB above `min_free` for each live session and for itself (#440).
 - A new workspace's clone commits as `agent <agent@localhost>`, so imported commits carry that author. Set
@@ -94,8 +105,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - `emu run` no longer says a session sees an old clone after you land that workspace's own work with `emu land` (#449).
 - A resumed `emu run` notes uncommitted host changes, which are not in the session (#450).
-- `emu doctor --task` says task sessions over the Linux VM memory cap are refused, as they are (#430). Its memory check
-  counts `docker_mem` for repos with `docker = true`, and rounds each session's memory up to whole GiB (#431).
+- `emu doctor --task`'s memory check says what happens to tasks over the memory cap (#430). It counts `docker_mem` for
+  repos with `docker = true`, and rounds each session's memory up to whole GiB (#431).
+- Sessions get the host's `COLORTERM` when it is `truecolor` or `24bit`, so tools show true colour (#459).
+- `home_seed` can place `CLAUDE.md`, `AGENTS.md` or `GEMINI.md` in a repo whose HOME an earlier container session used
+  (#457).
 - The Linux VM pages no longer suggest that `idle_timeout` ends an interactive session (#429).
 - npm packages without a prebuilt binary compile in Linux sessions and in the import's verify run. The image now has
   Node's headers (#464).
