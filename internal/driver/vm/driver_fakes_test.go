@@ -18,6 +18,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/homewatch"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -308,6 +309,8 @@ func newRig(t *testing.T) *rig {
 		builtinHomeTar:                                               "tar home",
 		macLayout.mcpFileCommand(macLayout.geminiMCP):                "install gemini mcp",
 		macLayout.mcpFileCommand(macLayout.ompMCP):                   "install omp mcp",
+		macLayout.watchedCommand(homewatch.Home):                     "list home",
+		macLayout.watchedCommand(homewatch.Clone):                    "list clone",
 		macLayout.verifySelfCheck(nil):                               "self-check verify",
 		macLayout.verifySelfCheck(verifyTestHosts):                   "self-check verify hosts",
 		macLayout.verifyWorkCommand():                                "make work",

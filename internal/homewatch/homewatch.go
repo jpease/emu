@@ -1,8 +1,8 @@
 // Package homewatch tells the owner, at each session start, which files that a tool or git loads changed in a repo's
-// HOME and clone since the last session start: both persist, so whatever a session wrote there (a shell startup file, a
-// CLI's hooks or MCP servers, ~/.gitconfig, a git hook) is loaded by the next one. The host keeps a manifest of names,
-// sizes and hashes per tree, slug and route. The manifest is built from agent-written data, so it is only ever printed, never used to
-// decide anything.
+// HOME and clone since the last session's tool started: both persist, so whatever a session wrote there (a shell
+// startup file, a CLI's hooks or MCP servers, ~/.gitconfig, a git hook) is loaded by the next one. The host keeps a
+// manifest of names, sizes and hashes per tree, slug and route. The manifest is built from agent-written data, so it is
+// only ever printed, never used to decide anything.
 package homewatch
 
 import (
@@ -102,6 +102,8 @@ const (
 	unlistedKey = "!unlisted "
 	// depthKey holds the MaxDepth of a stored manifest. One without it was walked to oldDepth levels only.
 	depthKey = "!depth"
+	// heldKey marks a stored manifest the tree could not be compared with yet, which Record leaves alone.
+	heldKey  = "!held"
 	oldDepth = 3
 )
 
@@ -422,18 +424,25 @@ func Changed(prev, now Manifest, seeded []string) []string {
 	return out
 }
 
-// Unchecked says that the tree could not be read for its manifest, because of err. A session can bring that about, so it
-// reads as a change at every start until the reading succeeds; the stored manifest stays for that comparison. name is the
-// workspace the tree belongs to.
-func (t *Tree) Unchecked(out io.Writer, name repo.WorkspaceName, err error) {
-	sys.Say(out, sys.WarnLine, "%v", err)
+// Unchecked says that the tree could not be read for its manifest, and why. A session can bring that about, so
+// it reads as a change at every start until the reading succeeds; route kind's manifest in file stays for that
+// comparison. name is the workspace the tree belongs to.
+func (t *Tree) Unchecked(out io.Writer, file, kind string, name repo.WorkspaceName, why error) error {
+	sys.Say(out, sys.WarnLine, "%v", why)
 	sys.Say(out, sys.NoteLine, "%s: %s\n%s", t.name, t.uncheck, sys.TryLine(t.reset+name.Flag()))
+	all, err := read(file)
+	if err != nil || all[kind] == nil || all[kind][heldKey] != "" {
+		return err
+	}
+	all[kind][heldKey] = "h"
+	return write(file, all)
 }
 
 // Report prints one line for each watched file in the tree that changed since the last session start on route kind, and
-// one for each watched root the walk did not cover, then records now as that route's manifest in file (mode 0600). It
-// never refuses: failures come back for the caller to warn about. It matches the manifest's paths folding case for
-// every route: a case-sensitive one holds only the watched spellings, which folding leaves matching as before.
+// one for each watched root the walk did not cover, then records now as that route's manifest in file (mode 0600),
+// which stands until Record replaces it. It never refuses: failures come back for the caller to warn about. It matches
+// the manifest's paths folding case for every route: a case-sensitive one holds only the watched spellings, which
+// folding leaves matching as before.
 func (t *Tree) Report(out io.Writer, file, kind string, now Manifest, seeded []string) error {
 	all, err := read(file)
 	if err != nil {
@@ -441,6 +450,37 @@ func (t *Tree) Report(out io.Writer, file, kind string, now Manifest, seeded []s
 	}
 	t.printCuts(out, now)
 	t.printChanges(out, all[kind], now, seeded)
+	return record(file, all, kind, now)
+}
+
+// Record stores now as route kind's manifest in file, for the next Report to compare with. A session start calls it
+// once emu, the image and the seed have written what they write to the tree, before its tool runs: what differs later is
+// the session's. A manifest this start could not compare with (Unchecked) stays.
+func Record(file, kind string, now Manifest) error {
+	all, err := read(file)
+	if err != nil || all[kind][heldKey] != "" {
+		return err
+	}
+	return record(file, all, kind, now)
+}
+
+// Adopt puts into route kind's manifest in file what emu changed in the tree between two sessions, which held before
+// ahead of that and after since. A path the last session's tool had changed already stays for the next Report to name.
+func Adopt(file, kind string, before, after Manifest) error {
+	all, err := read(file)
+	if err != nil || all[kind] == nil {
+		return err
+	}
+	prev := all[kind]
+	for p, v := range after {
+		if v != before[p] && prev[p] == before[p] {
+			prev[p] = v
+		}
+	}
+	return write(file, all)
+}
+
+func record(file string, all map[string]Manifest, kind string, now Manifest) error {
 	now[depthKey] = strconv.Itoa(MaxDepth)
 	all[kind] = now
 	return write(file, all)

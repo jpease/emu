@@ -86,6 +86,8 @@ func TestSessionOrder(t *testing.T) {
 		"ssh receive seed",
 		"ssh seed",
 		"ssh receive env",
+		"ssh list home",
+		"ssh list clone",
 		"start ssh tool",
 		"signal tunnel TERM",
 	}, exportEvents, stopEvents, []string{"remove " + filepath.Base(r.clonePath(4242))})

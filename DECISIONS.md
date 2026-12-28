@@ -32,7 +32,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
@@ -2998,6 +2998,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   runs are not listed; the first start after the depth change only counts the files below 3 levels.
 - **Amended (D-722):** the clone's use is recorded and warned of too, and its git config and hooks are listed. The HOME's
   use is noted once the workspace is seeded, so that one warning covers both.
+- **Amended (D-759):** the manifest is taken twice at a start: to compare, and again just before the tool runs.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -11029,13 +11030,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   session ran in the next `dev` session without a word.
 - **Consequence:**
   - The container route starts a second listing helper, beside the first.
-  - A new clone on a VM route is recorded as empty, since the guest makes it later. So its second session names
-    `.git/config` once.
   - Submodules' config and hooks, `.git/info/attributes` and build output are covered by the warning alone.
 - **Rejected:**
   - One record for all routes: `--fresh` drops the clone of one route, and the other's would lose its warning.
   - Naming `emu clean --home` when only the clone was used: it would delete logins for nothing.
   - Listing build output: every session changes it.
+- **Amended (D-759):** a new clone on a VM route is listed in the guest, so its second session no longer names
+  `.git/config`.
 
 ### A repo can have named workspaces beside its own, each with a slug of its own (#454) {#D-725}
 
@@ -11432,3 +11433,24 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Downloading the release: it needs a way to verify the download, and the clone and the tarball differ.
   - Asking before the provisioning: `emu upgrade` was the request, and the run says how long it takes.
+
+### The manifest of HOME and the clone is taken after emu's own writes, just before the tool runs {#D-759}
+
+- **Decision (implementer; D-101 and D-722 amended):** each start compares HOME and the clone with the manifest before it
+  writes to them. Once emu, the image and the seed have written, it takes the manifest again, and the next start
+  compares with that one.
+  - The container route lists HOME with a helper that runs the image's entrypoint first, since the entrypoint writes a
+    block into each tool's context file.
+  - A VM route reads a tar of the watched paths from the guest over the admin's login (`wsscript.WatchTarScript`). A
+    Linux guest runs one empty container of the session's image before that, for its entrypoint.
+  - The VM routes compare once a killed session's clone has been exported. Before that, the store still holds the HOME
+    that session began with, and its changes would become part of the new manifest unseen.
+  - A manifest that could not be compared stays until a comparison succeeds.
+  - `emu sync` on the container route lists the clone before and after, and adopts what the sync changed.
+- **Reason:** the manifest held neither the image's files nor emu's own, so the second session named seven files or more
+  that nobody had changed, and the owner learned to skip the list.
+- **Consequence:** a start runs one or two more short containers, or two more calls to the guest. If the second listing
+  fails, emu warns, and the next start may name files emu wrote.
+- **Rejected:**
+  - Leaving emu's files out by name: a session's change to `~/.bashrc` or `CLAUDE.md` would go unseen.
+  - Taking it at the session's end: the tool's changes would be part of it.

@@ -395,6 +395,7 @@ type session struct {
 	push guest
 	// refreshed is the refreshRecords of the clone: what this start's context and home_seed refreshes put into it.
 	refreshed map[string][]string
+	configs   []watchedTree // the guest's watched files as the tool finds them (listWatched)
 	tunnel    proc
 	// tunnelStderr is a window's tunnel ssh stderr (openTunnel): it holds back the closing line a guest shut down
 	// from inside leaves, and watchEgress releases that line when the tunnel is lost while the VM runs.
@@ -536,6 +537,7 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 	if err := sys.InSpan(ctx, "recover.leftovers", func(ctx context.Context) error { return d.recoverLeftovers(ctx, p) }); err != nil {
 		return 0, err
 	}
+	_ = sys.InSpan(ctx, "changes", func(context.Context) error { d.noteChanges(d.ws(p.slug), p.slug); return nil })
 	// Every clone of the slug is recovered, deleted or refused by now: the records of the earlier clones say nothing
 	// about the one this session makes, which may take the same name.
 	if err := d.ws(p.slug).begin(); err != nil {
@@ -633,6 +635,7 @@ func (s *session) start(ctx context.Context) error {
 	if err := s.w.started(filepath.Base(s.clone), s.refreshed); err != nil {
 		return fmt.Errorf("record the started clone: %w", err)
 	}
+	s.recordWatched()
 	if err := writeReach(s.clone, reach{Host: s.g.host, Socket: s.sock}); err != nil {
 		sys.Warn("emu diff cannot read this session: %v", err)
 	}
@@ -1138,7 +1141,8 @@ func (s *session) selfCheck(ctx context.Context) error {
 // closed before this returns, so before the tool or any of the agent's processes. And the root installs, which touch
 // neither HOME nor the clone, run in a lane of their own over the admin's login while the clone and HOME are being
 // filled over the agent's. Each step keeps its span, its ssh call, its login and its failure message; the first
-// failure ends the other lane and is the one returned.
+// failure ends the other lane and is the one returned. Once both lanes are done, the watched files are listed
+// (listWatched).
 func (s *session) workspaceIn(ctx context.Context) error {
 	mux, err := newSSHMux(s.d.c)
 	if err != nil {
@@ -1158,7 +1162,10 @@ func (s *session) workspaceIn(ctx context.Context) error {
 	}()
 	first.set(s.fillGuest(ctx), cancel)
 	<-installed
-	return first.err
+	if first.err != nil {
+		return first.err
+	}
+	return sys.InSpan(ctx, "watched", s.listWatched)
 }
 
 // pushStep is one named step of workspaceIn.

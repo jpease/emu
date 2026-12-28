@@ -171,8 +171,8 @@ text or `--yolo` was ever used. Opening with `dev` a HOME that saw an `llm` sess
 
 At each session start emu lists, one line each, the shell, git and CLI config files in HOME that changed since the last
 session start, leaving out what `home_seed` placed. It compares names, sizes and hashes with a manifest the host keeps.
-A network-less helper takes the manifest on the container route; on the VM routes it is read from `home.tar`. The
-listing is agent-written data and is only printed.
+emu takes the manifest just before a session's tool starts, so files the image or emu wrote are not listed, and what the
+tool changes is, from the first session on. The listing is agent-written data and is only printed.
 
 How far the listing reaches:
 
