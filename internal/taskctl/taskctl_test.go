@@ -165,6 +165,11 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
 			return emu.CheckTaskIssues(context.Background(), f.c, p, root, issues, visGH{f})
 		},
+		Capacity: func(p *policy.Policy, root repo.Path) emu.CapacityTotals {
+			free := func() (sys.Size, error) { return 100 * sys.GiB, nil }
+			d, _ := emu.ReadCapacity(f.c, p, root.String(), true, []sys.DiskProbe{{Where: "vm_dir", Free: free}})
+			return d.CapacityTotals
+		},
 		SessionImages: func() error { return nil },
 		Relay:         func(_ io.Writer, f func()) error { f(); return nil },
 		Sleep:         time.Sleep,

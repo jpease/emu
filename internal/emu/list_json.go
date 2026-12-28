@@ -25,6 +25,7 @@ type ListDoc struct {
 	OtherVolumes []string       `json:"other_volumes"` // emu volumes (container route) and paths (macOS VM route) that belong to no workspace
 	Containers   []ContainerDoc `json:"containers"`    // running emu containers; empty when Docker is not running
 	Sessions     []SessionDoc   `json:"sessions"`      // live sessions that are no container: the macOS VMs
+	Capacity     *CapacityDoc   `json:"capacity"`      // the use of each limit now; null when the policy cannot be read
 	Complete     bool           `json:"complete"`
 	Notes        []string       `json:"notes"`
 }
@@ -200,13 +201,26 @@ func listJSON(c *config.Config, inv workspace.Inventory) error {
 	inv.Notes = append(inv.Notes, notes...)
 	branches, bnotes := workspaceBranches(c, inv.WS)
 	inv.Notes = append(inv.Notes, bnotes...)
+	capacity, cnotes := listCapacity(c)
+	inv.Notes = append(inv.Notes, cnotes...)
 	doc := buildListDoc(inv, states, images, containers, sessions)
+	doc.Capacity = capacity
 	for i, bs := range branches {
 		if bs != nil {
 			doc.Workspaces[i].Branches = bs
 		}
 	}
 	return sys.WriteJSON(os.Stdout, doc)
+}
+
+// listCapacity is Capacity under the global policy, nil when that cannot be read.
+func listCapacity(c *config.Config) (*CapacityDoc, []string) {
+	p, err := policy.Load(c)
+	if err != nil {
+		return nil, []string{fmt.Sprintf("capacity not read: %v", err)}
+	}
+	d, notes := Capacity(c, p, "")
+	return &d, notes
 }
 
 // workspaceBranches is where each branch imported from each workspace of ws stands, parallel to ws: nil for a

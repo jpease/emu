@@ -204,6 +204,11 @@ func List(c *config.Config, asJSON bool) error {
 	sessions, notes := vmSessions(context.Background(), Drivers(c), inv.WS)
 	printNotes(notes)
 	fmt.Print(sessionsText(sessions))
+	capacity, notes := listCapacity(c)
+	printNotes(notes)
+	if capacity != nil {
+		fmt.Print(capacityText(*capacity))
+	}
 	return nil
 }
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -127,6 +128,48 @@ func (p *slotPool) held(hostState string) ([]string, error) {
 	return held, nil
 }
 
+// PoolUse is one pool of VM slots on the host and who holds them, over every emu instance.
+type PoolUse struct {
+	Slots   int
+	Holders []SlotHolder
+}
+
+// SlotHolder is a held VM slot: what its holder wrote, and its VM's memory in GiB, 0 when the holder wrote none (yet).
+type SlotHolder struct {
+	Text   string
+	MemGiB uint64
+}
+
+// SlotUse is the use of the three VM slot pools. The Linux and the proxy VMs share linux_vm_mem (memPools).
+type SlotUse struct{ MacOS, Linux, Proxy PoolUse }
+
+// ReadSlotUse reads who holds the host's VM slots, for emu ls and task_info. It takes no slot, creates no file and
+// probes with shared locks (machinecap.Held), where held takes each free slot for a moment. hostState is
+// config.HostStateDir.
+func ReadSlotUse(hostState string) (SlotUse, error) {
+	var u SlotUse
+	for _, p := range []struct {
+		pool *slotPool
+		use  *PoolUse
+	}{{&macSlots, &u.MacOS}, {&linuxSlots, &u.Linux}, {&proxySlots, &u.Proxy}} {
+		held, err := machinecap.Held(p.pool.dir(hostState))
+		if err != nil {
+			return SlotUse{}, err
+		}
+		p.use.Slots = p.pool.count
+		for _, h := range held {
+			mem, _ := memOf(h)
+			p.use.Holders = append(p.use.Holders, SlotHolder{Text: h, MemGiB: mem})
+		}
+	}
+	return u, nil
+}
+
+// sizedHolder is a holder line's purpose with its VM's memory, as memOf reads it.
+func sizedHolder(purpose string, memGB uint64) string {
+	return fmt.Sprintf("%s, %d GiB", purpose, memGB)
+}
+
 // take takes a slot without waiting, or refuses and names the holders.
 func (p *slotPool) take(hostState, purpose string) (slot, error) {
 	s, holders, err := p.try(hostState, purpose)
@@ -146,7 +189,7 @@ type memCap struct {
 	proxy, reserve uint64
 }
 
-// memMark is how a Linux slot's holder line records the memory its VM gets (memCap).
+// memMark is how a slot's holder line records the memory its VM gets (sizedHolder).
 var memMark = regexp.MustCompile(`, ([0-9]+) GiB(?:,|$)`)
 
 // memOf is the GiB a holder line records; ok is false for a line without it (a holder still writing it).
@@ -198,7 +241,7 @@ func (c memCap) full(used uint64, holders []string) string {
 // tryMem is try for a pool with a memory cap: a free slot whose holder line records mem GiB, held only while every
 // held slot's VM of the capped pools (memPools) and this one fit under the cap. full is why none was taken ("" when one was).
 func (p *slotPool) tryMem(hostState, purpose string, c memCap) (slot, string, error) {
-	s, holders, err := p.try(hostState, fmt.Sprintf("%s, %d GiB", purpose, c.mine))
+	s, holders, err := p.try(hostState, sizedHolder(purpose, c.mine))
 	if err != nil || holders != nil {
 		if holders != nil {
 			return slot{}, p.busy(holders), nil

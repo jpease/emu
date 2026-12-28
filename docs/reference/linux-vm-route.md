@@ -210,6 +210,8 @@ running Linux VM, its own included, fits under the global `linux_vm_mem` (a size
 memory). Beyond either, it is refused, naming the holders, or with `--wait` queued. `linux_vm_mem` must be at least `mem`
 plus the proxy VM's 2 GB; a larger VM is refused at once, never queued.
 
+`emu ls` shows the slots and memory in use, and each holder ([Capacity](workspaces.md#capacity)).
+
 When `linux_vm_mem` is above the host's memory, it no longer protects the host. `emu vm doctor` and each start of a
 Linux VM session then warn, naming both sizes, and go on.
 

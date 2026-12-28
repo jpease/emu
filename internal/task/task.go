@@ -87,14 +87,13 @@ type Host struct {
 	// RouteDefaults is the defaults of the route a session of the repo at root runs on (its memory cap when the
 	// policy sets none), for what task_info reports; nil reports the policy's values alone.
 	RouteDefaults func(root repo.Path) driver.Defaults
+	// Capacity is the use of each limit now, with the min_free of the repo at root (emu.Capacity), for what task_info
+	// reports. It takes no slot.
+	Capacity func(p *policy.Policy, root repo.Path) emu.CapacityTotals
 	// ReadIssue is issue n of the issues_repo in p for root, as the lead agent's issue_read returns it
 	// (emu.LeadIssue, D-558): refused unless an owner, member or collaborator wrote every part of it.
 	ReadIssue func(p *policy.Policy, root string, n int) (string, error)
 }
-
-// SlotsInUse is how many slots of the machine cap task sessions and schedule ticks hold now (machinecap.InUse). It
-// takes no slot.
-func (h Host) SlotsInUse() (int, error) { return machinecap.InUse(h.C.HostStateDir) }
 
 // StdHost is this process's host.
 func StdHost(c *config.Config) (Host, error) {
@@ -139,6 +138,10 @@ func StdHost(c *config.Config) (Host, error) {
 				return d.Defaults()
 			}
 			return driver.Defaults{}
+		},
+		Capacity: func(p *policy.Policy, root repo.Path) emu.CapacityTotals {
+			d, _ := emu.Capacity(c, p, root.String())
+			return d.CapacityTotals
 		},
 	}, nil
 }

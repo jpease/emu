@@ -503,14 +503,14 @@ VM counts was not isolated [#62].
 - **Slots** are `$EMU_HOST_STATE/vm/slots/{0,1}` (default `~/.local/state/emu-host-shared`), each taken with a
   non-blocking `flock`. Every emu instance (`EMU_INSTANCE`) shares them, since the limit and the slots' MACs are the
   host's (D-189).
-  The holder writes its slug, purpose (session, provision, recovery), pid and, for a named instance, the instance into
-  the file for messages. `emu run` passes the descriptor to `emu-vm`, so a slot stays taken until the VM process
-  exits, not just until `emu run` does. Without this, a new session could start while a killed one is still shutting
-  down, and fail with Code=6.
+  The holder writes its slug, purpose (session, provision, recovery), the VM's memory, pid and, for a named instance,
+  the instance into the file, for messages and `emu ls` (D-603). `emu run` passes the descriptor to `emu-vm`, so a slot
+  stays taken until the VM process exits, not just until `emu run` does. Without this, a new session could start while a
+  killed one is still shutting down, and fail with Code=6.
 - **A third session** is refused or queued with a clear message (owner decision 6). There is no fallback to another
   route. The default is to refuse and name the holders:
   ```
-  error: both macOS VM slots are in use (app-1a2b3c session, pid 4242; emu-4d5e6f session, pid 4311);
+  error: both macOS VM slots are in use (app-1a2b3c session, 16 GiB, pid 4242; emu-4d5e6f session, 16 GiB, pid 4311);
   run again when one ends, or add --wait to queue
   ```
   `--wait` blocks on the slot locks in order and prints the same line once.

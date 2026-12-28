@@ -6,12 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -61,6 +63,33 @@ func TestLinuxMemoryCap(t *testing.T) {
 	defer b.release()
 	if n, ok := memOf(strings.Join(func() []string { h, _ := linuxSlots.held(host); return h }(), "|")); !ok || n != 4 {
 		t.Errorf("holder lines do not record the VM's memory: %d %v", n, ok)
+	}
+}
+
+// ReadSlotUse names every held VM slot of the three pools with its memory, takes none and creates nothing.
+func TestReadSlotUse(t *testing.T) {
+	host := t.TempDir()
+	if u, err := ReadSlotUse(host); err != nil || len(u.MacOS.Holders)+len(u.Linux.Holders)+len(u.Proxy.Holders) != 0 ||
+		u.MacOS.Slots != proxy.MacVMSlots || u.Linux.Slots != proxy.LinuxVMSlots {
+		t.Fatalf("an empty host: %+v, %v", u, err)
+	}
+	if exists(filepath.Join(host, "vm")) {
+		t.Error("reading made the slot directories")
+	}
+	d := &Driver{plat: &macOS}
+	testinstance.HoldSlot(t, host, "vm/slots", "1", d.holder("app session", vmSize{memGB: 16})+", pid 1")
+	testinstance.HoldSlot(t, host, "vm/linux-slots", "0", sizedHolder("web session", 6)+", pid 2, instance it")
+	testinstance.HoldSlot(t, host, "vm/proxy-slots", "0", "")
+	u, err := ReadSlotUse(host)
+	if err != nil || !slices.Equal(u.MacOS.Holders, []SlotHolder{{"app session, 16 GiB, pid 1", 16}}) ||
+		!slices.Equal(u.Linux.Holders, []SlotHolder{{"web session, 6 GiB, pid 2, instance it", 6}}) ||
+		!slices.Equal(u.Proxy.Holders, []SlotHolder{{}}) {
+		t.Errorf("use %+v, %v", u, err)
+	}
+	if s, err := linuxSlots.take(host, "next session"); err != nil || s.n != 1 {
+		t.Errorf("a start after the reading: slot %d, %v; want the first free one", s.n, err)
+	} else {
+		s.release()
 	}
 }
 

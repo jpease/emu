@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,7 +38,8 @@ func TestTakeRefusesBeyondTheCap(t *testing.T) {
 	b.Release()
 }
 
-// Only tasks and ticks count (D-600): VM slots held beside them, macOS or Linux, neither refuse a Take nor show in InUse.
+// Only tasks and ticks count (D-600): VM slots held beside them, macOS or Linux, neither refuse a Take nor show in
+// Holders.
 func TestVMSlotsDoNotCount(t *testing.T) {
 	state := t.TempDir()
 	testinstance.HoldSlot(t, state, "vm/slots", "0", "emu-vvvvvv session, pid 9")
@@ -46,8 +48,8 @@ func TestVMSlotsDoNotCount(t *testing.T) {
 	defer a.Release()
 	b := mustTake(t, state, 2, "emu-bbbbbb schedule nightly")
 	defer b.Release()
-	if n, err := InUse(state); err != nil || n != 2 {
-		t.Errorf("a task, a tick and two VMs: %d in use, %v; want 2", n, err)
+	if h, err := Holders(state); err != nil || !slices.Equal(h, []string{"emu-aaaaaa task a", "emu-bbbbbb schedule nightly"}) {
+		t.Errorf("a task, a tick and two VMs: held by %q, %v; want the task and the tick", h, err)
 	}
 }
 
@@ -134,28 +136,29 @@ func TestAdopt(t *testing.T) {
 	s.Release()
 }
 
-// InUse counts the slots held now, holds nothing afterwards, and reads an empty state as none in use.
-func TestInUseCountsHoldersAndTakesNothing(t *testing.T) {
+// Holders names the slots held now, holds nothing afterwards, and reads an empty state as none in use, creating nothing.
+func TestHoldersTakesNothing(t *testing.T) {
 	state := t.TempDir()
-	if n, err := InUse(state); err != nil || n != 0 {
-		t.Fatalf("no slots dir: %d, %v; want 0", n, err)
+	count := func(when string, want int) {
+		t.Helper()
+		if h, err := Holders(state); err != nil || len(h) != want {
+			t.Fatalf("%s: %q, %v; want %d", when, h, err, want)
+		}
+	}
+	count("no slots dir", 0)
+	if _, err := os.Stat(slotsDir(state)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("reading made the slots directory: %v", err)
 	}
 	a := mustTake(t, state, 3, "emu-aaaaaa task a")
 	b := mustTake(t, state, 3, "emu-bbbbbb task b")
 	b.Release()
-	if n, err := InUse(state); err != nil || n != 1 {
-		t.Fatalf("one held slot and one released: %d, %v; want 1", n, err)
-	}
+	count("one held slot and one released", 1)
 	// The probe left every free slot free: two more takes fit beside a under a cap of 3.
 	c := mustTake(t, state, 3, "emu-cccccc task c")
 	d := mustTake(t, state, 3, "emu-dddddd task d")
-	if n, err := InUse(state); err != nil || n != 3 {
-		t.Fatalf("three held slots: %d, %v; want 3", n, err)
-	}
+	count("three held slots", 3)
 	for _, s := range []Slot{a, c, d} {
 		s.Release()
 	}
-	if n, err := InUse(state); err != nil || n != 0 {
-		t.Fatalf("after every release: %d, %v; want 0", n, err)
-	}
+	count("after every release", 0)
 }

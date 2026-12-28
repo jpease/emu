@@ -89,7 +89,7 @@ func exists(p string) bool {
 // takeMacSlot takes a macOS slot for a golden command or the doctor, and records it (noteSlot). It refuses while the
 // host's memory pressure is critical (admit).
 func (e *env) takeMacSlot(purpose string) (slot, error) {
-	s, err := macSlots.take(e.c.HostStateDir, purpose)
+	s, err := macSlots.take(e.c.HostStateDir, sizedHolder(purpose, e.size.memGB))
 	if err != nil {
 		return s, err
 	}

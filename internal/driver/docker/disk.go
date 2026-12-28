@@ -34,9 +34,7 @@ func tracedDisk(ctx context.Context, image string) sys.DiskProbe { return diskPr
 func diskProbe(ctx context.Context, image string, traced bool) sys.DiskProbe {
 	return sys.DiskProbe{Where: "Docker's disk", Free: func() (sys.Size, error) {
 		return probeWithFallback(
-			func() (string, error) {
-				return dockerOutputWithin(ctx, traced, diskExecTimeout, "exec", proxy.ProxyContainer(), "df", "-Pk", "/var/log/squid")
-			},
+			func() (string, error) { return proxyDf(ctx, traced) },
 			func() (string, error) {
 				if err := markReapable(); err != nil {
 					return "", err
@@ -51,6 +49,22 @@ func diskProbe(ctx context.Context, image string, traced bool) sys.DiskProbe {
 				return out, err
 			})
 	}}
+}
+
+// ProxyDisk is dockerDisk asked of the running proxy container alone, for a report: it starts no helper container.
+func ProxyDisk(ctx context.Context) sys.DiskProbe {
+	return sys.DiskProbe{Where: "Docker's disk", Free: func() (sys.Size, error) {
+		out, err := proxyDf(ctx, false)
+		if err != nil {
+			return 0, err
+		}
+		return parseDfAvail(out)
+	}}
+}
+
+// proxyDf is `df -Pk` of the proxy container's log volume.
+func proxyDf(ctx context.Context, traced bool) (string, error) {
+	return dockerOutputWithin(ctx, traced, diskExecTimeout, "exec", proxy.ProxyContainer(), "df", "-Pk", "/var/log/squid")
 }
 
 // probeWithFallback reads free space from primary, or from fallback when primary fails or prints something else.

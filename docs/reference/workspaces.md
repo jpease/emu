@@ -25,19 +25,12 @@ emu gc --older-than 30d               # list what would go; add --delete to remo
 
 `emu ls` prints one line per workspace: route, name (the slug), size (clone and HOME together), when a session or `emu import` last used it, the work deleting it would lose, and the repo it was seeded from. `emu run` and `emu import` record the repo and date in `~/.local/state/emu/workspaces/<slug>.json` (under `EMU_STATE`). A workspace not used since that record existed shows its creation date.
 
-Below the workspaces, `ls` lists the running emu containers (when Docker is running) and, under `running macOS VM sessions:`, each live VM session with its route, workspace and clone. A VM is live while its `emu-vm` holds the clone's lock.
-
-Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no workspace yet:
-
-```text
-$ emu ls
-no workspaces
-```
+Below the workspaces, `ls` lists the running emu containers (when Docker is running) and, under `running VM sessions:`, each live VM session with its route, workspace and clone. A VM is live while its `emu-vm` holds the clone's lock. Last comes the [capacity](#capacity) block.
 
 `emu ls --json` prints this shape:
 
 ```text
-{"workspaces": [{"route", "workspace", "size_bytes", "last_used", "unimported": {"commits", "dirty", "unknown", "nested"}, "repo"}], "images": [{"workspace", "image", "state"}], "other_volumes": [...], "containers": [{"name", "status"}], "sessions": [{"route", "workspace", "name"}], "complete", "notes": [...]}
+{"workspaces": [{"route", "workspace", "size_bytes", "last_used", "unimported": {"commits", "dirty", "unknown", "nested"}, "repo"}], "images": [{"workspace", "image", "state"}], "other_volumes": [...], "containers": [{"name", "status"}], "sessions": [{"route", "workspace", "name"}], "capacity": {...}, "complete", "notes": [...]}
 ```
 
 - `size_bytes` is `null` when not measured.
@@ -46,7 +39,8 @@ no workspaces
 - `unimported.nested` counts nested git repositories ([Unimported work](#unimported-work)).
 - `complete` is `false` when a backend could not be listed, and `notes` say which.
 - `containers` is `[]` without Docker.
-- `sessions` lists live non-container sessions: each running macOS VM (route `macos`), named after its clone (`VM <slug>-<pid>.bundle`).
+- `sessions` lists live non-container sessions: each running VM (route `macos` or `linux-vm`), named after its clone (`VM <slug>-<pid>.bundle`).
+- `capacity` is described [below](#capacity).
 
 Each workspace also carries:
 
@@ -88,6 +82,24 @@ Verify fields:
 A branch's `allowed_actions` follow [Review JSON](review.md#review-json-emu-review---json); `verify` is listed only when the policy sets a verify command. A task workspace's carry `--task NAME` (`review`, `verify`, `land`), and a branch with no imported ref lists `import` (`emu import --task NAME REPO`). A workspace that is neither the repo's own nor a task's lists none.
 
 `emu review --json` carries the same `"state"`, `"verify_result"` (the `verify` above), `"verify_base"` and `"verify_tail"` on each branch. Its text report has a `state:` line.
+
+### Capacity
+
+The `capacity:` block of `emu ls` shows how much of each limit is in use now, over every emu instance on the host. `held by:` then names each holder with its VM's memory. Reading it takes no slot.
+
+| Line, and field of `capacity` | What it counts | Fields |
+| --- | --- | --- |
+| `machine_cap` | Running tasks and schedule ticks ([Machine cap](delegated-tasks.md#machine-cap)). | `limit`, `in_use` |
+| `macos_vm_slots` | macOS VMs: sessions, verify runs, `emu vm open`, golden commands. | `limit`, `in_use` |
+| `linux_vm_slots` | Linux VMs: sessions, verify runs, builds. | `limit`, `in_use` |
+| `linux_vm_mem` | Memory of the Linux VMs and the proxy VMs, in GiB ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)). | `limit_gib`, `in_use_gib` |
+| `disk`, in JSON the list `disks` | Free space of each disk sessions write to, and the global `min_free`. A start needs [more than the floor](resource-limits.md#enforcement). | `name`, `free_bytes`, `min_free_bytes` |
+
+- `holders` is a list of `{"limit", "holder", "mem_gib"}`. `limit` is the field the holder counts against. `holder` is what it wrote into its slot: the workspace, what it does, its memory and its pid.
+- `mem_gib` is `null` for a task or tick, whose VM is a holder of its own, and for a VM that has not recorded its size yet. That VM is missing from `in_use_gib` too.
+- A proxy VM counts against `linux_vm_mem` alone.
+- On a Linux host sessions run in containers, so the three VM fields are `null` and their lines are left out. The disk is Docker's, read through emu's proxy container. While that one does not run, `free_bytes` is `null`.
+- A field that cannot be read is `null` too, and `notes` say why. `capacity` itself is `null` when the policy cannot be read.
 
 ## Unimported work
 

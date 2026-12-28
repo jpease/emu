@@ -632,8 +632,9 @@ Built (D-146): `emu host serve [repo]`. The owner runs it, or #269's launcher do
 - Every argument is a string the tool names. Anything else refuses the call before it does anything.
 - Results are JSON objects. Any that hold session text, and every refusal, carry `"untrusted": true`.
 - `task_info` (#246, D-557) takes no argument and returns what a task of the repo can run and reach, read from the
-  policy at each call: the default tool, `task_tools`, `machine_cap` with the units held now, `task_net`, `task_yolo`,
-  the caps, and whether `issues_repo`, `verify` and commit hooks are set. Names and settings only.
+  policy at each call: the default tool, `task_tools`, `machine_cap` with the units held now, the use of the other
+  limits (D-603), `task_net`, `task_yolo`, the caps, and whether `issues_repo`, `verify` and commit hooks are set. Names
+  and settings only.
 - `issue_read` (#251, D-558) returns one issue of the repo's `issues_repo` as a session stages it, marked untrusted,
   only when an owner, member or collaborator wrote every part of it (D-524), checked on every call. Issue text then
   reaches the lead agent, which can start tasks and request landings; landing stays behind the owner's confirmation

@@ -50,7 +50,8 @@ The session container has a read-only root filesystem, no added capabilities, an
 ### Disk
 
 Volumes have no size limit. `emu run` keeps a free-space floor (`--min-free`, default 10g) and stops a session that
-drops below it. A start also needs room for the live sessions. `emu import` limits what a session's bundle can cost the host.
+drops below it. A start also needs room for the live sessions. `emu import` limits what a session's bundle can cost the
+host.
 [Disk floor and import caps](reference/resource-limits.md#disk).
 
 ### Getting work out

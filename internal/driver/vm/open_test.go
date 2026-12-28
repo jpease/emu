@@ -129,7 +129,7 @@ func TestOpenOrderAndAdmin(t *testing.T) {
 		t.Errorf("events:\n got %q\nwant %q", got, want)
 	}
 	r.checkOpenGone()
-	if !strings.HasPrefix(holder, "open, pid") {
+	if !strings.HasPrefix(holder, "open, 16 GiB, pid") {
 		t.Errorf("slot 0 holds %q", holder)
 	}
 	if !strings.Contains(leased, `"slug":""`) || !strings.Contains(leased, filepath.Base(r.openClone())) {

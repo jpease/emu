@@ -57,7 +57,7 @@ func TestSessionOrder(t *testing.T) {
 	r := newRig(t)
 	r.seed()
 	r.onClone = func() {
-		if h := r.slotHolder(0); !strings.Contains(h, r.slug.String()+" session, pid") {
+		if h := r.slotHolder(0); !strings.Contains(h, r.slug.String()+" session, 16 GiB, pid") {
 			t.Errorf("slot 0 holds %q at the clone; the slot comes first", h)
 		}
 	}

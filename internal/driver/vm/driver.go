@@ -231,6 +231,20 @@ func (d *Driver) setUpFiles(golden string) []string {
 	return files
 }
 
+// Disks are the volumes the VM routes' sessions write to, named without their paths, for emu ls and task_info: vm_dir's
+// (left out while vm_dir is unset) and the state directory's.
+func (d *Driver) Disks() ([]sys.DiskProbe, error) {
+	vmDir, err := d.vmDir()
+	if err != nil {
+		return nil, err
+	}
+	state := sys.DiskProbe{Where: "state directory", Free: func() (sys.Size, error) { return d.fx.free(d.c.StateDir) }}
+	if vmDir == "" {
+		return []sys.DiskProbe{state}, nil
+	}
+	return []sys.DiskProbe{{Where: "vm_dir", Free: func() (sys.Size, error) { return d.fx.free(vmDir) }}, state}, nil
+}
+
 // disks are the volumes a VM's run writes to: vm_dir's (its clone) and the state directory's (the store).
 func (d *Driver) disks(vmDir string) []sys.DiskProbe {
 	return []sys.DiskProbe{
