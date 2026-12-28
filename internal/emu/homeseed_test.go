@@ -19,6 +19,7 @@ func TestRunChecksHomeSeedBeforeSeeding(t *testing.T) {
 	root := hostRepo(t, "README.md")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("COLORTERM", "truecolor")
 	writeAll(t, home, ".claude/skills/review/SKILL.md", ".claude/skills/review/.credentials.json")
 	c := &config.Config{ConfigDir: t.TempDir(), TmpDir: t.TempDir(), StateDir: t.TempDir()}
 	text := "tool = \"shell\"\nhome_seed = [{ from = \"~/.claude/skills\" }]\n"
@@ -31,7 +32,11 @@ func TestRunChecksHomeSeedBeforeSeeding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return resolveRun(context.Background(), c, o, root, docker.Driver{Config: c})
+		r, err := resolveRun(context.Background(), c, o, root, docker.Driver{Config: c})
+		if o.ColorTerm != "truecolor" {
+			t.Errorf("the host's COLORTERM did not reach the session's options: %q", o.ColorTerm)
+		}
+		return r, err
 	}
 	if _, err := resolve(); err == nil || !strings.Contains(err.Error(), ".claude/skills/review/.credentials.json") {
 		t.Fatalf("a nested credential: %v", err)

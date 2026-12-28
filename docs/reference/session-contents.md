@@ -54,7 +54,8 @@ A session's clone commits as `agent <agent@localhost>`. Your `user.name` and `us
 
 ### No credentials
 
-The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote.
+The session gets no `~/.ssh`, no agent socket and no Keychain. Of the host's environment it gets only the terminal's
+type (`TERM`, `COLORTERM`). The clone has no remote.
 
 Provider API keys come only from `~/.config/emu/env` (mode 600), and each tool gets only its own. On the container and
 macOS VM routes a per-session key forwarder holds them outside the session. The shared codex and omp logins stay on the

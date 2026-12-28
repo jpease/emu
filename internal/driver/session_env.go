@@ -32,13 +32,26 @@ func PolicyEnv(env map[string]string) []string {
 	return out
 }
 
-// SessionEnv is what every session's tool sees beyond the route's own variables, as NAME=value: the repo's policy
-// env in name order, then emu's identity and caps, then the pinned CLIs' update switches (a session's CLIs are
-// pinned and their install prefix is read-only, so a self-update only fails), then the tool's own sandbox variables
-// (Tool.SandboxEnv). cpus and memBytes are the session's real caps: the container's --cpus and --memory, or the VM's
-// vCPUs and memory. Policy env cannot name any of the variables after it (ReservedEnv), so they never collide.
+// HostColorTerm is the host's COLORTERM value v when it is one that says the terminal shows true colour, else "".
+func HostColorTerm(v string) string {
+	if v == "truecolor" || v == "24bit" {
+		return v
+	}
+	return ""
+}
+
+// SessionEnv is what every session's tool sees beyond the route's own variables, as NAME=value: the host's COLORTERM
+// (o.ColorTerm) unless the repo's policy env sets it, that policy env in name order, then emu's identity and caps, then
+// the pinned CLIs' update switches (a session's CLIs are pinned and their install prefix is read-only, so a self-update
+// only fails), then the tool's own sandbox variables (Tool.SandboxEnv). cpus and memBytes are the session's real caps:
+// the container's --cpus and --memory, or the VM's vCPUs and memory. Policy env cannot name any of the variables after
+// it (ReservedEnv), so they never collide.
 func SessionEnv(o *RunOptions, route, cpus string, memBytes int64) []string {
-	env := append(PolicyEnv(o.Env), "EMU_SESSION=1", "EMU_TOOL="+string(o.Tool), "EMU_NET="+string(o.Net), "EMU_CPUS="+cpus,
+	var env []string
+	if o.ColorTerm != "" {
+		env = unlessPolicyEnv(o, []string{"COLORTERM=" + o.ColorTerm})
+	}
+	env = append(append(env, PolicyEnv(o.Env)...), "EMU_SESSION=1", "EMU_TOOL="+string(o.Tool), "EMU_NET="+string(o.Net), "EMU_CPUS="+cpus,
 		"EMU_MEM_BYTES="+strconv.FormatInt(memBytes, 10), "EMU_ROUTE="+route,
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 	return append(env, o.Tool.SandboxEnv()...)

@@ -133,6 +133,8 @@ type RunOptions struct {
 	Verify        string
 	VerifyTimeout time.Duration
 	VerifyAllow   []proxy.Host
+	// ColorTerm is the host's COLORTERM as a session gets it (HostColorTerm); "" for none.
+	ColorTerm string
 	// ClaudeSettings is the --settings JSON a claude session gets: the host's commit-attribution keys
 	// (tool.ClaudeAttribution, #214); "" when the host sets none, and for every other tool.
 	ClaudeSettings string

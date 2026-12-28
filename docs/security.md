@@ -18,7 +18,8 @@ reach it only when you name them, and credential files from your home are refuse
 
 ### No credentials
 
-The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote, and it
+The session gets no `~/.ssh`, no agent socket and no Keychain. Of the host's environment it gets only the terminal's
+type (`TERM`, `COLORTERM`). The clone has no remote, and it
 [commits as `agent`](reference/session-contents.md#commit-author) unless the repo's policy says otherwise. On the
 container and macOS VM routes, a per-session key forwarder holds API keys outside the session. A login made inside a
 session stays in that repo's HOME. A `[credential]` table lets the `--net dev` sessions of the repos that list it use a

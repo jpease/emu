@@ -691,16 +691,17 @@ func refuseShellFlags(o *driver.RunOptions) error {
 		"emu run shell -- bash "+o.Extra[0]+" '<command>'")
 }
 
-// resolveRun applies policy to o, refuses a repo whose policy turns docker on off the Linux VM route (DECISIONS D-360,
-// D-470), reads the host's commit-attribution keys for a claude session (claudeSettings), and checks the include paths
-// (the policy's, then --include) and context paths against the repo: inside it, not build output, and no path both
-// included and context. It checks the policy's home_seed against the host last, so a refused entry stops the run
-// before anything is seeded or copied.
+// resolveRun applies policy and the host's COLORTERM to o, refuses a repo whose policy turns docker on off the Linux VM
+// route (DECISIONS D-360, D-470), reads the host's commit-attribution keys for a claude session (claudeSettings), and
+// checks the include paths (the policy's, then --include) and context paths against the repo: inside it, not build
+// output, and no path both included and context. It checks the policy's home_seed against the host last, so a refused
+// entry stops the run before anything is seeded or copied.
 func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
 	repo := root.String()
 	if err := policy.ApplyPolicy(c, o, repo, d.Defaults()); err != nil {
 		return resolvedRun{}, err
 	}
+	o.ColorTerm = driver.HostColorTerm(os.Getenv("COLORTERM"))
 	if o.Docker {
 		if err := policy.DockerRefusal("docker", d.Kind()); err != nil {
 			return resolvedRun{}, err
