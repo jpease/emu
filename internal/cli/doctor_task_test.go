@@ -14,6 +14,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
@@ -72,17 +73,50 @@ mem = "%s"
 	if c, ok := with(fmt.Sprintf(table, root, "11g"), 24, false)["memory"]; ok {
 		t.Errorf("a product that fits the cap reports nothing: %+v", c)
 	}
-	// A mem that is not whole GiB counts in full: 3 x 1536m is 4.5 GiB, so with the proxy VM it is 7 GiB and passes a
-	// 6 GiB cap only if the 0.5 GiB is rounded away (it was).
+	// Each session's VM rounds its mem up to whole GiB: three of 1536m are 2 GiB each, 8 GiB with the proxy VM.
 	const frac = "machine_cap = 3\n[repo.%[1]q]\ntool = \"claude\"\nmem = \"1536m\"\n"
-	if c := with(frac, 6, false)["memory"]; c.State != checkMissing || !strings.Contains(c.Detail, "= 7 GiB") {
+	if c := with(frac, 7, false)["memory"]; c.State != checkMissing || !strings.Contains(c.Detail, "= 8 GiB") {
 		t.Errorf("a fractional-GiB mem over the cap: %+v", c)
 	}
-	if c, ok := with(frac, 7, false)["memory"]; ok {
+	if c, ok := with(frac, 8, false)["memory"]; ok {
 		t.Errorf("a fractional-GiB mem that fits once rounded up reports nothing: %+v", c)
 	}
 	if c, ok := with("machine_cap = 2\n", 24, false)["memory"]; ok {
 		t.Errorf("no mem set reports nothing: %+v", c)
+	}
+}
+
+// A session with docker = true gets the engine's memory in its VM too (D-474), so the memory line counts it.
+func TestDoctorTaskMemoryCountsDocker(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	def := vm.NewLinux(&config.Config{}).Defaults()
+	with := func(table string, gb uint64) (doctorCheck, bool) {
+		d := taskDoctorFor(t, root, "machine_cap = 2\n[repo.%[1]q]\ntool = \"claude\"\n"+table, repo.LangGo)
+		opts, _, err := emu.ScanRunArgs(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.settings = d.policy.Apply(&opts, root, def)
+		d.docker, d.dockerMem = opts.Docker, opts.DockerMem
+		d.memCap = func() (uint64, bool, error) { return gb, false, nil }
+		c, ok := checksByName(t, taskChecks(d))["memory"]
+		return c, ok
+	}
+	// The default mem is 6g and docker_mem is as much again: 2 x 12 GiB + the proxy VM.
+	c, _ := with("docker = true\n", 16)
+	if c.State != checkMissing || !strings.Contains(c.Detail, "(mem 6g (default) + docker_mem 6g (as mem)) x machine_cap 2") ||
+		!strings.Contains(c.Detail, "= 26 GiB") || !strings.Contains(c.Fix, "docker_mem") {
+		t.Errorf("docker_mem as mem: %+v", c)
+	}
+	if c, ok := with("", 16); ok {
+		t.Errorf("without docker the sessions fit: %+v", c)
+	}
+	c, _ = with("docker = true\ndocker_mem = \"4g\"\n", 16)
+	if !strings.Contains(c.Detail, "docker_mem 4g (repo)") || !strings.Contains(c.Detail, "= 22 GiB") {
+		t.Errorf("an explicit docker_mem: %+v", c)
+	}
+	if c, ok := with("docker = true\ndocker_mem = \"4g\"\n", 22); ok {
+		t.Errorf("sessions that fit with their docker_mem report nothing: %+v", c)
 	}
 }
 

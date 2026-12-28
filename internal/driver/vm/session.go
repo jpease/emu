@@ -233,15 +233,28 @@ func (d *Driver) planImage(p *sessionPlan, o *driver.RunOptions) error {
 	return nil
 }
 
+// SessionMemGB is the memory in GiB of a session's VM: mem rounded up to whole GiB and, with docker, the engine's
+// share added to it (engine), which is dockerMem (policy docker_mem) rounded up, else as much again as mem (D-474).
+func SessionMemGB(mem sys.Mem, docker bool, dockerMem *sys.Mem) (total, engine uint64) {
+	total = wholeGiB(mem)
+	if !docker {
+		return total, 0
+	}
+	engine = total
+	if dockerMem != nil {
+		engine = wholeGiB(*dockerMem)
+	}
+	return total + engine, engine
+}
+
+// wholeGiB is mem in GiB, rounded up, as emu-vm takes a VM's memory.
+func wholeGiB(mem sys.Mem) uint64 { return (uint64(mem) + uint64(sys.GiB) - 1) / uint64(sys.GiB) }
+
 // planDocker gives the plan the guest's Docker engine (D-470) with the image route as its mirror when mirror is set,
-// and grows the VM by the engine's memory, mem (policy docker_mem), else as much again as the VM's own (D-474).
+// and grows the VM by the engine's memory (SessionMemGB; mem is policy docker_mem).
 func (p *sessionPlan) planDocker(mem *sys.Mem, mirror bool) {
 	p.docker, p.mirror = true, mirror
-	p.dockerGB = p.size.memGB
-	if mem != nil {
-		p.dockerGB = (uint64(*mem) + uint64(sys.GiB) - 1) / uint64(sys.GiB)
-	}
-	p.size.memGB += p.dockerGB
+	p.size.memGB, p.dockerGB = SessionMemGB(sys.Mem(p.size.memGB)*sys.Mem(sys.GiB), true, mem)
 }
 
 // planLimits sets the session's limits and run settings from o: timeout (the deadline counts from the slot, takeSlot),
