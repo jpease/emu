@@ -22,43 +22,27 @@ The release tarball needs nothing else on macOS. A Linux host also needs Docker.
 
 ## Quickstart
 
-These steps are for macOS. [Installing on Linux](docs/install.md#installing-on-linux) has the Linux ones.
-
-### 1. Install
+### 1. Set up
 
 Download the [latest release](https://github.com/jpease/emu/releases/latest), unpack it, and run this in the unpacked
 directory:
 
 ```sh
-./emu install
+./emu setup
 ```
 
-From a clone, run `just install` instead. Either way the binaries go to `~/.local/bin`, so put that on your `PATH`. If
-macOS blocks a binary that your browser downloaded, run `xattr -dr com.apple.quarantine .` in the unpacked directory.
+It installs emu into `~/.local/bin`, makes the images sessions need, asks for a Claude token or Anthropic API key and
+checks the host. It asks before it edits a shell file. After a failure, run it again: it skips what is done
+([Setting up](docs/install.md#setting-up-emu-setup)).
 
-### 2. Set up the machine
+From a clone on macOS, run `just install` and then `emu setup`. If macOS blocks a binary that your browser downloaded,
+run `xattr -dr com.apple.quarantine .` in the unpacked directory first. On Linux, sessions need Docker
+([Installing on Linux](docs/install.md#installing-on-linux)).
 
-```sh
-emu doctor                                # lists what is missing and the command that fixes it
-emu vm golden linux                       # the Linux VM image that sessions clone, in ~/.local/share/emu/vm
-emu build refresh                         # the session image and helper images
-```
+An Apple-platform Swift repo runs in a macOS VM, which needs its own [setup](docs/apple.md#setup). For agents other than
+Claude Code, see [Credentials](docs/guides/credentials.md).
 
-An Apple-platform Swift repo runs in a macOS VM, which needs its own [setup](docs/apple.md#setup).
-
-### 3. Add a key
-
-For Claude Code with a subscription:
-
-```sh
-mkdir -p ~/.config/emu && touch ~/.config/emu/env && chmod 600 ~/.config/emu/env
-claude setup-token                        # prints a token
-```
-
-Add the token to `~/.config/emu/env` as `CLAUDE_CODE_OAUTH_TOKEN=<token>`. [Credentials](docs/guides/credentials.md)
-covers API keys and the other agents.
-
-### 4. Run a session and land its work
+### 2. Run a session and land its work
 
 ```sh
 cd ~/path/to/repo

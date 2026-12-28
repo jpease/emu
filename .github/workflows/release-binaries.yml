@@ -20,7 +20,7 @@
 # notarized. The certificate and notarization steps have not run yet: they were written without the secrets, so expect
 # to fix them on the first real run.
 #
-# A tarball carries the binaries only; `emu install` in it copies them into ~/.local/bin (see its INSTALL.txt).
+# A tarball carries the binaries only; `emu setup` in it installs them and sets the host up (see its INSTALL.txt).
 name: release-binaries
 on:
   push:
@@ -173,14 +173,15 @@ jobs:
           cat > "dist/$NAME/INSTALL.txt" <<'EOF'
           Unpack this directory anywhere, then run from inside it:
 
-              ./emu install
-              emu doctor
-              emu build refresh
+              ./emu setup
 
-          emu install copies emu and the binaries beside it into ~/.local/bin (they must stay together: emu finds emu-vm,
-          emu-confirm, emu-taskctl and the emu-precheck-* helpers beside itself) and loads the reaper
-          LaunchAgent (com.emu.reap), which ends sessions at their deadline. Put ~/.local/bin on your PATH. Run
-          ./emu install --dry-run first to see what it would do. If macOS blocks a binary that a browser downloaded, run
+          emu setup takes this Mac to a first session. It installs emu, makes the VM image sessions need, asks for a
+          Claude token or Anthropic API key and checks the host. After a failure, run it again: it skips what is done.
+
+          Its first step is emu install, which you can run alone. It copies emu and the binaries beside it into
+          ~/.local/bin (they must stay together: emu finds emu-vm, emu-confirm, emu-taskctl and the emu-precheck-*
+          helpers beside itself) and loads the reaper LaunchAgent (com.emu.reap), which ends sessions at their deadline.
+          Run ./emu install --dry-run to see what it would do. If macOS blocks a binary that a browser downloaded, run
           xattr -dr com.apple.quarantine on this directory. The macOS VM route also needs `sudo emu vm install` once.
           See the README, "Installing", and the requirements, upgrading and uninstalling in
           https://github.com/jpease/emu/blob/main/docs/install.md
@@ -254,14 +255,15 @@ jobs:
           emu runs its sessions in Docker containers on Linux: install Docker with buildx and compose first. Unpack this
           directory anywhere, then run from inside it:
 
-              ./emu install
-              emu doctor
-              emu build refresh
+              ./emu setup
 
-          emu install copies emu and the binaries beside it into ~/.local/bin (they must stay together: emu finds
-          emu-taskctl and the emu-precheck-* helpers beside itself). Put ~/.local/bin on your PATH. It installs no
-          scheduler: it prints the crontab line that runs emu reap, which ends sessions at their deadline. Run
-          ./emu install --dry-run first to see what it would do. See the requirements, upgrading and uninstalling in
+          emu setup takes this host to a first session. It installs emu, makes the images sessions need, asks for a
+          Claude token or Anthropic API key and checks the host. After a failure, run it again: it skips what is done.
+
+          Its first step is emu install, which you can run alone. It copies emu and the binaries beside it into
+          ~/.local/bin (they must stay together: emu finds emu-taskctl and the emu-precheck-* helpers beside itself). It
+          installs no scheduler: it prints the crontab line that runs emu reap, which ends sessions at their deadline.
+          Run ./emu install --dry-run to see what it would do. See the requirements, upgrading and uninstalling in
           https://github.com/jpease/emu/blob/main/docs/install.md
           EOF
           tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"

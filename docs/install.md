@@ -50,6 +50,41 @@ Linux](#installing-on-linux) has the commands.
 - **No npm on the host.** Matching a host CLI's version runs npm inside the build environment
   ([Matching the host's agent CLI versions](reference/cli-match.md)).
 
+## Setting up (`emu setup`)
+
+`emu setup` takes a host from an unpacked release to a first session. Unpack the tarball and run this in the unpacked
+directory:
+
+```sh
+./emu setup
+```
+
+From a clone, install first (`just install`, or on Linux `just go-bins && bin/emu install`), then run `emu setup`.
+
+It takes these steps in order:
+
+1. **Install.** Copies the binaries into `~/.local/bin` and, on macOS, loads the reaper, as
+   [`emu install`](#installing) does.
+2. **`PATH`.** Prints the line that puts `~/.local/bin` on your `PATH`. For zsh and bash it offers to add the line to
+   your startup file, and writes nothing without a yes.
+3. **Images.** Runs `emu vm golden linux` on macOS and `emu build refresh` on Linux. A build whose images are not
+   published takes both on macOS ([Images](#images)).
+4. **Model key.** Asks for a Claude token or an Anthropic API key, without showing it, and adds it to
+   `~/.config/emu/env`. The file has mode 600 before the key is written to it. When `claude` is on the host, it offers to
+   run `claude setup-token`, which prints a token. A key already in the file or a shared login (`emu login add`) skips
+   this step, and Enter leaves it out. [Credentials](guides/credentials.md) covers the other agents.
+5. **Check.** Runs `emu doctor`.
+
+A step that is done is skipped, so a second run changes nothing. After a failure, fix what it reports and run `emu setup`
+again. With `--no-input` or without a terminal it does the steps that need no answer and stops at the key.
+
+It never uses sudo. The macOS VM route for Apple-platform repos needs sudo and has its own [setup](apple.md#setup).
+
+`vm_dir` needs no setting unless your home directory's volume cannot hold the VM images
+([Troubleshooting](#troubleshooting)).
+
+The sections below describe the steps one by one.
+
 ## Installing
 
 Clone the repo and run `just install`. It copies the binaries into `~/.local/bin`, so the clone can live anywhere. Put

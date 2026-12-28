@@ -261,6 +261,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		},
 	}},
 	{name: "reap", summary: "stop containers past their deadline or below the disk floor", usage: reapUsage, parse: bare(reapCommand{})},
+	{name: "setup", summary: "take this host from an unpacked release to a first session: install, images, key", usage: setupUsage, parse: bare(setupCommand{})},
 	{name: "install", summary: "copy emu and its binaries into ~/.local/bin and, on macOS, load the reap LaunchAgent", usage: installUsage, parse: parseInstall,
 		flags: []flagSpec{{"--dry-run", valueHint{}, "print what would be copied and, on macOS, the LaunchAgent, and change nothing"}}},
 	{name: "doctor", summary: "check what each route needs on this host (Docker, buildx, compose, the image, srt, vm-pf; optional Xcode) and print the fix for each missing one", usage: doctorUsage, parse: parseDoctor,

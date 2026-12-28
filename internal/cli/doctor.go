@@ -79,6 +79,14 @@ const (
 	doctorPins      = "agent CLI pins"
 )
 
+// The required checks that emu build and emu vm golden linux fix; the image steps of emu setup and emu upgrade run on
+// them. Every other required check names something only the owner can put right.
+const (
+	checkImage        = "image"
+	checkLinuxGolden  = "Linux golden"
+	checkProxyHelpers = "proxy VM helper images"
+)
+
 // checkState is what a check found.
 type checkState int
 
@@ -226,7 +234,7 @@ func containerChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	cliErr := env.DockerCLI()
 	if cliErr != nil {
 		add(missing("docker CLI", "not found", docker.InstallHint(env.GOOS)))
-		for _, n := range []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image"} {
+		for _, n := range []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", checkImage} {
 			add(skipped(n, "needs the docker CLI"))
 		}
 	} else {
@@ -250,12 +258,12 @@ func containerChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		}
 		switch {
 		case !daemonUp:
-			add(skipped("image", "needs the docker daemon"))
+			add(skipped(checkImage, "needs the docker daemon"))
 		default:
 			if err := env.Image(ctx); err != nil {
-				add(missing("image", firstLine(err.Error()), "emu build refresh"))
+				add(missing(checkImage, firstLine(err.Error()), "emu build refresh"))
 			} else {
-				add(found("image", "built from this emu binary's assets"))
+				add(found(checkImage, "built from this emu binary's assets"))
 			}
 		}
 	}
@@ -336,16 +344,20 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		add(c)
 	}
 	add(srtCheck(ctx, env))
+	return append(out, macReaperChecks(ctx, env)...)
+}
 
-	if label := reapAgent; !env.ReapLoaded() {
-		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, State: checkMissing, Detail: "not loaded",
-			Fix: "emu install (from a release), or just install (in emu's checkout)"})
-	} else {
-		add(doctorCheck{Route: doctorReaper, Name: "LaunchAgent " + label, Detail: "loaded"})
-		add(reapVersionCheck(ctx, env))
-		if c, ok := reapLoadedCheck(ctx, env); ok {
-			add(c)
-		}
+// macReaperChecks are the reaper's on macOS: its LaunchAgent is loaded and runs the installed emu, at this binary's
+// version.
+func macReaperChecks(ctx context.Context, env doctorEnv) []doctorCheck {
+	const agent = "LaunchAgent " + reapAgent
+	if !env.ReapLoaded() {
+		return []doctorCheck{{Route: doctorReaper, Name: agent, State: checkMissing, Detail: "not loaded",
+			Fix: "emu install (from a release), or just install (in emu's checkout)"}}
+	}
+	out := []doctorCheck{{Route: doctorReaper, Name: agent, Detail: "loaded"}, reapVersionCheck(ctx, env)}
+	if c, ok := reapLoadedCheck(ctx, env); ok {
+		out = append(out, c)
 	}
 	return out
 }
@@ -363,8 +375,8 @@ func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		out = append(out, c)
 	}
 	check("emu-vm", env.EmuVM(ctx), "just install")
-	check("Linux golden", env.LinuxGolden(), "emu vm golden linux")
-	check("proxy VM helper images", env.ProxyHelpers(), "emu build base, then emu vm golden linux")
+	check(checkLinuxGolden, env.LinuxGolden(), "emu vm golden linux")
+	check(checkProxyHelpers, env.ProxyHelpers(), "emu build base, then emu vm golden linux")
 	detail, problem := env.ProxyVM()
 	c := doctorCheck{Route: doctorLinuxVM, Name: "proxy VM", Detail: detail}
 	if problem != "" {

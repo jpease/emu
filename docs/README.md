@@ -6,7 +6,7 @@ Find the page by what you want to do. The [README](../README.md) has the short p
 
 | I want to... | Page | Section |
 | --- | --- | --- |
-| Check the requirements, then install emu | [install.md](install.md) | [Requirements](install.md#requirements), [Installing](install.md#installing) |
+| Check the requirements, then set emu up | [install.md](install.md) | [Requirements](install.md#requirements), [Setting up](install.md#setting-up-emu-setup) |
 | Run my first session | [README.md](../README.md) | [Quickstart](../README.md#quickstart) |
 | See what emu stops and what it does not | [README.md](../README.md) | [What it stops, and what it doesn't](../README.md#what-it-stops-and-what-it-doesnt) |
 | Check which platforms and repos emu supports | [README.md](../README.md) | [Platform support](../README.md#platform-support) |

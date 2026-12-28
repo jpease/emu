@@ -53,6 +53,7 @@ var commandLines = []struct {
 	{[]string{"mcp", "file"}, "usage: emu mcp file "},
 	{[]string{"mcp", "drop"}, "usage: emu mcp drop "},
 	{[]string{"reap"}, "usage: emu reap\n"},
+	{[]string{"setup"}, "usage: emu setup\n"},
 	{[]string{"install"}, "usage: emu install [--dry-run]\n"},
 	{[]string{"version"}, "usage: emu version\n"},
 	{[]string{"doctor"}, "usage: emu doctor [--json] [--task REPO]\n"},

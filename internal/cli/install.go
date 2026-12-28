@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
@@ -132,11 +133,32 @@ func (i installer) run(dry bool) error {
 		return err
 	}
 	if !onPath(i.dstDir, i.path) {
-		sys.Say(i.w, sys.NoteLine, "add %s to PATH first (put this line in your shell's startup file)\n%s", i.dstDir, sys.TryLine(fmt.Sprintf("export PATH=\"%s:$PATH\"", i.dstDir)))
+		sys.Say(i.w, sys.NoteLine, "add %s to PATH first (put this line in your shell's startup file)\n%s", i.dstDir, sys.TryLine(pathLine(i.dstDir)))
 	}
-	sys.Say(i.w, sys.NoteLine, "next: check the host, then build the images sessions need\n%s\n%s", sys.TryLine("emu doctor"), sys.TryLine("emu build refresh"))
+	sys.Say(i.w, sys.NoteLine, "next: make the images sessions need and store a key\n%s", sys.TryLine("emu setup"))
 	return nil
 }
+
+// current reports whether dstDir holds this build's binaries, byte for byte.
+func (i installer) current() (bool, error) {
+	if sameDir(i.srcDir, i.dstDir) {
+		return true, nil
+	}
+	for _, f := range installFiles(i.goos) {
+		ours, err := driver.FileDigest(filepath.Join(i.srcDir, f))
+		if err != nil {
+			return false, err
+		}
+		theirs, err := driver.FileDigest(filepath.Join(i.dstDir, f))
+		if err != nil || ours != theirs {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// pathLine is the shell line that puts dir first on PATH.
+func pathLine(dir string) string { return fmt.Sprintf("export PATH=\"%s:$PATH\"", dir) }
 
 // check refuses an install that cannot be completed, before anything is changed, and returns the reaper's job.
 func (i installer) check() (schedule.Job, error) {

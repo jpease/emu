@@ -97,6 +97,7 @@ Contents:
 | `policy init` | Writes a starter `policy.toml` in the config directory with every default commented out; refuses to overwrite a file. | [Policy file](policy-file.md) |
 | `policy show [--json] [repo]` | Prints the run defaults `policy.toml` gives the repo, with their sources. | [Checking the result](policy-file.md#checking-the-result-emu-policy-show) |
 | `reap` | Stops containers past `--timeout` or below `--min-free`, removes orphan forwarders and exported macOS clones. | [Session watchers](environment.md#session-watchers) |
+| `setup` | Takes this host from an unpacked release to a first session: install, `PATH`, images, model key, `doctor`. Skips the steps that are done. | [Setting up](../install.md#setting-up-emu-setup) |
 | `install [--dry-run]` | Copies emu and the binaries beside it into `~/.local/bin`. On macOS it also loads the reap LaunchAgent; on Linux it prints how to schedule `emu reap`. | [Installing](../install.md#installing) |
 | `completion zsh\|fish` | Prints a shell completion script. | [Shell completion](environment.md#shell-completion) |
 | `version` | Prints the version, commit and embedded asset digest. | [Implementation and environment](environment.md#implementation-and-environment) |

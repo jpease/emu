@@ -10,6 +10,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	vmdriver "github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
@@ -174,6 +175,25 @@ func outdatedDefined(c *config.Config, im imageext.Images, baseChanges bool) ([]
 		}
 		return s
 	}), nil
+}
+
+// outdatedInGolden is behind and each other extension of this host that is built and that the Linux golden cannot run: it
+// holds an older copy, or none.
+func outdatedInGolden(c *config.Config, im imageext.Images, behind []string) ([]string, error) {
+	names, err := policy.DefinedExtensions(c)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range names {
+		n, err := imageext.ParseName(s)
+		if err != nil || slices.Contains(behind, s) {
+			continue
+		}
+		if im.Check(context.Background(), c.ConfigDir, n, c.Image) == imageext.Current && !vmdriver.LinuxGoldenRuns(c, n) {
+			behind = append(behind, s)
+		}
+	}
+	return behind, nil
 }
 
 // buildEach builds each named extension in turn. A failure, a bad name included, is reported when it happens and does
