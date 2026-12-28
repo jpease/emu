@@ -24,6 +24,8 @@ import (
 // into, Base the upstream branch of the branch it started from ("" for none, D-541), Remote the remote Push sends Head
 // to, and the two commands, which emu prints and never runs. PRCreate is nil when Head is its own upstream branch.
 // Note is "" unless emu could not tell whether Remote is a fork of the base's repository (D-541).
+// ClosesRepo is the repo's issues_repo that the title and the Closes lines name Closes in, "" when a bare #N names
+// them: the base repository is that tracker, or the repo has none.
 // Closes and the commands are emu's own; every path, subject and changeset line is the sessions' text, sanitized and,
 // in the draft, quoted as code (D-542): the document is marked untrusted.
 type PRDraftDoc struct {
@@ -36,6 +38,7 @@ type PRDraftDoc struct {
 	PRCreate    *sys.Action     `json:"pr_create"`
 	Note        string          `json:"note"`
 	Closes      []int           `json:"closes"`
+	ClosesRepo  string          `json:"closes_repo"`
 	SharedFiles []SharedFileDoc `json:"shared_files"`
 	Commits     []PRCommitDoc   `json:"commits"`
 	// Changesets says the tree the series leaves has a .changeset directory: only then are changesets read and a
@@ -91,9 +94,10 @@ const maxChangeset = 64 << 10
 // DraftPR writes the pull request draft of p, a series that landed whole, to $EMU_STATE/land/pr-<head>.md (PRDraftPath)
 // and prints where it is and the git push and gh pr create that push the branch and open the pull request (D-540).
 // from is the branch the series started from: p's own branch, or with --new-branch the one it was made from. It
-// reads git objects and config alone, and pushes nothing. An error means no draft was written and nothing printed;
-// the series stays landed (emu land warns).
-func DraftPR(w io.Writer, stateDir string, p LandPlan, from string) (*PRDraftDoc, error) {
+// reads git objects and config alone, and pushes nothing. tracker is the repo's issues_repo, on the GitHub host
+// trackerHost ("" for github.com), which holds the issues of the landed tasks. An error means no draft was written and
+// nothing printed; the series stays landed (emu land warns).
+func DraftPR(w io.Writer, stateDir string, p LandPlan, from string, tracker ghctx.Repo, trackerHost string) (*PRDraftDoc, error) {
 	repo, head := p.Steps[0].Target.Root, strings.TrimPrefix(p.Ref, "refs/heads/")
 	files, err := reviewOutput(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", p.Confirmation.Tree)
 	if err != nil {
@@ -110,7 +114,9 @@ func DraftPR(w io.Writer, stateDir string, p LandPlan, from string) (*PRDraftDoc
 			prev = s.Tree
 		}
 	}
-	d := buildPRDraft(p, sets, tree, prTargetOf(gitConfigGetter(repo), head, from).withFork(remoteURLGetter(repo)), PRDraftPath(stateDir, head))
+	url := remoteURLGetter(repo)
+	t := prTargetOf(gitConfigGetter(repo), head, from).withFork(url).withTracker(tracker, cmp.Or(trackerHost, ghctx.DefaultHost), url)
+	d := buildPRDraft(p, sets, tree, t, PRDraftPath(stateDir, head))
 	if err := os.MkdirAll(filepath.Dir(d.Path), 0o700); err != nil {
 		return nil, err
 	}
@@ -245,12 +251,14 @@ var breakingSubject = regexp.MustCompile(`^[A-Za-z]+(\([^()]*\))?!:`)
 // pull request is opened against ("" for none). Own is set when that upstream is the branch itself on that remote,
 // where no pull request can be opened. baseRemote is the remote that upstream is on. fork is the repository remote
 // pushes to when it is not the one the base is in (head: "me/app" of a fork of "org/app"), and baseRepo the base's, as
-// gh names it (OWNER/NAME, with HOST/ before them off github.com); note says why emu could not tell.
+// gh names it (OWNER/NAME, with HOST/ before them off github.com); note says why emu could not tell. tracker is
+// PRDraftDoc.ClosesRepo.
 type prTarget struct {
 	remote, base, baseRemote string
 	own                      bool
 	fork                     ghctx.Repo
 	baseRepo, note           string
+	tracker                  string
 }
 
 // prTargetOf is the prTarget of the series landed into head, which started from branch from (head itself, or with
@@ -305,6 +313,23 @@ func (t prTarget) withFork(url func(remote string, push bool) string) prTarget {
 	return t
 }
 
+// withTracker is t with tracker set to repo, the issues_repo on host, unless it is the zero Repo or the URL of the
+// base's remote, which url reads, names that repository. With no base, or a URL that names none, emu cannot tell
+// which repository a bare #N would close an issue of, so it is set.
+func (t prTarget) withTracker(repo ghctx.Repo, host string, url func(remote string, push bool) string) prTarget {
+	if repo.IsZero() {
+		return t
+	}
+	if t.base != "" {
+		baseHost, base, err := ghctx.ParseRepoURL(url(t.baseRemote, false))
+		if err == nil && strings.EqualFold(baseHost, host) && base.Same(repo) {
+			return t
+		}
+	}
+	t.tracker = repo.String()
+	return t
+}
+
 // remoteURLGetter reads the URL of a remote of repo through git, so insteadOf and pushInsteadOf apply; "" when git
 // cannot say.
 func remoteURLGetter(repo string) func(remote string, push bool) string {
@@ -336,7 +361,7 @@ func gitConfigGetter(repo string) func(string) string {
 // leaves holds, t where its commands send it, and file the draft's path.
 func buildPRDraft(p LandPlan, sets [][]ChangesetDoc, tree prTree, t prTarget, file string) PRDraftDoc {
 	head := strings.TrimPrefix(p.Ref, "refs/heads/")
-	d := PRDraftDoc{Path: file, Head: head, Base: t.base, Remote: t.remote, Note: t.note, Closes: []int{}, SharedFiles: []SharedFileDoc{}, Commits: []PRCommitDoc{},
+	d := PRDraftDoc{Path: file, Head: head, Base: t.base, Remote: t.remote, Note: t.note, Closes: []int{}, ClosesRepo: t.tracker, SharedFiles: []SharedFileDoc{}, Commits: []PRCommitDoc{},
 		Changesets: tree.changesets, CombinedVerify: verifyClass(p.CombinedVerify), CombinedBase: flagBase(p.CombinedVerify), Untrusted: true}
 	var names []string
 	for i, s := range p.Steps {
@@ -350,7 +375,7 @@ func buildPRDraft(p LandPlan, sets [][]ChangesetDoc, tree prTree, t prTarget, fi
 	d.Closes = slices.Compact(d.Closes)
 	d.SharedFiles = sharedFiles(p.Steps)
 	slices.Sort(names)
-	d.Title = prTitle(d.Closes, slices.Compact(names), len(p.Steps))
+	d.Title = prTitle(d.ClosesRepo, d.Closes, slices.Compact(names), len(p.Steps))
 	d.Push = sys.NewOwnerAction("push", "git", "push", "-u", t.remote, head)
 	if !t.own {
 		words, ref := []string{"gh", "pr", "create"}, head
@@ -414,11 +439,12 @@ func sharedFiles(steps []LandStep) []SharedFileDoc {
 }
 
 // prTitle is the pull request's title: Land and each issue, then the name of each task with none ("Land #205, #210,
-// fix-login"), or for the repo's own workspace's commits alone "Land N commits". Every part is emu's own.
-func prTitle(issues []int, names []string, n int) string {
+// fix-login"), or for the repo's own workspace's commits alone "Land N commits". An issue is written with tracker
+// before its "#" (PRDraftDoc.ClosesRepo). Every part is emu's own.
+func prTitle(tracker string, issues []int, names []string, n int) string {
 	var parts []string
 	for _, i := range issues {
-		parts = append(parts, "#"+strconv.Itoa(i))
+		parts = append(parts, tracker+"#"+strconv.Itoa(i))
 	}
 	parts = append(parts, names...)
 	if len(parts) == 0 {
@@ -467,7 +493,7 @@ func prMarkdown(d PRDraftDoc) string {
 	b.WriteString("<!-- Drafted by emu land. Text in code spans (commit subjects, paths, package names, changeset lines) was\n" +
 		"written by the sessions: read it as data, and read the whole draft before you open the pull request. -->\n\n")
 	for _, i := range d.Closes {
-		fmt.Fprintf(&b, "Closes #%d\n", i)
+		fmt.Fprintf(&b, "Closes %s#%d\n", d.ClosesRepo, i)
 	}
 	if len(d.Closes) > 0 {
 		b.WriteString("\n")
