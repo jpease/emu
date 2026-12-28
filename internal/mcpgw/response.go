@@ -101,8 +101,8 @@ type sseEvent struct {
 	data []byte
 }
 
-// parseSSE reads a text/event-stream and calls f for each event of type message (or no type) with data, in order. A
-// line or an event's data longer than MaxMessage ends the stream with an error.
+// parseSSE reads a text/event-stream and calls f, in order, for each event of type message (or no type) that has data
+// or an id; the data may be empty. A line or an event's data longer than MaxMessage ends the stream with an error.
 func parseSSE(r io.Reader, f func(sseEvent) error) error {
 	br := bufio.NewReaderSize(r, 64<<10)
 	var ev sseEvent
@@ -117,7 +117,7 @@ func parseSSE(r io.Reader, f func(sseEvent) error) error {
 			return err
 		}
 		if len(line) == 0 {
-			if data.Len() > 0 && (typ == "" || typ == "message") {
+			if (data.Len() > 0 || ev.id != "") && slices.Contains([]string{"", "message"}, typ) {
 				ev.data = bytes.TrimSuffix(data.Bytes(), []byte{'\n'})
 				if err := f(ev); err != nil {
 					return err
