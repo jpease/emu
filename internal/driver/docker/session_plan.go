@@ -27,7 +27,7 @@ type containerHost struct {
 	tty      bool      // stdin and stdout are both terminals
 	pid      int       // emu run's pid, which names the session
 	now      time.Time // when planning ended, after any image build: --timeout counts from here
-	cpuset   string    // the cores the session is pinned to (cpusetFor); "" for none
+	cpus     cpuPlan   // the session's CPU quota and cores (cpusetFor)
 
 	siblings  []string // `docker run` options mounting the staged sibling copies (siblingArgs)
 	ghContext string   // host directory staged by --issue, --pr and --issues; "" for none
@@ -57,6 +57,11 @@ type containerPlan struct {
 
 // planContainer decides a container session from its options and what it reads from the host.
 func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h containerHost) (containerPlan, error) {
+	if h.cpus.quota != "" && h.cpus.quota != o.CPUs {
+		lowered := *o // the arguments, the session's environment and the banner all report what it gets
+		lowered.CPUs = h.cpus.quota
+		o = &lowered
+	}
 	id := newSessionID(o.Tool, slug, h.pid)
 	deadline := deadlineAfter(h.now, o.Timeout)
 	held, env := tool.HoldKeys(o.Tool, h.env, h.loginKey)
@@ -112,7 +117,7 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 // hostArgs are the session's `docker run` options from what emu run read or staged on the host: its CPU set, the
 // GitHub context, the shared login, the siblings, the commit hooks and the import pre-check.
 func hostArgs(o *driver.RunOptions, h containerHost) []string {
-	return slices.Concat(cpusetArgs(h.cpuset), ghContextArgs(h.ghContext), loginArgs(o.Tool, h.login), h.siblings,
+	return slices.Concat(cpusetArgs(h.cpus.set), ghContextArgs(h.ghContext), loginArgs(o.Tool, h.login), h.siblings,
 		hooksArgs(h.hooks), precheckArgs(h.precheck))
 }
 

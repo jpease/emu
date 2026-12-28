@@ -27,7 +27,7 @@ func verifyJob() importer.VerifyJob {
 func TestVerifyArgs(t *testing.T) {
 	job := verifyJob()
 	image := sessionImage("emu:latest", job.Image)
-	args := verifyArgs(job, "emu-verify-x", image, "emu-verify-x-vnet", Deadline(1795000000), "", nil)
+	args := verifyArgs(job, "emu-verify-x", image, "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{}, nil)
 	at := slices.Index(args, image)
 	if image != "emu-web-test:latest" || at < 0 {
 		t.Fatalf("image %q not in %q", image, args)
@@ -90,7 +90,7 @@ func TestVerifyArgs(t *testing.T) {
 func TestVerifyArgsPolicyEnvWins(t *testing.T) {
 	job := verifyJob()
 	job.Env = []string{"FOO=bar", "HEX_MIRROR=https://hex.example.com", "UV_DEFAULT_INDEX=https://pypi.example.com/simple/"}
-	args := verifyArgs(job, "emu-verify-x", "emu:latest", "emu-verify-x-vnet", Deadline(1795000000), "", nil)
+	args := verifyArgs(job, "emu-verify-x", "emu:latest", "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{}, nil)
 	var env []string
 	for i, a := range args {
 		if a == "-e" {
@@ -111,7 +111,7 @@ func TestVerifyArgsPolicyEnvWins(t *testing.T) {
 func TestVerifyArgsWithHosts(t *testing.T) {
 	job := verifyJob()
 	job.Hosts = []string{"cdn.example.com"}
-	args := verifyArgs(job, "emu-verify-x", "emu:latest", "emu-verify-x-vhnet", Deadline(1795000000), "", nil)
+	args := verifyArgs(job, "emu-verify-x", "emu:latest", "emu-verify-x-vhnet", Deadline(1795000000), cpuPlan{}, nil)
 	var env []string
 	for i, a := range args {
 		if a == "-e" {

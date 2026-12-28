@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,7 @@ func TestHelperArgsCarryCapsAndLabels(t *testing.T) {
 	a := helperArgs()
 	joined := strings.Join(a, " ")
 	mem := containerMem.Docker()
-	for _, want := range []string{"--init", "--memory " + mem, "--memory-swap " + mem, "--cpus " + helperCPUs,
+	for _, want := range []string{"--init", "--memory " + mem, "--memory-swap " + mem, "--cpus " + strconv.Itoa(helperCPUs),
 		"--pids-limit " + helperPids, "--label emu=1", "--label " + deadlineLabel + "=", "--network none", "--cap-drop ALL"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("helper args lack %q: %q", want, a)

@@ -13,6 +13,10 @@ The session container runs with:
 - `--memory/--memory-swap 6g`, `--cpus 3`, `--pids-limit 2048`;
 - on a Linux host, `--cpuset-cpus` with the 3 daemon cores that running sessions use least, so `nproc` reports 3.
 
+On a Linux host whose Docker engine has fewer CPUs than `cpus`, sessions, verify runs and helper containers get
+`--cpus` lowered to the engine's count, as Docker refuses more. `emu run` and verify runs print a note with the new
+value, and the session reports it in `EMU_CPUS`.
+
 On macOS the session container runs inside its Linux VM with the same hardening and no Docker socket. The VM's memory
 and CPU count (`mem`, 3 CPUs by default) are the limits, and `emu-vm` enforces the deadline and the disk floor there.
 

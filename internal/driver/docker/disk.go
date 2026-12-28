@@ -44,6 +44,9 @@ func diskProbe(ctx context.Context, image string, traced bool) sys.DiskProbe {
 					hctx, span = sys.StartSpan(ctx, spanDiskHelper)
 				}
 				args := append(helperArgs("-v", proxy.LogVolume()+":/log:ro"), image, "df", "-Pk", "/log")
+				ictx, cancel := context.WithTimeout(hctx, diskExecTimeout) // a hung daemon must not hold the floor guard
+				fitHelperCPUs(ictx, args)
+				cancel()
 				out, err := dockerOutputWithin(hctx, traced, diskHelperTimeout, args...)
 				span.End(err)
 				return out, err

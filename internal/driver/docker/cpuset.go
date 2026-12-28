@@ -70,28 +70,36 @@ func cpusetArgs(set string) []string {
 	return []string{"--cpuset-cpus", set, "--label", cpusetLabel + "=" + set}
 }
 
-// cpusetFor picks the cores a container capped at cpus is pinned to (pickCPUSet), from the Docker engine's CPU count
-// and the sets of the running emu containers. With cpus at or above the engine's CPUs it picks none and says so.
-// With cpus not a positive number it picks none and leaves the error to the caller's own check of cpus. ctx is the
-// trace parent of its docker calls.
-func cpusetFor(ctx context.Context, cpus string) (string, error) {
+// cpuPlan is the CPUs of one container: its --cpus quota and the cores it is pinned to, "" for none. The zero value
+// leaves the quota the container asks for.
+type cpuPlan struct{ quota, set string }
+
+// cpusetFor plans the CPUs of a container that asks for cpus, from the Docker engine's CPU count and the sets of the
+// running emu containers. Docker refuses a quota above the engine's CPUs, so it is lowered to them. With cpus at or
+// above the engine's CPUs it picks no cores. Both cases are said. With cpus not a positive number it plans nothing and
+// leaves the error to the caller's own check of cpus. ctx is the trace parent of its docker calls.
+func cpusetFor(ctx context.Context, cpus string) (cpuPlan, error) {
 	n, err := strconv.ParseFloat(cpus, 64)
 	if err != nil || !(n > 0) {
-		return "", nil
+		return cpuPlan{}, nil
 	}
 	cores, err := dockercli.EngineCPUs(ctx)
 	if err != nil {
-		return "", sys.Errorf("cannot read the Docker VM's CPU count: %v", err)
+		return cpuPlan{}, sys.Errorf("cannot read the Docker VM's CPU count: %v", err)
 	}
 	live, err := liveCPUSets(ctx)
 	if err != nil {
-		return "", sys.Errorf("cannot read the CPU sets of emu's containers: %v", err)
+		return cpuPlan{}, sys.Errorf("cannot read the CPU sets of emu's containers: %v", err)
 	}
-	set := pickCPUSet(n, engineCPUList(cores, os.ReadFile), live)
-	if set == "" {
+	p := cpuPlan{quota: cpus, set: pickCPUSet(n, engineCPUList(cores, os.ReadFile), live)}
+	switch {
+	case n > float64(cores):
+		p.quota = strconv.Itoa(cores)
+		sys.Note("cpus %s is more than the Docker VM has: lowered to %d", cpus, cores)
+	case p.set == "":
 		sys.Note("cpus %s takes all %d CPUs of the Docker VM: nproc reports %d", cpus, cores, cores)
 	}
-	return set, nil
+	return p, nil
 }
 
 // liveCPUSets are the cpusetLabel values of the running containers that carry one, whatever emu instance started

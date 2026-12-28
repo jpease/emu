@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/netip"
@@ -23,18 +24,18 @@ import (
 )
 
 // verifyArgs is the `docker run` of one verify job in image, named name, on network (createVerifyNet), with deadline
-// as its reap label and pinned to the cores in cpuset ("" for none). It is export's profile (HardenArgs) with a
+// as its reap label and with the CPUs of cpus (cpusetFor). It is export's profile (HardenArgs) with a
 // session's caps and the inputs a session gets from host policy: its policy env, a dev session's registry settings
 // for the Go module proxy (driver.VerifyRegistryEnv), its /dev/shm, and mounts (verifyMounts), the include copy and
 // the siblings. Nothing else of the host: no session's HOME or workspace volume, no provider keys. A job with verify_allow hosts
 // (D-191) also gets a dev session's web proxy settings, for the proxy on its network, which lets it reach those hosts
 // alone; one without gets no web proxy. /work and HOME are anonymous volumes, removed with the container: the image
 // gives each its owner, the agent user. Nothing stops the run when Docker's disk fills up; its deadline is the bound.
-func verifyArgs(job importer.VerifyJob, name, image, network string, deadline Deadline, cpuset string, mounts []string) []string {
+func verifyArgs(job importer.VerifyJob, name, image, network string, deadline Deadline, cpus cpuPlan, mounts []string) []string {
 	mem := job.Mem.Docker()
 	a := []string{"run", "--rm", "-i", "--init", "--name", name, "--network", network,
-		"--cpus", job.CPUs, "--memory", mem, "--memory-swap", mem, "--pids-limit", "2048", "--ulimit", "nofile=8192:8192"}
-	a = append(a, cpusetArgs(cpuset)...)
+		"--cpus", cmp.Or(cpus.quota, job.CPUs), "--memory", mem, "--memory-swap", mem, "--pids-limit", "2048", "--ulimit", "nofile=8192:8192"}
+	a = append(a, cpusetArgs(cpus.set)...)
 	a = append(a, shmArgs(job.Shm)...)
 	a = append(a, HardenArgs()...)
 	a = append(a, "--mount", "type=volume,destination=/work", "--mount", "type=volume,destination=/home/agent",
@@ -266,13 +267,13 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	if err != nil {
 		return job.NotRun(err.Error())
 	}
-	cpuset, err := cpusetFor(ctx, job.CPUs)
+	cpus, err := cpusetFor(ctx, job.CPUs)
 	if err != nil {
 		return job.NotRun(err.Error())
 	}
 	job.Starting("a container whose only network reaches " + driver.VerifyReach(job))
 	start := time.Now()
-	r := runVerifyContainer(ctx, job, image, name, verifyArgs(job, name, image, network, deadline, cpuset, mounts))
+	r := runVerifyContainer(ctx, job, image, name, verifyArgs(job, name, image, network, deadline, cpus, mounts))
 	if r.Executed() && (r.Exit != 0 || r.TimedOut) {
 		r.FetchErrors = fetchErrors(ctx, subnet, start)
 	}

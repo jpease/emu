@@ -5858,6 +5858,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   is the VM's core count or more, the container gets no set, and emu prints a note that `nproc` reports all the VM's
   cores.
   - **Reason:** fewer cores than the quota would cap the session below N; a set of every core changes nothing.
+  - **Amended (#500):** Docker refuses a quota above its core count, so sessions, verify runs and helpers get `--cpus`
+    lowered to that count. The note then names the new value. Helpers therefore ask for the count too (`docker info`,
+    once per start through the start's daemon facts).
 - **Decision (implementer):** helper containers, the key forwarder and the MCP gateway get no set.
   - **Reason:** they run git, `df` or a small proxy, never a test runner sized by `nproc`, and a set would cost each
     helper a `docker info` and a `docker ps`.
