@@ -16,7 +16,8 @@ Contents:
 Every session also finds `emu-guide.md` in `$EMU_CONTEXT`, whatever flags the run took. It is emu's own account of:
 
 - what the session can't do;
-- how work leaves: `emu review`, `emu import` and the owner's push. An import takes commits only and a session can stop without warning, so it commits work in progress at each checkpoint;
+- which tools it has. On a macOS VM the guide points at the golden's `/etc/emu/manifest`;
+- how work leaves: `emu review`, `emu import` and the owner's push. A session can stop without warning, so it commits work in progress at each checkpoint. Import brings uncommitted changes on the branch `emu-wip-export`, which `emu land` leaves out unless you name it;
 - how to write an outbox draft;
 - the handoff note `~/emu-handoff.md` it writes when it finishes: what it finished and where, and which step needs the host and why (see [Delegated tasks](delegated-tasks.md));
 - what to tell the owner when a step needs the host;

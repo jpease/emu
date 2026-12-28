@@ -12,11 +12,11 @@ import (
 // which ones to stop at. The section must name each of tools() and nothing else the surface does not have.
 func TestGuideSectionNamesExactlyTheLeadTools(t *testing.T) {
 	const heading = "## Task tools are not in this session"
-	start := strings.Index(guide.Text, heading)
+	start := strings.Index(guide.Linux, heading)
 	if start < 0 {
 		t.Fatalf("guide lacks %q", heading)
 	}
-	section := guide.Text[start+len(heading):]
+	section := guide.Linux[start+len(heading):]
 	if end := strings.Index(section, "\n## "); end >= 0 {
 		section = section[:end]
 	}

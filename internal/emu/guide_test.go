@@ -24,7 +24,7 @@ func TestStageGuide(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(existing, "issue-1.md"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dir, cleanup, err := stageGuide(c, existing)
+	dir, cleanup, err := stageGuide(c, workspace.KindContainer, existing)
 	if err != nil || dir != existing {
 		t.Fatalf("staged into %q, %v; want %q", dir, err, existing)
 	}
@@ -34,17 +34,20 @@ func TestStageGuide(t *testing.T) {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
-	dir, cleanup, err = stageGuide(c, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(filepath.Join(dir, guide.File))
-	if err != nil || !strings.Contains(string(got), "emu outbox --file") || !strings.Contains(string(got), "emu import") {
-		t.Fatalf("guide in its own directory: %v, %.60q", err, got)
-	}
-	cleanup()
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("cleanup left %s", dir)
+	for kind, want := range map[workspace.Kind]string{
+		workspace.KindContainer: guide.Linux, workspace.KindLinuxVM: guide.Linux, workspace.KindMacOS: guide.MacOS,
+	} {
+		dir, cleanup, err = stageGuide(c, kind, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, guide.File)); err != nil || string(got) != want {
+			t.Errorf("%s: not its route's guide: %v, %.60q", kind, err, got)
+		}
+		cleanup()
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("cleanup left %s", dir)
+		}
 	}
 }
 

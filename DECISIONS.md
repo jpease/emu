@@ -3708,6 +3708,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `gemini` finds the guide only through the HOME block, so on the macOS VM route nothing points it there. The file
     is still there, and `$EMU_CONTEXT` is set.
   - The guide enforces nothing. An agent can ignore it; the security gates stay where they are.
+- **Amended (#462):** the text is `guide.Linux` or `guide.MacOS`, chosen by the session's route. The macOS one points at
+  the golden's `/etc/emu/manifest` for its tools, since `vm_tools` decides them, and at the VM's own CPUs and memory.
 
 ### At a terminal, the end of a session offers the import and then the outbox (#258, extends D-045) {#D-122}
 
@@ -6877,6 +6879,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   nor the owner's took anything.
 - **Consequence:** a session that follows it leaves importable commits when it stops; the owner may see `wip:`
   commits in an import of a session that stopped before it squashed them.
+- **Amended (#462):** an import does take uncommitted work, as `emu-wip-export`, and `emu land` leaves that branch out
+  unless it is named. The guide gives that as the reason to commit.
 
 ### `emu land --push` reads no workflow to find local actions; `ci_paths` lists those the owner wants refused (#76) {#D-290}
 

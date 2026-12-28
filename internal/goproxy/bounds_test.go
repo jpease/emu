@@ -263,8 +263,8 @@ func TestIndexRewriteIsBounded(t *testing.T) {
 // The session guide tells the agent the registry proxy's slot count and wait; they are these constants.
 func TestGuideStatesTheFillBounds(t *testing.T) {
 	for _, want := range []string{fmt.Sprintf("up to %d downloads", maxFills), fmt.Sprintf("waits %d s", int(defaultQueueWait/time.Second))} {
-		if !strings.Contains(guide.Text, want) {
-			t.Errorf("guide lacks %q", want)
+		if !strings.Contains(guide.Linux, want) || !strings.Contains(guide.MacOS, want) {
+			t.Errorf("a guide lacks %q", want)
 		}
 	}
 }

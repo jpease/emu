@@ -630,7 +630,7 @@ func runTool(c *config.Config, ctx context.Context, d driver.Driver, root repopk
 	}
 	defer unstageMCP()
 	_, span = sys.StartSpan(ctx, spanGuideStage)
-	ghDir, unstageGuide, err := stageGuide(c, ghDir)
+	ghDir, unstageGuide, err := stageGuide(c, d.Kind(), ghDir)
 	span.End(err)
 	if err != nil {
 		return 0, "", err
