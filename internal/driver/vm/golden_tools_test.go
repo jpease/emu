@@ -173,18 +173,19 @@ func TestToolSet(t *testing.T) {
 	if err != nil || !slices.Equal(names(got), want) {
 		t.Errorf("install order %q, %v; want GNU bash, git-lfs, archives, then packages, then the agent CLIs", names(got), err)
 	}
-	if !needsProxy(got) {
-		t.Error("packages need the proxy tunnel")
+	// Without a Node of the owner's, emu's pinned one is built in, so every golden has the agent CLIs (#463).
+	clis := []string{"@anthropic-ai/claude-code", "@openai/codex", "@google/gemini-cli", "@oven/bun-darwin-aarch64", "@oh-my-pi/pi-coding-agent"}
+	got, err = toolSet(nil)
+	if err != nil || !slices.Equal(names(got), slices.Concat([]string{"bash", "git-lfs", "node"}, clis)) {
+		t.Errorf("no vm_tools: %q, %v; want the built-in tools and the agent CLIs", names(got), err)
 	}
-	got, err = toolSet([]policy.VMTool{just, semgrep})
-	if err != nil || !slices.Equal(names(got), []string{"bash", "git-lfs", "just", "semgrep"}) {
-		t.Errorf("without Node: %q, %v; want no agent CLIs", names(got), err)
+	got, err = toolSet([]policy.VMTool{just, graph})
+	if err != nil || !slices.Equal(names(got), slices.Concat([]string{"bash", "git-lfs", "node", "just", "@colbymchenry/codegraph"}, clis)) {
+		t.Errorf("an npm package and no Node of the owner's: %q, %v", names(got), err)
 	}
-	if got, _ := toolSet([]policy.VMTool{just}); needsProxy(got) {
-		t.Error("archives alone need no proxy")
-	}
-	if _, err := toolSet([]policy.VMTool{just, graph}); err == nil || !strings.Contains(err.Error(), "need an archive entry whose bin includes npm") {
-		t.Errorf("npm package without npm: %v", err)
+	bare := policy.VMTool{Name: "nodejs", Version: "22.11.0", Kind: policy.VMToolArchive, Bin: []string{"bin/node"}}
+	if _, err := toolSet([]policy.VMTool{bare}); err == nil || !strings.Contains(err.Error(), "npm") {
+		t.Errorf("a Node in vm_tools without npm: %v; want a refusal naming npm", err)
 	}
 	fake := policy.VMTool{Name: "x", Version: "1.0.0", Kind: policy.VMToolArchive, Bin: []string{"bin/claude"}}
 	if _, err := toolSet([]policy.VMTool{fake}); err == nil || !strings.Contains(err.Error(), "claims claude") {
@@ -197,13 +198,13 @@ func TestToolSet(t *testing.T) {
 	// A vm_tools entry that provides bash is the owner's pin: it replaces emu's GNU bash, and installs with the other
 	// archives, after the built-in git-lfs.
 	own := policy.VMTool{Name: "bash", Version: "5.2.15", Kind: policy.VMToolArchive, Bin: []string{"bash"}}
-	if got, err := toolSet([]policy.VMTool{own, just}); err != nil || !slices.Equal(names(got), []string{"git-lfs", "bash", "just"}) ||
-		got[1].Kind != policy.VMToolArchive {
+	if got, err := toolSet([]policy.VMTool{own, just}); err != nil ||
+		!slices.Equal(names(got), slices.Concat([]string{"git-lfs", "node", "bash", "just"}, clis)) || got[2].Kind != policy.VMToolArchive {
 		t.Errorf("vm_tools bash: %+v, %v; want it in place of GNU bash", got, err)
 	}
 	// So does one that provides git-lfs: emu's pinned release is left out.
 	ownLFS := policy.VMTool{Name: "lfs", Version: "3.0.0", Kind: policy.VMToolArchive, Bin: []string{"bin/git-lfs"}}
-	if got, err := toolSet([]policy.VMTool{ownLFS}); err != nil || !slices.Equal(names(got), []string{"bash", "lfs"}) {
+	if got, err := toolSet([]policy.VMTool{ownLFS}); err != nil || !slices.Equal(names(got), slices.Concat([]string{"bash", "node", "lfs"}, clis)) {
 		t.Errorf("vm_tools git-lfs: %q, %v; want it in place of emu's git-lfs", names(got), err)
 	}
 }
@@ -254,6 +255,15 @@ func TestAgentCLIPinsMatchTheImage(t *testing.T) {
 		if !strings.HasPrefix(name, "@oven/bun-") || v != manifest.OptionalDependencies["@oven/bun-darwin-aarch64"] {
 			t.Errorf("image/clis/package.json: optional %s@%s is not a Bun platform package at the golden's Bun version", name, v)
 		}
+	}
+	// The golden's built-in Node is of the release series the image's is; `just pins` compares the exact versions.
+	df, err := os.ReadFile(filepath.Join(dir, "..", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	major, _, _ := strings.Cut(goldenNode.Version, ".")
+	if !strings.Contains(string(df), "\nARG NODE_IMAGE=node:"+major+"-") {
+		t.Errorf("image/Dockerfile's Node image is not Node %s, the golden's built-in one", major)
 	}
 	for name, p := range lock.Packages {
 		if name != "" && !p.Link && p.Integrity == "" {

@@ -212,6 +212,7 @@ Each is an error inside a `[repo]` table.
   - Before publishing, `golden provision` prints how each package's dependency tree differs from the previous golden's.
   - Every golden carries GNU bash 5.3 with official patches (5.3.20), built in the guest from sha256-pinned sources checked on host and guest, so `#!/usr/bin/env bash` scripts and `just` recipes get bash 5 while `/bin/bash` stays 3.2. A `vm_tools` entry providing `bash` replaces it (manifest kind `source`, checked by `emu vm doctor` as `ok: bash 5.3.20`).
   - Every golden carries the sha256-pinned upstream darwin-arm64 git-lfs 3.8.1 ([Git LFS in a session](workspaces.md#git-lfs-in-a-session)). A `vm_tools` entry providing `git-lfs` replaces it.
+  - Every golden carries Node 26.15.0, the sha256-pinned upstream darwin-arm64 release with `node`, `npm` and `npx`. The agent CLIs install with its `npm`. An archive entry providing `node`, `npm` or `npx` replaces it, and its `bin` must include `npm`.
 - `emu vm golden provision` writes child output to `$EMU_STATE/vm/provision-YYYYMMDD-HHMMSS.log` (mode 600), one per run, keeping the newest five. Nothing else there is touched.
 
 ## Checking the result (`emu policy show`)

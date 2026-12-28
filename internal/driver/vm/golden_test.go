@@ -990,37 +990,6 @@ func TestProvisionInstallsThroughTheRegistryProxy(t *testing.T) {
 	}
 }
 
-// A tool set without npm or pip packages (no Node, so no agent CLIs either) starts no proxy and opens no tunnel, and no
-// step gets registry settings.
-func TestProvisionWithoutPackagesOpensNoTunnel(t *testing.T) {
-	just := policy.VMTool{Name: "just", Version: "1.40.0", Kind: policy.VMToolArchive, URL: "https://github.com/casey/just/just.tar.gz",
-		SHA256: strings.Repeat("a", 64), Bin: []string{"just-1.40.0/just"}}
-	tools, err := toolSet([]policy.VMTool{just})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := &env{}
-	ports, err := e.packageForwards(context.Background(), tools, 0)
-	if err != nil || ports != (provisionForwards{}) {
-		t.Fatalf("forwards %+v, %v; want none", ports, err)
-	}
-	dir := t.TempDir()
-	files := map[string][]string{"just": {filepath.Join(dir, "just.tgz")}, "bash": {filepath.Join(dir, "tarball")},
-		"git-lfs": {filepath.Join(dir, "git-lfs.zip")}}
-	writeFile(t, files["just"][0], "JUST")
-	writeFile(t, files["git-lfs"][0], "LFS")
-	r := provisionWith(t, tools, files, ports)
-	if slices.Contains(r.log(), "start ssh tunnel") {
-		t.Errorf("events %q; want no tunnel", r.log())
-	}
-	if !slices.ContainsFunc(r.remotes, func(c string) bool { return strings.Contains(c, " tool-archive ") }) {
-		t.Fatalf("remotes %q; want the run to reach the tools", r.remotes)
-	}
-	if i := slices.IndexFunc(r.remotes, func(c string) bool { return strings.Contains(c, "--env") }); i >= 0 {
-		t.Errorf("%s gets registry settings without a tunnel", r.remotes[i])
-	}
-}
-
 // emu vm doctor's throwaway clone runs under the vm-pf rules too.
 func TestDoctorCloneRunsUnderVMPF(t *testing.T) {
 	r := newRig(t)

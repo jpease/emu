@@ -481,6 +481,18 @@ pins:
     report semgrep "$(sed -n 's/^semgrep==\([0-9.]*\) .*/\1/p' image/semgrep-requirements.txt)" \
       "$(curl -fsS https://pypi.org/pypi/semgrep/json | jq -r --arg c "$cutoff" '[.releases | to_entries[] | select((.key | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.value | length) > 0 and .value[0].upload_time_iso_8601 < $c)] | map(.key) | sort_by(split(".") | map(tonumber)) | last')" \
       "$(curl -fsS https://pypi.org/pypi/semgrep/json | jq -r .info.version)"
+    # The macOS golden's built-in Node (golden_tools.go, DECISIONS D-690) is the version of the image's pinned Node, at
+    # the digest nodejs.org publishes for its darwin-arm64 release.
+    golden_tools=internal/driver/vm/golden_tools.go
+    golden_node="$(sed -n 's/^[[:space:]]*nodeVersion *= "\(.*\)"$/\1/p' "$golden_tools")"
+    image_node="$(docker buildx imagetools inspect "$(sed -n 's/^ARG NODE_IMAGE=//p' image/Dockerfile)" --format '{{{{json .Image}}' \
+      | jq -r '."linux/arm64".config.Env[] | select(startswith("NODE_VERSION=")) | ltrimstr("NODE_VERSION=")')"
+    if [ "$golden_node" = "$image_node" ]; then state=current; else state="behind: the image's Node is $image_node"; rc=1; fi
+    printf '%-52s %s %s\n' "macOS golden: node" "$golden_node" "$state"
+    sum="$({ curl -fsSL "https://nodejs.org/dist/v$golden_node/SHASUMS256.txt" || true; } | awk -v f="node-v$golden_node-darwin-arm64.tar.gz" '$2 == f { print $1 }')"
+    if [ "$sum" = "$(sed -n 's/^[[:space:]]*nodeSHA256 *= "\(.*\)"$/\1/p' "$golden_tools")" ]; then state="as in nodejs.org's SHASUMS256.txt"
+    else state="wrong: nodejs.org's SHASUMS256.txt has ${sum:-no line for it}"; rc=1; fi
+    printf '%-52s %s\n' "macOS golden: node sha256" "$state"
     # The Linux guest image's inputs (vm/host/guest/linux/image.env, DECISIONS D-390).
     . vm/host/guest/linux/image.env
     # The Debian base: one directory per dated build, YYYYMMDD-N, which counts once its date is before the cutoff's.

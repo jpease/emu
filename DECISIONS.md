@@ -36,7 +36,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
@@ -48,7 +48,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680
-- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566
+- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
 
@@ -1807,6 +1807,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     ownership and version.
   - The agent CLIs are installed from `image/clis`' lock when the set provides Node. A test fails when the two pin
     sets drift apart.
+  - **Amended (#463):** every golden has Node, so every golden has the agent CLIs (D-690).
   - Status: implemented and provisioned on a real VM. The package installs run unprivileged and without install
     scripts, under the vm-pf rules (#201; see "Golden package installs run as `_emu-build`").
 - **Reason:** The VM route has one global image and a 2-VM cap; a variant per repo costs 47 GB or more each. There is
@@ -10633,3 +10634,17 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A refusal that asks for a flag naming the route. Every import after a `--force-linux` run would need it.
   - Names that depend on how many routes hold a workspace. A second workspace would rename the refs of the first.
   - A namespace of its own for the second route. `emu review`, `land`, `verify` and `ls` read one per workspace name.
+
+### A pinned Node is a built-in golden tool (#463) {#D-690}
+
+- **Decision (owner):** every macOS golden carries Node, as it carries git-lfs, and a `vm_tools` entry replaces it.
+- **Decision (implementer):**
+  - The version is the one the image's pinned Node holds. The sha256 of the darwin-arm64 `.tar.gz` comes from
+    nodejs.org's `SHASUMS256.txt`. `just pins` compares both.
+  - An archive entry providing `node`, `npm` or `npx` replaces it. It must provide `npm`, or provisioning is refused.
+  - An npm or pip package naming one of those commands does not replace it.
+- **Reason:** a golden without `npm` had no agent CLI, and the setup page did not ask for one.
+- **Consequence:** every golden provision installs packages, so it needs the proxy VM and its Linux golden. The golden
+  is larger, and there is one more pin to bump.
+- **Rejected:** keeping Node optional and refusing to provision without it unless a flag asks for a shell-only golden.
+

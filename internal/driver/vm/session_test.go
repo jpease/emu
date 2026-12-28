@@ -26,7 +26,6 @@ import (
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/keyproxy"
-	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/siblings"
@@ -1781,8 +1780,7 @@ func TestMacOSSessionWithoutALinuxGoldenRefusesBeforeTheProxyVM(t *testing.T) {
 		t.Errorf("no Linux golden: %v; want a refusal naming emu vm golden linux", err)
 	}
 	e := goldenEnv(r)
-	npm := policy.VMTool{Name: "prettier", Kind: policy.VMToolNPM, Version: "3.0.0"}
-	if _, err := e.packageForwards(context.Background(), []policy.VMTool{npm}, 0); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
+	if _, err := e.packageForwards(context.Background(), 0); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
 		t.Errorf("provisioning without a Linux golden: %v; want a refusal naming emu vm golden linux", err)
 	}
 	writeFile(t, filepath.Join(r.vmDir, testLinuxGolden, vsockFile), "")

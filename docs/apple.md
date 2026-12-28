@@ -183,7 +183,11 @@ After changing `vm_runtimes`, run `emu vm golden provision`.
 
 ### Tools for an XcodeGen app repo
 
-The golden's tools come from the global `[[vm_tools]]` policy tables. This example pins the tools of an XcodeGen app
+Every golden carries GNU bash, git-lfs, Node and the agent CLIs, with no policy entry.
+A [`vm_tools` entry](reference/policy-file.md#macos-vm-keys) that provides one of the first three replaces it.
+A Node of your own must include `npm` in its `bin`, which the agent CLIs install with.
+
+Other tools come from the global `[[vm_tools]]` policy tables. This example pins the tools of an XcodeGen app
 repo with a watchOS target, on an Apple Silicon host:
 
 ```toml

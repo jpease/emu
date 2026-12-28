@@ -1146,6 +1146,9 @@ sections 2 to 5.
      into `/usr/local/emu-tools/bash-5.3.20`, behind a root-owned wrapper `/usr/local/bin/bash` like every tool.
      `/bin/bash` (3.2) is untouched. A `vm_tools` entry whose `bin` provides `bash` replaces the built-in one
      (DECISIONS D-074: the golden ships GNU bash 5.3).
+   - **Node (default, D-690).** Every golden carries Node 26.15.0, the version of the image's pinned Node: the
+     darwin-arm64 release from nodejs.org, pinned by sha256 and installed as an archive is (`goldenNode`). A
+     `vm_tools` archive whose `bin` provides `node`, `npm` or `npx` replaces it, and must provide `npm`.
    - **Agent CLIs.** The golden installs `claude`, `codex` and `gemini` from `image/clis/package.json` and
      `package-lock.json`, the lock the container image uses (`agentCLIs` in `golden_tools.go` names them;
      `TestAgentCLIPinsMatchTheImage` fails when they drift). `provision.sh agent-clis` gets both files on stdin and, as
@@ -1153,8 +1156,7 @@ sections 2 to 5.
      npm fetches the lock's `registry.npmjs.org` URLs from the registry proxy, `replace-registry-host`'s default)
      and then `npm rebuild @anthropic-ai/claude-code` alone, as the image does; root copies the tree into
      `/usr/local/emu-tools/npm/agent-clis-<lock sha256, 12 digits>`. Both files are inputs of the golden's digest.
-     It runs after `vm_tools` when the tool set provides `npm` (an archive whose `bin` includes it, normally Node).
-     Without `npm`, provisioning says so and the golden has no agent CLIs: its sessions run only the shell tool. A tool
+     It runs after `vm_tools`, with the tool set's `npm`. A tool
      that would claim one of their commands, or a `vm_tools` npm entry naming one of them, is refused.
    - **Manifest.** `/etc/emu/manifest` (root-owned, tab-separated) records the Xcode build, each runtime and each
      tool with its kind (`archive`, `npm`, `pip`, or `source` for the built-in bash), version, commands, check and
@@ -1362,8 +1364,8 @@ sections 2 to 5.
      - `shm` does not apply: macOS has no `/dev/shm` to size. A `--shm` flag prints a note; the policy key is
        ignored on this route.
    - The "unexported clone" status text of 4.7 is not implemented.
-   - The agent CLIs come from golden provisioning (step 5) when `vm_tools` provides Node; without them a
-     session runs the tool by name on `/usr/local/bin` first and ends with 127.
+   - The agent CLIs come from golden provisioning (step 5); a golden without them runs the tool by name on
+     `/usr/local/bin` first and ends with 127.
    - Not run against a VM: the unit tests, which use fakes for every effect. The `vm`-tagged tests in
      `vm_integration_test.go` cover the acceptance list and run only on the owner's host:
      `go test -tags vm -count=1 -timeout 90m -v ./internal/driver/vm/ -run '^TestVM'`, as the test instance `it`, not

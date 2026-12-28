@@ -732,9 +732,9 @@ agent_bins() {
   done
 }
 
-# npm_ready: the checks every npm verb starts with; npm comes from Node, an archive entry of vm_tools.
+# npm_ready: the checks every npm verb starts with; npm comes from Node, the golden's own or a vm_tools one.
 npm_ready() {
-  [ -x "$BIN/npm" ] || fail "$1: $BIN/npm is missing (Node comes from an archive entry of vm_tools)"
+  [ -x "$BIN/npm" ] || fail "$1: $BIN/npm is missing"
   tool_dirs
   build_user
 }

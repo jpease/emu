@@ -561,7 +561,7 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 		return err
 	}
 	defer s.release()
-	fw, err := e.packageForwards(ctx, in.tools, s.n)
+	fw, err := e.packageForwards(ctx, s.n)
 	if err != nil {
 		return err
 	}
