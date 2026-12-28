@@ -4,10 +4,33 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
+
+// A session that --timeout ended names the command that goes on with it, on the same route and network.
+func TestDeadlineNote(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		o    driver.RunOptions
+		want string
+	}{
+		{driver.RunOptions{Tool: tool.ToolClaude}, "emu run claude '/r/my app' -- --continue"},
+		{driver.RunOptions{Tool: tool.ToolCodex, ForceLinux: true, Net: "llm", Given: map[string]bool{"--net": true}},
+			"emu run --force-linux --net llm codex '/r/my app' -- resume --last"},
+		{driver.RunOptions{Tool: tool.ToolShell, Net: "dev"}, "emu run shell '/r/my app'"},
+	} {
+		tc.o.Timeout = driver.DefaultTimeout
+		want := "the session reached its time limit (--timeout 8h)\n  its work is kept; to go on with it:\n" + sys.TryLine(tc.want)
+		if got := deadlineNote(&tc.o, repopkg.Path{Root: "/r/my app"}); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
 
 // The resume command takes the tool of the workspace's latest agent session, and quotes the text as one argument.
 func TestResumeCommand(t *testing.T) {

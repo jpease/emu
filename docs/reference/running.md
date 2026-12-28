@@ -8,6 +8,7 @@ Contents:
 
 - [Options](#options)
 - [Idle timeout](#idle-timeout)
+- [Sessions at a terminal](#sessions-at-a-terminal)
 - [Routes](#routes)
 - [When a session ends](#when-a-session-ends)
 - [Arguments and help](#arguments-and-help)
@@ -69,6 +70,68 @@ The flag, then the repo's `idle_timeout`, then the global one override these.
 When it fires, stderr gets `emu: the tool produced no output for Ns (--idle-timeout DUR)` (a tick's log keeps it) and the
 record's end reason is `idle-timeout`. A tool that retries silently (a throttled claude) can outlast the limit; give its
 repo a longer `idle_timeout` or `"off"`.
+
+## Sessions at a terminal
+
+When stdin and stdout are both terminals, emu stands between your terminal and the tool. The tool runs on a terminal of
+its own, of the same size as yours. Keys, Ctrl-C, resizing and the exit status work as without emu. Without a terminal
+none of this section applies, and the tool's output is passed on unchanged.
+
+### The warning before the time limit
+
+Ten minutes before `--timeout` ends the session, emu shows a line on the last row and rings the bell. For a timeout
+under 20 minutes it comes halfway.
+
+```text
+emu: this session ends at 14:32 (--timeout 8h); its work is kept
+```
+
+- emu waits until the tool has written nothing for a second. A tool that never pauses gets the line after a minute.
+- The tool's next redraw removes the line. After 20 seconds emu makes the tool redraw.
+- The limit still holds. To get more time, start the session with a longer `--timeout`.
+
+At the limit emu ends the tool, keeps the work, and prints the command that goes on with it. Runs without a terminal
+have the same limit and get no warning.
+
+### What the tool cannot send to your terminal
+
+Text, colours, cursor movement, the alternate screen, mouse reporting, bracketed paste, titles, progress and links pass.
+emu leaves these out:
+
+- clipboard access: OSC 52 and OSC 5522;
+- iTerm2's own commands (OSC 1337) and kitty's file transfer (OSC 5113);
+- DCS, APC, PM and SOS strings, which carry images among other things;
+- requests that your terminal answers as if you had typed the answer, except those below:
+  - identity: `CSI = c`, `CSI x`, `ESC Z` and ENQ;
+  - status: `CSI n` and `CSI ? n`;
+  - settings: `CSI ? m`, `CSI ? S`, `CSI $ w`, `CSI $ u`, `CSI & u`, `CSI " v`, `CSI * y`, `CSI ' |`, `CSI # |` and
+    `CSI # R`;
+  - the window's state, position, sizes and titles: `CSI 11 t`, `CSI 13 t` to `CSI 16 t` and `CSI 18 t` to `CSI 21 t`;
+  - every OSC that asks for a value with `?`, such as the palette (OSC 4), and OSC 60;
+- the 8-bit forms of control codes, and the switch out of UTF-8 (`ESC %`).
+
+A tool may ask for these, because the answers are numbers in a fixed form or the terminal's own name:
+
+- the cursor position (`CSI 6 n`, `CSI ? 6 n`);
+- device attributes, and the terminal's name and version (`CSI c`, `CSI > c`, `CSI > q`);
+- the state of a mode (`CSI $ p`, `CSI ? $ p`);
+- the keyboard flags (`CSI ? u`);
+- the text and background colours (OSC 10 and 11 with `?`).
+
+What you may notice:
+
+- Copying inside a tool does not reach your clipboard. Select with the mouse instead (most terminals: hold Shift or
+  Option).
+- Images are not shown.
+
+To pass everything unchanged for one repo, set `raw_terminal = true` in its `[repo]` table. A session can then read and
+write your clipboard as far as your terminal allows it.
+
+### How a session leaves your terminal
+
+When the tool ends, or emu ends it, emu switches off what the tool switched on and left on: the alternate screen, mouse
+and focus reporting, bracketed paste and pushed keyboard flags. It then prints again what it said during the session.
+It discards input that has arrived and that nobody has read, so a late answer does not reach your shell.
 
 ## Routes
 

@@ -3,8 +3,10 @@ package vm
 import (
 	"context"
 	"io"
+	"maps"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -106,5 +108,72 @@ func TestIdleTimeoutIgnoredAtATerminal(t *testing.T) {
 	rc, reason, err := r.runNoted(o)
 	if err != nil || rc != 0 || reason != "" {
 		t.Fatalf("rc %d, reason %q, err %v; want the tool's own exit 0", rc, reason, err)
+	}
+}
+
+// longWaits is the rig's clock with every wait above seven hours, the deadline's and its warning's, left to the test.
+type longWaits struct {
+	*autoClock
+	mu    sync.Mutex
+	waits map[time.Duration]chan time.Time
+}
+
+func (c *longWaits) after(d time.Duration) <-chan time.Time {
+	if d < 7*time.Hour {
+		return c.autoClock.after(d)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	c.waits[d] = ch
+	return ch
+}
+
+// end ends the waits, the shortest first, and returns their lengths.
+func (c *longWaits) end() []time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ds := slices.Sorted(maps.Keys(c.waits))
+	for _, d := range ds {
+		c.waits[d] <- time.Time{}
+		time.Sleep(100 * time.Millisecond) // the session acts on it
+	}
+	return ds
+}
+
+// A session at a terminal runs behind the relay, which warns ten minutes before the deadline. One without a terminal
+// has the same deadline, no relay and no warning.
+func TestDeadlineWarning(t *testing.T) {
+	for _, tc := range []struct{ tty, raw bool }{{true, false}, {true, true}, {false, false}} {
+		r := newRig(t)
+		r.seed()
+		r.toolHangs = true
+		r.d.fx.tty = func() bool { return tc.tty }
+		clk := &longWaits{autoClock: r.clk, waits: map[time.Duration]chan time.Time{}}
+		r.d.fx.clk = clk
+		ended := make(chan []time.Duration, 1)
+		r.onTool = func(*fakeProc) { time.AfterFunc(200*time.Millisecond, func() { ended <- clk.end() }) }
+		o := r.opts()
+		o.RawTerminal = tc.raw
+		rc, reason, err := r.runNoted(o)
+		if err != nil || rc != 143 || reason != driver.EndDeadline {
+			t.Fatalf("%+v: rc %d, reason %q, err %v; want the deadline", tc, rc, reason, err)
+		}
+		ends := <-ended
+		if !tc.tty {
+			if len(r.relays)+len(r.warnings) != 0 || len(ends) != 1 {
+				t.Errorf("without a terminal: relays %v, warnings %q, waits %v", r.relays, r.warnings, ends)
+			}
+			continue
+		}
+		if len(ends) != 2 || ends[1]-ends[0] != 10*time.Minute {
+			t.Errorf("%+v: waits %v, want the warning ten minutes before the end", tc, ends)
+		}
+		if !slices.Equal(r.relays, []bool{tc.raw}) || len(r.warnings) != 1 || !strings.Contains(r.warnings[0], "(--timeout 8h)") {
+			t.Errorf("%+v: relays %v, warnings %q", tc, r.relays, r.warnings)
+		}
+		if got := r.log(); slices.Index(got, "terminal restored") > slices.Index(got, "ssh status") {
+			t.Errorf("the export started on a terminal in raw mode: %q", got)
+		}
 	}
 }

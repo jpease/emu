@@ -14,7 +14,7 @@ const (
 	EndIdle       = "idle-timeout" // --idle-timeout: the tool wrote nothing to stdout or stderr for that long
 	EndDiskFloor  = "disk-floor"   // free space below --min-free
 	EndOOM        = "oom"          // the container's memory cap
-	EndSignal     = "signal"       // emu run got SIGTERM or SIGHUP (emu quarantine, a removed schedule, a logout)
+	EndSignal     = "signal"       // emu run got SIGTERM or SIGHUP (emu quarantine, a removed schedule, a logout), or on a VM route ^C without a terminal
 	EndEgressLost = "egress-lost"  // VM routes: the tunnel, or a macOS VM's pf rules, went away
 	EndVMExited   = "vm-exited"    // macOS VM route: emu-vm ended during the session
 )

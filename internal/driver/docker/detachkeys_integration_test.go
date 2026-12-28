@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jpease/emu/internal/term"
 )
 
 // Ctrl-P reaches the session's shell at the first press: Docker's default detach sequence would hold it back until the
@@ -17,12 +19,20 @@ import (
 func TestContainerCtrlPReachesTheShellAtOnce(t *testing.T) {
 	needContainerRoute(t)
 	repo := newRepo(t, "go.mod")
-	master, slave := openPTY(t)
+	master, slave, err := term.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = master.Close() })
+	// Wide enough that the shell does not wrap the recalled line.
+	if err := term.Resize(slave, term.Size{Rows: 50, Cols: 200}); err != nil {
+		t.Fatal(err)
+	}
 
 	cmd := exec.Command(filepath.Join(binDir(t), "emu"), "run", "--timeout", "3m", "shell")
 	cmd.Dir = repo
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	cmd.SysProcAttr = term.Leader()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

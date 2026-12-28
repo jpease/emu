@@ -319,16 +319,18 @@ func TestExitStatusPropagates(t *testing.T) {
 	}
 }
 
-// ^C belongs to the tool (its terminal, or its own process group's signal); SIGTERM to emu ends the tool, and the
-// session still exports.
+// At a terminal ^C belongs to the tool; SIGTERM to emu ends the tool, and the session still exports.
 func TestSignalsDuringTheTool(t *testing.T) {
 	r := newRig(t)
 	r.seed()
 	r.toolHangs = true
-	r.onTool = func(*fakeProc) {
+	r.d.fx.tty = func() bool { return true }
+	r.onTool = func(p *fakeProc) {
 		go func() {
-			r.sigs <- syscall.SIGINT
-			time.Sleep(20 * time.Millisecond)
+			r.signal(syscall.SIGINT)
+			if exited(p) {
+				t.Error("^C ended a tool that has the terminal")
+			}
 			r.sigs <- syscall.SIGTERM
 		}()
 	}

@@ -83,6 +83,8 @@ type policySettings struct {
 	// AllowPublicTracker lets a --yolo or scheduled run stage a public issues_repo's text outside --net llm (#211).
 	AllowPublicTracker *bool `toml:"allow_public_tracker"`
 
+	RawTerminal *bool `toml:"raw_terminal"` // the terminal relay passes the tool's output unfiltered (D-701)
+
 	Image *string `toml:"image"` // the image extension the repo's container sessions run (policy_image.go)
 
 	Publish []int `toml:"publish"` // ports the repo's sessions publish, like --publish (policy_publish.go)
@@ -141,7 +143,7 @@ func repoOnlyKeys(s policySettings) []string {
 		name string
 		set  bool
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
-		{"llm_registry", s.LLMRegistry != nil},
+		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"publish", s.Publish != nil},
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
@@ -230,6 +232,7 @@ type settings struct {
 	base          *repo.BranchName
 	hostIdentity  bool // host_git_identity
 	llmRegistry   bool // llm_registry
+	rawTerminal   bool // raw_terminal
 	buildOut      []string
 	accept        []string // accept_risky_paths, cleaned
 	block         []string // block_paths, cleaned
@@ -557,6 +560,7 @@ func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
 	r.hostIdentity = s.HostGitIdentity != nil && *s.HostGitIdentity
 	r.llmRegistry = s.LLMRegistry != nil && *s.LLMRegistry
+	r.rawTerminal = s.RawTerminal != nil && *s.RawTerminal
 	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
 	r.block = resolveRiskyPaths("block_paths", s.BlockPaths, check)
 	r.issues = resolveIssuesRepo(s.IssuesRepo, check)
@@ -960,14 +964,23 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	list(PathList, "build_output", o.BuildOutput, FromRepo)
 	list(hostList, "allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
 	list(hostList, "allow_dev", hostNames(o.RepoAllowDev), FromRepo)
-	if o.LLMRegistry {
-		out = append(out, Effective{"llm_registry", "true", FromRepo})
-	}
-	out = append(append(append(out, p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
+	out = append(append(append(append(out, switchEffective(o)...), p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
 	o.Credentials = p.Credentials(repo)
 	out = append(out, p.credentialEffective(repo)...)
+	return out
+}
+
+// switchEffective lists llm_registry and raw_terminal, when on, as `emu policy show` prints them.
+func switchEffective(o *driver.RunOptions) []Effective {
+	var out []Effective
+	if o.LLMRegistry {
+		out = append(out, Effective{"llm_registry", "true", FromRepo})
+	}
+	if o.RawTerminal {
+		out = append(out, Effective{"raw_terminal", "true", FromRepo})
+	}
 	return out
 }
 
@@ -986,7 +999,7 @@ func seedEffective(o *driver.RunOptions) []Effective {
 // applyRepoTable sets o's repo-only settings from the repo's table and returns its env as applyEnv lists it.
 func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.RepoInclude, o.Context, o.Base, o.BuildOutput = table.include, table.context, table.base, table.buildOut
-	o.HostGitIdentity, o.LLMRegistry = table.hostIdentity, table.llmRegistry
+	o.HostGitIdentity, o.LLMRegistry, o.RawTerminal = table.hostIdentity, table.llmRegistry, table.rawTerminal
 	o.IssuesRepo = table.issues
 	o.AllowPublicTracker = table.publicTracker
 	o.Image = table.image

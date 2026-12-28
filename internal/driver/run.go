@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -58,6 +59,16 @@ func ReservedEnv(name string) bool {
 
 // DefaultTimeout is how long a session runs when neither a flag nor the policy sets --timeout.
 const DefaultTimeout = sys.Timeout(8 * time.Hour)
+
+// deadlineLead is how long before the deadline a session at a terminal is warned.
+const deadlineLead = 10 * time.Minute
+
+// DeadlineWarning is the warning a session at a terminal gets before deadline, and when: deadlineLead before it, or
+// halfway through a shorter timeout.
+func DeadlineWarning(timeout sys.Timeout, deadline time.Time) (at time.Time, text string) {
+	return deadline.Add(-min(deadlineLead, timeout.Duration()/2)),
+		fmt.Sprintf("this session ends at %s (--timeout %s); its work is kept", deadline.Local().Format("15:04"), timeout)
+}
 
 // RunOptions is the parsed emu run command line.
 type RunOptions struct {
@@ -142,7 +153,9 @@ type RunOptions struct {
 	// repo's sessions alone (D-182, D-188; RepoHosts).
 	RepoAllowLLM []proxy.Host
 	RepoAllowDev []proxy.Host
-	Extra        []string
+	// RawTerminal is the repo's policy raw_terminal: the terminal relay passes the tool's output unfiltered (D-701).
+	RawTerminal bool
+	Extra       []string
 	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the
 	// conversation's id from the tool's structured output (tool.Capture), relaying the rest to its log.
 	Stdout io.Writer

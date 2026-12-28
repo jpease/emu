@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -14,12 +15,13 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/term"
 )
 
 // effects are the driver's ways into the host besides its own store: the programs it runs to completion, the
 // processes it keeps running (emu-vm, the tunnel, the key forwarder, the tool), the clock, the DHCP leases file, the
 // neighbour table and vmnet's bridge (a macOS guest's, D-565), free space, memory size and pressure, deletion of a
-// clone, whether emu runs on a terminal, and the signals sent to emu. The tests replace each, so nothing in them boots
+// clone, whether emu runs on a terminal, the relay between that and the tool's, and the signals sent to emu. The tests replace each, so nothing in them boots
 // a VM, opens a connection or waits in real time.
 type effects struct {
 	r         runner
@@ -33,6 +35,7 @@ type effects struct {
 	hostMem   func() (uint64, error) // the host's physical memory in bytes
 	removeAll func(path string) error
 	tty       func() bool
+	relay     func(out io.Writer, unfiltered bool) (toolTerminal, error)
 	signals   func(c chan<- os.Signal) (stop func())
 }
 
@@ -49,6 +52,9 @@ func hostEffects() effects {
 		hostMem:   hostMemory,
 		removeAll: os.RemoveAll,
 		tty:       func() bool { return sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout) },
+		relay: func(out io.Writer, unfiltered bool) (toolTerminal, error) {
+			return term.Start(os.Stdin, out, unfiltered)
+		},
 		signals: func(c chan<- os.Signal) func() {
 			signal.Notify(c, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 			return func() { signal.Stop(c) }
@@ -65,6 +71,14 @@ func volumeFree(path string) (sys.Size, error) {
 		}
 	}
 	return sys.VolumeFree(path)
+}
+
+// toolTerminal is the terminal relay of a session at a terminal (term.Relay).
+type toolTerminal interface {
+	Stdio() (stdin, stdout, stderr *os.File)
+	Started()
+	Warn(text string)
+	Close()
 }
 
 // memPressure is the kernel's memory pressure level, with its values (kern.memorystatus_vm_pressure_level).
@@ -152,6 +166,7 @@ type procSpec struct {
 	io      cmdIO      // as runner takes it: nil stdout or stderr is emu's stderr, nil stdin is empty
 	extra   []*os.File // the child's descriptors 3 on
 	setpgid bool       // its own process group, so a terminal's ^C to emu's group does not reach it
+	leader  bool       // a session of its own on the terminal its stdin is (term.Leader)
 }
 
 // proc is a started process.
@@ -184,6 +199,9 @@ func (execStarter) start(s procSpec) (proc, error) {
 	cmd.ExtraFiles = s.extra
 	if s.setpgid {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
+	if s.leader {
+		cmd.SysProcAttr = term.Leader()
 	}
 	ctx := s.ctx
 	spawn := sys.CmdSpan(ctx, cmd)

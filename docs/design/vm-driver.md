@@ -811,7 +811,8 @@ first. emu limits what it takes in:
   is stopped and its step fails (#346).
 - Stdout and stderr that no caller routed reach the owner's terminal one line at a time through `sys.Sanitize`,
   each line after `guest: `. A line over 8 KiB is cut with `[cut by emu]`.
-- Only the tool's own ssh keeps the raw terminal.
+- Only the tool's own ssh gets a terminal: emu's relay between it and the owner's, whose filter leaves out what does
+  more than draw (DECISIONS D-700, D-701).
 
 All clones share the golden's host key. So the golden's pin identifies "a clone of this golden", not one session.
 emu ties a connection to one session in three layers.
@@ -1346,8 +1347,9 @@ sections 2 to 5.
      emu-vm's own exit 4 during the tool is treated the same. A breach before the tool starts exits 1 with an error
      that names `--min-free`; nothing ran.
    - **Signals.** Until the tool's process exists, any signal abandons the start: no tool runs and the fresh clone is
-     deleted. While the tool runs, SIGTERM and SIGHUP end it and ^C is the tool's (raw terminal, or its own group).
-     During the export the first ^C only says that a second abandons it, keeping the clone.
+     deleted. While the tool runs, SIGTERM and SIGHUP end it. ^C is the tool's at a terminal, whose relay sends it on as a key; without one it ends the
+     tool too, and the export follows. During the export the first ^C only says that a second abandons it, keeping the
+     clone. emu's ssh and `vm-pf` children run in process groups of their own, so a terminal's ^C reaches emu alone.
    - **Sizes.** `Defaults` is empty and `--cpus` counts only from the flag or policy, so the container default of 3
      does not size a VM. Recovery boots by `emu import` take the policy's size.
    - **Code=6 with an emu slot held** is recognised in emu-vm's stderr and refused as a VM emu does not manage.

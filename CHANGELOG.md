@@ -8,6 +8,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- A session at a terminal is warned before `--timeout` ends it, and then told how to go on. emu keeps the tool from
+  reaching your clipboard or having your terminal type text of its choice, unless the repo sets `raw_terminal = true`. It
+  also switches off terminal modes the tool left on (#460).
 - Sessions, `emu sync` and the import's verify run have the tags on the seeded history, so `git describe` works. An
   import does not bring them back (#470).
 - The repo policy key `llm_registry` lets `llm` sessions and tasks install packages through emu's read-only registry
@@ -106,6 +109,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- On the VM routes the first Ctrl-C during an export no longer ends it. Ctrl-C in a session without a terminal ends the
+  tool and still exports its work (#517).
 - Two `emu vm golden provision` runs at once no longer fail each other's downloads with "the pin is wrong" (#514).
 - `emu build` no longer takes a shell left shift or a quoted `<<EOF` in an extension's Dockerfile for a heredoc (#516).
 - A `vm_tools` `bin` path the guest would refuse fails the policy load (#499).
