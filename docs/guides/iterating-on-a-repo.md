@@ -7,11 +7,13 @@ A repo's workspace persists. A second `emu run` resumes it with the clone, commi
   fetches NAME instead. It is refused while a session is live. `refs/host/` holds the last synced state of a name, and
   a branch renamed to `name/x` or back replaces the old ref.
 - Uncommitted host changes are never cloned, on the first run or after `--fresh`. Commit them first.
+- A resumed `emu run` does not bring them in either. It prints a `note:` when the host tree has uncommitted changes.
+  Commit them, then run `emu sync`.
 - `emu run --fresh` throws the workspace away and clones it again, after asking. It is refused while a session is live
   or while the workspace holds commits that `emu import` hasn't brought back. `--force` discards those too.
 
 When host HEAD has moved since the seed or last sync, `emu run` prints a `note:` naming both commits and the commands
-above. The note ignores uncommitted changes. It is silent without a record of the workspace and after `--branch`.
+above. This note ignores uncommitted changes, which have their own. It is silent without a record of the workspace and after `--branch`.
 
 It is also silent when the workspace has every new commit:
 

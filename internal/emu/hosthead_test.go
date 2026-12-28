@@ -39,7 +39,7 @@ func TestNoteHostHead(t *testing.T) {
 	ctx := context.Background()
 	o := &driver.RunOptions{}
 	note := func(prev string, seeded bool) string {
-		return captureStderr(t, func() { noteHostHead(c, o, root, slug, hostHead(ctx, root), prev, seeded) })
+		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, hostHead(ctx, root), prev, seeded) })
 	}
 	recorded := func() string {
 		head, _ := workspace.HostHead(c, slug)
@@ -128,7 +128,7 @@ func (r *landRepo) resumeNote(t *testing.T, prev string) string {
 	ctx := context.Background()
 	root := repopkg.Path{Root: r.host}
 	return captureStderr(t, func() {
-		noteHostHead(r.c, &driver.RunOptions{}, root, repopkg.SlugFor(r.host), hostHead(ctx, root), prev, false)
+		noteHostHead(ctx, r.c, &driver.RunOptions{}, root, repopkg.SlugFor(r.host), hostHead(ctx, root), prev, false)
 	})
 }
 
@@ -188,4 +188,44 @@ func TestNoteHostHeadAfterALanding(t *testing.T) {
 			t.Errorf("printed %q", got)
 		}
 	})
+}
+
+// A resumed run says once that uncommitted host changes are not in the session; a seeding run leaves that to the seed.
+func TestNoteHostHeadUncommitted(t *testing.T) {
+	c, root, slug, first, commit := headFixture(t)
+	ctx := context.Background()
+	file := filepath.Join(root.String(), "f")
+	write := func(text string) {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note := func(o *driver.RunOptions, seeded bool) string {
+		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, hostHead(ctx, root), first, seeded) })
+	}
+	const dirty = "uncommitted changes are not in this session"
+	write("a")
+	gitT(t, root.String(), "add", "f")
+	commit("file")
+	first = hostHead(ctx, root)
+	if got := note(&driver.RunOptions{}, false); got != "" {
+		t.Errorf("clean tree printed %q", got)
+	}
+	write("b")
+	if got := note(&driver.RunOptions{}, false); strings.Count(got, dirty) != 1 || strings.Count(got, "note:") != 1 {
+		t.Errorf("dirty tree printed %q", got)
+	}
+	if got := note(&driver.RunOptions{Branch: new(repopkg.BranchName)}, false); strings.Count(got, dirty) != 1 {
+		t.Errorf("dirty tree with --branch printed %q", got)
+	}
+	if got := note(&driver.RunOptions{}, true); got != "" {
+		t.Errorf("seeding run printed %q beside the seed's own note", got)
+	}
+	if got := note(&driver.RunOptions{Task: true}, false); got != "" {
+		t.Errorf("task session printed %q", got)
+	}
+	commit("two")
+	if got := note(&driver.RunOptions{}, false); !oldClone(got) || strings.Count(got, dirty) != 1 || strings.Count(got, "note:") != 2 {
+		t.Errorf("moved HEAD and dirty tree printed %q", got)
+	}
 }
