@@ -8,6 +8,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu run` scans `home_seed` and `siblings` files with gitleaks and refuses to copy one that holds a secret. For
+  `--include` it warns.
+- `emu run` warns when a `dev` session opens a workspace that a session on untrusted input used. It lists changes to the
+  workspace's `.git/config` and `.git/hooks`.
 - A session at a terminal is warned before `--timeout` ends it, and then told how to go on. emu keeps the tool from
   reaching your clipboard or having your terminal type text of its choice, unless the repo sets `raw_terminal = true`. It
   also switches off terminal modes the tool left on (#460).
@@ -57,6 +61,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- A lead agent can no longer read the repo's `.git`. `emu host check` lists the denied paths.
 - **Breaking:** `dev` sessions read GitHub through emu's registry proxy and cannot push there. git, Git LFS and the git
   dependencies of package managers work. A tool that opens github.com itself is refused: scripts that call `curl`, npm
   packages that download a prebuilt file, SwiftPM binary targets, CocoaPods `:http` sources. List `github.com` and its
