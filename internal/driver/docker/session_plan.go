@@ -134,6 +134,12 @@ func containerCommand(o *driver.RunOptions, keys *keyPlan, mcp *mcpPlan) []strin
 	return o.Extra
 }
 
+// detachKeys replaces Docker's default detach sequence, Ctrl-P Ctrl-Q: emu has no reattach, and it removes the
+// container when the client leaves. Docker holds back each byte that may start the sequence, and every byte below
+// 0x80 is some tool's key, so the sequence is made of 0xFF, which UTF-8 never uses. It takes three because a mouse
+// report in the X10 encoding can carry two in a row.
+const detachKeys = "\xff,\xff,\xff"
+
 // containerArgs builds the `docker run` argument list (without the image and command) for a session. With a key
 // forwarder (keys not nil), the session reaches the provider through it and sees only its URL and placeholders; with
 // an MCP gateway (mcp not nil), it reaches the gateway directly and gemini or omp gets its MCP configuration file.
@@ -192,7 +198,7 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 		a = append(a, "-e", name)
 	}
 	if tty {
-		return append(a, "-it"), nil
+		return append(a, "-it", "--detach-keys", detachKeys), nil
 	}
 	return append(a, "-i"), nil
 }
