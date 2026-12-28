@@ -535,8 +535,10 @@ record_simulator() {
   printf '%s\n' "$1" | write "$ETC/agent-simulator" 644
 }
 
-# safe WORD: an argument provisioning passes on to a path or a package manager; no "..", no leading / or -.
+# safe WORD: an argument provisioning passes on to a path or a package manager; no "..", no leading / or -. In the C
+# locale, since elsewhere a range such as A-Z can hold accented letters.
 safe() {
+  local LC_ALL=C
   case "$1" in '' | /* | -* | *..* | *[!A-Za-z0-9@/._+-]*) fail "unsafe argument: $1" ;; esac
 }
 

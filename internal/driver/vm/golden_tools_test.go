@@ -531,9 +531,13 @@ func TestArchiveBinPathsMatchTheGuest(t *testing.T) {
 	} {
 		_, err := policy.ParsePolicy("p.toml", "[[vm_tools]]\nname = \"x\"\nversion = \"1.0.0\"\nurl = \"https://x/a.tar.gz\"\n"+
 			"sha256 = \""+strings.Repeat("a", 64)+"\"\nbin = ["+strconv.Quote(bin)+"]\n")
-		out, gerr := exec.Command("/bin/bash", "-c", script, "provision.sh", bin).CombinedOutput()
-		if (err == nil) != want || (gerr == nil) != want {
-			t.Errorf("%q: the policy says %v, safe says %v %s; want accepted = %v", bin, err, gerr, out, want)
+		for _, locale := range []string{"C", "en_US.UTF-8"} { // where a range such as A-Z can hold accented letters
+			cmd := exec.Command("/bin/bash", "-c", script, "provision.sh", bin)
+			cmd.Env = append(os.Environ(), "LC_ALL="+locale)
+			out, gerr := cmd.CombinedOutput()
+			if (err == nil) != want || (gerr == nil) != want {
+				t.Errorf("%q in locale %s: the policy says %v, safe says %v %s; want accepted = %v", bin, locale, err, gerr, out, want)
+			}
 		}
 	}
 }
