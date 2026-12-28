@@ -58,8 +58,9 @@ version. If a matched version fails, undo it with [`emu pins reset`](#undoing-a-
 | `emu task` sessions and the `emu doctor --task REPO --hooks` trial session | Never checked; they run what the artifact holds. |
 
 The check runs `<tool> --version` in an empty temporary directory that is also its HOME, with only `PATH` in its
-environment and stdin closed, and reads stdout only. The answer is cached until the binary's path, size or modification time changes. A binary
-under the repo or under `$EMU_STATE` or `$EMU_TMP` is never run.
+environment and stdin closed, and reads stdout only. A binary under the repo or under `$EMU_STATE` or `$EMU_TMP` is
+never run. The check uses the command's name on `PATH`, even when it is a symlink. Each command keeps its own
+cached answer until its path or the target's path, size or modification time changes.
 
 A version manager's shim (mise, asdf) therefore sees neither the repo's `.tool-versions` or `.mise.toml` nor your
 configuration: emu says nothing, or reports the shim's fallback version.

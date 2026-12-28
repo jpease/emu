@@ -247,3 +247,40 @@ func TestProberSkipsTheRepoAndCaches(t *testing.T) {
 		t.Errorf("shell: %q", v)
 	}
 }
+
+// A version manager can link several commands to one binary and dispatch on the name it was called by.
+func TestProberCachesEachShimByItsOwnName(t *testing.T) {
+	dir := t.TempDir()
+	const shim = `#!/bin/sh
+case "$0" in
+    */claude) echo "2.1.352" ;;
+    */codex) echo "0.73.0" ;;
+    *) echo "2026.12.20" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "mise"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"claude", "codex"} {
+		if err := os.Symlink("mise", filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	p := NewProber(t.TempDir())
+	run, runs := p.run, 0
+	p.run = func(ctx context.Context, path string) string {
+		runs++
+		return run(ctx, path)
+	}
+	for range 2 {
+		for name, want := range map[tool.Tool]string{tool.ToolClaude: "2.1.352", tool.ToolCodex: "0.73.0"} {
+			if got, _ := p.HostVersion(t.Context(), name); got != want {
+				t.Errorf("%s: version %q, want %q", name, got, want)
+			}
+		}
+	}
+	if runs != 2 {
+		t.Errorf("ran %d probes, want one per shim", runs)
+	}
+}

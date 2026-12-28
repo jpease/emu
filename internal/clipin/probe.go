@@ -16,7 +16,8 @@ import (
 // Prober reads the version of a tool's CLI on the host's PATH. Running a host binary is emu executing code it did not
 // ship, so it runs only a binary outside Skip (the repo the session is of: a direnv PATH_add or node_modules/.bin
 // can put the repo's own files first on PATH, and a session's work can land there), sandboxed as
-// hostprofile.VersionOutput does, and remembers each answer by the binary's path, size and modification time.
+// hostprofile.VersionOutput does. It caches each command's answer until the binary's path, size or modification
+// time changes.
 type Prober struct {
 	HostState string
 	Skip      []string
@@ -29,13 +30,14 @@ func NewProber(hostState string, skip ...string) Prober {
 	return Prober{HostState: hostState, Skip: skip, lookPath: exec.LookPath, run: hostprofile.VersionOutput}
 }
 
-// probeCache is the remembered answers, by the binary's resolved path.
+// probeCache is the remembered answers, by the path used to invoke each command.
 type probeCache map[string]probeEntry
 
 type probeEntry struct {
-	Size    int64  `json:"size"`
-	ModTime int64  `json:"mtime_ns"`
-	Version string `json:"version"`
+	Resolved string `json:"resolved"`
+	Size     int64  `json:"size"`
+	ModTime  int64  `json:"mtime_ns"`
+	Version  string `json:"version"`
 }
 
 func (p Prober) cachePath() string { return filepath.Join(p.HostState, "clipin", "probe.json") }
@@ -65,15 +67,16 @@ func (p Prober) HostVersion(ctx context.Context, t tool.Tool) (version, bin stri
 		return "", bin
 	}
 	cache := p.readCache()
-	if e, ok := cache[real]; ok && e.Size == fi.Size() && e.ModTime == fi.ModTime().UnixNano() {
+	if e, ok := cache[bin]; ok && e.Resolved == real && e.Size == fi.Size() && e.ModTime == fi.ModTime().UnixNano() {
 		return e.Version, bin
 	}
-	version, _ = hostprofile.ParseVersion(p.run(ctx, real))
+	// A shim such as mise chooses the tool by the name it was called by.
+	version, _ = hostprofile.ParseVersion(p.run(ctx, bin))
 	if !ValidVersion(version) {
 		version = ""
 	}
 	if version != "" {
-		cache[real] = probeEntry{Size: fi.Size(), ModTime: fi.ModTime().UnixNano(), Version: version}
+		cache[bin] = probeEntry{Resolved: real, Size: fi.Size(), ModTime: fi.ModTime().UnixNano(), Version: version}
 		p.writeCache(cache)
 	}
 	return version, bin

@@ -103,6 +103,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu run` checks each tool by its own name when several commands link to the same version manager, so it no longer
+  offers to match the version manager's own version (#495).
 - The logs Docker keeps of the key forwarder, the MCP gateway, the proxy and the registry proxy have a size limit, and a
   logged request's method and path are cut to a fixed length.
 - `emu run` no longer says a session sees an old clone after you land that workspace's own work with `emu land` (#449).

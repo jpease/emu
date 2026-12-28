@@ -9479,8 +9479,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     Tasks (`emu task`) and the trial run of `emu doctor --task --hooks` never ask. With `--golden NAME` (a trial
     golden, D-165) it only warns.
   - **Probe.** `<tool> --version` runs in a temp directory that is also its HOME, with only PATH in its environment,
-    stdin from `/dev/null`, a timeout, and only stdout read. The answer is cached by the binary's path, size and
-    modification time.
+    stdin from `/dev/null`, a timeout, and only stdout read. The probe runs the path found on `PATH`, since a version
+    manager's shims can select the tool by that name (#495). Each path has its own cached answer, invalidated when
+    the resolved path, size or modification time changes.
   - **Match.** The override lives in `EMU_HOST_STATE/clipin/state.json` (shared by instances, as the macOS goldens and
     the image cache are; mode 0600, written atomically under a file lock). It holds the matched versions, the
     `image/clis` package.json and lock built for them, and the digest of the embedded `image/clis` they were made
