@@ -43,19 +43,18 @@ func listTree(ctx context.Context, c *config.Config, args []string) *listing {
 // runs before this start writes to either. made says that this start made the clone, so there is nothing to compare it
 // with. It only informs: a failure is a warning.
 func noteChanges(c *config.Config, ctx context.Context, slug repo.Slug, made bool) {
-	name := workspace.NameOf(c, slug)
 	home := listTree(ctx, c, treeArgs(c.Image, homewatch.Home, homeVolume(slug), "/home/agent", "/home/agent"))
 	clone := listTree(ctx, c, treeArgs(c.Image, homewatch.Clone, workspaceVolume(slug), "/work", "/work/repo"))
 
 	seeded, err := homeseed.ReadRecord(homeSeedRecord(c, slug))
-	home.report(name, homewatch.Home, "HOME's tool config", workspace.HomeManifestPath(c, slug), seeded, err)
+	home.report(homewatch.Home, workspace.DropHomeCommand(c, slug), "HOME's tool config", workspace.HomeManifestPath(c, slug), seeded, err)
 
 	manifest := workspace.CloneManifestPath(c, slug)
 	err = nil
 	if made {
 		err = homewatch.Forget(manifest, string(workspace.KindContainer))
 	}
-	clone.report(name, homewatch.Clone, "the workspace's git config and hooks", manifest, nil, err)
+	clone.report(homewatch.Clone, workspace.DropCloneCommand(c, slug), "the workspace's git config and hooks", manifest, nil, err)
 }
 
 // adoptSync runs sync, which may change the clone's git config (a first Git LFS object, a new submodule), and puts what
@@ -113,13 +112,13 @@ func (l *listing) record(tree *homewatch.Tree, what, file string) {
 	}
 }
 
-// report waits for l, the listing of tree in the workspace name, and reports it against the manifest in file, without the paths own. err is
-// why that comparison cannot be made; nil when it can.
-func (l *listing) report(name repo.WorkspaceName, tree *homewatch.Tree, what, file string, own []string, err error) {
+// report waits for l, the listing of tree, which the command reset makes new, and reports it against the manifest in
+// file, without the paths own. err is why that comparison cannot be made; nil when it can.
+func (l *listing) report(tree *homewatch.Tree, reset, what, file string, own []string, err error) {
 	<-l.done
 	if l.err != nil {
 		// A session can cause this: long names overrun the output limit, a huge tree the time limit.
-		err = tree.Unchecked(os.Stderr, file, string(workspace.KindContainer), name, l.h.Fail("listing "+what))
+		err = tree.Unchecked(os.Stderr, file, string(workspace.KindContainer), reset, l.h.Fail("listing "+what))
 	} else if err == nil {
 		err = tree.Report(os.Stderr, file, string(workspace.KindContainer), tree.Parse(string(l.out)), own)
 	}

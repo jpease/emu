@@ -249,15 +249,6 @@ func (d *Driver) importCommand(slug repo.Slug) string {
 	return "emu import" + workspace.NameOf(d.c, slug).Flag()
 }
 
-// dropCommand gets slug's workspace out of the way of a new clone. emu run takes no task, so a task's workspace is
-// removed.
-func (d *Driver) dropCommand(slug repo.Slug) string {
-	if _, ok := workspace.TaskOf(d.c, slug); ok {
-		return "emu rm " + slug.String()
-	}
-	return "emu run --fresh" + workspace.NameOf(d.c, slug).Flag()
-}
-
 // blockedError marks a boot that could not start for a reason outside the clone: a busy slot, the host's VM limit, a
 // host setup the VM needs. The clone is no worse for it, so a recovery that fails this way does not suggest discarding it.
 type blockedError struct{ err error }

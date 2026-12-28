@@ -225,7 +225,8 @@ emu narrows this as it does for HOME, and refuses no session:
 
 - **It records history.** For each route's clone, emu records the narrowest `--net` and whether GitHub text or `--yolo`
   was used. A `dev` session in a clone that saw an `llm` session or staged GitHub text gets a warning. The warning names
-  `emu run --fresh`, and `emu clean --home` too when the HOME saw one as well. `--fresh` alone keeps HOME.
+  `emu run --fresh`, and `emu clean --home` too when the HOME saw one as well. `--fresh` alone keeps HOME. For a task's
+  workspace it names `emu rm <workspace>` instead, which deletes both.
 - **It lists changes.** At each session start emu names `.git/config` and each file in `.git/hooks` that changed since
   the last session start. The limits of [the HOME listing](#it-lists-changed-config) apply. The `.sample` files git puts
   beside hooks are left out, since git never runs them.

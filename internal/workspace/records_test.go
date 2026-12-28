@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,10 +136,46 @@ func TestCloneUseRecord(t *testing.T) {
 // The warning names the command for each part that was used, and no other.
 func TestTaintWarning(t *testing.T) {
 	for _, tc := range []struct{ home, clone bool }{{}, {home: true}, {clone: true}, {true, true}} {
-		w := TaintWarning(tc.home, tc.clone, repo.WorkspaceName{})
+		w := TaintWarning(&config.Config{StateDir: t.TempDir()}, repo.Slug{S: "app-1a2b3c"}, tc.home, tc.clone)
 		if strings.Contains(w, "try: emu clean --home") != tc.home || strings.Contains(w, "try: emu run --fresh") != tc.clone ||
 			(w == "") != (!tc.home && !tc.clone) {
 			t.Errorf("%+v: %q", tc, w)
+		}
+	}
+}
+
+// The warning's commands act on the workspace that was used: a named one's by its name, a task's by its slug. emu run
+// takes no task, so a task's clone goes with emu rm, which takes the HOME too.
+func TestTaintWarningNamesItsWorkspace(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	root := initRepo(t, filepath.Join(t.TempDir(), "app"), "one")
+	named, err := SlugOf(c, root, wsName(t, "two"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(c, named, wsRecord{Repo: root.String(), LastUsed: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	task, _ := mustOpen(t, c, root, "fix-login")
+	s := task.Slug.String()
+	for _, tc := range []struct {
+		slug        repo.Slug
+		home, clone bool
+		want        []string
+	}{
+		{named, true, true, []string{"try: emu clean --home --workspace two", "try: emu run --fresh --workspace two"}},
+		{task.Slug, true, false, []string{"try: emu clean --home " + s}},
+		{task.Slug, false, true, []string{"try: emu rm " + s}},
+		{task.Slug, true, true, []string{"try: emu rm " + s}},
+	} {
+		var got []string
+		for l := range strings.SplitSeq(TaintWarning(c, tc.slug, tc.home, tc.clone), "\n") {
+			if l = strings.TrimSpace(l); strings.HasPrefix(l, "try: ") {
+				got = append(got, l)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: %q", tc, got)
 		}
 	}
 }

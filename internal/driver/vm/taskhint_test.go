@@ -26,6 +26,22 @@ func (r *rig) openTask(name string) {
 	r.slug = tk.Slug
 }
 
+// A HOME or clone that cannot be checked names the commands for its own workspace, a task's here.
+func TestUncheckedHintsNameTheTasksWorkspace(t *testing.T) {
+	r := newRig(t)
+	r.openTask("fix-login")
+	w := r.d.ws(r.slug)
+	for _, f := range []string{homeTar, repoTar} {
+		writeFile(t, w.path(f), strings.Repeat("not a tar", 100))
+	}
+	out := captureStderr(t, func() { r.d.noteChanges(w, r.slug) })
+	for _, try := range []string{"  try: emu clean --home " + r.slug.String() + "\n", "  try: emu rm " + r.slug.String() + "\n"} {
+		if !strings.Contains(out, try) {
+			t.Errorf("no %q in:\n%s", try, out)
+		}
+	}
+}
+
 // The recovery hints for a task's workspace name the task: without it each command acts on the repo's own workspace.
 // emu run takes no task, so the discard is emu rm of the task's workspace.
 func TestRecoveryHintsNameTheTask(t *testing.T) {

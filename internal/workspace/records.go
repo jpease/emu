@@ -278,21 +278,42 @@ func (u Use) WarnsFor(net proxy.NetProfile) bool {
 	return net != proxy.NetLLM && (u.Narrowest == proxy.NetLLM || u.GitHub)
 }
 
-// TaintWarning is what emu run in the workspace name prints when Use.WarnsFor holds for the HOME, the clone or both; ""
+// DropHomeCommand deletes slug's HOME, whether slug is a repo's own workspace, a named one or a task's.
+func DropHomeCommand(c *config.Config, slug repo.Slug) string {
+	if _, ok := TaskOf(c, slug); ok {
+		return "emu clean --home " + slug.String()
+	}
+	return "emu clean --home" + NameOf(c, slug).Flag()
+}
+
+// DropCloneCommand gets slug's clone out of the way of a new one. emu run takes no task, so a task's workspace is
+// removed, its HOME with it.
+func DropCloneCommand(c *config.Config, slug repo.Slug) string {
+	if _, ok := TaskOf(c, slug); ok {
+		return "emu rm " + slug.String()
+	}
+	return "emu run --fresh" + NameOf(c, slug).Flag()
+}
+
+// TaintWarning is what emu run in the workspace slug prints when Use.WarnsFor holds for the HOME, the clone or both; ""
 // for neither.
-func TaintWarning(home, clone bool, name repo.WorkspaceName) string {
+func TaintWarning(c *config.Config, slug repo.Slug, home, clone bool) string {
+	if !home && !clone {
+		return ""
+	}
 	const used = " used by a session on untrusted input\n"
 	const kept = "  its git config, hooks and build output are still there\n"
-	dropHome, dropClone := sys.TryLine("emu clean --home"+name.Flag()), sys.TryLine("emu run --fresh"+name.Flag())
+	dropHome, dropClone := sys.TryLine(DropHomeCommand(c, slug)), sys.TryLine(DropCloneCommand(c, slug))
 	switch {
-	case home && clone:
-		return "this workspace and its HOME were" + used + kept + dropHome + "\n" + dropClone
-	case home:
+	case !clone:
 		return "this HOME was" + used + dropHome
-	case clone:
+	case !home:
 		return "this workspace was" + used + kept + dropClone
 	}
-	return ""
+	if _, ok := TaskOf(c, slug); ok { // the one command drops both
+		return "this workspace and its HOME were" + used + kept + dropClone
+	}
+	return "this workspace and its HOME were" + used + kept + dropHome + "\n" + dropClone
 }
 
 // NoteHomeUse adds a session on net to slug's record and returns the HOME's use before it. Without a record (Admit

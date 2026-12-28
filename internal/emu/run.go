@@ -714,7 +714,7 @@ func noteUse(c *config.Config, slug repopkg.Slug, k workspace.Kind, made bool, o
 	if err := errors.Join(herr, cerr); err != nil {
 		sys.Warn("cannot record how the workspace and HOME are used: %v", err)
 	}
-	if w := workspace.TaintWarning(home.WarnsFor(o.Net), clone.WarnsFor(o.Net), o.Workspace); w != "" {
+	if w := workspace.TaintWarning(c, slug, home.WarnsFor(o.Net), clone.WarnsFor(o.Net)); w != "" {
 		sys.Warn("%s", w)
 	}
 }

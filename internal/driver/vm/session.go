@@ -1375,7 +1375,7 @@ func (s *session) seeded(ctx context.Context) (bool, error) {
 func (s *session) seed(ctx context.Context) error {
 	w := s.w
 	if !w.has(w.pending(seedBundle)) {
-		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), s.d.dropCommand(s.p.slug))
+		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), workspace.DropCloneCommand(s.d.c, s.p.slug))
 	}
 	info, err := w.readSeed()
 	if err != nil {

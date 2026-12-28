@@ -24,7 +24,6 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/foldpath"
-	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -36,7 +35,6 @@ type Tree struct {
 	prefix   string   // goes before a path in them
 	loads    string   // what a changed file does to the session
 	uncheck  string   // what an owner is told when the tree could not be read
-	reset    string   // the command that makes a new tree
 	archived string   // the directory of an archive that holds the tree, with its "/"; "" for the archive's top
 	ignored  string   // the suffix of names nothing loads; "" for none
 }
@@ -51,11 +49,11 @@ func newTree(t Tree) *Tree {
 
 // Home is a repo's HOME.
 var Home = newTree(Tree{Watched: homeWatched, name: "HOME", prefix: "~/", loads: "this session loads it",
-	uncheck: "could not check what changed; treat HOME as changed", reset: "emu clean --home"})
+	uncheck: "could not check what changed; treat HOME as changed"})
 
 // Clone is a workspace's clone: its git config and hooks. git never runs the ".sample" files it puts beside hooks.
 var Clone = newTree(Tree{Watched: []string{".git/config", ".git/hooks"}, name: "workspace", loads: "this session's git loads it",
-	uncheck: "could not check .git/config and .git/hooks; treat them as changed", reset: "emu run --fresh", archived: "repo/", ignored: ".sample"})
+	uncheck: "could not check .git/config and .git/hooks; treat them as changed", archived: "repo/", ignored: ".sample"})
 
 // homeWatched are the HOME-relative files and directories a shell, git or an agent CLI loads at start: shell startup
 // files, git's config, each CLI's settings, instructions, hooks, commands and MCP server definitions.
@@ -426,10 +424,10 @@ func Changed(prev, now Manifest, seeded []string) []string {
 
 // Unchecked says that the tree could not be read for its manifest, and why. A session can bring that about, so
 // it reads as a change at every start until the reading succeeds; route kind's manifest in file stays for that
-// comparison. name is the workspace the tree belongs to.
-func (t *Tree) Unchecked(out io.Writer, file, kind string, name repo.WorkspaceName, why error) error {
+// comparison. reset is the command that makes a new tree.
+func (t *Tree) Unchecked(out io.Writer, file, kind, reset string, why error) error {
 	sys.Say(out, sys.WarnLine, "%v", why)
-	sys.Say(out, sys.NoteLine, "%s: %s\n%s", t.name, t.uncheck, sys.TryLine(t.reset+name.Flag()))
+	sys.Say(out, sys.NoteLine, "%s: %s\n%s", t.name, t.uncheck, sys.TryLine(reset))
 	all, err := read(file)
 	if err != nil || all[kind] == nil || all[kind][heldKey] != "" {
 		return err

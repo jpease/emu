@@ -33,20 +33,19 @@ const (
 // warning.
 func (d *Driver) noteChanges(w wsDir, slug repo.Slug) {
 	seeded, err := homeseed.ReadRecord(w.path(homeSeedDone))
-	name := workspace.NameOf(d.c, slug)
-	d.noteTree(name, homewatch.Home, w.path(homeTar), workspace.HomeManifestPath(d.c, slug), seeded, err)
-	d.noteTree(name, homewatch.Clone, w.path(repoTar), workspace.CloneManifestPath(d.c, slug), nil, nil)
+	d.noteTree(homewatch.Home, workspace.DropHomeCommand(d.c, slug), w.path(homeTar), workspace.HomeManifestPath(d.c, slug), seeded, err)
+	d.noteTree(homewatch.Clone, workspace.DropCloneCommand(d.c, slug), w.path(repoTar), workspace.CloneManifestPath(d.c, slug), nil, nil)
 }
 
-// noteTree reports tree of the workspace name, archived in the tar archive, against the manifest in file, without the paths own. err is why
-// that cannot be done; nil when it can.
-func (d *Driver) noteTree(name repo.WorkspaceName, tree *homewatch.Tree, archive, file string, own []string, err error) {
+// noteTree reports tree, archived in the tar archive, against the manifest in file, without the paths own. reset is the
+// command that makes a new tree. err is why that cannot be done; nil when it can.
+func (d *Driver) noteTree(tree *homewatch.Tree, reset, archive, file string, own []string, err error) {
 	var m homewatch.Manifest
 	if err == nil {
 		m, err = tree.FromTar(archive, !d.plat.linux)
 	}
 	if err != nil {
-		err = tree.Unchecked(os.Stderr, file, string(d.plat.kind), name, err)
+		err = tree.Unchecked(os.Stderr, file, string(d.plat.kind), reset, err)
 	} else {
 		err = tree.Report(os.Stderr, file, string(d.plat.kind), m, own)
 	}
