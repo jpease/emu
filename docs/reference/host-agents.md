@@ -314,6 +314,8 @@ What srt allows, for every tool:
 
 - Reads: the repo's tracked files, nothing else under the home directory, and `emu-taskctl`. Your temporary directories
   (`$TMPDIR`, `/private/tmp`) and `/Users/Shared` are unreadable.
+- The repo's `.git` is unreadable, so remote URLs, branch names and history stay out of reach. For a linked worktree or
+  a submodule that includes the git directory its `.git` file names and the main repo's. `emu host check` lists them.
 - Untracked and ignored paths are denied by name, listed at each launch, so a file created later is readable until the
   next. An untracked symlink is not denied itself (that would deny its target); the target keeps its own rule.
 - Writes go only to the tool's own state: for codex and omp the named state in their private home (nothing loaded as

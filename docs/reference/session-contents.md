@@ -37,7 +37,8 @@ Untracked files reach the clone only when you name them:
 | Global policy `home_seed` (container and macOS VM routes) | Copies files from your home into the session's HOME, one way, fresh over the previous copies at every start. A session's edit reaches neither the next session nor the host. |
 
 Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.netrc`, `.ssh`, `.env*`,
-`~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)).
+`~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)). So is a
+`home_seed` or `siblings` file in which `gitleaks` finds a secret.
 
 ### Commit author
 
@@ -109,13 +110,13 @@ emu narrows this in the three ways below. None of them refuses a session.
 
 Per repo, in the state directory (mode 600), emu records the narrowest `--net` a HOME was opened with and whether GitHub
 text or `--yolo` was ever used. Opening with `dev` a HOME that saw an `llm` session or staged GitHub text prints
-`this HOME was used by a session on untrusted input; emu clean --home resets it`.
+`this HOME was used by a session on untrusted input` and `emu clean --home`, the command that resets it.
 
 ### It lists changed config
 
 At each session start emu lists, one line each, the shell, git and CLI config files in HOME that changed since the last
 session start, leaving out what `home_seed` placed. It compares names, sizes and hashes with a manifest the host keeps.
-A network-less helper takes the manifest on the container route; on the macOS VM route it is read from `home.tar`. The
+A network-less helper takes the manifest on the container route; on the VM routes it is read from `home.tar`. The
 listing is agent-written data and is only printed.
 
 How far the listing reaches:
@@ -158,6 +159,25 @@ On the macOS VM route, what emu trusts does not pass through these files:
 
 `emu clean --home` deletes the HOME alone (logins, tool settings, shell history, caches) and keeps the clone. The next
 session starts with a new HOME. `emu rm` deletes both.
+
+## What persists in the clone
+
+The workspace's clone also stays from one session to the next, until `emu run --fresh` or `emu rm`. `.git/config`,
+`.git/hooks` and build output the workspace keeps can hold something an earlier session left. The next session's git and
+build tools load it.
+
+emu narrows this as it does for HOME, and refuses no session:
+
+- **It records history.** For each route's clone, emu records the narrowest `--net` and whether GitHub text or `--yolo`
+  was used. A `dev` session in a clone that saw an `llm` session or staged GitHub text gets a warning. The warning names
+  `emu run --fresh`, and `emu clean --home` too when the HOME saw one as well. `--fresh` alone keeps HOME.
+- **It lists changes.** At each session start emu names `.git/config` and each file in `.git/hooks` that changed since
+  the last session start. The limits of [the HOME listing](#it-lists-changed-config) apply. The `.sample` files git puts
+  beside hooks are left out, since git never runs them.
+
+On the VM routes the second session of a new clone always names `.git/config`, because the first one's guest wrote it.
+
+The listing leaves out the git config and hooks of submodules, attributes in `.git/info`, and build output.
 
 ## Contents and toolchains
 

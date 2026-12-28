@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -377,11 +378,11 @@ const (
 	spanDoctor        sys.SpanName = "doctor"
 	spanImageCheck    sys.SpanName = "image.check"
 	spanFresh         sys.SpanName = "fresh"
-	spanHomeNote      sys.SpanName = "home.note"
 	spanPublishLease  sys.SpanName = "publish.lease"
 	spanGitHubContext sys.SpanName = "github.context"
 	spanLoginStage    sys.SpanName = "login.stage"
 	spanSeed          sys.SpanName = "seed"
+	spanUseNote       sys.SpanName = "use.note"
 	spanBuildSize     sys.SpanName = "buildsize.warn"
 	spanMCPSession    sys.SpanName = "mcp.session"
 	spanGuideStage    sys.SpanName = "guide.stage"
@@ -498,9 +499,6 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	if err != nil {
 		return 0, "", err
 	}
-	_, span = sys.StartSpan(ctx, spanHomeNote)
-	noteHomeUse(c, slug, o)
-	span.End(nil)
 	// Read before the seed: a commit made meanwhile then gives a needless note rather than a missing one.
 	heads := hostHeads{now: hostHead(ctx, root), prev: prevHead}
 	rc, reason, err := runSession(c, ctx, d, o, root, rp, idle, heads)
@@ -555,24 +553,26 @@ func endRun(ctx context.Context, c *config.Config, d driver.Driver, w workspace.
 	span.End(nil)
 }
 
-// noteHomeUse records how this session opens the repo's HOME and warns, without refusing, when an earlier session
-// on untrusted input (--net llm or staged GitHub text) may have left something there for this wider one to load.
-// A failure to record is a warning: the session is not the record's to stop.
-func noteHomeUse(c *config.Config, slug repopkg.Slug, o *driver.RunOptions) {
+// noteUse records how this session opens the repo's HOME and its clone on route k, which this start made or not, and
+// warns, without refusing, when an earlier session on untrusted input (--net llm or staged GitHub text) may have left
+// something in either for this wider one to load. A failure to record is a warning: the session is not the record's to
+// stop.
+func noteUse(c *config.Config, slug repopkg.Slug, k workspace.Kind, made bool, o *driver.RunOptions) {
 	github := !(ghctx.Request{Issues: o.Issues, PRs: o.PRs, List: o.IssueList}).Empty()
-	prev, err := workspace.NoteHomeUse(c, slug, o.Net, github, o.Yolo)
-	if err != nil {
-		sys.Warn("cannot record how the HOME is used: %v", err)
+	home, herr := workspace.NoteHomeUse(c, slug, o.Net, github, o.Yolo)
+	clone, cerr := workspace.NoteCloneUse(c, slug, k, made, o.Net, github, o.Yolo)
+	if err := errors.Join(herr, cerr); err != nil {
+		sys.Warn("cannot record how the workspace and HOME are used: %v", err)
 	}
-	if prev.WarnsFor(o.Net) {
-		sys.Warn("%s", workspace.TaintedHomeWarning)
+	if w := workspace.TaintWarning(home.WarnsFor(o.Net), clone.WarnsFor(o.Net)); w != "" {
+		sys.Warn("%s", w)
 	}
 }
 
 // runSession runs the session on its idle workspace: it leases the address of its published ports, stages its GitHub
-// context and its tool's shared login, seeds the workspace, records or notes the host's HEAD (noteHostHead), warns
-// about build size, then runs the tool, with the policy of its import pre-check and its emu-verify, and returns its
-// status.
+// context and its tool's shared login, seeds the workspace, records or notes the host's HEAD (noteHostHead), notes how
+// the workspace and HOME are used (noteUse), warns about build size, then runs the tool, with the policy of its import
+// pre-check and its emu-verify, and returns its status.
 func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle, heads hostHeads) (int, string, error) {
 	_, span := sys.StartSpan(ctx, spanPublishLease)
 	pub, unlease, err := leasePublish(c, o)
@@ -599,6 +599,9 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 	buildSize, seeded, err := seedSession(ctx, d, o, root, rp, idle)
 	if err == nil || seeded {
 		noteHostHead(ctx, c, o, root, rp.slug, d.Kind(), heads.now, heads.prev, seeded)
+		_, span = sys.StartSpan(ctx, spanUseNote)
+		noteUse(c, rp.slug, d.Kind(), seeded, o)
+		span.End(nil)
 	}
 	if err != nil {
 		return 0, "", err
@@ -698,8 +701,8 @@ func refuseShellFlags(o *driver.RunOptions) error {
 // resolveRun applies policy and the host's COLORTERM to o, refuses a repo whose policy turns docker on off the Linux VM
 // route (DECISIONS D-360, D-470), reads the host's commit-attribution keys for a claude session (claudeSettings), and
 // checks the include paths (the policy's, then --include) and context paths against the repo: inside it, not build
-// output, and no path both included and context. It checks the policy's home_seed against the host last, so a refused
-// entry stops the run before anything is seeded or copied.
+// output, and no path both included and context. It checks the policy's home_seed and siblings against the host and then
+// scans what the start would copy (checkCopies), so a refusal stops the run before anything is seeded or copied.
 func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
 	repo := root.String()
 	def := d.Defaults()
@@ -729,9 +732,6 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	if r.include, err = checkedIncludes(root, o, r.build); err != nil {
 		return resolvedRun{}, err
 	}
-	if err := warnDeniedIncludes(root, r.include); err != nil {
-		return resolvedRun{}, err
-	}
 	if r.context, err = repopkg.ParseContextPaths(ctx, root, o.Context); err != nil {
 		return resolvedRun{}, err
 	}
@@ -745,8 +745,10 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	if r.homeSeed, err = checkHomeSeed(c, o.HomeSeed); err != nil {
 		return resolvedRun{}, err
 	}
-	r.siblings, err = checkSiblings(c, repo, o.Siblings)
-	return r, err
+	if r.siblings, err = checkSiblings(c, repo, o.Siblings); err != nil {
+		return resolvedRun{}, err
+	}
+	return r, checkCopies(c, root, r)
 }
 
 // noteSmallMem notes a default mem that the host made smaller, when o's session gets it.
@@ -774,21 +776,6 @@ func checkedIncludes(root repopkg.Path, o *driver.RunOptions, build repopkg.Buil
 		}
 	}
 	return out, build.RefuseIncludes(out)
-}
-
-// warnDeniedIncludes warns about each include path that carries a deny-listed name or a nested .git. It only
-// informs: include is the owner's explicit choice.
-func warnDeniedIncludes(root repopkg.Path, paths []repopkg.IncludePath) error {
-	for _, p := range paths {
-		w, err := repopkg.DeniedContent(root, p)
-		if err != nil {
-			return err
-		}
-		if w != "" {
-			sys.Warn("include %s will be copied into the session with %s", p, w)
-		}
-	}
-	return nil
 }
 
 // preflight proves the workspace idle, checks the backend, and under --fresh discards the clone (and, when the

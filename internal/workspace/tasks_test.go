@@ -313,7 +313,7 @@ func TestReusedNameStartsWithAnEmptyHome(t *testing.T) {
 	if home := f.homes[second.Slug]; len(home) != 0 {
 		t.Errorf("the new task's HOME holds %v", home)
 	}
-	if rec := LoadRecords(c)[second.Slug]; rec.Home != (HomeUse{}) || rec.Repo != root.String() {
+	if rec := LoadRecords(c)[second.Slug]; rec.Home != (Use{}) || rec.Repo != root.String() {
 		t.Errorf("the new task's record = %+v; want no HOME use", rec)
 	}
 }

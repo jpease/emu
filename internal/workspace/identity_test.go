@@ -129,7 +129,7 @@ func TestReplaceStartsTheRecordOverForAnotherRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := LoadRecords(c)[slug]; r.Roots != roots || r.Home != (HomeUse{}) || r.LastUsed.Before(time.Now().Add(-time.Hour)) {
+	if r := LoadRecords(c)[slug]; r.Roots != roots || r.Home != (Use{}) || r.LastUsed.Before(time.Now().Add(-time.Hour)) {
 		t.Errorf("record after Replace: %+v; want B's roots %q, no HOME use, a current date", r, roots)
 	}
 	for _, p := range []string{OutboxRecordPath(c, slug), HomeManifestPath(c, slug)} {

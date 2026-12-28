@@ -680,6 +680,9 @@ and the srt settings that confine the tool itself. emu starts a tool only under 
     command runs again inside every initialised submodule, nested ones included. A file created after the launch, in
     the repo or in a submodule, is not on that list. It stays readable until the next launch writes the list again. An
     untracked symlink is not denied itself, since srt would also deny what it leads to; its target keeps its own rule.
+  - Unreadable by name: the repo's git data (D-720): `.git`, and for a linked worktree or a submodule the git directory
+    its `.git` file names and the one that holds the shared config, refs and reflogs. The task tools go through the
+    control socket to a process outside the sandbox, so none needs this read.
   - Writable: only the tool's own state, never under `$EMU_STATE` (an explicit deny names it).
   - Network: the provider's domain only.
   - Unix sockets: the repo's one control socket only.
@@ -779,8 +782,7 @@ What the profile cannot restrict (section 12.3, as `emu host check` prints it):
   profile does unless `--web`.
 - A tool started without `emu lead`: srt confines a tool only when it starts it. `emu host check` sees such a tool
   only while it runs.
-- The repo's `.git`: history, other branches and `.git/config` stay readable. A file created in the repo or a
-  submodule after the launch stays readable until the next launch [INFERENCE from srt's path rules; not tested].
+- What appears after the launch: a file created in the repo or a submodule stays readable until the next launch [INFERENCE from srt's path rules; not tested].
 - The rest of the machine: what lies outside the home directory, `/Volumes`, the owner's temporary directories and
   `/Users/Shared` stays readable. That includes `/etc`, `/usr`, `/opt` (Homebrew's data under `/opt/homebrew`),
   `/Library`, `/Applications` and the rest of `/private/var`, the owner's cache directory beside `$TMPDIR` included.

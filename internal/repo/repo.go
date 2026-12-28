@@ -428,6 +428,32 @@ func DeniedContent(root Path, p IncludePath) (string, error) {
 	return "", nil
 }
 
+// Files are the regular files a copy of p carries, relative to the repo root; ok is false, and the list cut short, when
+// they hold more than limit bytes in all.
+func (p IncludePath) Files(root Path, limit int64) (files []string, ok bool, err error) {
+	ok = true
+	err = filepath.WalkDir(filepath.Join(root.String(), p.rel), func(file string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if limit -= fi.Size(); limit < 0 {
+			ok = false
+			return fs.SkipAll
+		}
+		rel, err := filepath.Rel(root.String(), file)
+		files = append(files, rel)
+		return err
+	})
+	if err != nil {
+		return nil, false, sys.Errorf("%s %s: %v", p.label, p.rel, err)
+	}
+	return files, ok, nil
+}
+
 // ContextLabel names policy context paths in errors.
 const ContextLabel = "policy context"
 

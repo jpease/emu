@@ -303,28 +303,9 @@ func scanText(r scanRunner, text string) TextScan {
 		return TextScan{Failure: err.Error()}
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	cfgDir, srcDir := filepath.Join(dir, "cfg"), filepath.Join(dir, "src")
-	for _, d := range []string{cfgDir, srcDir} {
-		if err := os.Mkdir(d, 0o700); err != nil {
-			return TextScan{Failure: err.Error()}
-		}
-	}
-	src := filepath.Join(srcDir, "draft.txt")
-	if err := os.WriteFile(filepath.Join(cfgDir, "gitleaks.toml"), []byte(gitleaksConfig), 0o600); err != nil {
-		return TextScan{Failure: err.Error()}
-	}
-	if err := os.WriteFile(src, []byte(text), 0o600); err != nil {
-		return TextScan{Failure: err.Error()}
-	}
-	out, errOut, err := r.run(gitleaksTextArgs(src, cfgDir), nil)
-	if msg := strings.TrimSpace(string(errOut)); err != nil || msg != "" {
-		if msg == "" {
-			msg = err.Error()
-		}
-		first, _, _ := strings.Cut(msg, "\n")
-		return TextScan{Failure: first}
-	}
-	s := parseGitleaksReport(out)
+	_, s := scanDir(r, dir, func(src string) error {
+		return os.WriteFile(filepath.Join(src, "draft.txt"), []byte(text), 0o600)
+	})
 	if s.state == scanFailed {
 		return TextScan{Failure: s.failure}
 	}
@@ -335,8 +316,36 @@ func scanText(r scanRunner, text string) TextScan {
 	return res
 }
 
-// gitleaksTextArgs scans the file src with emu's config in cfgDir and the flags gitleaksArgs sets.
-func gitleaksTextArgs(src, cfgDir string) []string {
+// scanDir runs r over the files fill writes below src, which scanDir makes in the empty private directory dir. The
+// findings name files below src.
+func scanDir(r scanRunner, dir string, fill func(src string) error) (src string, s secretScan) {
+	failed := func(why string) (string, secretScan) { return src, secretScan{state: scanFailed, failure: why} }
+	cfgDir := filepath.Join(dir, "cfg")
+	src = filepath.Join(dir, "src")
+	for _, d := range []string{cfgDir, src} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			return failed(err.Error())
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "gitleaks.toml"), []byte(gitleaksConfig), 0o600); err != nil {
+		return failed(err.Error())
+	}
+	if err := fill(src); err != nil {
+		return failed(err.Error())
+	}
+	out, errOut, err := r.run(gitleaksDirArgs(src, cfgDir), nil)
+	if msg := strings.TrimSpace(string(errOut)); err != nil || msg != "" {
+		if msg == "" {
+			msg = err.Error()
+		}
+		first, _, _ := strings.Cut(msg, "\n")
+		return failed(first)
+	}
+	return src, parseGitleaksReport(out)
+}
+
+// gitleaksDirArgs scans the files below src with emu's config in cfgDir and the flags gitleaksArgs sets.
+func gitleaksDirArgs(src, cfgDir string) []string {
 	return []string{"dir", "--no-banner", "--no-color", "--log-level", "error",
 		"--config", filepath.Join(cfgDir, "gitleaks.toml"), "--gitleaks-ignore-path", cfgDir, "--ignore-gitleaks-allow",
 		"--redact", "--exit-code", "0", "--report-format", "json", "--report-path", "-", src}

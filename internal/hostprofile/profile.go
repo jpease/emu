@@ -129,6 +129,8 @@ type Env struct {
 	// Untracked are the repo's untracked and ignored paths, relative to the repo; a directory that holds nothing
 	// tracked ends in "/".
 	Untracked []string
+	// GitDirs hold the repo's git data (see GitDirs), as absolute paths.
+	GitDirs []string
 	// OwnerTmp is the owner's own temporary directory (the parent's os.TempDir()). The tool gets a TMPDIR of its own,
 	// and what other programs leave in the owner's is not for it to read.
 	OwnerTmp string

@@ -83,6 +83,9 @@ and hooks, and caches carry over, whatever the next session's `--net` or tool. S
 leave something that a later `--net dev` session runs. `emu clean --home` resets it.
 [What persists and how emu narrows it](reference/session-contents.md#what-persists-in-home).
 
+The clone's git config, hooks and build output carry over the same way until `emu run --fresh`.
+[What persists in the clone](reference/session-contents.md#what-persists-in-the-clone).
+
 ## From session to push
 
 You bring work out with `emu import`, look at it with `emu review`, merge it yourself or with `emu land`, and push from

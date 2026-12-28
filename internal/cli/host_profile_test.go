@@ -139,6 +139,9 @@ func TestSetupAndCheckResolveSymlinkedPathsTheSame(t *testing.T) {
 				t.Errorf("%s path %s was not resolved", name, p)
 			}
 		}
+		if want := []string{filepath.Join(e.Repo, ".git")}; !slices.Equal(e.GitDirs, want) {
+			t.Errorf("git directories = %v, want %v", e.GitDirs, want)
+		}
 		p, err := hostprofile.Generate(tool, e, hostprofile.Options{})
 		if err != nil {
 			t.Fatal(err)

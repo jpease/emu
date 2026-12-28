@@ -118,8 +118,10 @@ paths. A flag adds to it, and a path named by both is copied once.
 
 If the path, or a file or directory below it, matches the `home_seed` deny list (see
 [Owner config in HOME](owner-config.md)) or is a nested `.git`, `emu run` prints a warning naming it and copies it
-anyway. `include` is your explicit choice, and it returns with an import. `context` and `siblings` refuse such paths
-instead.
+anyway. The host's `gitleaks` also scans the files, and the warning lists each secret by file, line and rule. A path that
+holds more than 64 MiB is not scanned, and a note says so. `include` is your explicit choice, and it returns with an
+import. `context` and `siblings` refuse such names instead, and `siblings` refuses a
+[secret](owner-config.md#secret-scan-of-copied-files) too.
 
 Each run re-tars and re-copies the paths. A 613 MB `vendor/` took about 1 s on the host and a 654 MB staging tar in
 `$EMU_TMP`.
@@ -170,7 +172,8 @@ same position relative to the session's repo root, so the repo's relative symlin
   - hold nothing of emu's own (its config, state and temp directories).
   - not land on or inside another entry.
 
-  All files together are capped at the `home_seed` limit (64 MiB). Any of these refuses `emu run` before anything is
+  All files together are capped at the `home_seed` limit (64 MiB). `gitleaks` must find
+  [no secret](owner-config.md#secret-scan-of-copied-files) in them. Any of these refuses `emu run` before anything is
   copied, naming the path.
 - **Placement, container route.** The clone is `/work/repo`, so `../../you/scripts` lands at `/you/scripts`. emu copies on
   the host (`$EMU_STATE/siblings/<slug>`, rebuilt at every start, deleted by `emu rm`) and bind-mounts the copy read-only

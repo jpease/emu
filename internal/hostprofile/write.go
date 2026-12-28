@@ -85,31 +85,42 @@ func LoadOptions(dir string) (Options, error) {
 // IsNotSetUp reports whether err says the profile has no options file, so was never set up.
 func IsNotSetUp(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
-// Untracked lists the repo's untracked and ignored paths, relative to it: a directory that holds nothing tracked is
-// one entry ending in "/", so a dependency tree is one line of the sandbox's settings, not thousands. git does not
-// descend into a submodule, so each initialised one, nested ones included, is listed on its own and its paths are
-// prefixed with its directory. An uninitialised submodule holds no files and adds nothing. A symbolic link is left
-// out: srt would deny what it leads to under the link's denial, and what it leads to has a rule of its own.
-func Untracked(repo string) ([]string, error) {
-	out, err := exec.Command("git", "-C", repo, "ls-files", "-z", "--others", "--directory").Output()
-	if err != nil {
-		return nil, fmt.Errorf("git ls-files in %s: %w", repo, err)
-	}
+// Untracked lists the untracked and ignored paths of the repo and its submodules subs (Submodules), relative to the
+// repo: a directory that holds nothing tracked is one entry ending in "/", so a dependency tree is one line of the
+// sandbox's settings, not thousands. git does not descend into a submodule, so each is listed on its own. A symbolic
+// link is left out: srt would deny what it leads to under the link's denial, and what it leads to has a rule of its own.
+func Untracked(repo string, subs []string) ([]string, error) {
 	var paths []string
-	for _, p := range strings.Split(string(out), "\x00") {
-		if p == "" {
-			continue
+	for _, dir := range append([]string{""}, subs...) {
+		out, err := exec.Command("git", "-C", filepath.Join(repo, dir), "ls-files", "-z", "--others", "--directory").Output()
+		if err != nil {
+			return nil, fmt.Errorf("git ls-files in %s: %w", filepath.Join(repo, dir), err)
 		}
-		if st, err := os.Lstat(filepath.Join(repo, p)); err == nil && st.Mode()&fs.ModeSymlink != 0 {
-			continue
+		for _, p := range strings.Split(string(out), "\x00") {
+			if p == "" {
+				continue
+			}
+			if dir != "" {
+				p = dir + "/" + p
+			}
+			if st, err := os.Lstat(filepath.Join(repo, p)); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+				continue
+			}
+			paths = append(paths, p)
 		}
-		paths = append(paths, p)
 	}
-	subs, err := exec.Command("git", "-C", repo, "ls-files", "-z", "--stage").Output()
+	return paths, nil
+}
+
+// Submodules lists the repo's initialised submodules, nested ones included, relative to the repo. An uninitialised one
+// holds no files.
+func Submodules(repo string) ([]string, error) {
+	out, err := exec.Command("git", "-C", repo, "ls-files", "-z", "--stage").Output()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files --stage in %s: %w", repo, err)
 	}
-	for _, rec := range strings.Split(string(subs), "\x00") {
+	var subs []string
+	for _, rec := range strings.Split(string(out), "\x00") {
 		meta, sub, ok := strings.Cut(rec, "\t")
 		if !ok || !strings.HasPrefix(meta, "160000 ") {
 			continue
@@ -117,13 +128,37 @@ func Untracked(repo string) ([]string, error) {
 		if _, err := os.Lstat(filepath.Join(repo, sub, ".git")); err != nil {
 			continue
 		}
-		inner, err := Untracked(filepath.Join(repo, sub))
+		subs = append(subs, sub)
+		inner, err := Submodules(filepath.Join(repo, sub))
 		if err != nil {
 			return nil, err
 		}
 		for _, p := range inner {
-			paths = append(paths, sub+"/"+p)
+			subs = append(subs, sub+"/"+p)
 		}
 	}
-	return paths, nil
+	return subs, nil
+}
+
+// GitDirs lists what holds the git data of the repo and its submodules subs (Submodules), as absolute paths: each
+// `.git` and, where that is no directory (a linked worktree, a submodule), the git directory it names and the one that
+// holds the config, refs and reflogs it shares.
+func GitDirs(repo string, subs []string) ([]string, error) {
+	var dirs []string
+	for _, sub := range append([]string{""}, subs...) {
+		top := filepath.Join(repo, sub)
+		dot := filepath.Join(top, ".git")
+		dirs = append(dirs, dot)
+		if st, err := os.Lstat(dot); err == nil && st.IsDir() {
+			continue
+		}
+		for _, which := range []string{"--git-dir", "--git-common-dir"} {
+			out, err := exec.Command("git", "-C", top, "rev-parse", "--path-format=absolute", which).Output()
+			if err != nil {
+				return nil, fmt.Errorf("git rev-parse %s in %s: %w", which, top, err)
+			}
+			dirs = append(dirs, strings.TrimSuffix(string(out), "\n"))
+		}
+	}
+	return uniqSorted(dirs), nil
 }

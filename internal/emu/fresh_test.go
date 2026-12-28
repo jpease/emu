@@ -80,7 +80,7 @@ func TestFreshDiscardsAnotherRepoHomeToo(t *testing.T) {
 	if got, err := workspace.OtherRepo(c, slug, b); err != nil || got != "" {
 		t.Errorf("after --fresh OtherRepo = %q, %v; want none", got, err)
 	}
-	if prev, _ := workspace.NoteHomeUse(c, slug, proxy.NetDev, false, false); prev != (workspace.HomeUse{}) {
+	if prev, _ := workspace.NoteHomeUse(c, slug, proxy.NetDev, false, false); prev != (workspace.Use{}) {
 		t.Errorf("another repo: the old HOME's use %+v survived", prev)
 	}
 }

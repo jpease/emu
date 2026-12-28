@@ -42,6 +42,7 @@
       "/home/u/.claude/usage-data",
       "/home/u/.local/state/emu",
       "/home/u/src/app/.env",
+      "/home/u/src/app/.git",
       "/home/u/src/app/build",
       "/home/u/src/app/notes.txt",
       "/private/tmp",
