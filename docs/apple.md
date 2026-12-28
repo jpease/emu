@@ -35,6 +35,14 @@ the export bundle, `repo.tar`, `home.tar` and the last status probe.
 - the Photos library macOS generates in `~/Pictures`;
 - the directories in the policy key `home_exclude` (none by default; see [policy file](reference/policy-file.md)).
 
+The golden keeps two build caches outside `~/Library`, so a repo's next session reuses them:
+
+- Xcode's DerivedData, package checkouts included, is `~/DerivedData`;
+- SwiftPM's shared cache is `~/.cache/swiftpm`. `~/Library/Caches/org.swift.swiftpm` is a link to it.
+
+They make `home.tar` larger ([Build output and disk use](reference/build-output.md)). A build that passes
+`-derivedDataPath` writes where it says.
+
 ### Setup
 
 ```sh

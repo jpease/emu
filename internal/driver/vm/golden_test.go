@@ -25,6 +25,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -666,6 +667,7 @@ func TestProvisionSteps(t *testing.T) {
 		{"admin", asRoot("agent-user", "admin", "ssh-ed25519 AGENTKEY"), ""},
 		{"admin", asRoot("sshd-config", "admin"), ""},
 		{"admin", asRoot("agent-login"), ""},
+		{"admin", asRoot("agent-caches"), ""},
 		{"admin", asRoot("guest-pf"), ""},
 		{"admin", asAdmin("xcode-build"), ""},
 	}
@@ -987,6 +989,37 @@ func TestProvisionInstallsThroughTheRegistryProxy(t *testing.T) {
 	}
 	if m := a.stdins["manifest"]; m == "" || m != b.stdins["manifest"] || strings.Contains(m, "127.0.0.1") {
 		t.Errorf("manifest %q and %q; want one, the same for both, naming no proxy", m, b.stdins["manifest"])
+	}
+}
+
+// provision.sh agent-caches puts Xcode's DerivedData and SwiftPM's shared cache at names home.tar carries, which
+// ~/Library is not: they are the ones emu keeps and cleans for a Swift repo (#465).
+func TestAgentCachesLeaveTheLibrary(t *testing.T) {
+	home := t.TempDir()
+	// An earlier run's, or SwiftPM's own, directory gives way to the link.
+	writeFile(t, filepath.Join(home, "Library", "Caches", "org.swift.swiftpm", "old"), "x")
+	log := filepath.Join(t.TempDir(), "defaults")
+	script := "set -euo pipefail\nAGENT=agent\nroot() { :; }\nhome_of() { echo " + home + "; }\n" +
+		"sudo() { shift 3; if [ \"$1\" = defaults ]; then shift; printf '%s\\n' \"$@\" >" + log + "; else \"$@\"; fi; }\n" +
+		guestFuncs(t, provisionScript, "agent_caches") + "\nagent_caches\nagent_caches\n"
+	if out, err := exec.Command("/bin/bash", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("agent-caches: %v\n%s", err, out)
+	}
+	kept := repo.LangSwift.Policy().Home
+	derived, spm := filepath.Join(home, "DerivedData"), filepath.Join(home, ".cache", "swiftpm")
+	for _, d := range []string{derived, spm} {
+		rel, _ := filepath.Rel(home, d)
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() || !slices.Contains(kept, filepath.ToSlash(rel)) {
+			t.Errorf("%s: %v; want a directory among Swift's HOME caches %q", rel, err, kept)
+		}
+	}
+	got, err := os.Readlink(filepath.Join(home, "Library", "Caches", "org.swift.swiftpm"))
+	if err != nil || got != spm {
+		t.Errorf("SwiftPM's cache is %q, %v; want a link to %s", got, err, spm)
+	}
+	want := "write\ncom.apple.dt.Xcode\nIDECustomDerivedDataLocation\n-string\n" + derived + "\n"
+	if b, err := os.ReadFile(log); err != nil || string(b) != want {
+		t.Errorf("defaults %q, %v; want %q", b, err, want)
 	}
 }
 

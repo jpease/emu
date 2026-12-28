@@ -310,6 +310,7 @@ func (p provisioner) systemSteps() []step {
 		{"user agent and its ssh key", p.root(asRoot("agent-user", p.in.admin, p.in.agentPub), nil)},
 		{"sshd: public keys only, root-owned key files", p.root(asRoot("sshd-config", p.in.admin), nil)},
 		{"the agent's desktop login at boot (testmanagerd)", p.root(asRoot("agent-login"), nil)},
+		{"the agent's Xcode and SwiftPM caches outside ~/Library", p.root(asRoot("agent-caches"), nil)},
 		{"the guest's pf filter: inbound only from the host (guest-to-guest)", p.root(asRoot("guest-pf"), nil)},
 	}
 	if p.in.uiAutomation {

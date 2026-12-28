@@ -48,7 +48,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680
-- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690
+- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
 
@@ -10647,4 +10647,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** every golden provision installs packages, so it needs the proxy VM and its Linux golden. The golden
   is larger, and there is one more pin to bump.
 - **Rejected:** keeping Node optional and refusing to provision without it unless a flag asks for a shell-only golden.
+
+### Xcode's and SwiftPM's caches are kept outside `~/Library` in the guest (#465) {#D-691}
+
+- **Decision:** golden provisioning sets the agent's `IDECustomDerivedDataLocation` to `~/DerivedData`, and makes
+  `~/Library/Caches/org.swift.swiftpm` a link to `~/.cache/swiftpm`. Both names are among Swift's HOME caches.
+- **Reason:** `home.tar` leaves `~/Library` out and the clone is deleted, so each session built from nothing.
+- **Consequence:** `home.tar` grows, which `--max-home` warns about, and `emu clean --caches` removes both caches. No
+  macOS session has yet shown a second build reusing the first one's cache.
+- **Rejected:** keeping `~/Library/Developer` and `~/Library/Caches` in `home.tar`, which carries the rest of those
+  directories too.
 

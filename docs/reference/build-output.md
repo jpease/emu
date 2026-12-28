@@ -32,6 +32,9 @@ workspace.
 | Go | `go.mod` | none | `go/pkg/mod`, `.cache/go-build` |
 | Python | `pyproject.toml`, `requirements.txt`, `setup.py`, `uv.lock` | `/.venv/`, `__pycache__/` | `.cache/uv` |
 
+On the macOS VM route `DerivedData` is where the golden points Xcode's DerivedData, and `.cache/swiftpm` is SwiftPM's
+shared cache ([Apple projects](../apple.md#how-a-session-works)).
+
 Rust's toolchain state (`~/.rustup`, seeded from the image) is also per repo, in HOME. It counts in `ls` and goes with
 `rm` ([Rust toolchains](session-contents.md#rust-toolchains)).
 

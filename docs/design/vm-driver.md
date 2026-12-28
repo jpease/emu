@@ -490,7 +490,8 @@ without running a session. With a VM per session there are three models, and the
   guest without a GUI login is untested.
 
 Under A, what `home.tar` carries is part of the decision. The proposal is the agent's home minus `~/Library`, which is
-outside the per-repo HOME. DerivedData and the SwiftPM caches under `~/Library` are rebuilt each session. The spike
+outside the per-repo HOME. Golden provisioning keeps DerivedData and SwiftPM's shared cache outside `~/Library`
+(D-691), so `home.tar` carries them. The spike
 measured a 17.5 s package resolve with the checkouts seeded.
 
 ### 4.5 Slots and the two-VM limit
@@ -1220,7 +1221,9 @@ sections 2 to 5.
 
      Then `sudo shutdown -h now` and `emu-vm` exiting 0, the rename to the golden name, and deletion of older
      goldens whose lock is free. A failed run deletes its clone.
-   - **The guest firewall** (5.7, #349) is the step after `agent-login`. `provision.sh guest-pf` writes
+   - **Build caches (#465, D-691).** After `agent-login`, `provision.sh agent-caches` points Xcode's DerivedData at
+     `~/DerivedData` and links SwiftPM's shared cache to `~/.cache/swiftpm`, both outside `~/Library`.
+   - **The guest firewall** (5.7, #349) is the step after `agent-caches`. `provision.sh guest-pf` writes
      `/etc/emu/guest-pf.conf` and the LaunchDaemon `dev.emu.guest-pf`, which loads the rules into the guest's pf
      anchor `com.apple/100.EmuGuest` at every boot (`guest-pf-load`), and loads them once for the provisioning boot.
      They accept inbound IPv4 from `192.168.64.1` only (plus loopback) and drop the rest. `guest-pf-load` writes the
