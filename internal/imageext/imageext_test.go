@@ -69,6 +69,11 @@ func TestCheckDockerfileAccepts(t *testing.T) {
 			"ARG BASE\nFROM ${BASE} AS one\nFROM ${BASE}\nCOPY --from=x@" + digest + " /a /a\nCOPY --from=0 /b /b\nRUN --mount=type=bind,from=one,target=/m true\n", nil},
 		{"later syntax comment is an ordinary comment", "ARG BASE\nFROM ${BASE}\n# syntax=x\n", nil},
 		{"heredoc", "ARG BASE\nFROM ${BASE}\nRUN <<EOF\nFROM ubuntu\nENTRYPOINT x\nEOF\nRUN cat <<<\"x\"\n", nil},
+		// None of these opens a heredoc for BuildKit: << is inside a word or quotes, or escaped.
+		{"shell left shift", "ARG BASE\nFROM ${BASE}\nRUN n=4; echo $((1<<n))\n", nil},
+		{"quoted heredoc opener", "ARG BASE\nFROM ${BASE}\nRUN echo '<<EOF' \"a <<EOF\" \\<<EOF\n", nil},
+		{"an unclosed quote opens none", "ARG BASE\nFROM ${BASE}\nRUN echo <<EOF it's\n", nil},
+		{"heredoc names and forms", "ARG BASE\nFROM ${BASE}\nRUN cat << END-OF 3<<-\"E F\"\nFROM x\nEND-OF\n\tENTRYPOINT x\nE F\n", nil},
 	} {
 		if err := CheckDockerfile("Dockerfile", tc.text, tc.pins); err != nil {
 			t.Errorf("%s: %v", tc.name, err)
@@ -91,7 +96,7 @@ func TestCheckDockerfileRefuses(t *testing.T) {
 		{"unpinned stage", "ARG BASE\nFROM golang:1.27 AS go\nFROM ${BASE}\n", nil, "pin the image by digest"},
 		{"stage ARG without a pinned value", "ARG BASE\nARG IMG=golang:1.27\nFROM ${IMG} AS go\nFROM ${BASE}\n", nil, "pin the image by digest"},
 		{"ENTRYPOINT in the final stage", "ARG BASE\nFROM ${BASE}\nENTRYPOINT [\"x\"]\n", nil, "ENTRYPOINT"},
-		{"unterminated heredoc hides later instructions", "ARG BASE\nFROM ${BASE}\nRUN echo \"usage: x <<FILE\"\nENTRYPOINT [\"x\"]\n", nil, "no terminator"},
+		{"unterminated heredoc hides later instructions", "ARG BASE\nFROM ${BASE}\nRUN cat <<FILE\nENTRYPOINT [\"x\"]\n", nil, "no terminator"},
 		{"syntax directive", "# syntax=docker/dockerfile:1\nARG BASE\nFROM ${BASE}\n", nil, "syntax parser directive"},
 		{"escape directive", "# escape=`\nARG BASE\nFROM ${BASE}\n", nil, "escape parser directive"},
 		{"COPY --from an unpinned image", "ARG BASE\nFROM ${BASE}\nCOPY --from=busybox:latest /bin/x /x\n", nil, "--from=busybox:latest"},
