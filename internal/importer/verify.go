@@ -115,7 +115,7 @@ type VerifyResult struct {
 	// sanitized there. Tags resolve when the run pulls them, so the same commit can verify differently another day.
 	// Branch code drives the engine, so the list is information, never a check.
 	Images []string      `json:"images,omitempty"`
-	Manual bool          `json:"manual,omitempty"` // run by emu verify, not by an import; an import never reuses it
+	Manual bool          `json:"manual,omitempty"` // run by emu verify, not by an import; an import never reuses it in place of a run
 	Base   *VerifyResult `json:"base,omitempty"`   // the same command on the commit's base; information only unless Report compares them
 	// Report is the test report the command left (policy verify_report): nil when the repo names none, else its tests or
 	// why they are not usable. The only thing besides the exit status that Flags reads, and only to remove a failing
@@ -510,19 +510,21 @@ func writeJSONFile(path string, v any) error {
 }
 
 // verifyBranches runs v's command against each imported branch tip, after the refs are written, and returns the
-// results in heads' order with whether each was kept from an earlier import; nothing when v has no command. A result
+// results in heads' order with the line that says where a result this import did not make comes from, "" for one it
+// made; nothing when v has no command. A result
 // is kept when the store holds a run with the same key (Key: command, image and policy inputs) on the same commit, or
 // on a commit with the same tree (resultFor); its base result is run if it has none. Anything else (a moved branch
-// with a new tree, a changed command, an earlier "not run") runs again. The store is then rewritten to hold exactly
+// with a new tree, a changed command, an earlier "not run") runs again. A run that does not happen replaces no result
+// that ran for the same commit and key: that one stays, with its base. The store is then rewritten to hold exactly
 // these results, so results for commits no branch points at any more are dropped. Once ctx ends, the runs still to do
 // are not run.
-func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns string, heads []head, v Verification) ([]VerifyResult, []bool) {
+func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns string, heads []head, v Verification) ([]VerifyResult, []string) {
 	if v.Command == "" {
 		return nil, nil
 	}
 	v.seed = newVerifySeed(v.SeedDir)
 	defer v.seed.remove()
-	out, kept := make([]VerifyResult, len(heads)), make([]bool, len(heads))
+	out, notes := make([]VerifyResult, len(heads)), make([]string, len(heads))
 	prev, err := loadVerifyResults(v.Store)
 	if err != nil {
 		sys.Warn("cannot read the earlier verify results (%v); running every branch", err)
@@ -530,14 +532,7 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 	}
 	for i, h := range heads {
 		job := v.job(repo, slug, ns+"/"+h.branch, h.branch, h.sha)
-		if r, ok := resultFor(prev, h.sha, job.Tree, job.Key); ok && r.reusable() && !r.Manual {
-			out[i], kept[i] = r, true
-		} else {
-			out[i] = v.run(ctx, job)
-		}
-		if out[i].Executed() && (out[i].Base == nil || !out[i].Base.reusable()) {
-			out[i].Base = v.baseOf(ctx, job, headBase)
-		}
+		out[i], notes[i] = v.headResult(ctx, job, prev)
 		if out[i].Ran {
 			prev[h.sha] = out[i]
 		}
@@ -545,11 +540,33 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 	if err := saveVerifyResults(v.Store, out); err != nil {
 		sys.Warn("verify results not saved; emu review will not show them: %v", err)
 	}
-	return out, kept
+	return out, notes
+}
+
+// headResult is the result an import reports for job, with its base, and the note verifyBranches returns for it, from
+// prev, the stored results by commit.
+func (v Verification) headResult(ctx context.Context, job VerifyJob, prev map[string]VerifyResult) (VerifyResult, string) {
+	r, ok := resultFor(prev, job.Commit, job.Tree, job.Key)
+	note := ""
+	if ok && r.reusable() && !r.Manual {
+		note = "kept from an earlier import of this commit"
+		if r.From != "" {
+			note = "kept from an earlier import of a commit with the same tree"
+		}
+	} else {
+		r = v.run(ctx, job)
+		if old, ok := prev[job.Commit]; !r.Ran && ok && old.Ran && old.Key == job.Key {
+			return old, "this import could not run verify: " + sys.SanitizeLine(r.Reason) + "; this is the earlier result"
+		}
+	}
+	if r.Executed() && (r.Base == nil || !r.Base.reusable()) {
+		r.Base = v.baseOf(ctx, job, headBase)
+	}
+	return r, note
 }
 
 // verifyText is import's verify summary: one block per branch, or one line when the policy sets no command.
-func verifyText(heads []head, rs []VerifyResult, kept []bool, v Verification) string {
+func verifyText(heads []head, rs []VerifyResult, notes []string, v Verification) string {
 	if v.Command == "" {
 		return "verify not run on any branch: no verify key in policy.toml's [repo] table\n" + sys.TryLine("emu verify --suggest") + "\n"
 	}
@@ -564,10 +581,8 @@ func verifyText(heads []head, rs []VerifyResult, kept []bool, v Verification) st
 	fmt.Fprintf(&b, "Verify `%s` (%s; a verify failure flags a branch, never blocks it):\n", sys.SanitizeLine(v.Command), reach)
 	for i, h := range heads {
 		fmt.Fprintf(&b, "== %s\n%s", sys.SanitizeLine(h.branch), rs[i].String())
-		if kept[i] && rs[i].From != "" {
-			b.WriteString("     (kept from an earlier import of a commit with the same tree)\n")
-		} else if kept[i] {
-			b.WriteString("     (kept from an earlier import of this commit)\n")
+		if notes[i] != "" {
+			b.WriteString("     (" + notes[i] + ")\n")
 		}
 	}
 	b.WriteString(resumeLine(heads, rs, v))

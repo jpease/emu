@@ -167,11 +167,11 @@ func FuzzScanHiddenPatch(f *testing.F) {
 	f.Add(hunk + "+" + strings.Repeat("a", 64<<10-1) + "\u200b" + strings.Repeat("\u200b", 3) + "\n")
 	f.Add("")
 	f.Fuzz(func(t *testing.T, patch string) {
-		whole, err := scanHiddenPatch(strings.NewReader(patch))
+		whole, err := scanHiddenPatch(strings.NewReader(patch), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		slow, err := scanHiddenPatch(iotest.OneByteReader(strings.NewReader(patch)))
+		slow, err := scanHiddenPatch(iotest.OneByteReader(strings.NewReader(patch)), nil)
 		if err != nil || fmt.Sprint(slow) != fmt.Sprint(whole) {
 			t.Fatalf("chunked read gave %v, %v; whole read gave %v", slow, err, whole)
 		}

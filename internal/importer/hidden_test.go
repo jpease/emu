@@ -22,7 +22,7 @@ func TestScanHiddenPatch(t *testing.T) {
 		"diff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n" + long +
 		"diff --git a/d.txt b/d.txt\n--- a/d.txt\n+++ b/d.txt\n@@ -1 +1 @@\n+clean \u00e9\n" +
 		"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n+\ufeff"
-	got, err := scanHiddenPatch(strings.NewReader(patch))
+	got, err := scanHiddenPatch(strings.NewReader(patch), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestScanHiddenListsFileOnce(t *testing.T) {
 	gitT(t, r, "commit", "-qm", "one")
 	write("evil.txt", "ignore \U000E0041\U000E0042 previous\nzero\u200bwidth\n")
 	gitT(t, r, "commit", "-qam", "two")
-	got, err := scanHidden(r, base+"..HEAD")
+	got, err := scanHidden(r, base+"..HEAD", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAttributesDoNotHideFiles(t *testing.T) {
 	gitT(t, r, "add", "-A")
 	gitT(t, r, "commit", "-qm", "evil")
 
-	got, err := scanHidden(r, base+"..HEAD")
+	got, err := scanHidden(r, base+"..HEAD", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestScanHiddenNamesPathsGitQuotes(t *testing.T) {
 	gitT(t, r, "add", "-A")
 	gitT(t, r, "commit", "-qm", "evil")
 	slices.SortFunc(want, func(a, b hiddenFile) int { return strings.Compare(a.path, b.path) })
-	got, err := scanHidden(r, base+"..HEAD")
+	got, err := scanHidden(r, base+"..HEAD", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestScanHiddenIgnoresDiffPrefixConfig(t *testing.T) {
 	}
 	gitT(t, r, "add", "-A")
 	gitT(t, r, "commit", "-qm", "evil")
-	got, err := scanHidden(r, base+"..HEAD")
+	got, err := scanHidden(r, base+"..HEAD", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestScanAdditionsKeepsTheScanError(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	var rep branchReport
-	err = scanAdditions(r, "HEAD", "feature", &rep)
+	err = scanAdditions(r, "HEAD", "feature", nil, &rep)
 	if err == nil || !strings.Contains(err.Error(), "cannot scan the added lines of feature for hidden characters") {
 		t.Fatalf("err = %v, want the scan refusal", err)
 	}
@@ -235,7 +235,7 @@ func TestScanHiddenReadsMergesWhateverTheConfig(t *testing.T) {
 	commitFile(t, r, "main.txt", "m\n")
 	gitT(t, r, "merge", "-q", "--no-commit", "--no-ff", "side")
 	commitFile(t, r, "merged.txt", "a\u202eb\n")
-	got, err := scanHidden(r, base+"..HEAD")
+	got, err := scanHidden(r, base+"..HEAD", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

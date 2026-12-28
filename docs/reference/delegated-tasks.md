@@ -247,7 +247,8 @@ after 2026-12-14T17:24:00Z); nothing imported`. Continue such a task with `send`
 
 ### Sending a failed verify back
 
-With the policy key `task_verify_retries = N` (repo, 0 to 5, default 0), a task whose import flags a branch goes on
+With the policy key `task_verify_retries = N` (repo, 0 to 5, default 0), a task whose import flags a branch of its
+commits goes on
 instead of ending. The runner resumes the task's conversation with the `verify` command, how it ended and the last 8 KiB
 of its output, then imports and verifies again. It does this up to N times for each `start` or `send`.
 
@@ -257,6 +258,8 @@ of its output, then imports and verifies again. It does this up to N times for e
   holds the task's machine slot for longer.
 - Nothing is sent back when `verify` could not start or was not run, or when a dependency fetch failed during it. The
   same goes for a branch that landed or holds none of the task's work, and for a gemini task.
+- Nothing is sent back for a flag on a snapshot of uncommitted or stashed changes: `emu-wip-export`,
+  `emu-wip-worktree/*` and `emu-stash/*`. The export makes these again from what the session leaves.
 - A retry session that asks questions leaves the task `waiting`. One that fails, or a cancel, leaves it `ended`. The
   branches imported before it stay.
 - The output is what the branch's code printed in the verify run, which reaches emu's registry proxy and the

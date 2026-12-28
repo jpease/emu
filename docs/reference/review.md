@@ -63,7 +63,7 @@ One blocking change stops the whole import (exit 1, no refs written). The refusa
 
 The assessment reads [every commit of the imported range](import-controls.md#every-commit-is-checked), with one `git log --raw`.
 
-Between the flags and the secret scan, the report lists each file whose added lines carry hidden or bidi characters anywhere in the imported range (`git log -p`, streamed), once, with the number of characters. This flags the branch for review and never blocks:
+Between the flags and the secret scan, the report lists each file whose added lines carry hidden or bidi characters anywhere in the imported range (`git log -p`, streamed), once, with the number of characters. Lines a merge takes unchanged from the host's history are left out ([every commit is checked](import-controls.md#every-commit-is-checked)). This flags the branch for review and never blocks:
 
 ```text
    HIDDEN OR BIDI CHARACTERS (not visible in a diff):

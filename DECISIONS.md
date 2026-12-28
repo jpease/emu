@@ -5724,6 +5724,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `fetch_errors`.
   - The flag stands. The result is not kept: the next import runs it again, and a base result with failed fetches is
     not cached.
+  - **Amended (#489):** an import that cannot run verify keeps that result, as it keeps a manual one.
   - A 404 is the registry's own answer, not a failed fetch.
   - **Reason:** the count comes from the proxy's log, which branch code does not write. The output can't be trusted to
     say which failure it was. Branch code can provoke 5xx answers, but that only costs it a rerun; it never lowers a
@@ -10348,6 +10349,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the conversation on a flagged branch, with the command, how it ended and the kept output, then imports and verifies
   again. For `emu run`, `emu import` only prints the command that resumes.
   - It stops at the limit, on a pass, when verify could not start and when a dependency fetch failed.
+  - **Amended (#520):** a flag on an export snapshot (`emu-wip-export`, `emu-wip-worktree/*`, `emu-stash/*`) is not
+    sent back.
 - **Decision (implementer):**
   - The limit is 5, and it counts per runner: each start and each send has its own. The key needs `verify`.
   - The runner keeps its machine slot between the sessions, and the task stays `running`. A reader never sees it

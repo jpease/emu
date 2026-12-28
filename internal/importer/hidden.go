@@ -74,13 +74,16 @@ func refuseUnscannable(branch string, large []largeFile) error {
 	return sys.RefuseNoTry(b.String())
 }
 
-// scanHidden lists the files whose lines added anywhere in revs carry hiddenRune characters, sorted by path.
-// The patch is streamed line by line, never held whole.
-func scanHidden(repo, revs string) ([]hiddenFile, error) {
+// hiddenCommitHeader starts the line naming the commit whose diffs follow in scanHidden's patch.
+const hiddenCommitHeader = "commit "
+
+// scanHidden lists the files whose lines added anywhere in revs carry hiddenRune characters, sorted by path, without
+// the lines of the commit and path pairs in taken. The patch is streamed line by line, never held whole.
+func scanHidden(repo, revs string, taken map[commitPath]bool) ([]hiddenFile, error) {
 	ctx, cancel := repoContext()
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", reviewArgv(repo, "-c", "core.quotePath=false", "-c", "log.showRoot=true", "log", "--src-prefix=a/", "--dst-prefix=b/", "-p",
-		"--diff-merges=separate", "--no-renames", "--submodule=short", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature", "--format=", revs)...)
+		"--diff-merges=separate", "--no-renames", "--submodule=short", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature", "--format="+hiddenCommitHeader+"%H", revs)...)
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -89,7 +92,7 @@ func scanHidden(repo, revs string) ([]hiddenFile, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, repopkg.Bounded(ctx, err, "git log -p")
 	}
-	fs, scanErr := scanHiddenPatch(out)
+	fs, scanErr := scanHiddenPatch(out, taken)
 	_, _ = io.Copy(io.Discard, out)
 	if err := cmd.Wait(); err != nil {
 		return nil, repopkg.Bounded(ctx, err, "git log -p")
@@ -102,6 +105,9 @@ type patchScanner struct {
 	files       []hiddenFile
 	index       map[string]int
 	file        string
+	commit      string // the commit of the last commit header
+	taken       map[commitPath]bool
+	skip        bool // taken holds the current commit and file
 	inHunk      bool
 	added       bool // the current line is an added line
 	collectName bool // the current line is a "+++ " file line
@@ -109,12 +115,12 @@ type patchScanner struct {
 	carry, buf  []byte // carry holds the start of a rune cut by the read boundary
 }
 
-// scanHiddenPatch reads a `git log -p` patch (no commit headers). Added lines are the lines starting with "+" after
-// a hunk header; the "+++ " file line sits in the header that follows "diff --git ", so an added line that itself
+// scanHiddenPatch reads a `git log -p` patch. Added lines are the lines starting with "+" after
+// a hunk header, except in the commit and path pairs of taken; the "+++ " file line sits in the header that follows "diff --git ", so an added line that itself
 // starts with "++ " is not mistaken for one.
-func scanHiddenPatch(r io.Reader) ([]hiddenFile, error) {
+func scanHiddenPatch(r io.Reader, taken map[commitPath]bool) ([]hiddenFile, error) {
 	br := bufio.NewReaderSize(r, 64<<10)
-	p := patchScanner{index: map[string]int{}}
+	p := patchScanner{index: map[string]int{}, taken: taken}
 	lineStart := true
 	for {
 		chunk, err := br.ReadSlice('\n')
@@ -128,6 +134,7 @@ func scanHiddenPatch(r io.Reader) ([]hiddenFile, error) {
 		p.chunk(chunk, full)
 		if !full && p.collectName {
 			p.file = headerPath(p.name)
+			p.skip = p.taken[commitPath{p.commit, p.file}]
 		}
 		lineStart = !full
 		if err == io.EOF {
@@ -141,14 +148,16 @@ func scanHiddenPatch(r io.Reader) ([]hiddenFile, error) {
 func (p *patchScanner) startLine(chunk []byte) {
 	p.added, p.collectName = false, false
 	switch {
+	case bytes.HasPrefix(chunk, []byte(hiddenCommitHeader)): // no line of a hunk starts with a letter
+		p.inHunk, p.commit = false, strings.TrimRight(string(chunk[len(hiddenCommitHeader):]), "\n")
 	case bytes.HasPrefix(chunk, []byte("diff --git ")):
-		p.inHunk, p.file = false, ""
+		p.inHunk, p.file, p.skip = false, "", false
 	case !p.inHunk && bytes.HasPrefix(chunk, []byte("+++ ")):
 		p.collectName, p.name = true, p.name[:0]
 	case bytes.HasPrefix(chunk, []byte("@@ ")):
 		p.inHunk = true
 	case p.inHunk && len(chunk) > 0 && chunk[0] == '+':
-		p.added = true
+		p.added = !p.skip
 	}
 }
 
