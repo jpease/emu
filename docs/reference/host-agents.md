@@ -127,9 +127,10 @@ The conflict check reaches the surface as `task_result`'s `conflicts` and `task_
 What the tools return:
 
 - `task_start`, `task_send` and `task_cancel` return `{"output": [emu's lines], "status": {...}, "untrusted": true}`.
-- `task_info` returns `{"tool", "task_tools", "machine_cap", "slots_in_use", "capacity", "task_net", "task_yolo", "caps",
-  "issues_repo_set", "verify_set", "commit_hooks_set", "note"}`, read from the policy at each call (the list in
-  `task_start`'s description only at `tools/list`).
+- `task_info` returns `{"tool", "task_tools", "machine_cap", "slots_in_use", "capacity", "task_net", "llm_registry",
+  "task_yolo", "caps", "issues_repo_set", "verify_set", "commit_hooks_set", "note"}`, read from the policy at each call
+  (the list in `task_start`'s description only at `tools/list`).
+  - `llm_registry` is true when the repo's `llm` tasks install packages through emu's registry proxy.
   - `tool` is the policy tool, else the lead's own; null under `emu host serve` with no policy tool. `task_tools` is each tool with its models, or null.
   - `slots_in_use` counts the cap's slots held by any repo's tasks and ticks (null when uncountable); counting probes
     each slot with a lock it drops at once.
