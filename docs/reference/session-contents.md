@@ -170,6 +170,15 @@ A session clones commits and their tags only.
   imported commits add back into your repo, checked against their pointers. See
   [Git LFS in a session](workspaces.md#git-lfs-in-a-session).
 
+### Native npm addons
+
+On the Linux routes, an npm package without a prebuilt binary compiles in the session and in the import's verify run.
+The image has the headers of its `node` in `/usr/local/include/node`, and `npm_config_nodedir` points `node-gyp` at
+them, so nothing is downloaded from `nodejs.org`. npm 11 prints `Unknown env config "nodedir"` for that variable. The
+warning is harmless.
+
+Another `node` version that you install in HOME needs its own headers: set `npm_config_nodedir` to its prefix.
+
 ### Rust toolchains
 
 `/opt/rustup` (the image's toolchain) is read-only. Each repo has its own writable `RUSTUP_HOME` (`~/.rustup` in its

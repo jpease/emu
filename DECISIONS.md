@@ -36,7 +36,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
@@ -10416,3 +10416,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   module it does not hold.
 - **Rejected:** filling HOME on the host from the lockfile before the session. It opens no path out, but the agent could
   not add a dependency.
+
+### The session image has node's headers, so native npm addons compile with no download (#464) {#D-642}
+
+- **Decision (owner):** the image copies `/usr/local/include/node` from the Node stage and sets
+  `npm_config_nodedir=/usr/local`.
+- **Reason:** `node-gyp` downloads missing headers from nodejs.org, which no allowlist names. The copied headers match
+  the shipped `node` and need no egress.
+- **Consequence:** npm 11 warns about the variable on every command, and says that its next major version stops
+  supporting it. `node-gyp` 12 still reads it, and prefers `npm_package_config_node_gyp_nodedir`.
+- **Rejected:** nodejs.org on the dev list. The import gate, which has no web proxy, would still fail.
