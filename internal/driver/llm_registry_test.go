@@ -21,14 +21,14 @@ func TestLLMRegistryEnv(t *testing.T) {
 			t.Errorf("llm with the key lacks %q: %q", want, env)
 		}
 	}
-	if git := GitConfigEnv(llm, url, "/hooks"); !slices.Contains(git, "GIT_CONFIG_VALUE_0="+RegistryAttributes) {
+	if git := GitConfigEnv(llm, url, "/hooks", nil); !slices.Contains(git, "GIT_CONFIG_VALUE_0="+RegistryAttributes) {
 		t.Errorf("no uv.lock filter on llm with the key: %q", git)
 	}
 	own := RegistryEnv(&RunOptions{Net: proxy.NetLLM, LLMRegistry: true, Env: map[string]string{"GOPROXY": "off"}}, url)
 	if slices.ContainsFunc(own, func(kv string) bool { return strings.HasPrefix(kv, "GOPROXY=") }) {
 		t.Errorf("GOPROXY replaces the policy env's: %q", own)
 	}
-	if off := &(RunOptions{Net: proxy.NetLLM}); RegistryEnv(off, url) != nil || GitConfigEnv(off, url, "/hooks") != nil || off.HasRegistry() {
+	if off := &(RunOptions{Net: proxy.NetLLM}); RegistryEnv(off, url) != nil || GitConfigEnv(off, url, "/hooks", nil) != nil || off.HasRegistry() {
 		t.Error("an llm session without the key has registry settings")
 	}
 	dev, both := &RunOptions{Net: proxy.NetDev}, &RunOptions{Net: proxy.NetDev, LLMRegistry: true}

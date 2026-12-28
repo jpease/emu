@@ -227,7 +227,8 @@ maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while th
 
 - A lockfile that pins another host's URL (yarn 1's `registry.yarnpkg.com`) fails until it is re-locked against the
   proxy.
-- Private registries and tokens are not supported (a `[credential]` can hold a read token for one later).
+- Private registries and tokens are not supported. A private git dependency can be fetched with a git
+  [`[credential]`](logging-in.md#private-git-repositories-kind--git).
 - poetry and other tools that ignore these settings need their own configuration.
 
 **Load.** The proxy bounds what one session can make it do:

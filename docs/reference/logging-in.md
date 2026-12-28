@@ -301,7 +301,8 @@ an earlier emu.
 
 ## Host credentials (`[credential]`)
 
-A `[credential.NAME]` table in the policy (global only) declares a token for one HTTPS host. The `--net dev` sessions
+A `[credential.NAME]` table in the policy (global only) declares a token for one HTTPS host. The table below serves an
+HTTP API; [`kind = "git"`](#private-git-repositories-kind--git) fetches git repositories. The `--net dev` sessions
 of a repo that lists NAME in `credentials` use the token without ever holding it. Without that key a repo gets none.
 The session's key forwarder holds the value: the same `<session>-keys` container or proxy VM container as for provider
 keys, started for a credential alone too. The session gets a base URL at the forwarder and a placeholder. `llm`
@@ -359,3 +360,36 @@ credentials = ["github"]               # this repo's dev sessions get it
 Methods are read-only by design; writes go through `emu outbox`. Use a token that is also read-only at its
 issuer, such as a fine-grained GitHub token with read permissions on the repos you name. The forwarder limits methods
 and paths, not the token's account.
+
+### Private git repositories (`kind = "git"`)
+
+A table with `kind = "git"` lets a session's git clone and fetch private repositories, such as a private dependency. A
+push is refused.
+
+```toml
+[credential.private]
+kind = "git"
+host = "github.com"
+source = "EMU_GIT_READ_TOKEN"          # the env-file variable holding the token
+paths = ["/owner/lib", "/team/"]       # repositories; ending in / is every repository below
+# user = "x-access-token" is the default; GitHub and GitLab access tokens take any name, a GitLab deploy token needs its own
+
+[repo."/abs/path/to/repo"]
+credentials = ["private"]              # this repo's dev sessions get it
+```
+
+- **Session.** The session's git settings hold a `url.<forwarder>.insteadOf` for each path. git then fetches
+  `https://HOST/PATH`, `ssh://git@HOST/PATH` and `git@HOST:PATH` through the forwarder, and a manifest keeps the address
+  it has. `header`, `scheme`, `headers`, `url_env` and `token_env` are refused.
+- **What the forwarder sends.** Two requests, each on a declared repository, with or without `.git`:
+  - `GET .../info/refs?service=git-upload-pack`;
+  - `POST .../git-upload-pack` with the content type `application/x-git-upload-pack-request` and a body of at most 4 MiB.
+    A gzipped body is unpacked first and counts at both sizes. Any other content encoding is refused.
+- **What it refuses.** `git-receive-pack`, which a push needs, Git LFS, and any other service, method, query or path. git
+  prints the reason. An answer that is a redirect or an error becomes a 502 with the status, so a renamed repository
+  needs its current path in `paths`.
+- **Names that continue a declared one.** git matches `insteadOf` by prefix. With `/owner/lib` declared, a fetch of
+  `owner/lib-docs` also goes to the forwarder, which refuses it. Declare that repository too when a session needs it.
+- **Go modules.** Set `GOPRIVATE = "github.com/owner/lib"` in `[repo."...".env]`, so go fetches the module with git and
+  does not ask the public proxy and checksum database for it.
+- **Verify runs.** The import's verify run gets no credential. Vendor what it needs.

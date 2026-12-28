@@ -119,9 +119,10 @@ func SessionVerifyEnv(o *RunOptions, url string) []string {
 // GitConfigEnv is the session's git settings as GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n, which git
 // applies after every config file, so an edit to the repo's .git/config does not replace them: with the registry proxy
 // (HasRegistry) the uv.lock attributes file and clean filter for it at url (D-118), then core.hooksPath at hooks, the
-// route's read-only directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133). As
-// with RegistryEnv, a variable the repo's policy env sets wins. None when neither applies.
-func GitConfigEnv(o *RunOptions, url, hooks string) []string {
+// route's read-only directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133), then
+// creds, the settings that send git to the held git credentials (GitCredentialConfig). As with RegistryEnv, a variable
+// the repo's policy env sets wins. None when none applies.
+func GitConfigEnv(o *RunOptions, url, hooks string, creds [][2]string) []string {
 	var kv [][2]string
 	if o.HasRegistry() {
 		kv = append(kv, [2]string{"core.attributesFile", RegistryAttributes}, [2]string{"filter.emu-registry.clean", registryCleanFilter(url)})
@@ -129,6 +130,7 @@ func GitConfigEnv(o *RunOptions, url, hooks string) []string {
 	if hasCommitHooks(o) {
 		kv = append(kv, [2]string{"core.hooksPath", hooks})
 	}
+	kv = append(kv, creds...)
 	if len(kv) == 0 {
 		return nil
 	}
@@ -179,11 +181,11 @@ func registryVars(url string) []string {
 	}
 }
 
-// RegistryVar reports whether name is one of a dev session's RegistryEnv or GitConfigEnv variables, which a repo's
-// policy env replaces.
+// RegistryVar reports whether name is one of a dev session's RegistryEnv variables or one GitConfigEnv may set, which a
+// repo's policy env replaces.
 func RegistryVar(name string) bool {
-	all := append(registryVars("http://x"), GitConfigEnv(&RunOptions{Net: proxy.NetDev, CommitHook: "x"}, "http://x", "/x")...)
-	return slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
+	return name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") ||
+		slices.ContainsFunc(registryVars("http://x"), func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
 }
 
 // ReadPathRecord reads a host-side record of the context paths a refresh copied into a clone, one per line; none

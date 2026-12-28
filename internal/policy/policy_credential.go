@@ -20,7 +20,9 @@ const maxCredentials = 8
 // tokens reach is never a repo's choice. A [repo] table takes the ones its credentials key lists, and credential_paths
 // can only narrow their paths.
 type credentialDoc struct {
+	Kind     *string  `toml:"kind"`      // "git" for git fetches (D-660); unset for GET and HEAD
 	Host     *string  `toml:"host"`      // the fixed HTTPS host the forwarder sends to
+	User     *string  `toml:"user"`      // kind git: the user name sent with the value; default keyproxy.GitUser
 	Source   *string  `toml:"source"`    // the env-file variable that holds the value
 	Header   *string  `toml:"header"`    // the header that carries it; default Authorization
 	Scheme   *string  `toml:"scheme"`    // the value's prefix in Header; default "Bearer " for Authorization, else ""
@@ -57,25 +59,17 @@ func (p *Policy) parseCredentials(name string, docs map[string]credentialDoc) []
 }
 
 // resolveCredential checks one table: the forwarder's checks of the declaration (keyproxy.Credential.Check), an exact
-// allowlist host, a source that is not a provider key, and session variables emu does not set itself.
+// allowlist host, a source that is not a provider key, and session variables emu does not set itself. A git credential
+// takes no session variable: the session's git settings point at it.
 func resolveCredential(name string, d credentialDoc) (driver.Credential, error) {
 	var errs []error
-	c := driver.Credential{Credential: keyproxy.Credential{Name: name, Header: "Authorization", Paths: d.Paths,
-		Headers: d.Headers}, URLEnv: d.URLEnv, TokenEnv: d.TokenEnv}
+	c := driver.Credential{Credential: d.declared(name), URLEnv: d.URLEnv, TokenEnv: d.TokenEnv}
 	if d.Host == nil {
 		errs = append(errs, errors.New("host: required"))
 	} else if h, err := proxy.ParseHost(*d.Host); err != nil {
 		errs = append(errs, fmt.Errorf("host: %w", err))
 	} else {
 		c.Host = string(h)
-	}
-	if d.Header != nil {
-		c.Header = *d.Header
-	}
-	if d.Scheme != nil {
-		c.Scheme = *d.Scheme
-	} else if strings.EqualFold(c.Header, "Authorization") {
-		c.Scheme = "Bearer "
 	}
 	switch {
 	case len(c.Paths) == 0:
@@ -93,7 +87,41 @@ func resolveCredential(name string, d credentialDoc) (driver.Credential, error) 
 	default:
 		c.Source = *d.Source
 	}
-	if len(c.URLEnv) == 0 {
+	return c, errors.Join(append(errs, checkSessionVars(c)...)...)
+}
+
+// declared is the forwarder's side of the table without its host, with the defaults of its kind.
+func (d credentialDoc) declared(name string) keyproxy.Credential {
+	c := keyproxy.Credential{Name: name, Paths: d.Paths, Headers: d.Headers, Kind: orElse(d.Kind, "")}
+	user, header, scheme := "", "Authorization", ""
+	if c.Kind == keyproxy.KindGit {
+		user, header = keyproxy.GitUser, ""
+	}
+	c.User, c.Header = orElse(d.User, user), orElse(d.Header, header)
+	if strings.EqualFold(c.Header, "Authorization") {
+		scheme = "Bearer "
+	}
+	c.Scheme = orElse(d.Scheme, scheme)
+	return c
+}
+
+// orElse is *v, or def when the key is unset.
+func orElse(v *string, def string) string {
+	if v == nil {
+		return def
+	}
+	return *v
+}
+
+// checkSessionVars refuses session variables on a git credential, a missing url_env on any other, one listed twice, and
+// each that checkSessionVar refuses.
+func checkSessionVars(c driver.Credential) []error {
+	var errs []error
+	git := c.Kind == keyproxy.KindGit
+	switch {
+	case git && len(c.URLEnv)+len(c.TokenEnv) > 0:
+		errs = append(errs, errors.New("url_env and token_env do not apply to kind git; the session's git settings point at the forwarder"))
+	case !git && len(c.URLEnv) == 0:
 		errs = append(errs, errors.New("url_env: name at least one session variable for the base URL"))
 	}
 	seen := map[string]bool{}
@@ -104,7 +132,7 @@ func resolveCredential(name string, d credentialDoc) (driver.Credential, error) 
 		}
 		seen[n] = true
 	}
-	return c, errors.Join(errs...)
+	return errs
 }
 
 // providerKey reports whether name is one of a tool's env-file keys.
@@ -226,8 +254,12 @@ func (p *Policy) credentialEffective(root string) []Effective {
 	}
 	var out []Effective
 	for _, c := range p.Credentials(root) {
-		out = append(out, Effective{"credential", fmt.Sprintf("%s %s %s (from %s; --net dev only)", c.Name, c.Host,
-			strings.Join(c.Paths, " "), c.Source), FromRepo})
+		what := "--net dev only"
+		if c.Kind == keyproxy.KindGit {
+			what = "git fetch; " + what
+		}
+		out = append(out, Effective{"credential", fmt.Sprintf("%s %s %s (from %s; %s)", c.Name, c.Host,
+			strings.Join(c.Paths, " "), c.Source, what), FromRepo})
 	}
 	return out
 }

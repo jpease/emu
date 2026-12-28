@@ -147,8 +147,10 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 	memBytes := int64(o.MemOr(containerMem))
 	no := noProxy(o.HasRegistry(), keys, mcp)
 	var keyEnv []string
+	var gitCreds [][2]string
 	if keys != nil {
 		keyEnv = append(keys.keys.SessionEnv(keys.url), driver.CredentialEnv(keys.creds, keys.url)...)
+		gitCreds = driver.GitCredentialConfig(keys.creds, keys.url)
 	}
 	// gemini's MCP settings file carries the held-key auth selection too, so its variable replaces the forwarder's.
 	if mcpEnv := mcpSessionEnv(mcp); len(mcpEnv) > 0 {
@@ -175,7 +177,7 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 	// registry and git settings unless policy sets them. The forwarder's variables replace any policy value: docker
 	// would pass both.
 	for _, kv := range slices.Concat(driver.SessionEnv(o, driver.RouteContainer, o.CPUs, memBytes),
-		driver.RegistryEnv(o, proxy.GoProxyURL), driver.GitConfigEnv(o, proxy.GoProxyURL, containerHooks)) {
+		driver.RegistryEnv(o, proxy.GoProxyURL), driver.GitConfigEnv(o, proxy.GoProxyURL, containerHooks, gitCreds)) {
 		if !setsName(keyEnv, kv) {
 			a = append(a, "-e", kv)
 		}

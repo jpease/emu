@@ -23,6 +23,8 @@ The session gets no `~/.ssh`, no agent socket, no Keychain and no host environme
 container and macOS VM routes, a per-session key forwarder holds API keys outside the session. A login made inside a
 session stays in that repo's HOME. A `[credential]` table lets the `--net dev` sessions of the repos that list it use a
 host token, read-only, without holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
+With `kind = "git"` it fetches private git repositories. The forwarder then sends request bodies of up to 4 MiB to the
+declared host, on the declared repositories, and never a push.
 [Where keys and logins live](reference/session-contents.md#no-credentials).
 
 ### Per-repo state

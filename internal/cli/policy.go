@@ -78,6 +78,12 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   paths = ["/repos/owner/"]           # required; GET and HEAD only
   url_env = ["GITHUB_API_URL"]        # set to the forwarder's base URL; token_env gets emu-proxy-held
 
+  [credential.private]                # kind = "git": sessions fetch these private repositories; a push is refused
+  kind = "git"
+  host = "github.com"
+  source = "EMU_GIT_READ_TOKEN"
+  paths = ["/owner/lib"]              # repositories; ending in / is every one below
+
   [[vm_tools]]                  # the golden's pinned guest tool set, root-owned; global only; one table per tool
   name = "just"                 # kind = "archive" (default): the host downloads url and checks sha256
   version = "1.40.0"

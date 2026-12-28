@@ -66,7 +66,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/5f/56/a-0.8.0.tar.gz", 
 	for _, url := range []string{"http://emu-goproxy:3150", "http://127.0.0.1:3131"} {
 		dir := t.TempDir()
 		env := os.Environ()
-		for _, kv := range GitConfigEnv(&RunOptions{Net: proxy.NetDev}, url, "") {
+		for _, kv := range GitConfigEnv(&RunOptions{Net: proxy.NetDev}, url, "", nil) {
 			if kv == "GIT_CONFIG_VALUE_0="+RegistryAttributes {
 				kv = "GIT_CONFIG_VALUE_0=" + attrs // the image's file, here from the source tree
 			}

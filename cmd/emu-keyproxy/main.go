@@ -59,7 +59,7 @@ func parseArgs(args []string) (config, error) {
 	fl := flag.NewFlagSet("emu-keyproxy", flag.ContinueOnError)
 	fl.Var(providerFlag{&c.held}, "provider", "anthropic, openai, gemini or chatgpt; repeat to hold several keys")
 	fl.Var(authFlag{&c.held}, "auth", "bearer, api-key or oauth (anthropic subscription token) for the --provider before it; default is the provider's usual header")
-	fl.Var(&c.creds, "credential", "a host credential's declaration as JSON (name, host, header, scheme, paths, headers); repeat to hold several")
+	fl.Var(&c.creds, "credential", "a host credential's declaration as JSON (name, host, kind, user, header, scheme, paths, headers); repeat to hold several")
 	providerTools := fl.String("provider-tools", "", "comma-separated provider-side tools to let through: web_search, web_fetch, code_execution")
 	allowBetas := fl.String("allow-betas", "", "comma-separated extra anthropic-beta values to let through (name-YYYY-MM-DD)")
 	fl.IntVar(&c.port, "port", keyproxy.Port, "TCP port to listen on")

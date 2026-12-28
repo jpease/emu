@@ -37,7 +37,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640
@@ -3503,6 +3503,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Declared hosts join `allow-keys.txt`, never a session's list.
 - **Amended (#447):** a table without `paths` is an error, and a repo gets only the tables its `credentials` lists,
   none without the key (D-620).
+- **Amended (#472):** a table with `kind = "git"` fetches git repositories over smart HTTP, which needs `POST` (D-660).
 - **Reason:** a session needed a GitHub read token (and later registry tokens) that it cannot read, the same property
   D-022 gives provider keys. TLS interception stays rejected, so clients reach the host by base URL.
 - **Consequence:**
@@ -10502,3 +10503,27 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Counting running containers by label: D-136 names a Docker call per start that is not atomic.
   - Half of the engine's memory: it refuses a default session on an 8 GB host.
+
+### A git credential fetches private repositories through the key forwarder (#472) {#D-660}
+
+- **Decision (owner):** a `[credential.NAME]` table with `kind = "git"` lets the forwarder send the two requests of a
+  git fetch on the declared repositories: `GET .../info/refs?service=git-upload-pack` and `POST .../git-upload-pack`.
+  - `git-receive-pack` and every other service, method, query and path are refused. Redirects are not followed.
+  - The session's git reaches it by `url.<base>.insteadOf` for the declared paths, set through `GitConfigEnv`.
+  - D-620 holds: `paths` is required and a repo gets the tables it lists. Verify runs get no credential.
+  - Private npm and PyPI registries stay out.
+- **Decision (implementer):**
+  - The token is the password of basic authentication, which GitHub and GitLab take for git. `user` names the user.
+  - A request body is at most 4 MiB, as sent and as unpacked. The forwarder unpacks gzip, the one encoding git uses, and
+    sends the plain bytes.
+  - An upstream answer passes only with status 200 and git's content type. Anything else is a 502 that names the status.
+  - Refusals are plain text, the one type git prints.
+  - Each path is rewritten from its https, ssh and scp-like address, since manifests use all three and a session has no
+    ssh key.
+- **Reason:** a private git dependency had to be vendored through `include`. This is the smart-HTTP fetch D-116 left out
+  of scope.
+- **Consequence:**
+  - A request body from the session reaches an authenticated host. It can only ask for objects the token reads.
+  - `insteadOf` matches a prefix, so a repository whose name continues a declared one goes to the forwarder and is
+    refused.
+- **Rejected:** a credential helper in the session. It would hand the token to the agent.

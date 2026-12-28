@@ -195,7 +195,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	}
 	d.planEgress(&p, o.Tool)
 	p.env = slices.Concat(driver.SessionEnv(o, driver.RouteVM, strconv.Itoa(p.size.cpus), int64(p.size.memGB)*int64(sys.GiB)),
-		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks), prov)
+		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks, driver.GitCredentialConfig(p.creds, keyURL)), prov)
 	if len(p.keys) > 0 || len(p.creds) > 0 {
 		p.env = withKeyEnv(p.env, p.keys, p.creds)
 	}
