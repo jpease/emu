@@ -130,8 +130,10 @@ func TestHomeSeedRefreshedEverySession(t *testing.T) {
 	r.d.pid = 4343
 	g.out = ""
 	session(homeseed.Seed{})
-	if slices.Contains(r.log(), "ssh receive home") {
-		t.Errorf("events %q: want nothing copied", r.log())
+	// The refused start's clone is gone: the stored HOME still holds the copy the first session was given.
+	if entries := tarEntries(t, r.stdins["receive home"]); !slices.Contains(r.log(), "ssh home seed") ||
+		!slices.Equal(entries, []string{homeseed.NewName + ": ", homeseed.PrevName + ": .claude/CLAUDE.md\n"}) {
+		t.Errorf("events %q, staged %q: want the dropped copy deleted and nothing copied", r.log(), entries)
 	}
 	if len(record()) != 0 {
 		t.Errorf("record %q: want it gone", record())

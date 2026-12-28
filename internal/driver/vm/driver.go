@@ -558,7 +558,7 @@ func (d *Driver) tarFiles(ctx context.Context, dir string, names []string, file 
 // queueContext queues the refresh of the policy's context paths (#94) for the session's start: their tar and their
 // list. A repo with no context paths now and none in the clone's record queues nothing.
 func (d *Driver) queueContext(ctx context.Context, w wsDir, root repo.Path, paths []repo.IncludePath) error {
-	prev, err := driver.ReadPathRecord(w.path(contextDone))
+	prev, err := driver.ReadPathRecord(w.record(contextDone))
 	if err != nil {
 		return err
 	}

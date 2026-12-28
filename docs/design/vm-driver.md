@@ -588,7 +588,8 @@ This section covers what happens to a VM session that ends without a clean stop.
   settles `applied/`:
   - the export of the started clone is recorded: it is removed;
   - the started clone exists, or `vm_dir` is missing (an unmounted volume, the clone may come back): it is kept;
-  - otherwise it is queued again, and a newer entry of the same name in `pending/` wins.
+  - otherwise it is queued again, and a newer entry of the same name in `pending/` wins. The records of what the clone
+    held (`context.applied`, `home-seed.applied`) are dropped with it.
 
   A leftover of an emu without `applied/` has its whole `pending/` counted as applied. `emu run --fresh` and `emu rm`
   drop both directories.
@@ -1353,8 +1354,9 @@ sections 2 to 5.
        carries its refspec as a second line of `<sync>.refspec` (`BASE_REFSPEC`);
      - `include` and `--include` are a pending tar; `context` is a pending `context.tar` plus the list
        `pending/context`, applied after the include by `wsscript.ContextScript` with the paths of the store's
-       `context.applied` record as the previous ones, and the record is rewritten once the guest has applied it. A
-       repo with no context and no record queues nothing;
+       `context.applied` record as the previous ones. A repo with no context and no record queues nothing. The new
+       record, like `home-seed.applied`, is written to `applied/` with the `started` record and moves into the store
+       when the clone's export is committed: a start that fails deletes its clone and leaves the records as they were;
      - export and the status probe leave out the policy's `build_output` and the context copies, as on containers
        (`driver.NotWork`), not only the built-in output patterns;
      - `shm` does not apply: macOS has no `/dev/shm` to size. A `--shm` flag prints a note; the policy key is
