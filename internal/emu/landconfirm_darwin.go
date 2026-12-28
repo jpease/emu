@@ -25,8 +25,12 @@ func platformConfirmer(c *config.Config) importer.Confirmer {
 // confirmTimeout is how long the confirmation window may stay unanswered before the landing is refused.
 const confirmTimeout = 15 * time.Minute
 
-// maxConfirmAnswer bounds what emu reads of emu-confirm's answer.
-const maxConfirmAnswer = 4 << 10
+// What emu reads of emu-confirm's answer is bounded by confirmAnswerFixed, plus confirmAnswerCommit for each landing
+// of the document, whose commit id (at most 64 hex digits) the answer names.
+const (
+	confirmAnswerFixed  = 4 << 10
+	confirmAnswerCommit = 128
+)
 
 // helperConfirmer runs emu-confirm (vm/Sources/emu-confirm): the confirmation document on its stdin, and on stdout,
 // once the owner pressed Confirm and passed Touch ID or the login password, the commit it covered and how the owner
@@ -58,7 +62,7 @@ func (h helperConfirmer) ConfirmLanding(doc importer.Confirmation) (importer.Con
 		return importer.Confirmed{}, sys.Errorf("emu-confirm: %v; nothing landed", err)
 	}
 	var ok importer.Confirmed
-	dec := json.NewDecoder(io.LimitReader(&out, maxConfirmAnswer))
+	dec := json.NewDecoder(io.LimitReader(&out, confirmAnswerFixed+int64(len(doc.Landings))*confirmAnswerCommit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&ok); err != nil {
 		return importer.Confirmed{}, sys.Errorf("emu-confirm's answer cannot be read (%v); nothing landed", err)
