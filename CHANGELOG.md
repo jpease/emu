@@ -65,6 +65,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu run` no longer says a session sees an old clone after you land that workspace's own work with `emu land` (#449).
+- A resumed `emu run` notes uncommitted host changes, which are not in the session (#450).
+- `emu doctor --task` says task sessions over the Linux VM memory cap are refused, as they are (#430). Its memory check
+  counts `docker_mem` for repos with `docker = true`, and rounds each session's memory up to whole GiB (#431).
+- The Linux VM pages no longer suggest that `idle_timeout` ends an interactive session (#429).
 - A second or third Ctrl-C in `emu lead` also kills what a helper of the tool started after the first press when the
   helper's own parent had exited by then (#415).
 - When git's time limit ends before git has started, as on a very loaded host, an import now says which git command timed
