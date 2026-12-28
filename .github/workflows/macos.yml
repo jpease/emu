@@ -1,8 +1,9 @@
-# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Runs on two GitHub-hosted
-# arm64 runners: macos-latest, whose SDK is older than macOS 27, and xcode-27, so both sides of emu-vm's SDK check
-# (DECISIONS D-566) are compiled and tested. The check named `macos` is the macos-latest one: branch protection on main
-# requires that name. Tests that need Docker or Virtualization.framework are tagged `integration`: linux.yml's
-# integration job runs the container route's and the proxy's, and the VM routes' stay local.
+# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Two jobs run the same steps
+# on GitHub-hosted arm64 runners: `macos` on macos-latest, whose SDK is older than macOS 27, and `macos-27` on xcode-27,
+# so both sides of emu-vm's SDK check (DECISIONS D-566) are compiled and tested. Branch protection on main requires the
+# check `macos`, so that job depends on no other and always runs. Tests that need Docker or Virtualization.framework are
+# tagged `integration`: linux.yml's integration job runs the container route's and the proxy's, and the VM routes' stay
+# local.
 name: macos
 on:
   push:
@@ -15,16 +16,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   macos:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: macos, runner: macos-latest }
-          - { name: macos-27, runner: xcode-27 }
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-latest
     timeout-minutes: 45
-    steps:
+    steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -34,3 +28,26 @@ jobs:
       - run: go test -count=1 ./...
       - name: Swift tests
         run: swift test --package-path vm
+  # Whether `macos-27` has anything to test. On a pull request it is skipped unless a changed file can behave differently
+  # under the macOS 27 SDK: vm/**, internal/driver/vm/**, justfile and .github/workflows/**. A renamed or deleted file
+  # counts under each of its names. A push to main, a change that cannot be listed and a failure of this job run it.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos_27: ${{ steps.files.outputs.macos_27 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: ci/changes/macos-27.sh >> "$GITHUB_OUTPUT"
+  macos-27:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.macos_27 != 'false' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps: *steps

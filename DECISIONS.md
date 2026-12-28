@@ -10052,6 +10052,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Rejected:** going on without emu's answer. The password prompt usually gives emu enough time to read the name. A
     miss leaves a guest that only a new install replaces.
 - **Amended (#398):** with `--ui-automation on` the account also logs in to the desktop automatically, once (D-579).
+- **Amended (#525, owner):** on a pull request `macos-27` runs only when a changed file can behave differently under the
+  macOS 27 SDK: `vm/**`, `internal/driver/vm/**`, `justfile` and `.github/workflows/**` (`ci/changes/macos-27.sh`). A
+  push to `main` always runs it.
+  - **Reason:** the `xcode-27` runner is scarce. A pull request waited over 45 minutes for it after `macos` had passed.
+  - **Consequence:** a macOS 27 failure outside those paths shows on `main`, after the merge.
 
 ### `emu down --purge` deletes a named instance's Docker objects, and only what is provably its own (#278) {#D-567}
 
