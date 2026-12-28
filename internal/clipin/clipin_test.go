@@ -267,7 +267,7 @@ func TestSuspendedNoteNamesItsCause(t *testing.T) {
 }
 
 // A version manager's shim is a symlink to one program that answers by the name it was run as, so the probe runs the
-// name on PATH and remembers each tool's answer apart.
+// name on PATH.
 func TestProberRunsAShimByItsOwnName(t *testing.T) {
 	bin := t.TempDir()
 	mise := filepath.Join(bin, "mise")
@@ -287,6 +287,35 @@ func TestProberRunsAShimByItsOwnName(t *testing.T) {
 			if v, _ := p.HostVersion(context.Background(), tl); v != want {
 				t.Errorf("%s: version %q, want %q", tl, v, want)
 			}
+		}
+	}
+}
+
+// A shim's binary stays the same when the tool's version changes, so its answer is read anew each time.
+func TestProberSeesAShimsNewVersion(t *testing.T) {
+	bin := t.TempDir()
+	mise, installed := filepath.Join(bin, "mise"), filepath.Join(bin, "installed")
+	if err := os.WriteFile(mise, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mise, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	p := Prober{HostState: t.TempDir(),
+		lookPath: func(name string) (string, error) { return filepath.Join(bin, name), nil },
+		run: func(context.Context, string) string {
+			b, err := os.ReadFile(installed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}}
+	for _, want := range []string{"2.1.352", "2.1.400"} {
+		if err := os.WriteFile(installed, []byte(want+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := p.HostVersion(context.Background(), tool.ToolClaude); v != want {
+			t.Errorf("version %q, want %q", v, want)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/goproxy"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -37,7 +38,8 @@ func TestParsePolicyRejects(t *testing.T) {
 	}
 }
 
-// vm_dir is global only and has no default; policy show prints it with its source.
+// vm_dir is global only; policy show prints it with its source. Without the key each instance has a directory of its
+// own under the home directory, with a policy file and without one.
 func TestPolicyVMDir(t *testing.T) {
 	p, err := ParsePolicy("p.toml", `vm_dir = "/Volumes/Images/emu-vm/"`)
 	if err != nil {
@@ -46,12 +48,24 @@ func TestPolicyVMDir(t *testing.T) {
 	if got, want := p.VMDirSetting(), (Effective{"vm_dir", "/Volumes/Images/emu-vm", FromGlobal}); got != want {
 		t.Errorf("set: %+v, want %+v", got, want)
 	}
-	p, err = ParsePolicy("p.toml", `tool = "claude"`)
-	if err != nil {
+	t.Setenv("HOME", "/home/me")
+	withFile, noFile := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(withFile, PolicyFile), []byte("tool = \"claude\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.VMDirSetting(); got.Source != FromDefault || p.VMDir != "" || !strings.Contains(got.Value, "unset") {
-		t.Errorf("unset: %+v, VMDir %q", got, p.VMDir)
+	for name, want := range map[string]string{"": "/home/me/.local/share/emu/vm", "two": "/home/me/.local/share/emu-two/vm"} {
+		t.Setenv(instance.Env, name)
+		for _, dir := range []string{withFile, noFile} {
+			for _, load := range []func(string) (*Policy, error){LoadPolicy, LoadGlobalPolicy} {
+				p, err := load(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := p.VMDirSetting(); got != (Effective{"vm_dir", want, FromDefault}) || p.VMDir != want {
+					t.Errorf("instance %q, unset: %+v, VMDir %q; want %s", name, got, p.VMDir, want)
+				}
+			}
+		}
 	}
 }
 

@@ -51,7 +51,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   tool = "claude"         # lets 'emu run' omit the tool; no default
   allow_dev = ["deb.debian.org"]   # extra hosts for dev (and the macOS route); global, or [repo] for that repo alone
   allow_llm = []              # extra hosts for llm, which dev inherits; global, or [repo] for that repo alone
-  vm_dir = "/Volumes/Images/emu-vm"   # the macOS VM images (an APFS volume); global only, no default
+  vm_dir = "/Volumes/Images/emu-vm"   # the VM images (an APFS volume); global only; default ~/.local/share/emu/vm
   quiet = "22:00-07:00"               # scheduled runs (emu schedule) skip their tick in this daily window, which may wrap past midnight; global only; read at each tick
   cli_match = "keep"                  # emu run does not compare the host's agent CLI version with the session's; default "ask"; global only
   task_notify = true                  # notify (macOS) when a task waits, imports, is refused or ends; global, or [repo], which wins; default false

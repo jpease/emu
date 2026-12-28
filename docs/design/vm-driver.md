@@ -261,8 +261,8 @@ binary):
 
 A golden image is the prepared macOS VM that every session clones. Images live under a host-specific directory; they
 can be regenerated and are not backed up (D-003). `emu` cannot hard-code that path, so the proposal is a global-only
-policy key, `vm_dir`. It must be on APFS, and the golden and its clones must share a volume so `clonefile` works.
-`doctor` refuses when `vm_dir` is unset, not APFS, or has no golden.
+policy key, `vm_dir`, with a default under the home directory (D-705). It must be on APFS, and the golden and its clones
+must share a volume so `clonefile` works. `doctor` refuses when `vm_dir` is not APFS or has no golden.
 
 Building a golden has these stages:
 
@@ -1066,9 +1066,10 @@ sections 2 to 5.
 
    *As implemented*, in `internal/driver/vm` (`golden*.go`) with guest scripts in `vm/host/guest/` (Bash 3.2), shipped
    in the assets with `vm/host`. Where it differs from 4.2, 4.8 and 5.8 or fills a gap:
-   - **`vm_dir`** is a global-only `policy.toml` key, an absolute path with no default; `emu policy show` prints it.
-     The commands and `doctor` refuse while it is unset, missing or not APFS. The VMs they boot take the global `mem`
-     and `cpus` (rounded up to whole GiB and CPUs), and refuse when those are unset. Each takes a slot (4.5,
+   - **`vm_dir`** is a global-only `policy.toml` key, an absolute path; `emu policy show` prints it. The golden
+     commands make its default (D-705), and refuse a directory that the policy names and that is missing. The commands
+     and `doctor` refuse one that is not APFS. The VMs they boot take the global `mem` and `cpus` (rounded up to whole
+     GiB and CPUs), and refuse when those are unset. Each takes a slot (4.5,
      `$EMU_HOST_STATE/vm/slots/{0,1}`), passed to `emu-vm run` as `--slot-fd`; a clone boots with its slot's MAC.
    - **Layout.** `emu vm golden create [IPSW]` installs into `vm_dir/base.partial.bundle` and renames it
      `base.bundle` once the owner's step is done, or sets up a clone, `setup-PID.bundle`, that becomes `base.bundle`; a
@@ -1653,7 +1654,7 @@ changes:
 | identity | `emu-id` share read by root (#187) | `guest.sh session-id` on the admin's stdin (D-393) |
 | guest filter wait | the LaunchDaemon's record | `emu-guest-filter.service` active |
 | layout | `/Users/agent`, root installs in `/private/var`, bsdtar | `/home/agent`, root installs in `/var/lib`, GNU tar |
-| size | policy only, at least 4 GiB (D-043) | container defaults (6 GiB, 3 CPUs), at least 1 GiB |
+| size | policy only, at least 4 GiB (D-043) | container defaults (6 GiB, 3 CPUs), less memory under a small `vm_mem` (D-706), at least 1 GiB |
 
 Everything else is shared: the session's order (section 6 step 6), the store and recovery (4.4, 4.7), the tunnel and
 the key forwarder and MCP gateway on the host, the egress and floor watches, verify (a Linux run's

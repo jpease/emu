@@ -34,25 +34,17 @@ func LinuxGoldenProblems(c *config.Config) []string {
 // its newest Linux golden made from this emu's image sources (want, the asset digest) holding the session image of
 // this emu's (wantImage, D-412), the golden's host key pin, and the admin's and agent's keys.
 func linuxRouteProblems(k linuxKeys, vmDir string, want, wantImage string) []string {
-	g := ""
-	if vmDir != "" {
-		var err error
-		if g, err = newestLinuxGolden(images{dir: vmDir}); err != nil {
-			return []string{err.Error()}
-		}
-		if g != "" {
-			g = images{dir: vmDir}.golden(g)
-		}
+	m := images{dir: vmDir}
+	g, err := newestLinuxGolden(m)
+	if err != nil {
+		return []string{err.Error()}
 	}
 	const fix = "(run: emu vm golden linux)"
 	var problems []string
-	switch {
-	case vmDir == "":
-		problems = append(problems, "vm_dir is unset in policy.toml; set it, then make the golden "+fix)
-	case g == "":
+	if g == "" {
 		problems = append(problems, "vm_dir holds no Linux golden "+fix)
-	default:
-		problems = append(problems, linuxGoldenProblems(g, want, wantImage)...)
+	} else {
+		problems = append(problems, linuxGoldenProblems(m.golden(g), want, wantImage)...)
 	}
 	for _, f := range []string{k.admin(), k.admin() + ".pub", k.agent(), k.agent() + ".pub"} {
 		if !exists(f) {

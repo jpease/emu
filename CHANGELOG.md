@@ -54,6 +54,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- `vm_dir` has a default, `~/.local/share/emu/vm`, so `emu vm golden linux` works without a policy file (#423).
+- On a Mac with less than 16 GB, a session's default memory fits the VM memory cap. `emu doctor` shows how many default
+  sessions fit (#424).
 - On a Linux host, `emu land` still refuses, and now prints the merge command with hooks off for you to run (#446).
 - At the end of a session `emu run` asks one question, `Review and land now?`. A yes imports the work, prints the diff
   and opens the confirmation window. `emu land --import` does the same later (#452).
@@ -103,6 +106,16 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- Two `emu vm golden provision` runs at once no longer fail each other's downloads with "the pin is wrong" (#514).
+- `emu build` no longer takes a shell left shift or a quoted `<<EOF` in an extension's Dockerfile for a heredoc (#516).
+- A `vm_tools` `bin` path the guest would refuse fails the policy load (#499).
+- After a CLI match on the Linux VM route, repos with other image extensions can still start sessions (#515).
+- A macOS golden has Node and the agent CLIs without a `vm_tools` entry. It needs a new golden: run
+  `emu vm golden provision` (#463).
+- macOS sessions keep Xcode's DerivedData and SwiftPM's cache between runs. This too needs a new golden (#465).
+- Verify runs on the VM routes keep to the repo's `min_free` (#483).
+- `emu denied --allow --repo` in a linked worktree writes the main checkout's table (#510).
+- `emu run` sees a new agent CLI version behind a mise shim (#495).
 - `emu rm`, `emu gc --delete` and `emu import` no longer treat a VM workspace as clean while `vm_dir`'s volume is not
   mounted and a session's clone was never exported (#486).
 - After `emu run --force-linux`, `emu import` and `emu sync` act on the Linux workspace too. Its branches import as

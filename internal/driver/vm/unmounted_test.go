@@ -74,6 +74,7 @@ func TestMissingVMDirHidesNoLeftoverClone(t *testing.T) {
 // is whole without vm_dir.
 func TestVMDirMattersOnlyToAnUnexportedClone(t *testing.T) {
 	r := newRig(t)
+	t.Setenv("HOME", t.TempDir())
 	r.seed()
 	w := r.seedStore()
 	name := filepath.Base(r.leftoverClone(999))
@@ -86,8 +87,8 @@ func TestVMDirMattersOnlyToAnUnexportedClone(t *testing.T) {
 		}
 		return runs[0]
 	}
-	if got := status(); got.RC != workspace.ProbeUnexported || !strings.Contains(got.Why, "vm_dir is not set") {
-		t.Errorf("unset vm_dir: %+v", got)
+	if got := status(); got.RC != workspace.ProbeUnexported || !strings.Contains(got.Why, "vm_dir is missing") {
+		t.Errorf("vm_dir at a default that is not there: %+v", got)
 	}
 	for _, m := range []meta{{Started: name, Exported: name}, {}} {
 		if err := w.writeMeta(m); err != nil {

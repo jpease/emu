@@ -38,6 +38,8 @@ func StageKeyFiles(dir string, ks tool.HeldKeys, url string) error {
 type Defaults struct {
 	Mem sys.Mem
 	Shm sys.Mem // 0: not enforced on this route
+	// MemNote says that Mem is below the route's usual default on this host, and why; "" when it is not.
+	MemNote string
 }
 
 // SeedSpec is what a session needs in the workspace before the tool starts.

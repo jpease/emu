@@ -12,7 +12,7 @@
 // skip unless the instance's vm_dir holds a macOS golden. The instance's config directory (EMU_CONFIG, default
 // ~/.config/emu-it) needs:
 //
-//   - policy.toml: vm_dir and cpus, as for the Linux suite. A macOS guest boots with 4 GiB at least, and the Linux
+//   - policy.toml: cpus and an optional vm_dir, as for the Linux suite. A macOS guest boots with 4 GiB at least, and the Linux
 //     suite's policy has mem = "2g" for its own VMs: when the policy's mem cannot size a macOS VM, this suite runs
 //     with a copy of the config directory whose policy has mem = "4g" (macConfig), so the one directory serves both.
 //   - vm/: the keys the golden's guest trusts (below) beside vm/linux, the Linux golden's keys.

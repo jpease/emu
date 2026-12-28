@@ -143,9 +143,15 @@ Until a golden exists, `emu run` on an Apple-looking repo refuses before it star
 
 These global policy keys are required:
 
-- `vm_dir`: an absolute APFS directory that you own, mode 700, on a volume that keeps ownership.
 - `mem`: at least 4g, the least a macOS guest boots with. `--mem` sets it per run.
 - `cpus`.
+
+`vm_dir` is the directory of the VM images, `~/.local/share/emu/vm` by default (`~/.local/share/emu-NAME/vm` for an
+instance NAME). emu makes the default directory with the first golden. Set the key to keep the images elsewhere: an
+absolute APFS directory that you own, mode 700, on a volume that keeps ownership. emu never makes a directory you name.
+
+The images can be rebuilt. To keep the default directory out of Time Machine, run
+`tmutil addexclusion ~/.local/share/emu/vm`.
 
 Before each session, `emu run` checks the following, and a failure names `emu vm doctor`:
 

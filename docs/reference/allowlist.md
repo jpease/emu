@@ -126,9 +126,9 @@ mcp  -      denied   no [mcp_server] url names it
 ```
 
 `emu denied --allow HOST [--net llm|dev] [--repo PATH]` adds HOST to `allow_dev` (default) or `allow_llm` after a
-`[y/N]` confirmation. With `--repo` it adds HOST to the table of the repo at PATH (its main repo's, for a linked
-worktree without a table of its own), and creates `[repo."PATH"]` at the end of the file when there is none. It keeps
-the rest of `policy.toml` (comments, other keys) as written.
+`[y/N]` confirmation. With `--repo` it adds HOST to the table of the repo at PATH, or of its main checkout when PATH is
+a linked worktree without a table of its own. When that repo has no table, emu creates one at the end of the file. It
+keeps the rest of `policy.toml` (comments, other keys) as written.
 
 - It refuses a host every session of that profile already reaches (with `--repo`, the repo's table included). A host on
   one vendor's list only can still be added, for every tool.

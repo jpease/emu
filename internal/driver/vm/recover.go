@@ -131,13 +131,8 @@ func (d *Driver) awayClone(m meta) (string, error) {
 	return "a session left its clone " + m.Started + " unexported, and " + missingVMDir(vmDir), nil
 }
 
-// missingVMDir says what is wrong with vmDir, the policy's vm_dir, when it is unset or not there.
-func missingVMDir(vmDir string) string {
-	if vmDir == "" {
-		return "vm_dir is not set in policy.toml"
-	}
-	return "vm_dir is missing: " + vmDir
-}
+// missingVMDir says that vmDir, the policy's vm_dir, is not there.
+func missingVMDir(vmDir string) string { return "vm_dir is missing: " + vmDir }
 
 // refuseAway refuses what needs the clone sc.away is about; nil when there is none.
 func (sc slugClones) refuseAway(slug repo.Slug) error {

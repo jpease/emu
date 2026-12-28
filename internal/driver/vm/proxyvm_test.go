@@ -672,20 +672,21 @@ func TestAnnounce(t *testing.T) {
 	}
 }
 
-// A supervisor whose proxy VM cannot boot (no vm_dir) and that nobody uses gives up at once, says why in its state
+// A supervisor whose proxy VM cannot boot (no Linux golden) and that nobody uses gives up at once, says why in its state
 // and leaves the run lock free; a session's ensure then reports that failure instead of waiting out its limit.
 func TestProxyVMRefusesWithoutSetup(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default is under it
 	releaseUseForTest(t)
 	t.Cleanup(func() { releaseUseForTest(t) })
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
 	d := NewLinux(c)
 	d.fx.clk = newAutoClock()
 	p := d.proxyVM()
-	if err := p.serve(context.Background(), time.Minute); err == nil || !strings.Contains(err.Error(), "vm_dir is not set") {
+	if err := p.serve(context.Background(), time.Minute); err == nil || !strings.Contains(err.Error(), "no Linux golden image in ") {
 		t.Fatalf("serve: %v", err)
 	}
 	st, up, err := p.status()
-	if err != nil || up || st.Ready || !strings.Contains(st.Error, "vm_dir is not set") {
+	if err != nil || up || st.Ready || !strings.Contains(st.Error, "no Linux golden image in ") {
 		t.Errorf("after the refusal: %+v, running %v, %v", st, up, err)
 	}
 	old := spawnProxyVM
@@ -703,6 +704,7 @@ func TestProxyVMRefusesWithoutSetup(t *testing.T) {
 // A supervisor that never runs (its start fails silently, or it dies before writing its state) leaves ensure a reason
 // that says so and where it looked, not "no reason recorded" beside a log that does not exist.
 func TestProxyVMEnsureNamesASupervisorThatNeverRan(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default is under it
 	releaseUseForTest(t)
 	t.Cleanup(func() { releaseUseForTest(t) })
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
@@ -1052,6 +1054,7 @@ func TestProxyTickAfterDown(t *testing.T) {
 
 // A supervisor spawned just before emu down exits before it publishes anything.
 func TestProxyServeAfterDown(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default is under it
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
 	p := NewLinux(c).proxyVM()
 	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
@@ -1070,6 +1073,7 @@ func TestProxyServeAfterDown(t *testing.T) {
 
 // A running session's restarts (ensure) do not undo emu down; a new start does.
 func TestProxyStartClearsDown(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default is under it
 	releaseUseForTest(t)
 	t.Cleanup(func() { releaseUseForTest(t) })
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}

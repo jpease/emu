@@ -71,8 +71,8 @@ func (o GoldenLinuxCommand) make(c *config.Config, clis *clipin.Active) error {
 	if err != nil {
 		return err
 	}
-	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
-		return sys.Errorf("%s", strings.Join(problems, "\n  "))
+	if err := makeVMDir(p, statfsInfo); err != nil {
+		return err
 	}
 	exe := filepath.Join(c.ExeDir, "emu-vm")
 	if problems := emuVMProblems(ctx, exe); len(problems) > 0 {
