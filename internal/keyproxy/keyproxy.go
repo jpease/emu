@@ -502,6 +502,7 @@ func newGatedHandler(r route, upstream *url.URL, key string, rt http.RoundTrippe
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream) // also sets the outbound Host to the upstream's
 			r.filterHeaders(pr.Out.Header)
+			pr.Out.Trailer = nil // filled by the body read, and filterHeaders does not see it
 			pr.Out.Header.Set(r.header, value)
 			for _, h := range fromKey {
 				pr.Out.Header.Set(h[0], h[1])

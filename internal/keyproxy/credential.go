@@ -245,9 +245,10 @@ func below(req *http.Request, rest string) *http.Request {
 }
 
 // credentialHandler forwards requests under c's Path to upstream through rt, with the held value in c's header.
-func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger) http.Handler {
+// packs are the forwarder's slots for git pack requests (newPackSlots), which another kind does not use.
+func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger, packs chan struct{}) http.Handler {
 	if c.Kind == KindGit {
-		return gitHandler(c, upstream, rt, logTo)
+		return gitHandler(c, upstream, rt, logTo, packs)
 	}
 	value := c.Scheme + c.Value
 	rp := &httputil.ReverseProxy{
@@ -258,6 +259,7 @@ func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, lo
 					pr.Out.Header.Del(name)
 				}
 			}
+			pr.Out.Trailer = nil // no header filter sees it
 			pr.Out.Header.Set(c.Header, value)
 		},
 		Transport:     rt,
@@ -296,6 +298,7 @@ func Forwarder(providers http.Handler, creds []Credential, egress *url.URL, logT
 		return nil, errors.New("no key or credential to hold")
 	}
 	byName := map[string]http.Handler{}
+	packs := newPackSlots()
 	for _, c := range creds {
 		if err := c.Check(); err != nil {
 			return nil, fmt.Errorf("credential %s: %w", c.Name, err)
@@ -311,7 +314,7 @@ func Forwarder(providers http.Handler, creds []Credential, egress *url.URL, logT
 		if err != nil {
 			return nil, err
 		}
-		byName[c.Name] = credentialHandler(c, up, rt, logTo)
+		byName[c.Name] = credentialHandler(c, up, rt, logTo, packs)
 	}
 	if len(byName) == 0 {
 		return providers, nil

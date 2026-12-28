@@ -51,7 +51,7 @@ func (g *gitUpstream) RoundTrip(req *http.Request) (*http.Response, error) {
 func gitForwarder(t *testing.T, up *gitUpstream) (http.Handler, *syncBuffer) {
 	t.Helper()
 	logs := &syncBuffer{}
-	return credentialHandler(gitCredential(), &url.URL{Scheme: "https", Host: "github.com"}, up, log.New(logs, "", 0)), logs
+	return credentialHandler(gitCredential(), &url.URL{Scheme: "https", Host: "github.com"}, up, log.New(logs, "", 0), newPackSlots()), logs
 }
 
 func packRequest(target string, body []byte) *http.Request {
@@ -270,7 +270,7 @@ func TestGitFetchesThroughTheForwarder(t *testing.T) {
 	}
 	var logs syncBuffer
 	c := gitCredential()
-	fwd := httptest.NewServer(credentialHandler(c, up, http.DefaultTransport, log.New(&logs, "", 0)))
+	fwd := httptest.NewServer(credentialHandler(c, up, http.DefaultTransport, log.New(&logs, "", 0), newPackSlots()))
 	defer fwd.Close()
 	conf := c.GitConfig(fwd.URL)
 	env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(conf)))

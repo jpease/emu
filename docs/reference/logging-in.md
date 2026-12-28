@@ -388,6 +388,9 @@ credentials = ["private"]              # this repo's dev sessions get it
 - **What it refuses.** `git-receive-pack`, which a push needs, Git LFS, and any other service, method, query or path. git
   prints the reason. An answer that is a redirect or an error becomes a 502 with the status, so a renamed repository
   needs its current path in `paths`.
+- **Token scope.** `paths` limits the repository URL. A host that shares objects between forks may serve a commit of a
+  related fork by its SHA, so use a token scoped to the declared repositories.
+- **Load.** A session has at most 8 pack requests in flight. Another gets a 503 until one ends.
 - **Names that continue a declared one.** git matches `insteadOf` by prefix. With `/owner/lib` declared, a fetch of
   `owner/lib-docs` also goes to the forwarder, which refuses it. Declare that repository too when a session needs it.
 - **Go modules.** Set `GOPRIVATE = "github.com/owner/lib"` in `[repo."...".env]`, so go fetches the module with git and

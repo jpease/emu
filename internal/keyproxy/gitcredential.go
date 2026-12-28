@@ -156,11 +156,20 @@ type gitAnswer string
 
 func (e gitAnswer) Error() string { return string(e) }
 
+// maxGitPacks is how many pack requests a forwarder has in flight. Each keeps its unpacked body until its response
+// ends, so they hold at most 8 x 4 MiB = 32 MiB of the forwarder's 256 MiB (docker's keyArgs), which leaves 224 MiB,
+// or seven provider bodies of maxBody.
+const maxGitPacks = 8
+
+// newPackSlots are the slots for pack requests that all git credentials of one forwarder share.
+func newPackSlots() chan struct{} { return make(chan struct{}, maxGitPacks) }
+
 // gitHandler forwards a git credential's fetches under c's Path to upstream through rt, with the held value as the
-// password of basic authentication. Its refusals are plain text, the one type git prints.
-func gitHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger) http.Handler {
+// password of basic authentication. A pack request holds one of packs from before its body is read until its response
+// ends; without a free one it gets 503. Its refusals are plain text, the one type git prints.
+func gitHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger, packs chan struct{}) http.Handler {
 	value := "Basic " + base64.StdEncoding.EncodeToString([]byte(c.User+":"+c.Value))
-	g := newBodyGate(maxBodies, bodyTimeout)
+	g := newBodyGate(maxGitPacks, bodyTimeout) // never full: a body is read with one of packs held
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream)
@@ -169,6 +178,7 @@ func gitHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *lo
 					pr.Out.Header.Del(name)
 				}
 			}
+			pr.Out.Trailer = nil // filled by the body read, and no header filter sees it
 			pr.Out.Header.Set("Authorization", value)
 		},
 		Transport:      rt,
@@ -183,15 +193,29 @@ func gitHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *lo
 			http.Error(w, "emu-keyproxy: "+why, http.StatusBadGateway)
 		},
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		sw := &statusWriter{ResponseWriter: w}
+	serve := func(w http.ResponseWriter, req *http.Request) {
 		rest := strings.TrimPrefix(req.URL.EscapedPath(), c.Path())
+		if strings.HasSuffix(rest, gitPackPath) {
+			select {
+			case packs <- struct{}{}:
+				defer func() { <-packs }()
+			default:
+				abandonBody(w)
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "emu-keyproxy: too many git fetches in flight; try again shortly", http.StatusServiceUnavailable)
+				return
+			}
+		}
 		if code, why := c.gitRefusal(w, req, rest, g); why != "" {
 			abandonBody(w)
-			http.Error(sw, "emu-keyproxy: "+why, code)
-		} else {
-			rp.ServeHTTP(sw, below(req, rest))
+			http.Error(w, "emu-keyproxy: "+why, code)
+			return
 		}
-		logTo.Printf("%s %q %d", req.Method, req.URL.Path, sw.code())
+		rp.ServeHTTP(w, below(req, rest))
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		sw := &statusWriter{ResponseWriter: w}
+		serve(sw, req)
+		logTo.Printf("%s %s %d", quote(req.Method), quote(req.URL.Path), sw.code())
 	})
 }

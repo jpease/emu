@@ -10517,6 +10517,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The token is the password of basic authentication, which GitHub and GitLab take for git. `user` names the user.
   - A request body is at most 4 MiB, as sent and as unpacked. The forwarder unpacks gzip, the one encoding git uses, and
     sends the plain bytes.
+  - All git credentials of one forwarder share 8 slots for pack requests, each held until its response ends. Without a
+    free one the answer is 503. The bodies then hold at most 32 MiB of the forwarder's 256 MiB.
   - An upstream answer passes only with status 200 and git's content type. Anything else is a 502 that names the status.
   - Refusals are plain text, the one type git prints.
   - Each path is rewritten from its https, ssh and scp-like address, since manifests use all three and a session has no
