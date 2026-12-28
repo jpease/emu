@@ -35,7 +35,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
@@ -410,6 +410,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
   Rejected: refusing `down`/`reload` while sessions are live (the owner's restart must stay possible); a persisted
   failure counter for `emu reap` (state for a case the helper fallback already narrows).
+- **Amended (#440):** a start needs 4 GiB above the floor for each live session and the new one (D-602). Running
+  sessions keep the floor as it is.
 
 ### Build output size: warn, never delete {#D-016}
 
@@ -3856,6 +3858,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   there: the image route is the engine's mirror on `dev` only, so a pull on `llm` fails unless the repo's `allow_llm`
   names the registry's hosts (D-471). A repo whose tasks pull images sets `task_net = "dev"`.
 - **Amended (#434):** the cap counts only tasks and schedule ticks (D-600).
+- **Amended (#440):** a start reserves disk space for each live session (D-602). There is still no per-task limit.
 
 ### D-045 stands: no `emu push`, and pushing stays the owner's (#259) {#D-128}
 
@@ -10229,6 +10232,23 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Refusing at the warning level: a busy workstation is often there, and it would block work that fits.
   - A warning alone: it never prevents an overload.
   - Refusing a `linux_vm_mem` above the host's memory in the policy: every command that reads the policy would fail.
+
+### A session's start reserves 4 GiB of disk for each live session and itself (#440; D-015 and D-127 amended) {#D-602}
+
+- **Decision (owner):** both routes require `--min-free` plus 4 GiB for each live session and 4 GiB for the new one. The
+  refusal names the free space, the floor and the live sessions. Running sessions keep the floor alone.
+- **Decision (implementer):**
+  - The live sessions are what each route already counts before it restarts the proxy: `CountLive`, the session networks
+    that are not abandoned, and `LiveSessions`, the VM bundles whose lock is held. There is no new state.
+  - On the VM routes both `vm_dir`'s and the state directory's volumes must hold it, as both had to hold the floor.
+  - A verify run and a build VM check the floor alone, as before.
+- **Reason:** a session could start just above the floor, and its next writes ended every session on that disk. Session
+  clones grew by 0.7 to 3.4 GiB in the measured runs (docs/linux-vm-load.md), so 4 GiB covers one of them.
+- **Consequence:**
+  - A session that has written its 4 GiB still counts for 4 more.
+  - Two starts at the same moment do not see each other, and sessions of another emu instance are not counted. The floor
+    still catches both.
+- **Rejected:** a quota for each clone: it contains a runaway write, at a much higher cost, and reopens D-127.
 
 ### The clone records the tags the host sent, and export leaves those out (#470) {#D-610}
 

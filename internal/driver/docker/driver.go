@@ -74,8 +74,8 @@ const (
 	spanTranscripts     sys.SpanName = "transcripts" // a step of session.end
 )
 
-// Doctor refuses a session when the image, proxy or Docker's free space is not ready. ctx is the trace parent of its
-// steps.
+// Doctor refuses a session when the image, proxy or Docker's free space (startRoom) is not ready. ctx is the trace
+// parent of its steps.
 func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error {
 	sctx, span := sys.StartSpan(ctx, spanImageEnsure)
 	err := ensureImage(sctx, d.Config)
@@ -99,9 +99,18 @@ func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error
 	noteUnverifiedEngine(sctx, d.Config.StateDir)
 	span.End(nil)
 	sctx, span = sys.StartSpan(ctx, spanDiskProbe)
-	err = tracedDisk(sctx, d.Config.Image).Check(minFree)
+	err = startRoom(sctx, d.Config.Image, minFree)
 	span.End(err)
 	return err
+}
+
+// startRoom refuses a new session unless Docker's disk has room beside the live ones (sys.DiskProbe.CheckStart).
+func startRoom(ctx context.Context, image string, minFree sys.Size) error {
+	live, err := CountLive(ctx)
+	if err != nil {
+		return err
+	}
+	return tracedDisk(ctx, image).CheckStart(minFree, live)
 }
 
 // Inventory lists the container workspaces; sizes are measured only when needSizes (see containerInventory).

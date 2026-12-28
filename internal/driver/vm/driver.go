@@ -129,8 +129,9 @@ func (d *Driver) sessionGolden(vmDir, trial string) (string, error) {
 
 // Doctor refuses unless a session can start now (design 4.3 step 2): the proxy is up, emu-vm is installed and
 // entitled, vm_dir holds a golden image (on macOS with the identity daemon, #187), the agent key and the host key pin
-// exist, for a macOS session vm-pf answers `check`, and --min-free holds on vm_dir's volume and on the state
-// directory's (the last is checked before the proxy VM starts, so a refused session boots nothing).
+// exist, for a macOS session vm-pf answers `check`, and vm_dir's volume and the state directory's have room for it
+// beside the live sessions (sys.DiskProbe.CheckStart; checked before the proxy VM starts, so a refused session boots
+// nothing).
 func (d *Driver) Doctor(ctx context.Context, p repo.Path, minFree sys.Size) error {
 	if err := hostSupport(d.plat.linux); err != nil {
 		return err
@@ -146,8 +147,14 @@ func (d *Driver) doctor(ctx context.Context, _ repo.Path, minFree sys.Size) erro
 	if err := d.beforeProxy(ctx, vmDir); err != nil {
 		return err
 	}
-	if err := d.checkFree(vmDir, minFree); err != nil {
+	live, err := d.LiveSessions(ctx)
+	if err != nil {
 		return err
+	}
+	for _, p := range d.disks(vmDir) {
+		if err := p.CheckStart(minFree, live); err != nil {
+			return err
+		}
 	}
 	if err := sys.InSpan(ctx, "proxy.ensure", func(ctx context.Context) error { return d.ensureProxy(ctx, d.c) }); err != nil {
 		return err
@@ -224,12 +231,18 @@ func (d *Driver) setUpFiles(golden string) []string {
 	return files
 }
 
-// checkFree refuses when vm_dir's volume or the state directory's holds less than minFree.
-func (d *Driver) checkFree(vmDir string, minFree sys.Size) error {
-	for _, p := range []sys.DiskProbe{
+// disks are the volumes a VM's run writes to: vm_dir's (its clone) and the state directory's (the store).
+func (d *Driver) disks(vmDir string) []sys.DiskProbe {
+	return []sys.DiskProbe{
 		{Where: "vm_dir's volume (" + vmDir + ")", Free: func() (sys.Size, error) { return d.fx.free(vmDir) }},
 		{Where: "the state directory's volume (" + d.c.StateDir + ")", Free: func() (sys.Size, error) { return d.fx.free(d.c.StateDir) }},
-	} {
+	}
+}
+
+// checkFree refuses a verify run's or build's VM when one of its disks holds less than minFree. A session's start also
+// needs room for the live sessions (doctor).
+func (d *Driver) checkFree(vmDir string, minFree sys.Size) error {
+	for _, p := range d.disks(vmDir) {
 		if err := p.Check(minFree); err != nil {
 			return err
 		}
@@ -367,7 +380,8 @@ func (d *Driver) Live(_ context.Context, slug repo.Slug) ([]string, error) {
 // LiveSessions is the number of VMs running now that emu booted, over every workspace of either OS: the session clones
 // of both VM routes and the provision, doctor and verify scratch bundles (scratch.go) whose bundle lock emu-vm still
 // holds. The proxy counts them (with the container sessions' networks) before it restarts, since a restart drops a
-// VM's tunnel. A scratch bundle whose lock is free (a stray) is not live.
+// VM's tunnel, and a session's start reserves disk space for each. A scratch bundle whose lock is free (a stray) is not
+// live.
 func (d *Driver) LiveSessions(_ context.Context) (int, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {

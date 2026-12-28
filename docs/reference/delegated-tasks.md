@@ -785,7 +785,7 @@ Slots are locked files under `$EMU_HOST_STATE/machine/slots/`, held by the runne
 
 There is no per-task disk limit. The global floor (`--min-free`, policy `min_free`) still ends a session when its disk
 drops below it. All container sessions share Docker's disk, so one task filling it ends every session, interactive ones
-included.
+included. A start is refused unless the disk also has [room for the live sessions](resource-limits.md#enforcement).
 
 ### Cleanup
 

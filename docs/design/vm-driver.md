@@ -110,7 +110,7 @@ type Driver interface {
 	Defaults() Defaults
 
 	// Doctor refuses unless a session on repo can start now, including the --min-free floor on the disk the
-	// session writes to. It never falls back to another backend.
+	// session writes to and room there for the live sessions (D-602). It never falls back to another backend.
 	Doctor(ctx context.Context, repo repo.Path, minFree sys.Size) error
 
 	// Inventory lists this backend's workspaces; (nil, nil) when the backend is not set up on this host.

@@ -1574,6 +1574,32 @@ func TestDoctorFloorRefusesBeforeTheProxy(t *testing.T) {
 	}
 }
 
+// A VM session starts only with room for itself and each live VM beside the floor, on vm_dir's volume.
+func TestDoctorReservesDiskForLiveSessions(t *testing.T) {
+	r := newRig(t)
+	for pid, name := range []string{"/r/a", "/r/b"} {
+		lock := filepath.Join(macOS.clones(r.vmDir).path(repo.SlugFor(name), pid+1), "lock")
+		writeFile(t, lock, "")
+		f, err := os.Open(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() error { return r.d.doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB) }
+	r.vmFree = 21 * sys.GiB
+	if err := check(); err == nil || !strings.Contains(err.Error(), "has 21g free") || !strings.Contains(err.Error(), "--min-free 10g") || !strings.Contains(err.Error(), "2 live sessions") {
+		t.Errorf("21g free with two live VMs: %v; want a refusal naming free space, floor and sessions", err)
+	}
+	r.vmFree = 22 * sys.GiB
+	if err := check(); err != nil && strings.Contains(err.Error(), "free") {
+		t.Errorf("22g free with two live VMs: %v; want room", err)
+	}
+}
+
 // With no golden in vm_dir the check refuses before the proxy starts, and names --force-linux beside emu vm doctor.
 func TestDoctorRefusesAnUnsetUpRouteBeforeTheProxy(t *testing.T) {
 	if runtime.GOOS != "darwin" {

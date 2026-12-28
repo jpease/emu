@@ -146,7 +146,8 @@ Before each session, `emu run` checks the following, and a failure names `emu vm
 - a golden exists;
 - the agent key and the pinned host key exist;
 - `sudo -n vm-pf check` answers;
-- `--min-free` holds on `vm_dir`'s volume and on the state directory's volume.
+- `vm_dir`'s volume and the state directory's volume have
+  [room for the session](reference/resource-limits.md#enforcement) above `--min-free`.
 
 ### Protecting `vm_dir`
 

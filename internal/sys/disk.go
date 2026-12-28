@@ -17,7 +17,7 @@ type DiskProbe struct {
 	Free  func() (Size, error)
 }
 
-// Check refuses a session whose disk is already below floor, or whose free space cannot be measured.
+// Check refuses a run whose disk is already below floor, or whose free space cannot be measured.
 func (p DiskProbe) Check(floor Size) error {
 	n, err := p.Free()
 	if err != nil {
@@ -27,6 +27,32 @@ func (p DiskProbe) Check(floor Size) error {
 		return Errorf("%s has %s free, below --min-free %s; free some space or lower --min-free", p.Where, n, floor)
 	}
 	return nil
+}
+
+// SessionHeadroom is the free space a start reserves beyond the floor for each session that shares the disk, so that
+// their first writes do not take it below the floor that ends them all (D-602).
+const SessionHeadroom = 4 * GiB
+
+// CheckStart refuses a new session unless the disk holds floor plus SessionHeadroom for it and for each of the live
+// sessions, or when its free space cannot be measured.
+func (p DiskProbe) CheckStart(floor Size, live int) error {
+	n, err := p.Free()
+	if err != nil {
+		return Errorf("cannot measure free space on %s: %v", p.Where, err)
+	}
+	need := floor + Size(live+1)*SessionHeadroom
+	if n >= need {
+		return nil
+	}
+	sessions := "no live session"
+	switch {
+	case live == 1:
+		sessions = "1 live session"
+	case live > 1:
+		sessions = fmt.Sprintf("%d live sessions", live)
+	}
+	return Errorf("%s has %s free, a start needs %s with %s\n  --min-free %s, plus %s for each live session and the new one\n  free some space or lower --min-free",
+		p.Where, n, need, sessions, floor, SessionHeadroom)
 }
 
 // UnmeasuredBound is how long failed readings may run before FloorWatch counts them as a breach. Shorter outages
