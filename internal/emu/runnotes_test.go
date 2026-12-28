@@ -59,6 +59,7 @@ func TestWarnHomeLogin(t *testing.T) {
 		env  string
 		st   stagedLogin
 		held string // the file HOME holds
+		fail error  // why the look at HOME fails
 		want []string
 	}{
 		{name: "claude", tool: tool.ToolClaude, held: ".claude/.credentials.json",
@@ -74,12 +75,13 @@ func TestWarnHomeLogin(t *testing.T) {
 		{name: "the staged codex login replaces it", tool: tool.ToolCodex, st: stagedLogin{dir: "/x"}, held: ".codex/auth.json"},
 		{name: "shell", tool: tool.ToolShell, held: ".claude/.credentials.json"},
 		{name: "omp", tool: tool.ToolOmp, held: ".omp/agent/agent.db"},
+		{name: "a failed look", tool: tool.ToolClaude, fail: errors.New("no volume"), want: []string{"no volume"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(env, []byte(tc.env), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			holds := func(rel string) (bool, error) { return rel == tc.held, nil }
+			holds := func(rel string) (bool, error) { return rel == tc.held, tc.fail }
 			got := captureStderr(t, func() { warnHomeLogin(c, tc.tool, slug, tc.st, holds) })
 			if (got != "") != (tc.want != nil) || strings.Count(got, "warning:") > 1 {
 				t.Errorf("output %q", got)
@@ -90,12 +92,6 @@ func TestWarnHomeLogin(t *testing.T) {
 				}
 			}
 		})
-	}
-	got := captureStderr(t, func() {
-		warnHomeLogin(c, tool.ToolClaude, slug, stagedLogin{}, func(string) (bool, error) { return false, errors.New("no volume") })
-	})
-	if !strings.Contains(got, "no volume") {
-		t.Errorf("a failed look is not reported: %q", got)
 	}
 }
 
