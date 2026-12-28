@@ -200,7 +200,8 @@ type Policy struct {
 	VMRuntimes []string
 	VMTools    []VMTool // the golden's pinned guest tool set
 	// HomeSeed are the host files and directories copied into the session's HOME at every session start.
-	HomeSeed []homeseed.Entry
+	HomeSeed    []homeseed.Entry
+	HomeSeedSet bool // the file sets home_seed, maybe to an empty list
 	// MCPServers are the [mcp_server.NAME] tables by name; a repo's mcp key picks from them (MCP).
 	MCPServers map[string]MCPServer
 	// credentials are the [credential.NAME] tables by name; a repo gets those its credentials key lists (Credentials).

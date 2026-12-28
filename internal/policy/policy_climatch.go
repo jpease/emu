@@ -49,11 +49,7 @@ func SetKeepCLIs(c *config.Config) error {
 	defer unlock()
 	return editPolicy(c.ConfigDir, func(text string) (string, error) {
 		if !policySetsKey(text, "cli_match") {
-			line := KeepCLIsLine + "\n"
-			if text != "" {
-				line += "\n"
-			}
-			return line + text, nil
+			return prependKey(text, KeepCLIsLine), nil
 		}
 		end := len(text)
 		if loc := tableHeader.FindStringIndex(text); loc != nil {

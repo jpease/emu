@@ -38,7 +38,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660
-- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
+- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
@@ -1684,6 +1684,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `codex`, `gemini` or `shell`, so model routing across providers (`[A]/[G]/[O]/[S]` workers) applies to dispatch on
   the host, not to an agent inside a session. Owner decision.
   - Owner-level config reaches a session through the global `home_seed` key (one-way, credential stores refused).
+  - Amended (#457): an attended run offers to set `home_seed` once while the policy leaves it unset (D-661).
   - docs/reference/mcp-servers.md "MCP servers in a session" states that the image does not ship `semgrep` or
     `mcp-language-server`, and that a repo must not depend on servers the session lacks.
   - Status: superseded for the session tools by "omp is a session tool" (#180). There the forwarder holds omp's
@@ -10527,3 +10528,24 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `insteadOf` matches a prefix, so a repository whose name continues a declared one goes to the forwarder and is
     refused.
 - **Rejected:** a credential helper in the session. It would hand the token to the agent.
+
+### The first attended run offers to seed the owner's instructions (#457) {#D-661}
+
+- **Decision (owner):** an attended `emu run` whose policy does not set `home_seed` lists the instruction files, skills,
+  commands and agent definitions the host has for the session's tool, and asks once whether to add them.
+  - Settings files, `~/.claude.json` and anything on the deny list are never offered. A directory holding a denied file
+    is left out and named.
+  - The offer says that skills and commands are executable instructions, and that the agent can edit its copy.
+  - A no is remembered and writes nothing to the policy. Without a terminal or under `--no-input` nothing is asked.
+- **Decision (implementer):**
+  - The paths are a fixed table per tool (`seedPlaces`, `internal/emu/seedoffer.go`). Each goes through the checks of
+    `home_seed` itself.
+  - The answer covers every tool and is kept in the state all instances share. An empty `home_seed = []` counts as set.
+  - codex skills are offered one by one. codex unpacks its own into `skills/.system`, and a whole-directory entry would
+    land on those files in a HOME codex has used, which refuses the start.
+  - The question comes before the workspace lock, and the accepted entries seed the session that asked.
+  - The refresh replaces a context file that holds only the guide block of the image's entrypoint. Each HOME has those
+    files after its first container session, and the refresh used to refuse them.
+- **Reason:** a new user's agent behaved unlike the one on their host, and nothing pointed at the key.
+- **Consequence:** a user who accepts for one tool adds the paths of the next one by hand.
+- **Rejected:** a question per tool. It would return after a no.

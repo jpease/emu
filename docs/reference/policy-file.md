@@ -166,7 +166,7 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 
 Each is an error inside a `[repo]` table.
 
-- `home_seed`: host files and directories copied into the session's HOME at every start ([Owner config in HOME](owner-config.md)).
+- `home_seed`: host files and directories copied into the session's HOME at every start ([Owner config in HOME](owner-config.md)). While it is unset, an attended `emu run` [offers to add it](owner-config.md#the-offer-at-the-first-attended-run) once.
 - `mcp_server.NAME`: a remote MCP server for the gateway, enabled per repo with `mcp`, `mcp_dev` and `mcp_pins` ([MCP servers in a session](mcp-servers.md)).
 - `credential.NAME`: a host credential for the paths its required `paths` key lists. Only the `--net dev` sessions of a repo whose `credentials` names it use it, through the key forwarder; `credential_paths` narrows the paths ([Host credentials](logging-in.md#host-credentials-credential)).
 - `quiet = "HH:MM-HH:MM"`: a daily local-time window where scheduled runs skip their tick ([Scheduled runs](../guides/scheduled-runs.md)). It may wrap past midnight; the start is inside, the end is not. `emu policy show` prints `quiet 22:00-07:00 # policy` or `(none)`.

@@ -469,6 +469,9 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	}
 	// Before the workspace lock: a prompt, or the rebuild a match makes, must not hold it (D-556).
 	if land != nil {
+		if err := offerHomeSeed(c, o, &rp); err != nil {
+			return 0, "", err
+		}
 		if err := cliCheck(ctx, c, d, o, root); err != nil {
 			return 0, "", err
 		}
