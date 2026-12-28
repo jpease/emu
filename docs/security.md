@@ -21,9 +21,15 @@ reach it only when you name them, and credential files from your home are refuse
 The session gets no `~/.ssh`, no agent socket and no Keychain. Of the host's environment it gets only the terminal's
 type (`TERM`, `COLORTERM`). The clone has no remote, and it
 [commits as `agent`](reference/session-contents.md#commit-author) unless the repo's policy says otherwise. On the
-container and macOS VM routes, a per-session key forwarder holds API keys outside the session. A login made inside a
-session stays in that repo's HOME. A `[credential]` table lets the `--net dev` sessions of the repos that list it use a
-host token, read-only, without holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
+container and macOS VM routes, a per-session key forwarder holds API keys and the shared logins outside the session.
+
+A login made inside a session is readable. The tool stores it in a file in that repo's HOME, and every later session of
+the repo can read the file and send it out, refresh token included. `emu run` warns when HOME holds one for the
+session's tool. A key in the env file or `emu login add` keeps the login on the host
+([Logins in HOME](reference/logging-in.md#logins-in-home)).
+
+A `[credential]` table lets the `--net dev` sessions of the repos that list it use a host token, read-only, without
+holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
 With `kind = "git"` it fetches private git repositories. The forwarder then sends request bodies of up to 4 MiB to the
 declared host, on the declared repositories, and never a push. `paths` limits the repository URL, and a host that shares
 objects between forks may serve a related fork's commit by its SHA. Use a token scoped to the declared repositories.

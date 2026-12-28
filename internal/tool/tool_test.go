@@ -262,3 +262,12 @@ func TestBuffersOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeLogin(t *testing.T) {
+	for tl, want := range map[Tool]string{ToolClaude: ".claude/.credentials.json", ToolCodex: ".codex/auth.json",
+		ToolGemini: ".gemini/oauth_creds.json", ToolOmp: "", ToolShell: ""} {
+		if got := HomeLogin(tl); got != want {
+			t.Errorf("HomeLogin(%s) = %q, want %q", tl, got, want)
+		}
+	}
+}

@@ -1,8 +1,9 @@
 # Logging in
 
 Each repo keeps its logins in its own HOME: the volume `emu-home-<slug>` for containers, and the agent's home in the
-macOS VM store's `home.tar` (restored at each session start, minus `~/Library`). You can log in once per repo, use
-provider keys, or, for Claude, Codex and omp, use one host-held credential that every repo's sessions share.
+macOS VM store's `home.tar` (restored at each session start, minus `~/Library`). You can log in once per repo
+(a login the repo's sessions [can read](#logins-in-home)), use provider keys, or, for Claude, Codex and omp, use one
+host-held credential that every repo's sessions share.
 
 The sandbox has no browser and no inbound ports, so use sign-in flows that don't need a local callback:
 
@@ -21,6 +22,29 @@ The sandbox has no browser and no inbound ports, so use sign-in flows that don't
   Google login listens on a local port in the session, which your browser cannot reach.
 - **omp.** A login made with `omp login` lives in the repo's `~/.omp` and bypasses the forwarder. Its provider's hosts
   are refused to a session whose forwarder holds a key or login.
+
+## Logins in HOME
+
+A login made inside a session is readable by every session of that repo, whatever its tool. The tool stores it in the
+repo's HOME as a file the agent can open, refresh token included:
+
+| Tool | File in HOME |
+|---|---|
+| Claude | `~/.claude/.credentials.json` |
+| Codex | `~/.codex/auth.json` |
+| Gemini | `~/.gemini/oauth_creds.json` |
+| omp | `~/.omp/agent/agent.db`, which also holds omp's settings |
+
+In a macOS guest Claude may use the guest's Keychain instead, which emu doesn't keep between sessions.
+
+`emu run` warns when HOME holds the session's tool's file. It looks for the file by name and never opens it. For omp it
+prints nothing, because `agent.db` is there without a login too. The warning names what keeps the login on the host:
+
+- `emu login add codex`;
+- `CLAUDE_CODE_OAUTH_TOKEN` or `GEMINI_API_KEY` in the env file.
+
+The file stays until you delete it. `emu clean --home` deletes the repo's HOME, tool settings and caches included. If a
+session may have read the login, sign out of it in the provider's settings too.
 
 ## The shared codex login
 

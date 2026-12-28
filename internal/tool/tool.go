@@ -356,6 +356,31 @@ var loginForwardings = map[Tool]Forwarding{
 		Files: func(url string) []login.SessionFile { return []login.SessionFile{login.OmpModels(url)} }},
 }
 
+// HomeLogin is the HOME-relative file t stores a login made inside a session in, refresh token included, on Linux and
+// where it has no Keychain: "" for shell, and for omp, whose agent.db holds its settings too and so says nothing of a
+// login. Read in the pinned CLIs: Claude Code 2.1.334 (its plaintext credential storage), codex 0.173.0
+// (codex-rs/login auth/storage.rs) and gemini-cli 0.72.0 (Storage.getOAuthCredsPath).
+func HomeLogin(t Tool) string {
+	switch t {
+	case ToolClaude:
+		return ".claude/.credentials.json"
+	case ToolCodex:
+		return ".codex/auth.json"
+	case ToolGemini:
+		return ".gemini/oauth_creds.json"
+	}
+	return ""
+}
+
+// LoginRemedy is what keeps t's login on the host, as an instruction, with envFile the env file's path: the shared
+// login where t has one, else the env-file variable HoldKey prefers.
+func LoginRemedy(t Tool, envFile string) string {
+	if _, ok := login.For(string(t)); ok {
+		return "run emu login add " + string(t)
+	}
+	return "set " + forwardings[t].Keys[0] + " in " + envFile
+}
+
 // KeyDisplacesLogin reports whether a key the env file holds for t takes the place of t's shared login: both would set
 // the tool's one base URL. omp's key and login are for two providers and serve side by side.
 func KeyDisplacesLogin(t Tool) bool {
