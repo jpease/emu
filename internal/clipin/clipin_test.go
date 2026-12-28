@@ -219,6 +219,53 @@ func TestReset(t *testing.T) {
 	}
 }
 
+// The suspension note names what suspended the override: a reset of another tool's, or a change of emu's pins, which
+// still reads so once Prune has removed the stale overlay.
+func TestSuspendedNoteNamesItsCause(t *testing.T) {
+	pin := embeddedClaude(t)
+	emb := files(t, pin)
+	m, err := ParseManifest(emb.Package)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded := emb
+	upgraded.Lock = append([]byte(" "), emb.Lock...)
+	note := func(t *testing.T, s Store, emb Files) string {
+		t.Helper()
+		st, err := s.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, notes := Resolve(st, emb)
+		return strings.Join(notes, "\n")
+	}
+	two := stateWith(t, emb, "2.1.999", pin)
+	omp := m.Version(tool.ToolOmp)
+	two.Overrides[tool.ToolOmp] = Override{Version: omp, Pin: omp}
+
+	s := Open(t.TempDir())
+	if err := s.Update(func(st *State) error { *st = two; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Reset([]tool.Tool{tool.ToolClaude}); err != nil {
+		t.Fatal(err)
+	}
+	if got := note(t, s, emb); !strings.Contains(got, "suspended: emu pins reset") || strings.Contains(got, "pins changed") {
+		t.Errorf("after a reset: %q", got)
+	}
+
+	s = Open(t.TempDir())
+	if err := s.Update(func(st *State) error { *st = stateWith(t, emb, "2.1.999", pin); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prune(upgraded); err != nil {
+		t.Fatal(err)
+	}
+	if got := note(t, s, upgraded); !strings.Contains(got, "pins changed") {
+		t.Errorf("after a pin change: %q", got)
+	}
+}
+
 // The probe never runs a binary inside the repo, and runs one outside it once per path, size and modification time.
 func TestProberSkipsTheRepoAndCaches(t *testing.T) {
 	repo, bin := t.TempDir(), t.TempDir()
