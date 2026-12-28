@@ -14,6 +14,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/homeseed"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -27,7 +28,8 @@ func seedOfferFor(t *testing.T, con sys.Console) (seedOffer, *config.Config) {
 	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir(), HostStateDir: filepath.Join(t.TempDir(), "host")}
 	return seedOffer{con: con, home: t.TempDir(), extra: []string{c.ConfigDir}, env: func(string) string { return "" },
 		declined: filepath.Join(c.HostStateDir, seedDeclinedFile), policyFile: filepath.Join(c.ConfigDir, policy.PolicyFile),
-		set: func(es []homeseed.Entry) error { return policy.SetHomeSeed(c, es) }}, c
+		set:  func(es []homeseed.Entry) error { return policy.SetHomeSeed(c, es) },
+		scan: func([]homeseed.Source) importer.FileScan { return importer.FileScan{} }}, c
 }
 
 func answering(answer string, out io.Writer) sys.Console {
@@ -121,6 +123,38 @@ func TestSeedOfferAccepted(t *testing.T) {
 	}
 	if rest, _ := io.ReadAll(s.con.In); string(rest) != "for the session" {
 		t.Errorf("the offer left %q of the session's input", rest)
+	}
+}
+
+// An entry with a secret is named and left out, since a start would refuse it. Files that cannot be scanned are not
+// offered.
+func TestSeedOfferLeavesOutSecrets(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	s, _ := seedOfferFor(t, answering("y\n", &out))
+	writeAll(t, s.home, ".claude/CLAUDE.md", ".claude/skills/a/SKILL.md", ".claude/skills/b/SKILL.md")
+	s.scan = func(files []homeseed.Source) importer.FileScan {
+		var res importer.FileScan
+		for i, f := range files {
+			if strings.HasSuffix(f.Path, "/b/SKILL.md") {
+				res.Findings = append(res.Findings, importer.FileFinding{File: i, TextFinding: importer.TextFinding{Rule: "github-pat", Line: 7}})
+			}
+		}
+		return res
+	}
+	got, err := s.run(tool.ToolClaude)
+	if err != nil || !slices.Equal(froms(got), []string{"~/.claude/CLAUDE.md"}) {
+		t.Errorf("accepted %q, %v", froms(got), err)
+	}
+	if o := out.String(); !strings.Contains(o, "left out: ~/.claude/skills\n") || !strings.Contains(o, "skills/b/SKILL.md:7  github-pat") {
+		t.Errorf("the offer does not name the secret:\n%s", o)
+	}
+	out.Reset()
+	s, _ = seedOfferFor(t, sys.Console{In: failReader{t}, Out: &out, TTY: true})
+	writeAll(t, s.home, ".claude/CLAUDE.md")
+	s.scan = func([]homeseed.Source) importer.FileScan { return importer.FileScan{Failure: "exit status 2"} }
+	if got, err := s.run(tool.ToolClaude); err != nil || got != nil || !strings.Contains(out.String(), "exit status 2") {
+		t.Errorf("a failed scan: %q, %v:\n%s", froms(got), err, &out)
 	}
 }
 

@@ -33,11 +33,12 @@ const (
 	TempPrecheck   TempKind = "precheck"    // a container session's import pre-check helper and policy (#281), mounted read-only
 	TempVerifySeed TempKind = "verify-seed" // the history an import's verify runs start from, mounted read-only
 	TempVerifyRepo TempKind = "verify-repo" // the throwaway repo a combined verify run bundles its stand-in from (#234)
+	TempSecretScan TempKind = "secret-scan" // copies of the host files a session is to get, for gitleaks to read
 	TempCLIs       TempKind = "clis"        // the base image's build context with an agent CLI override's image/clis (D-556)
 )
 
 // tempKinds is every kind MkTemp is called with; the sweep recognises exactly these.
-var tempKinds = []TempKind{TempSeed, TempExport, TempInclude, TempContext, TempGhctx, TempKeys, TempHomeSeed, TempSync, TempVMSetup, TempVMID, TempVMSSH, TempVMSock, TempLogin, TempMCP, TempHooks, TempPrecheck, TempVerifySeed, TempVerifyRepo, TempCLIs}
+var tempKinds = []TempKind{TempSeed, TempExport, TempInclude, TempContext, TempGhctx, TempKeys, TempHomeSeed, TempSync, TempVMSetup, TempVMID, TempVMSSH, TempVMSock, TempLogin, TempMCP, TempHooks, TempPrecheck, TempVerifySeed, TempVerifyRepo, TempSecretScan, TempCLIs}
 
 func tempPrefix(kind TempKind, pid int) string { return string(kind) + "-" + strconv.Itoa(pid) + "." }
 

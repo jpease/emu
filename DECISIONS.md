@@ -34,7 +34,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663
@@ -2671,7 +2671,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   denied file still copies it, after a warning.
 - **Rejected:**
   - Refusing in `include`: it breaks deliberate `.env` fixtures.
-  - Scanning file contents: out of scope.
+- **Amended (D-721):** the contents of `home_seed`, `siblings` and `include` files are scanned as well.
 
 ### A workspace is tied to the repository's root commits, not only its path (#219) {#D-094}
 
@@ -10746,3 +10746,23 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `git` in the repo fails.
 - **Rejected:** denying `.git/config` and `logs` by name: `packed-refs`, `FETCH_HEAD` and hooks hold the same kind of
   data, and a new git version can add files.
+
+### Files copied from the host are scanned for secrets {#D-721}
+
+- **Decision:** once every check by name has passed, `emu run` scans the files of `home_seed` and `siblings` with the
+  gitleaks rules of an import. A finding, or a scan that fails, refuses the start with file, line and rule. Without
+  gitleaks a note says so and the start goes on, as for a task prompt.
+  - For `include` a finding joins the warning about names, as D-093 decided for names. Above 64 MiB a path is not
+    scanned, since an include has no size limit.
+  - gitleaks reads private copies in `$EMU_TMP`, one run for all files. `$EMU_STATE/secret-scan.json` keeps rule and line
+    by a digest of a file's name and content. The name is part of the key because gitleaks has rules and exceptions by
+    path. A changed gitleaks or rule set drops the whole cache.
+  - The first-run offer (D-661) leaves out an entry with a finding, since the next start would refuse it.
+  - The siblings of an import's verify run are scanned too, because the branch's code reads them there.
+- **Reason:** the deny list knows names. A token pasted into `CLAUDE.md` or a sibling's script passed it.
+- **Consequence:**
+  - A false positive has no override but a narrower list or a changed file: `gitleaks:allow` is ignored, as in an import.
+  - A file that changes between the scan and the copy is copied as it is then.
+  - `context` files are checked by name alone.
+- **Rejected:** a cache by path and modification time (a restored file keeps its old time); a process per file (a skills
+  directory has hundreds).

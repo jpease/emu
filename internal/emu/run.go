@@ -697,8 +697,8 @@ func refuseShellFlags(o *driver.RunOptions) error {
 // resolveRun applies policy and the host's COLORTERM to o, refuses a repo whose policy turns docker on off the Linux VM
 // route (DECISIONS D-360, D-470), reads the host's commit-attribution keys for a claude session (claudeSettings), and
 // checks the include paths (the policy's, then --include) and context paths against the repo: inside it, not build
-// output, and no path both included and context. It checks the policy's home_seed against the host last, so a refused
-// entry stops the run before anything is seeded or copied.
+// output, and no path both included and context. It checks the policy's home_seed and siblings against the host and then
+// scans what the start would copy (checkCopies), so a refusal stops the run before anything is seeded or copied.
 func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
 	repo := root.String()
 	if err := policy.ApplyPolicy(c, o, repo, d.Defaults()); err != nil {
@@ -726,9 +726,6 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	if r.include, err = checkedIncludes(root, o, r.build); err != nil {
 		return resolvedRun{}, err
 	}
-	if err := warnDeniedIncludes(root, r.include); err != nil {
-		return resolvedRun{}, err
-	}
 	if r.context, err = repopkg.ParseContextPaths(ctx, root, o.Context); err != nil {
 		return resolvedRun{}, err
 	}
@@ -742,8 +739,10 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	if r.homeSeed, err = checkHomeSeed(c, o.HomeSeed); err != nil {
 		return resolvedRun{}, err
 	}
-	r.siblings, err = checkSiblings(c, repo, o.Siblings)
-	return r, err
+	if r.siblings, err = checkSiblings(c, repo, o.Siblings); err != nil {
+		return resolvedRun{}, err
+	}
+	return r, checkCopies(c, root, r)
 }
 
 // checkedIncludes are the include paths of a session of root (the policy's, then --include), checked against the
@@ -764,21 +763,6 @@ func checkedIncludes(root repopkg.Path, o *driver.RunOptions, build repopkg.Buil
 		}
 	}
 	return out, build.RefuseIncludes(out)
-}
-
-// warnDeniedIncludes warns about each include path that carries a deny-listed name or a nested .git. It only
-// informs: include is the owner's explicit choice.
-func warnDeniedIncludes(root repopkg.Path, paths []repopkg.IncludePath) error {
-	for _, p := range paths {
-		w, err := repopkg.DeniedContent(root, p)
-		if err != nil {
-			return err
-		}
-		if w != "" {
-			sys.Warn("include %s will be copied into the session with %s", p, w)
-		}
-	}
-	return nil
 }
 
 // preflight proves the workspace idle, checks the backend, and under --fresh discards the clone (and, when the

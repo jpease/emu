@@ -37,7 +37,8 @@ Untracked files reach the clone only when you name them:
 | Global policy `home_seed` (container and macOS VM routes) | Copies files from your home into the session's HOME, one way, fresh over the previous copies at every start. A session's edit reaches neither the next session nor the host. |
 
 Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.netrc`, `.ssh`, `.env*`,
-`~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)).
+`~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)). So is a
+`home_seed` or `siblings` file in which `gitleaks` finds a secret.
 
 ### Commit author
 

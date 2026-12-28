@@ -30,7 +30,8 @@ A session's HOME is per repo and starts empty, without the instructions, skills 
   - two entries landing on the same path or one inside the other;
   - files totalling more than 64 MiB.
 - A denied file inside a listed directory fails the run. List narrower paths, such as `~/.omp/agent/agents` and `~/.omp/agent/AGENTS.md` instead of `~/.omp/agent`, which holds the logins.
-- The deny list guards against listing too much; it is not a scanner. A secret in a file with another name is copied.
+- The deny list matches names alone. After it, the host's `gitleaks` scans what the files hold
+  ([Secret scan of copied files](#secret-scan-of-copied-files)).
 - Skill and agent-definition directories (`~/.claude/skills`, `~/.omp/agent/agents`) can be listed. They are executable instructions, and the agent can edit its copy until the session ends.
 - With nothing listed and nothing placed before, no refresh runs and no extra container starts.
 - On docker the refresh runs in a network-less hardened container as the agent user with the HOME volume mounted. On the macOS VM driver the host queues the files and the guest applies them after the workspace and before the tool.
@@ -51,8 +52,8 @@ entries to `policy.toml`, so every repo's sessions get them, starting with this 
 - Settings files, `~/.claude.json`, logins and session stores are never offered.
 - Skills, commands and agent definitions are instructions an agent executes. The agent can edit its session's copy until
   the session ends.
-- Each path goes through the checks above first. A directory that fails one, such as one holding a denied file, is left
-  out of the offer and named with the reason.
+- Each path goes through the checks above first, the secret scan included. A directory that fails one, such as one
+  holding a denied file, is left out of the offer and named with the reason.
 - codex skills are listed one by one, because codex unpacks skills of its own into the same directory. Add a later skill
   to `home_seed` yourself.
 - A no writes nothing to the policy file, and emu does not ask again for any tool. The answer is the file
@@ -61,6 +62,25 @@ entries to `policy.toml`, so every repo's sessions get them, starting with this 
   paths yourself.
 - Under `--no-input`, without a terminal, in tasks and in scheduled runs emu asks nothing.
 - When the policy file cannot be edited, emu prints the lines to add and starts the session without them.
+
+## Secret scan of copied files
+
+`emu run` scans the files of `home_seed` and [`siblings`](build-output.md#sibling-directories-siblings) with the host's
+`gitleaks` before it copies anything. It uses the rules of [an import's scan](import-controls.md), and ignores
+`gitleaks:allow` comments too.
+
+- A finding refuses the start. The refusal names the file, the line and the rule, never the value.
+- A scan that fails refuses the start.
+- Without `gitleaks` on `PATH`, a note says that nothing was scanned and the start goes on.
+- The scan runs last. A start that another check refuses scans nothing.
+- An unchanged file is not scanned again. emu keeps the findings in `$EMU_STATE/secret-scan.json` (mode 600), by a digest
+  of the file's name and content. A new `gitleaks` or a new rule set starts the list over, and an entry unused for 30
+  days is dropped.
+- `gitleaks` passes over binary files, archives and the paths its default rules leave out, such as lockfiles and
+  `node_modules`.
+
+For `--include` and policy `include` a finding is [a warning](build-output.md#extra-paths-in-the-clone-include). The
+siblings an import's verify run gets are scanned the same way, and a finding there means that verify does not run.
 
 ## Commit attribution
 

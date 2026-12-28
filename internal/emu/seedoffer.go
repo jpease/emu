@@ -11,6 +11,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/homeseed"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -63,6 +64,7 @@ type seedOffer struct {
 	declined   string // the file whose presence says the owner declined
 	policyFile string // for messages
 	set        func([]homeseed.Entry) error
+	scan       func([]homeseed.Source) importer.FileScan
 }
 
 // run lists what the host has for t and asks. It returns the entries it added to the policy, none when there is
@@ -76,6 +78,9 @@ func (s seedOffer) run(t tool.Tool) ([]homeseed.Entry, error) {
 	}
 	found, left, err := homeseed.Offer(s.home, s.extra, seedCandidates(t, s.home, s.env))
 	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	if found, left, err = s.withoutSecrets(found, left); err != nil || len(found) == 0 {
 		return nil, err
 	}
 	s.say("Sessions start without your own %s instructions. This host has:\n\n", t)
@@ -108,6 +113,43 @@ func (s seedOffer) run(t tool.Tool) ([]homeseed.Entry, error) {
 	return found, nil
 }
 
+// withoutSecrets moves the entries gitleaks finds a secret in from found to left: a start would refuse them. Files it
+// cannot scan are not offered at all, for the same reason.
+func (s seedOffer) withoutSecrets(found []homeseed.Entry, left []homeseed.LeftOut) ([]homeseed.Entry, []homeseed.LeftOut, error) {
+	var files []homeseed.Source
+	var of []int // the entry each file belongs to
+	for i, e := range found {
+		seed, err := homeseed.Check(s.home, s.extra, []homeseed.Entry{e})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, f := range seed.Sources() {
+			files, of = append(files, f), append(of, i)
+		}
+	}
+	res := s.scan(files)
+	if res.Failure != "" {
+		sys.Say(s.con.Out, sys.NoteLine, "your own instructions are not offered: cannot scan them for secrets: %s", sys.SanitizeLine(res.Failure))
+		return nil, nil, nil
+	}
+	secret := map[int]bool{}
+	for _, f := range res.Findings {
+		i := of[f.File]
+		if !secret[i] {
+			left = append(left, homeseed.LeftOut{Path: found[i].From,
+				Why: fmt.Sprintf("gitleaks found a secret: %s:%d  %s", files[f.File].Path, f.Line, sys.SanitizeLine(f.Rule))})
+		}
+		secret[i] = true
+	}
+	var clean []homeseed.Entry
+	for i, e := range found {
+		if !secret[i] {
+			clean = append(clean, e)
+		}
+	}
+	return clean, left, nil
+}
+
 func (s seedOffer) say(format string, a ...any) { _, _ = fmt.Fprintf(s.con.Out, format, a...) }
 
 // decline records that the owner said no.
@@ -138,11 +180,18 @@ func offerHomeSeed(c *config.Config, o *driver.RunOptions, r *resolvedRun) error
 	}
 	entries, err := seedOffer{con: con, home: home, extra: []string{c.ConfigDir, c.StateDir, c.TmpDir}, env: os.Getenv,
 		declined: filepath.Join(c.HostStateDir, seedDeclinedFile), policyFile: filepath.Join(c.ConfigDir, policy.PolicyFile),
-		set: func(es []homeseed.Entry) error { return policy.SetHomeSeed(c, es) }}.run(o.Tool)
+		set:  func(es []homeseed.Entry) error { return policy.SetHomeSeed(c, es) },
+		scan: func(files []homeseed.Source) importer.FileScan { return scanSources(c, files) }}.run(o.Tool)
 	if err != nil || len(entries) == 0 {
 		return err
 	}
 	o.HomeSeed = entries
-	r.homeSeed, err = checkHomeSeed(c, entries)
+	if r.homeSeed, err = checkHomeSeed(c, entries); err != nil {
+		return err
+	}
+	skipped, err := refuseSecrets(c, r.homeSeed.Sources())
+	if skipped {
+		noteUnscanned()
+	}
 	return err
 }
