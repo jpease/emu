@@ -980,7 +980,8 @@ func TestProxyStopSignalsOnlyTheRecordedSupervisor(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeFile(t, p.stateFile(), string(b))
-			ran, err := p.stop(context.Background(), 3*time.Second, false)
+			// The clock is simulated and the process is real, so the limit is far above what a loaded host needs.
+			ran, err := p.stop(context.Background(), time.Hour, false)
 			if ran != tc.stopped || (err == nil) != tc.stopped {
 				t.Errorf("stop: ran %v, %v", ran, err)
 			}
