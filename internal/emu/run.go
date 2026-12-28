@@ -587,7 +587,7 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 	noteNoCredential(c, o, staged)
 	buildSize, seeded, err := seedSession(ctx, d, o, root, rp, idle)
 	if err == nil || seeded {
-		noteHostHead(c, o, root, rp.slug, heads.now, heads.prev, seeded)
+		noteHostHead(ctx, c, o, root, rp.slug, heads.now, heads.prev, seeded)
 	}
 	if err != nil {
 		return 0, "", err

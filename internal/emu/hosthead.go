@@ -26,9 +26,9 @@ func hostHead(ctx context.Context, root repopkg.Path) string {
 
 // noteHostHead keeps the record of the host commit slug's clone holds, after the backend's Seed. seeded says the run
 // made the clone: head is then recorded, or nothing for a seed from --branch, which is not HEAD's, and nothing is
-// printed. A run that resumes a clone leaves the record alone and prints one note when the host's HEAD has moved beyond
-// prev; with --branch it notes nothing. It reads the host's own repo and the session record, no session or workspace.
-func noteHostHead(c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, head, prev string, seeded bool) {
+// printed, as the seed says what it left out. A run that resumes a clone leaves the record alone and notes what the
+// clone lacks. It reads the host's own repo and the session record, no session or workspace.
+func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, head, prev string, seeded bool) {
 	if seeded {
 		if o.Branch != nil {
 			head = ""
@@ -36,6 +36,16 @@ func noteHostHead(c *config.Config, o *driver.RunOptions, root repopkg.Path, slu
 		recordHostHead(c, slug, head)
 		return
 	}
+	noteMovedHead(c, o, root, slug, head, prev)
+	// A task's session is not the owner's run, and emu sync does not reach its workspace.
+	if !o.Task && repopkg.HasUncommitted(ctx, root.String()) {
+		sys.Note("uncommitted changes are not in this session: %s\n  commit them, then run emu sync %s",
+			root.String(), sys.ShellQuote(root.String()))
+	}
+}
+
+// noteMovedHead prints one note when the host's HEAD has moved beyond prev; with --branch it notes nothing.
+func noteMovedHead(c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, head, prev string) {
 	if o.Branch != nil || head == "" || prev == "" || prev == head {
 		return
 	}
