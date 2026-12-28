@@ -170,47 +170,64 @@ func (s SubmoduleStore) Remove() {
 
 // BorrowSubmodules makes a SubmoduleStore for the submodules that the trees of revs in gitDir record and the work tree
 // at repo has a copy of. Dir is "" when there are none.
-func BorrowSubmodules(ctx context.Context, repo, gitDir string, revs []string) (s SubmoduleStore, err error) {
+func BorrowSubmodules(ctx context.Context, repo, gitDir string, revs []string) (SubmoduleStore, error) {
 	set, err := readSubmodules(ctx, repo, gitDir, revs)
 	if err != nil || len(set.held) == 0 {
-		return s, err
+		return SubmoduleStore{}, err
 	}
-	if s.Dir, err = os.MkdirTemp("", "emu-submodules-"); err != nil {
-		return s, err
+	dir, err := borrowingStore(ctx, gitDir)
+	if err != nil {
+		return SubmoduleStore{}, err
 	}
-	defer func() {
-		if err != nil {
-			s.Remove()
+	s := SubmoduleStore{Dir: dir}
+	if s.Commits, s.Shallow, err = set.lend(ctx, dir); err != nil {
+		s.Remove()
+	}
+	return s, err
+}
+
+// borrowingStore is a new bare repository that borrows the objects of the one git finds in gitDir. The caller removes
+// it.
+func borrowingStore(ctx context.Context, gitDir string) (string, error) {
+	dir, err := os.MkdirTemp("", "emu-seed-")
+	if err != nil {
+		return "", err
+	}
+	if err := InitBorrowing(ctx, gitDir, dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+// lend lets the bare repository dir borrow the objects of the held submodules too. commits are those they are recorded
+// at, and shallow those whose parents the host's copies lack.
+func (s submoduleSet) lend(ctx context.Context, dir string) (commits, shallow []string, err error) {
+	borrowed, lent := "", map[string]bool{}
+	for _, m := range s.held {
+		if !slices.Contains(commits, m.commit) {
+			commits = append(commits, m.commit)
 		}
-	}()
-	if err = InitBorrowing(ctx, gitDir, s.Dir); err != nil {
-		return s, err
-	}
-	borrowed, dirs := "", map[string]bool{}
-	for _, m := range set.held {
-		if !slices.Contains(s.Commits, m.commit) {
-			s.Commits = append(s.Commits, m.commit)
-		}
-		if dirs[m.gitDir] {
+		if lent[m.gitDir] {
 			continue
 		}
-		dirs[m.gitDir] = true
+		lent[m.gitDir] = true
 		objects, err := Git(ctx, m.gitDir, "rev-parse", "--path-format=absolute", "--git-path", "objects")
 		if err != nil {
-			return s, sys.Errorf("cannot find the objects of submodule %s", sys.SanitizeLine(m.path))
+			return nil, nil, sys.Errorf("cannot find the objects of submodule %s", sys.SanitizeLine(m.path))
 		}
 		borrowed += strings.TrimSuffix(objects, "\n") + "\n"
 		cut, err := shallowCommits(ctx, m.gitDir)
 		if err != nil {
-			return s, err
+			return nil, nil, err
 		}
-		s.Shallow = append(s.Shallow, cut...)
+		shallow = append(shallow, cut...)
 	}
-	if err = appendFile(filepath.Join(s.Dir, "objects", "info", "alternates"), borrowed); err != nil {
-		return s, err
+	if err := appendFile(filepath.Join(dir, "objects", "info", "alternates"), borrowed); err != nil {
+		return nil, nil, err
 	}
 	// Without the cuts git would look for the parents the host's copies lack.
-	return s, appendFile(filepath.Join(s.Dir, "shallow"), strings.Join(append(s.Shallow, ""), "\n"))
+	return commits, shallow, appendFile(filepath.Join(dir, "shallow"), strings.Join(append(shallow, ""), "\n"))
 }
 
 // shallowCommits is the commits at which the history in gitDir is cut; none for a full one.

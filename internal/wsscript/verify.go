@@ -88,12 +88,12 @@ scrub
 mkdir "$home" || nostart "cannot make the scratch HOME $home"
 git -c init.defaultBranch=emu-verify init -q "$clone" || nostart "cannot make the clone $clone"
 cd "$clone" || nostart "cannot enter $clone"
-git fetch -q --no-tags "$top" HEAD || nostart "cannot fetch HEAD from $top"
+git fetch -q --update-shallow --no-tags "$top" HEAD || nostart "cannot fetch HEAD from $top"
 [ "$(git rev-parse FETCH_HEAD)" = "$head" ] || nostart "HEAD moved while it was fetched; run it again"
 if [ -f "$dir/verify-base" ]; then
   base=$(<"$dir/verify-base")
   if git -C "$top" rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null; then
-    git fetch -q --no-tags "$top" "+refs/remotes/origin/$base:refs/remotes/origin/$base" || nostart "cannot fetch origin/$base from $top"
+    git fetch -q --update-shallow --no-tags "$top" "+refs/remotes/origin/$base:refs/remotes/origin/$base" || nostart "cannot fetch origin/$base from $top"
   else
     say "note: $top has no origin/$base, which emu import's run has from the host"
   fi
@@ -103,7 +103,7 @@ if [ -s "$sent" ]; then
   git -C "$top" for-each-ref --format='%(objectname) %(refname)' refs/tags |
     awk 'NR == FNR { sent[$0]; next } $0 in sent { print "+" $2 ":" $2 }' "$sent" - >.git/emu-tags || nostart "cannot list the tags of $top"
   if [ -s .git/emu-tags ]; then
-    git fetch -q --no-tags --stdin "$top" <.git/emu-tags || say "warning: some of the host's tags are missing from the clone"
+    git fetch -q --update-shallow --no-tags --stdin "$top" <.git/emu-tags || say "warning: some of the host's tags are missing from the clone"
   fi
 fi
 if command -v git-lfs >/dev/null 2>&1 && git -C "$top" config --get filter.lfs.process >/dev/null 2>&1; then

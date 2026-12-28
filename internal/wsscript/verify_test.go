@@ -284,6 +284,17 @@ func TestEmuVerifyHasTheSeededSubmodules(t *testing.T) {
 	}
 }
 
+// A clone whose history is cut (policy seed_depth) is verified too.
+func TestEmuVerifyInACutClone(t *testing.T) {
+	f := newVerifyFixture(t, `echo "commits=$(git rev-list --count HEAD)"`, nil)
+	f.git(t, "-C", f.repo, "commit", "-q", "--allow-empty", "-m", "two")
+	f.git(t, "-C", f.repo, "commit", "-q", "--allow-empty", "-m", "three")
+	writeFile(t, filepath.Join(f.repo, ".git", "shallow"), f.git(t, "-C", f.repo, "rev-parse", "HEAD~1")+"\n", 0o644)
+	if out, rc := f.run(t, nil); rc != 0 || !strings.Contains(out, "commits=2\n") {
+		t.Errorf("rc %d:\n%s", rc, out)
+	}
+}
+
 // One run at a time: a lock held by a live process refuses with 125 (could not start); one left by a process that is
 // gone is taken over.
 func TestEmuVerifyRunsOneAtATime(t *testing.T) {

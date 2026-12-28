@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -100,6 +101,34 @@ func TestContainerSeedsSubmodules(t *testing.T) {
 	}
 	if r = run(t, repo, "rm"); r.rc != 0 {
 		t.Errorf("emu rm: rc=%d\n%s", r.rc, r.out)
+	}
+}
+
+// With the policy's seed_depth a session has that many commits, and its work imports.
+func TestContainerSeedDepth(t *testing.T) {
+	needContainerRoute(t)
+	repo, cfg := newRepo(t, "go.mod"), t.TempDir()
+	for _, m := range []string{"two", "three", "four"} {
+		gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", m)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte("[repo."+strconv.Quote(repo)+"]\nseed_depth = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMU_CONFIG", cfg)
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo "commits=$(git rev-list --count HEAD)"; echo work > work.txt; git add -A; git commit -qm work`)
+	if got := line(r.out, "commits="); r.rc != 0 || got != "2" {
+		t.Fatalf("rc=%d commits=%s\n%s", r.rc, got, r.out)
+	}
+	if r = run(t, repo, "import"); r.rc != 0 {
+		t.Fatalf("import: rc=%d\n%s", r.rc, r.out)
+	}
+	slug, err := slugString(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, repo, "rev-list", "--count", "refs/agent/"+slug+"/main"); got != "5" {
+		t.Errorf("the imported branch has %s commits, want the session's on the repo's four", got)
 	}
 }
 

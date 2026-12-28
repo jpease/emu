@@ -117,6 +117,30 @@ func TestSeedUncommittedKey(t *testing.T) {
 	}
 }
 
+// seed_depth is a repo's own number of commits, at least one.
+func TestSeedDepthKey(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/r/app\"]\nseed_depth = 50\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for root, want := range map[string]int{"/r/app": 50, "/r/other": 0} {
+		var o driver.RunOptions
+		es := p.Apply(&o, root, driver.Defaults{})
+		if o.SeedDepth != want || p.Repo(root).SeedDepth != want || slices.Contains(es, Effective{"seed_depth", "50", FromRepo}) != (want > 0) {
+			t.Errorf("%s: depth %d and %d, want %d; %v", root, o.SeedDepth, p.Repo(root).SeedDepth, want, es)
+		}
+	}
+	for text, want := range map[string]string{
+		"seed_depth = 5":                      "seed_depth: only allowed inside a [repo",
+		"[repo.\"/r\"]\nseed_depth = 0":       "seed_depth: must be 1 or more",
+		"[repo.\"/r\"]\nseed_depth = \"all\"": "seed_depth",
+	} {
+		if _, err := ParsePolicy("p.toml", text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err %v, want it to contain %q", text, err, want)
+		}
+	}
+}
+
 // allow_public_tracker is a per-repo opt-in and gh_host a global pin; each is refused at the other level and when
 // malformed (#211).
 func TestPublicTrackerAndGHHostKeys(t *testing.T) {

@@ -53,6 +53,8 @@ type SeedSpec struct {
 	BaseFrom string
 	// HostIdentity has a seed give the clone the host repo's git identity (policy host_git_identity, D-631).
 	HostIdentity bool
+	// Depth is how many commits of history a seed clones (policy seed_depth, D-733); 0 is all of it.
+	Depth int
 	// WorkCommit, when set, has a seed take the uncommitted changes of the checked-out branch too (emu run --uncommitted,
 	// policy seed_uncommitted, D-730). The seed writes the temporary commit it made of them there, "" for none.
 	WorkCommit *string

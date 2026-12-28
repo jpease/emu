@@ -101,6 +101,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   context = ["AGENTS.md", ".claude"]   # untracked context: refreshed every session, git-ignored, never exported
   base = "main"                        # seed trunk as refs/remotes/origin/main (first seed, --fresh, emu sync)
   seed_uncommitted = true              # a new clone also gets uncommitted changes to tracked files; default false
+  seed_depth = 50                      # a new clone gets this many commits of history; default all of it
   host_git_identity = true             # a new clone commits as you; default false: agent <agent@localhost>
   raw_terminal = true                  # pass the tool's terminal output unfiltered, clipboard copy included; default false
   build_output = ["/output/", "/.venv/"]   # extra build output: --max-build, emu clean, never work or exported
@@ -139,7 +140,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   [repo."/abs/path/to/repo".env]    # that repo's container sessions only; non-secret literals
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
-env, include, context, base, host_git_identity, seed_uncommitted, llm_registry, raw_terminal, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
+env, include, context, base, host_git_identity, seed_uncommitted, seed_depth, llm_registry, raw_terminal, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
 publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
 provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:

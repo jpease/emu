@@ -10,6 +10,8 @@ package wsscript
 // A branch renamed on the host to a name below or above the old one leaves a ref that blocks the new one, so those
 // are deleted first.
 //
+// A bundle whose history is cut (cutFuncs) joins the clone's history where the clone has the commits it builds on.
+//
 // With $RESET, a commit the bundle holds (emu task send --base, #71, DECISIONS D-300), the clone's checked-out branch
 // (or detached HEAD) is then reset to it, work tree and index too: the next session continues from the host's version
 // of the work, and its untouched submodules move to the commits it records. $RESET must be a full object name (it comes from the host; checked again here). Uncommitted changes to
@@ -18,7 +20,7 @@ package wsscript
 // of them; ignored files stay. Hooks and fsmonitor stay off, as for every git command emu runs on the clone.
 const SyncScript = `
 set -e
-` + SubmoduleFuncs + `
+` + cutFuncs + SubmoduleFuncs + `
 cd /work/repo
 emu_clear() { # the refs under $2 that cannot stand beside the destination of refspec $1
   local ref=${1#*:} p
@@ -33,6 +35,7 @@ emu_clear() { # the refs under $2 that cannot stand beside the destination of re
 emu_clear "$REFSPEC" refs/host
 emu_clear "${BASE_REFSPEC:-}" refs/remotes/origin
 had=" $(ls .git/objects/pack | tr '\n' ' ')"
+emu_join_cuts /in/sync.bundle
 git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 \
   fetch -q --no-tags --no-write-fetch-head /in/sync.bundle "$REFSPEC" ${BASE_REFSPEC:+"$BASE_REFSPEC"}
 ` + syncTags + LFSApply + `

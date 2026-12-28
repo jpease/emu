@@ -16,6 +16,9 @@ The repo is **not mounted**. The agent works on a clone of one branch, seeded fr
 reach it only when you name them, and credential files from your home are refused. Uncommitted changes to tracked files
 reach it only with `emu run --uncommitted` or the policy key `seed_uncommitted`. A changed credential file then stops the
 run, judged by its name. emu does not scan the changes for secrets.
+
+The clone has the whole history of the branch, deleted files included. The policy key `seed_depth` limits it to the last
+commits ([History depth](reference/session-contents.md#history-depth)).
 [What the clone holds](reference/session-contents.md#host-files-never-exposed).
 
 ### No credentials

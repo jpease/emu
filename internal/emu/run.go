@@ -764,7 +764,7 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (size *buildSizeWarn, seeded *newClone, err error) {
 	slug := rp.slug
 	spec := driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, Base: o.Base, Include: rp.include, Context: rp.context,
-		HomeSeed: rp.homeSeed, Siblings: rp.siblings, HostIdentity: o.HostGitIdentity}
+		HomeSeed: rp.homeSeed, Siblings: rp.siblings, HostIdentity: o.HostGitIdentity, Depth: o.SeedDepth}
 	if o.Base == nil && o.Trunk != nil {
 		spec.Base, spec.BaseFrom = o.Trunk, repopkg.BaseFromOriginHead
 	}

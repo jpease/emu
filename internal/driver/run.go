@@ -116,6 +116,8 @@ type RunOptions struct {
 	// Uncommitted is --uncommitted or the repo's policy seed_uncommitted: a new clone also gets the uncommitted changes to
 	// tracked files (D-730). With Branch set it is false.
 	Uncommitted bool
+	// SeedDepth is the repo's policy seed_depth: how many commits of history a new clone gets; 0 is all of it (D-733).
+	SeedDepth   int
 	BuildOutput []string      // the repo's policy build_output patterns
 	Image       imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
 	IssuesRepo  ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read

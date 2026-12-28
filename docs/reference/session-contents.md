@@ -78,6 +78,21 @@ as they were ([Landing a commit](landing.md#landing-a-commit)).
 
 Tasks and runs with `--branch` clone commits only.
 
+### History depth
+
+A new clone has the whole history of the seeded branch, so a file deleted long ago is still in it. The repo policy key
+`seed_depth = 50` gives a new clone the last 50 commits only. A depth counts as `git fetch --depth` counts it.
+
+- `git log`, `git blame` and `git bisect` stop at the cut. `git describe` finds only the tags within it.
+- The policy `base` gets as many commits of its own. When the branch left it before the cut, git finds no merge base for
+  the two, so a rebase or a `base..HEAD` range is wrong. Choose a depth that reaches back to where branches start.
+- `emu import` works as with a full clone. The host's own repo joins the new commits to the full history.
+- `emu sync` sends every commit made since the last seed or sync, and nothing older. Only when emu has no record of that
+  commit, as after `--branch`, it sends the last 50 commits. git may then find no common history: run `emu run --fresh`.
+- It applies to the first run and to `--fresh`. An existing clone keeps the history it has.
+- [Submodules](#submodules-in-a-session) come with their whole history. The [verify run](verify.md) of an import has the
+  whole history of the repo too.
+
 ### Commit author
 
 A session's clone commits as `agent <agent@localhost>`. Your `user.name` and `user.email` do not enter its configuration.

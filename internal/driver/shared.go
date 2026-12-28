@@ -120,6 +120,7 @@ func SeedSource(ctx context.Context, c *config.Config, s SeedSpec) (src repo.See
 	if src, err = src.WithBaseFrom(ctx, root, s.Base, s.BaseFrom); err != nil {
 		return fail(err)
 	}
+	src = src.WithDepth(s.Depth, "")
 	if s.WorkCommit == nil {
 		if repo.HasUncommitted(ctx, root) {
 			hint := ""
