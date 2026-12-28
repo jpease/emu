@@ -644,6 +644,10 @@ func (s *keySession) detachUpstream() {
 func (s *keySession) removeNet() {
 	if s.net != "" {
 		s.detachUpstream()
+		// A network that keeps the proxies cannot be removed, and it counts as a live session's.
+		for _, c := range strings.Fields(dockerOut("network", "inspect", "-f", "{{range .Containers}}{{.Name}} {{end}}", s.net)) {
+			_ = exec.Command("docker", "network", "disconnect", "-f", s.net, c).Run()
+		}
 		_ = exec.Command("docker", "network", "rm", s.net).Run()
 		keysNet := strings.TrimSuffix(s.net, "-net") + "-keysnet"
 		_ = exec.Command("docker", "network", "disconnect", "-f", keysNet, proxy.ProxyContainer()).Run()
