@@ -262,14 +262,19 @@ func fileOutboxes(obs []outbox, file func(outbox) error) error {
 	return errors.Join(unsent...)
 }
 
+// errNoDraft is outbox.show's error for a name its route neither holds nor refuses.
+var errNoDraft = errors.New("no draft")
+
 // showOutboxes prints draft name from every route that holds it, each labelled when there is more than one route.
+// When none does, a route's refusal of it is returned in preference to errNoDraft.
 func showOutboxes(w io.Writer, obs []outbox, name string) error {
 	var err error
 	found := false
 	for _, ob := range obs {
-		if e := ob.show(w, name); e == nil {
+		switch e := ob.show(w, name); {
+		case e == nil:
 			found = true
-		} else {
+		case err == nil || !errors.Is(e, errNoDraft):
 			err = e
 		}
 	}
@@ -588,7 +593,7 @@ func (ob outbox) show(w io.Writer, name string) error {
 			return sys.Errorf("draft %s is refused: %s", name, r.Reason)
 		}
 	}
-	return sys.Errorf("no draft %s in the outbox", name)
+	return sys.Errorf("%w %s in the outbox", errNoDraft, name)
 }
 
 // scanLine words a draft's scan for --show: what --file would do about it.
