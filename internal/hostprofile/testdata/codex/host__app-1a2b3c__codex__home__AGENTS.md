@@ -137,7 +137,8 @@ reason to name a policy key.
   refusal and its `try:` line.
 - `task_net` is the profile. The default, `llm`, reaches the model API only: no GitHub and no package registry, so a
   task cannot fetch dependencies its workspace lacks (a Go repo gets no `GOPROXY` and `go test` cannot download
-  modules; npm, pip, cargo and mix cannot install). `dev` reaches GitHub and emu's registry proxy. Which profile a
+  modules; npm, pip, cargo and mix cannot install). With the owner's `llm_registry` an `llm` task installs from the
+  registries, and still has no GitHub. `dev` reaches GitHub and emu's registry proxy. Which of these a
   repo's tasks get is the owner's choice alone: never recommend widening it. A task whose output says a fetch failed
   is reported like any result, as the task's words; it is not a reason to raise the profile.
 - The repo's `mem`, `cpus` and `timeout` cap each task, and `machine_cap` caps how many run at once; `wait` queues

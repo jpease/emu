@@ -7,6 +7,7 @@ Contents:
 
 - [Landing a commit](#landing-a-commit)
 - [Landing what is ready](#landing-what-is-ready)
+- [Importing and landing in one step](#importing-and-landing-in-one-step)
 - [The pull request draft of a series](#the-pull-request-draft-of-a-series)
 - [Pushing a commit for a pull request](#pushing-a-commit-for-a-pull-request)
 
@@ -21,6 +22,7 @@ emu land --task fix-login --branch feat ~/src/app   # a task's branch, refs/agen
 emu land --task a --branch a --task b --branch b ~/src/app  # a series: a, then b, behind one confirmation
 emu land ~/src/app                                  # every branch that is ready, as one series (see below)
 emu land --new-branch ~/src/app                     # the same, into a new branch land/<issue numbers>
+emu land --import ~/src/app                         # import first, then show and land every branch that is ready
 emu land --push --task fix-login --branch feat ~/src/app   # push it as emu/fix-login/<sha12> instead (see below)
 emu land --abort ~/src/app                          # undo a landing that was killed
 ```
@@ -133,6 +135,30 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 - **JSON.** `--json` prints the series document, with `left_out`: `[{"task", "branch", "commit", "reason", "detail", "paths", "fix"}]`, marked untrusted, since branch names and paths are the sessions'. `fix` is the `emu task send` action of a conflict (`"owner_step": true`), else `null`. With nothing to land the document has `"landed": []`. A refusal prints only its message. An explicit series carries `"left_out": []`.
 - **What chooses.** Only refs and emu's records: branch states, task records (state, seed, finish time, issues), the reviewed, published and verify records, and the quarantine. Nothing a session wrote picks a branch, its order or the new branch's name.
 - `--apply` and `--push` take a single `--branch`. `emu land --push` with no `--branch` is a usage error.
+
+## Importing and landing in one step
+
+`emu land --import [--new-branch] [repo]` takes a session's work from the workspace to the checked-out branch. A yes to
+`Review and land now?` at the end of a session runs it too. It does the following, in order:
+
+1. It runs `emu import` for the repo's own workspace, with every check and no override.
+2. It plans the series as [above](#landing-what-is-ready), with the tasks' branches that are ready.
+3. It prints each planned branch as `emu review --branch` does, through your pager at a terminal. The window then says
+   that those diffs were read. Without a terminal it says that they were not.
+4. It opens the one window for the series. The window is the only confirmation.
+
+It stops, and no branch of yours changes, when:
+
+- the import is blocked. No ref is written;
+- verify flags a branch of the repo's own workspace, whatever its base did. A snapshot of uncommitted changes does not
+  count, since this command never lands one. To land a flagged branch, name it with `emu land --branch`;
+- the host tree has uncommitted changes, or anything else on the list of [refusals](#landing-a-commit) applies;
+- you cancel the window.
+
+After the import the refs under `refs/agent/` stay, so `emu review` and `emu land` work on them later. On a Linux host
+the command ends with the refusal that names the merge command.
+
+It takes no `--branch`, `--apply`, `--push` or `--json`.
 
 ## The pull request draft of a series
 

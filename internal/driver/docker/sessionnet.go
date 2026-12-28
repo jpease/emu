@@ -26,28 +26,40 @@ func (id SessionID) KeysNetwork() string { return id.s + "-keysnet" }
 // networkCreateArgs creates a session's internal network. The deadline label lets sweepSessionNetworks tell a
 // network left behind by a killed emu run from one still being set up. gateway_mode_ipv4=isolated gives the
 // bridge no address in the VM's root namespace, so a session cannot reach services listening there. IPv6 is not
-// enabled on these networks; add the matching gateway_mode_ipv6 option if that ever changes.
-func networkCreateArgs(name string, subnet netip.Prefix, s repo.Slug, d Deadline) []string {
+// enabled on these networks; add the matching gateway_mode_ipv6 option if that ever changes. labels are further
+// labels of the network, NAME=value.
+func networkCreateArgs(name string, subnet netip.Prefix, s repo.Slug, d Deadline, labels ...string) []string {
 	a := []string{"network", "create", "--internal", "--subnet", subnet.String(),
 		"-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
 		"--label", "emu=1", "--label", slugLabel(s), "--label", deadlineLabel + "=" + d.String()}
+	for _, l := range labels {
+		a = append(a, "--label", l)
+	}
 	return append(append(a, instanceLabelArgs()...), name)
 }
+
+// registryLabel marks the network of an llm session that reaches the Go module proxy (policy llm_registry), so
+// reconnectPlan joins it again. A dev session's network needs none: its pool says so.
+const registryLabel = "emu.registry"
 
 // subnetAttempts bounds how many times createNet retries when Docker refuses a subnet.
 const subnetAttempts = 8
 
 // createSessionNet creates the session's network in the slice of profile p's pool that class c owns, joins the proxy
-// to it and, on dev, the Go module proxy, and returns its subnet. Squid tells the class by that source address. ctx
-// is the trace parent of its docker runs.
-func createSessionNet(ctx context.Context, p proxy.NetProfile, c proxy.Class, id SessionID, s repo.Slug, d Deadline, start int) (netip.Prefix, error) {
+// to it and, with registry, the Go module proxy, and returns its subnet. Squid tells the class by that source address.
+// ctx is the trace parent of its docker runs.
+func createSessionNet(ctx context.Context, p proxy.NetProfile, registry bool, c proxy.Class, id SessionID, s repo.Slug, d Deadline, start int) (netip.Prefix, error) {
 	pools, err := proxy.PoolsFromEnv()
 	if err != nil {
 		return netip.Prefix{}, err
 	}
 	what := fmt.Sprintf("%s sessions of the %s profile", c, p)
-	subnet, err := createNet(ctx, id.Network(), pools.Session(p, c), what, poolEnv(p), s, d, start, "")
-	if err != nil || p != proxy.NetDev {
+	var labels []string
+	if registry && p != proxy.NetDev {
+		labels = []string{registryLabel + "=1"}
+	}
+	subnet, err := createNet(ctx, id.Network(), pools.Session(p, c), what, poolEnv(p), s, d, start, "", labels...)
+	if err != nil || !registry {
 		return subnet, err
 	}
 	if err := joinGoProxy(ctx, id.Network()); err != nil {
@@ -83,9 +95,9 @@ func createMCPNet(ctx context.Context, id SessionID, s repo.Slug, d Deadline, st
 }
 
 // createNet creates network name on the first slot of pool at or after start that overlaps no existing Docker network
-// (allocNet), joins the proxy to it (under alias, unless "") and returns its subnet.
-func createNet(ctx context.Context, name string, pool proxy.Pool, what, env string, s repo.Slug, d Deadline, start int, alias string) (netip.Prefix, error) {
-	subnet, err := allocNet(ctx, name, pool, what, env, s, d, start)
+// (allocNet, with labels), joins the proxy to it (under alias, unless "") and returns its subnet.
+func createNet(ctx context.Context, name string, pool proxy.Pool, what, env string, s repo.Slug, d Deadline, start int, alias string, labels ...string) (netip.Prefix, error) {
+	subnet, err := allocNet(ctx, name, pool, what, env, s, d, start, labels...)
 	if err != nil {
 		return netip.Prefix{}, err
 	}
@@ -113,7 +125,7 @@ func alreadyJoined(out []byte) bool { return bytes.Contains(out, []byte("already
 // network and returns its subnet; what and env name the pool's users and variable in the error for a full pool. A
 // concurrent session can still take the slot between the check and the create, so a failed create looks again from
 // the next slot.
-func allocNet(ctx context.Context, name string, pool proxy.Pool, what, env string, s repo.Slug, d Deadline, start int) (netip.Prefix, error) {
+func allocNet(ctx context.Context, name string, pool proxy.Pool, what, env string, s repo.Slug, d Deadline, start int, labels ...string) (netip.Prefix, error) {
 	if err := markReapable(); err != nil {
 		return netip.Prefix{}, err
 	}
@@ -129,7 +141,7 @@ func allocNet(ctx context.Context, name string, pool proxy.Pool, what, env strin
 			return netip.Prefix{}, sys.Errorf("no free /%d left in %s for %s; remove unused Docker networks or widen %s", proxy.SessionSubnetBits, pool, what, env)
 		}
 		subnet = pool.Slot(slot)
-		out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(networkCreateArgs(name, subnet, s, d)...))
+		out, err := sys.CombinedOutputCmd(ctx, dockercli.Docker(networkCreateArgs(name, subnet, s, d, labels...)...))
 		if err == nil {
 			lastErr = nil
 			break
@@ -169,15 +181,17 @@ type sessionNetwork struct {
 	Attached []string
 	Instance string         // emu.instance; "" when made by an emu older than the label
 	Subnets  []netip.Prefix // the network's address ranges: createNet gives it one /28
+	Registry bool           // it carries registryLabel
 }
 
-// netInspectFormat makes `docker network inspect` print "<name>\t<deadline>\t<attached container names>\t<instance>\t<subnets>"
-// per network, the names and the subnets space-separated.
-const netInspectFormat = `{{.Name}}	{{index .Labels "` + deadlineLabel + `"}}	{{range .Containers}}{{.Name}} {{end}}	{{index .Labels "` + instanceLabel + `"}}	{{range .IPAM.Config}}{{.Subnet}} {{end}}`
+// netInspectFormat makes `docker network inspect` print
+// "<name>\t<deadline>\t<attached container names>\t<instance>\t<subnets>\t<registryLabel>" per network, the names and the
+// subnets space-separated.
+const netInspectFormat = `{{.Name}}	{{index .Labels "` + deadlineLabel + `"}}	{{range .Containers}}{{.Name}} {{end}}	{{index .Labels "` + instanceLabel + `"}}	{{range .IPAM.Config}}{{.Subnet}} {{end}}	{{index .Labels "` + registryLabel + `"}}`
 
 func parseSessionNetwork(line string) (sessionNetwork, error) {
 	f := strings.Split(line, "\t")
-	if len(f) != 5 {
+	if len(f) != 6 {
 		return sessionNetwork{}, sys.Errorf("unexpected network line %q", line)
 	}
 	d, err := parseDeadline(f[1])
@@ -192,7 +206,7 @@ func parseSessionNetwork(line string) (sessionNetwork, error) {
 		}
 		subnets = append(subnets, p)
 	}
-	return sessionNetwork{Name: f[0], Deadline: d, Attached: strings.Fields(f[2]), Instance: f[3], Subnets: subnets}, nil
+	return sessionNetwork{Name: f[0], Deadline: d, Attached: strings.Fields(f[2]), Instance: f[3], Subnets: subnets, Registry: f[5] != ""}, nil
 }
 
 // netGrace is how long past its deadline a network may sit empty before it counts as abandoned.

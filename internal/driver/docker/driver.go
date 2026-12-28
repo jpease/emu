@@ -285,7 +285,7 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHost, s driver.Session) (rc int, gone bool, err error) {
 	o := s.Opts
 	sctx, span := sys.StartSpan(ctx, spanNetCreate)
-	subnet, err := createSessionNet(sctx, o.Net, p.class, p.id, s.Slug, p.deadline, h.pid)
+	subnet, err := createSessionNet(sctx, o.Net, o.HasRegistry(), p.class, p.id, s.Slug, p.deadline, h.pid)
 	span.End(err)
 	if err != nil {
 		return 0, true, err
@@ -316,7 +316,7 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 		defer func() { stop(driver.ToolExited(ctx)) }()
 	}
 	if err := sys.InSpan(ctx, spanNetCheck, func(ctx context.Context) error {
-		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, p.class)
+		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, o.HasRegistry(), p.class)
 	}); err != nil {
 		return 0, true, err
 	}

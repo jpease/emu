@@ -128,7 +128,7 @@ func VMComposeOverride(squid string) string {
 
 // VMComposeEnv is the proxy VM's compose variables (an --env-file): the default instance's object names (the guest
 // holds one stack), the rendered files in dir with their digest, every port at the default base, and the Go module
-// proxy's image (its guest tag), subnet (the pools', which squid.conf names), cache and user.
+// proxy's image (its guest tag), subnet (the pools', which squid.conf names), cache, user and refused pool.
 func VMComposeEnv(ps Pools, dir, digest, goproxyImage, cache, user string) string {
 	env := map[string]string{
 		objectPrefixEnv:   "emu-",
@@ -139,6 +139,7 @@ func VMComposeEnv(ps Pools, dir, digest, goproxyImage, cache, user string) strin
 		goProxySubnetEnv:  ps.GoProxy().String(),
 		goProxyCacheEnv:   cache,
 		goProxyUserEnv:    user,
+		goProxyRefuseEnv:  ps.LLM.String(),
 	}
 	for k, v := range portEnv(PortsAt(DefaultPortBase)) {
 		env[k] = strconv.Itoa(v)

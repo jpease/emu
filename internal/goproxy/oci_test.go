@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -405,6 +406,27 @@ func TestImageOff(t *testing.T) {
 	h := New(Config{Modules: mustURL(t, "http://modules.invalid"), CacheDir: t.TempDir(), Log: io.Discard}).Images()
 	if w := get(t, h, http.MethodGet, "/v2/library/a/manifests/latest"); w.Code != http.StatusNotFound {
 		t.Errorf("route off = %d, want 404", w.Code)
+	}
+}
+
+// A client in NoImages gets 403 from the image route, its root included, and the package registries still serve it.
+func TestImageRefusesItsNoImagesClients(t *testing.T) {
+	s := New(Config{Modules: mustURL(t, "http://modules.invalid"), SumDB: mustURL(t, "http://sum.invalid"),
+		NoImages: netip.MustParsePrefix("172.30.64.0/18"), Images: mustURL(t, "http://images.invalid"), CacheDir: t.TempDir(), Log: io.Discard})
+	code := func(h http.Handler, client, path string) int {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.RemoteAddr = client
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	for client, want := range map[string]int{"172.30.64.18:40000": 403, "[::ffff:172.30.64.18]:40000": 403, "172.30.128.18:40000": 200, "127.0.0.1:40000": 200} {
+		if got := code(s.Images(), client, "/v2/"); got != want {
+			t.Errorf("image route for %s = %d, want %d", client, got, want)
+		}
+	}
+	if got := code(s, "172.30.64.18:40000", "/sumdb/sum.golang.org/supported"); got != 200 {
+		t.Errorf("the module proxy for a client without images = %d", got)
 	}
 }
 

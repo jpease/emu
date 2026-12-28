@@ -156,6 +156,17 @@ key there or bypass the forwarder's filter. A session whose login lives in HOME 
 Use `--net llm` for repos exposed to untrusted content (issues, PRs, dependencies, web pages). It removes the registries
 and GitHub (see [Customising the allowlist](reference/allowlist.md)). `dev` stays the default.
 
+The policy key `llm_registry = true` gives a repo's `llm` sessions and tasks the read-only registry proxy, and no GitHub
+or web proxy. It opens a slow channel out:
+
+- The session chooses which package names and versions it asks for, and emu forwards each request to the upstream
+  registry. An injected agent can encode data in those names.
+- A Go module path starts with a host name. For a module it does not hold, the public Go proxy asks that host. So an
+  attacker's own server can receive what the path encodes.
+- Nothing limits how much a session sends this way. `docker logs emu-goproxy` lists each request on a Linux host.
+
+The key is off by default. `emu run` names the channel at every start of such a session.
+
 emu applies this advice to staged GitHub text. A public `issues_repo` staged outside `llm` gets a warning. It is refused
 for `--yolo` runs and schedules, unless:
 

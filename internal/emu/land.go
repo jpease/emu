@@ -28,10 +28,26 @@ var landConfirmer = platformConfirmer
 // task's holds; nil reads no task.
 type TaskLandables func(root repopkg.Path) (importer.Landables, error)
 
+// ImportAndLand is emu land --import, and the yes at the end of a session: emu import of the repo's own workspace, then
+// Land with the diff of each branch of the series shown before the window. It overrides nothing: a blocked import, a
+// branch verify flagged and whatever Land refuses end it. imported is called once the import succeeded.
+func ImportAndLand(c *config.Config, o importer.LandOptions, tasks TaskLandables, imported func(root repopkg.Path)) error {
+	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
+	if err != nil {
+		return err
+	}
+	if err := Import(c, importer.ImportOptions{RepoArg: o.RepoArg}); err != nil {
+		return err
+	}
+	imported(root)
+	return Land(c, o, tasks)
+}
+
 // Land is emu land: one reviewed commit of the repo's own workspace or of one of its tasks, or an ordered series of
 // them, into the checked-out branch after one confirmation by the owner; with no --branch the series of everything
 // ready to land (planLandable), the tasks' branches read by tasks; with --new-branch into a branch made for it
-// (importer.SwitchNewBranch); with --push one such commit pushed to the remote the repo's policy names (landPush); or
+// (importer.SwitchNewBranch); with --import, whose import ImportAndLand ran, that series once its diffs were shown
+// (showDiffs); with --push one such commit pushed to the remote the repo's policy names (landPush); or
 // with --abort the undoing of a landing that was killed. An interrupted landing is dealt with first
 // (importer.ResumeLand). The git directory's import lock is held while anything is checked or written, not while the
 // confirmation waits for the owner; everything the confirmation showed is checked again under it, for each commit as
@@ -216,18 +232,48 @@ func planLand(c *config.Config, root repopkg.Path, parent repopkg.Slug, o import
 			return importer.LandPlan{}, nil, err
 		}
 	}
+	if o.Import {
+		if err := showDiffs(c, root, &plan); err != nil {
+			return importer.LandPlan{}, nil, err
+		}
+	}
 	if len(plan.Steps) > 1 {
 		importer.VerifyCombined(&plan, parent, combinedVerification(c, p, root, parent))
 	}
 	return plan, left, nil
 }
 
+// showDiffs runs emu review --branch on each step of plan, in order, and has the confirmation say which of them that
+// recorded as read. A review that fails ends the landing.
+func showDiffs(c *config.Config, root repopkg.Path, plan *importer.LandPlan) error {
+	for _, s := range plan.Steps {
+		b, err := repopkg.ParseBranchName(s.Target.Branch)
+		if err != nil {
+			return err
+		}
+		ro := importer.ReviewOptions{RepoArg: root.String(), Branch: &b}
+		if s.Target.Task != "" {
+			n, err := repopkg.ParseTaskName(s.Target.Task)
+			if err != nil {
+				return err
+			}
+			ro.Task = &n
+		}
+		if err := Review(c, ro); err != nil {
+			return err
+		}
+	}
+	plan.ReadReviewed(func(s repopkg.Slug) string { return workspace.ReviewedRecordPath(c, s) })
+	return nil
+}
+
 // planLandable plans emu land with no --branch (#215, D-535): once the checked-out branch is known not to be behind
 // its upstream (importer.CheckUpstream), every branch of the repo's own workspace and of its tasks (tasks) that it may
 // land, in the order they land (importer.OrderLand), worked out as one series that leaves out what is already in the
 // checked-out branch, conflicts or changes nothing (importer.PrepareLandable). Left is every branch left out, with
-// why. A quarantined repo refuses; a quarantined task workspace's branches are left out. Only refs and emu's records
-// choose: the branch states, the task records and the quarantine.
+// why. A quarantined repo refuses; a quarantined task workspace's branches are left out. With --import a flagged branch
+// of the repo's own workspace refuses too (importer.RefuseFlagged). Only refs and emu's records choose: the branch
+// states, the task records and the quarantine.
 func planLandable(c *config.Config, p *policy.Policy, root repopkg.Path, parent repopkg.Slug, o importer.LandOptions, tasks TaskLandables) (
 	importer.LandPlan, []importer.LeftOutDoc, error) {
 	if err := refuseQuarantinedLand(c, importer.LandTarget{Root: root.String(), Parent: parent, Slug: parent}); err != nil {
@@ -239,6 +285,11 @@ func planLandable(c *config.Config, p *policy.Policy, root repopkg.Path, parent 
 	own, err := importer.BranchStates(root.String(), parent, nil, verificationOf(c, p, root.String(), parent))
 	if err != nil {
 		return importer.LandPlan{}, nil, err
+	}
+	if o.Import {
+		if err := importer.RefuseFlagged(own, o.RepoArg); err != nil {
+			return importer.LandPlan{}, nil, err
+		}
 	}
 	var l importer.Landables
 	for _, s := range own {

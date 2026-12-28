@@ -44,20 +44,49 @@ func SessionEnv(o *RunOptions, route, cpus string, memBytes int64) []string {
 	return append(env, o.Tool.SandboxEnv()...)
 }
 
+// HasRegistry reports whether o's session reaches emu's registry proxy: on dev, and on llm with the repo's policy
+// llm_registry (D-641).
+func (o *RunOptions) HasRegistry() bool { return o.Net == proxy.NetDev || o.LLMRegistry }
+
+// RegistryBanner is the start banner's line for a session of profile n: the channel policy llm_registry (llmRegistry)
+// opens on llm; "" for any other session.
+func RegistryBanner(n proxy.NetProfile, llmRegistry bool) string {
+	if n != proxy.NetLLM || !llmRegistry {
+		return ""
+	}
+	return "\n  package registries through emu's proxy (llm_registry): the names and versions it asks for leave the session"
+}
+
 // RegistryEnv is a dev session's package-manager settings, pointing each at emu's proxy at url (the Go module proxy,
 // which also serves npm, PyPI and crates.io read-only): GOPROXY (then direct, which reaches GitHub through
 // the dev listener for a module the public proxy lacks), npm's, pnpm's (npm_config_registry for pnpm 10 and earlier, pnpm_config_registry for 11), yarn's and bun's registry, and pip's and uv's
-// index. A variable the repo's policy env sets wins, so `GOPROXY = "direct"` keeps working; an llm session gets none,
-// as it cannot reach the proxy. GOSUMDB stays the default, sum.golang.org, which the go command then asks through the
-// proxy (no session reaches it directly). Cargo takes its source replacement from a config file, not a variable
+// index. A variable the repo's policy env sets wins, so `GOPROXY = "direct"` keeps working. An llm session gets none,
+// as it cannot reach the proxy, or with llm_registry the settings of a run with no web proxy (offlineRegistryEnv).
+// GOSUMDB stays the default, sum.golang.org, which the go command then asks through the proxy (no session reaches it
+// directly). Cargo takes its source replacement from a config file, not a variable
 // (image/cargo-config.toml). uv has no mirror setting and writes the proxy's URLs into uv.lock, so git gets the
 // attributes file RegistryAttributes and its emu-registry clean filter (GitConfigEnv), which maps them back to PyPI's
 // on `git add`.
 func RegistryEnv(o *RunOptions, url string) []string {
-	if o.Net != proxy.NetDev {
-		return nil
+	switch {
+	case o.Net == proxy.NetDev:
+		return unlessPolicyEnv(o, registryVars(url))
+	case o.HasRegistry():
+		return offlineRegistryEnv(o, url)
 	}
-	return unlessPolicyEnv(o, registryVars(url))
+	return nil
+}
+
+// offlineRegistryEnv is a verify run's settings (VerifyRegistryEnv) for a run that has the registry proxy at url and no
+// other way to a package: GOPROXY goes without direct, which is git over the web proxy.
+func offlineRegistryEnv(o *RunOptions, url string) []string {
+	env := VerifyRegistryEnv(PolicyEnv(o.Env), url)
+	for i, kv := range env {
+		if strings.HasPrefix(kv, "GOPROXY=") {
+			env[i] = strings.TrimSuffix(kv, ",direct")
+		}
+	}
+	return env
 }
 
 // VerifyRegistryEnv is a verify run's package-manager settings for emu's proxy at url (D-181): a dev session's
@@ -76,31 +105,25 @@ func VerifyRegistryEnv(policyEnv []string, url string) []string {
 
 // SessionVerifyEnv is how the session's emu-verify changes the environment of the policy command (D-145), as the lines
 // of wsscript.VerifyEnvFile: NAME=value sets a variable and NAME unsets it. The command gets the import run's registry
-// settings for emu's proxy at url (VerifyRegistryEnv), on either profile. GOPROXY goes without direct, which reaches
-// GitHub in a session. Without verify_allow the import run has no web proxy, so the session's variables for it go. A
+// settings for emu's proxy at url, on either profile, and GOPROXY without direct, which reaches GitHub in a session
+// (offlineRegistryEnv). Without verify_allow the import run has no web proxy, so the session's variables for it go. A
 // process can set them again: this is advice, and the session's network is unchanged.
 func SessionVerifyEnv(o *RunOptions, url string) []string {
 	var out []string
 	if len(o.VerifyAllow) == 0 {
 		out = slices.Clone(webProxyEnv)
 	}
-	for _, kv := range VerifyRegistryEnv(PolicyEnv(o.Env), url) {
-		if strings.HasPrefix(kv, "GOPROXY=") {
-			kv = strings.TrimSuffix(kv, ",direct")
-		}
-		out = append(out, kv)
-	}
-	return out
+	return append(out, offlineRegistryEnv(o, url)...)
 }
 
 // GitConfigEnv is the session's git settings as GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n, which git
-// applies after every config file, so an edit to the repo's .git/config does not replace them: on dev the uv.lock
-// attributes file and clean filter for the proxy at url (D-118), then core.hooksPath at hooks, the route's read-only
-// directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133). As with RegistryEnv, a
-// variable the repo's policy env sets wins. None when neither applies.
+// applies after every config file, so an edit to the repo's .git/config does not replace them: with the registry proxy
+// (HasRegistry) the uv.lock attributes file and clean filter for it at url (D-118), then core.hooksPath at hooks, the
+// route's read-only directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133). As
+// with RegistryEnv, a variable the repo's policy env sets wins. None when neither applies.
 func GitConfigEnv(o *RunOptions, url, hooks string) []string {
 	var kv [][2]string
-	if o.Net == proxy.NetDev {
+	if o.HasRegistry() {
 		kv = append(kv, [2]string{"core.attributesFile", RegistryAttributes}, [2]string{"filter.emu-registry.clean", registryCleanFilter(url)})
 	}
 	if hasCommitHooks(o) {
@@ -127,8 +150,8 @@ func unlessPolicyEnv(o *RunOptions, env []string) []string {
 	})
 }
 
-// RegistryAttributes is the dev session's git attributes file, image/registry.gitattributes, at the same path in the
-// image and the macOS golden: uv.lock goes through the emu-registry filter.
+// RegistryAttributes is the git attributes file of a session with the registry proxy, image/registry.gitattributes, at
+// the same path in the image and the macOS golden: uv.lock goes through the emu-registry filter.
 const RegistryAttributes = "/etc/emu-registry.gitattributes"
 
 // registryCleanFilter is a sed command that turns the proxy at url's PyPI URLs in a uv.lock back into PyPI's: the
@@ -156,8 +179,8 @@ func registryVars(url string) []string {
 	}
 }
 
-// RegistryVar reports whether name is one of RegistryEnv's or GitConfigEnv's variables, which a repo's policy env
-// replaces.
+// RegistryVar reports whether name is one of a dev session's RegistryEnv or GitConfigEnv variables, which a repo's
+// policy env replaces.
 func RegistryVar(name string) bool {
 	all := append(registryVars("http://x"), GitConfigEnv(&RunOptions{Net: proxy.NetDev, CommitHook: "x"}, "http://x", "/x")...)
 	return slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })

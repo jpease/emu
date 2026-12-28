@@ -21,7 +21,8 @@ A task starts only when the owner's policy names the tool it runs, and its worke
    credential of its own: `emu login add TOOL`, or a key in the env file. To let a caller pick a tool or model, list them in [`task_tools`](delegated-tasks.md#tool-and-model). The lead agent cannot read the policy file,
    so `task_start`'s description ends with the repo's list, read each time the lead asks for its tools, and `task_info`
    returns it with the rest of this checklist's settings.
-3. **Network.** Set `task_net = "dev"` when the worker must fetch dependencies or reach GitHub (see the table below).
+3. **Network.** Set `task_net = "dev"` when the worker must reach GitHub, and `llm_registry = true` when it must only
+   fetch dependencies from a registry (see the table below).
    The repo's `net` key does not apply to tasks. The default `llm` leaves the model API and the `allow_llm` hosts.
 4. **Caps.** A task runs under the repo's [caps](delegated-tasks.md#what-a-session-runs). Size `mem` for the test run: a
    task the memory cap stopped ends with `end_reason` `oom`. The global [`machine_cap`](delegated-tasks.md#machine-cap)
@@ -53,6 +54,10 @@ What a worker gets per ecosystem (the session HOME starts empty, so nothing is c
 | Swift (macOS VM route) | no registry | GitHub for SwiftPM, and the CocoaPods CDN |
 | git | no GitHub | GitHub (`github.com`, `codeload.github.com`, `raw.githubusercontent.com` and the like) |
 | other hosts | `allow_llm`, global and the repo's | `allow_llm` and `allow_dev`, global and the repo's |
+
+With `llm_registry = true` in the repo's table, an `llm` worker gets the registries of the first five rows through emu's
+registry proxy, and no git dependency. This opens a slow channel out
+([Registries for llm sessions](allowlist.md#registries-for-llm-sessions)).
 
 A Go repo's policy, with `/abs/path/to/app` the repo's path:
 

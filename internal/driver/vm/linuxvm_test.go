@@ -98,7 +98,7 @@ func TestLinuxLayoutCommands(t *testing.T) {
 	l := &linuxLayout
 	cmds := []string{l.installScript(), l.mcpFileScript(), l.siblingsScript(), l.selfCheck(), l.filterProbe(),
 		l.homeTarCommand(nil), l.repoTarCommand(), l.toolCommand([]string{"bash"}), l.envAndCleanCommand(), l.homeSeedCommand(),
-		l.selfCheckCommand(proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)), l.verifyScript(),
+		l.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false)), l.verifyScript(),
 		l.containerToolCommand(containerRun{image: "sha256:x", shm: 1 << 30}, []string{"bash"})}
 	for _, c := range cmds {
 		for _, bad := range []string{"/Users", "/private/var", "wheel", "/usr/sbin/chown", "stat -f", "nc -z -G", "^$d"} {

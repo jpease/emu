@@ -21,6 +21,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -76,6 +77,7 @@ type Config struct {
 	ImageToken     *url.URL          // its anonymous token service: https://auth.docker.io/token
 	ImageService   string            // the service a token is asked for: registry.docker.io
 	ImageRedirects []string          // the origins Images may redirect a blob download to
+	NoImages       netip.Prefix      // clients Images() refuses: the sessions that get the package registries alone
 	Transport      http.RoundTripper // nil: http.DefaultTransport
 	CacheDir       string
 	CacheCap       int64

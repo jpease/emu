@@ -166,7 +166,8 @@ prunes it to 9 GiB, and `emu gc --delete` prunes it to 10 GiB. An `.info` for a 
 
 Private modules (`GOPRIVATE`, `GONOPROXY`) never reach it, as the go command fetches them directly. A module the public
 proxy lacks falls back to `direct` too. Either way that is git over the dev listener, so GitHub only. `GOPROXY=direct`
-in a session works the same way. An `llm` session gets no `GOPROXY` and cannot reach the container.
+in a session works the same way. An `llm` session gets no `GOPROXY` and cannot reach the container, unless its repo sets
+[`llm_registry`](#registries-for-llm-sessions).
 
 ## npm, PyPI and crates.io
 
@@ -197,7 +198,7 @@ Index documents pass through uncached, with their package URLs rewritten to the 
 proxy's cache (`$EMU_STATE/gomod`, the same 10 GiB bound), with names escaped so case never collides. Search, audit,
 login, publish, yank and the PyPI root index are not served.
 
-**Hex and rustup, for verify only.** The proxy also serves, GET and HEAD only:
+**Hex and rustup.** The proxy also serves, GET and HEAD only:
 
 - Hex's repository at `/hex/`, as `HEX_MIRROR` expects: `/hex/names`, `/hex/versions` and `/hex/packages/NAME` pass
   through uncached, and `/hex/tarballs/NAME-VERSION.tar` is cached. Organizations' repositories, Hex installs and the
@@ -207,14 +208,16 @@ login, publish, yank and the PyPI root index are not served.
   is cached.
 
 It fetches them from `repo.hex.pm` and `static.rust-lang.org` (both on `allow-goproxy.txt`) and passes the bytes
-unchanged, so Hex still checks the registry's signature and each tarball's checksum, and rustup its hashes. Only a
-verify run and the command of a session's `emu-verify` get `HEX_MIRROR` and `RUSTUP_DIST_SERVER` (see
-[Verifying imported branches](verify.md#verifying-imported-branches)). A `dev` session reaches `repo.hex.pm` and
-`static.rust-lang.org` directly through the dev listener: `HEX_MIRROR` would also send `mix local.hex` and private Hex
+unchanged, so Hex still checks the registry's signature and each tarball's checksum, and rustup its hashes. A verify
+run, the command of a session's `emu-verify` (see
+[Verifying imported branches](verify.md#verifying-imported-branches)) and an `llm` session with
+[`llm_registry`](#registries-for-llm-sessions) get `HEX_MIRROR` and `RUSTUP_DIST_SERVER`. A `dev` session reaches
+`repo.hex.pm` and `static.rust-lang.org` directly through the dev listener: `HEX_MIRROR` would also send `mix local.hex` and private Hex
 organizations to the proxy, which serves neither.
 
 **Lockfiles.** npm's `package-lock.json` keeps `registry.npmjs.org` URLs, and pnpm's lockfile and Cargo.lock name no
-proxy. uv has no mirror setting, so it rewrites `uv.lock` to the proxy's URLs. A dev session's git therefore sets
+proxy. uv has no mirror setting, so it rewrites `uv.lock` to the proxy's URLs. The git of a session with the registry
+proxy therefore sets
 `core.attributesFile=/etc/emu-registry.gitattributes` (via `GIT_CONFIG_COUNT`/`KEY`/`VALUE`) with a clean filter that
 maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while the work tree holds the proxy's, and
 `git status` may list `uv.lock` as modified until it is added. `emu import`'s secret scan has the rule
@@ -234,6 +237,30 @@ maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while th
 - Index documents stream through the rewrite instead of being held in memory.
 - A download counts against the 10 GiB cache cap while it is still a temporary file. A download that would pass the
   cap is refused with 502, and its temporary file is removed.
+
+## Registries for llm sessions
+
+`llm_registry = true` in a `[repo]` table lets that repo's `llm` sessions and tasks reach the registry proxy. It is off
+by default and has no global form.
+
+```toml
+[repo."/Users/me/src/app"]
+llm_registry = true
+```
+
+- **What it gives.** Go modules, npm, PyPI, crates.io, Hex and rustup, read-only, with the settings of the two sections
+  above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to. `mix local.hex` and Hex
+  organizations fail.
+- **What stays closed.** GitHub, every registry's own host and the hosts on `allow-dev.txt` are refused as before.
+  Dependencies fetched by git fail. The [image route](#container-images) refuses these sessions.
+- **The channel it opens.** The session chooses the package names and versions it asks for, and the requests reach the
+  upstream registries. An injected agent can encode data in them. A Go module path also names a host, and the public Go
+  proxy asks that host for a module it does not hold
+  ([What the allowlist does not stop](../security.md#what-the-allowlist-does-not-stop)).
+- **What tells you.** The start banner has a line about it. The start self-check expects the proxy to answer and
+  `github.com` to be refused.
+- **Trackers.** The public-tracker rule still counts such a session as `llm`
+  ([Tracker](github-outbox.md#the-tracker-and-the-hosts-gh)).
 
 ## Container images
 

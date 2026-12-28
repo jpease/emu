@@ -1,10 +1,10 @@
 package vm
 
-// A dev VM session reaches emu's Go module and registry proxy (#237, #243), the emu-goproxy container in the proxy VM,
-// through its tunnel: the tunnel forwards the guest's guestGoProxy to the relay's socket for its port (-R, D-511), and
-// the session's GOPROXY and registry settings point at it (driver.RegistryEnv). Golden provisioning's
-// tunnel forwards it too, for the npm and pip installs (provisionRegistry). An llm session's tunnel has no such
-// forward.
+// A dev VM session, and an llm one with the repo's policy llm_registry, reaches emu's Go module and registry proxy
+// (#237, #243), the emu-goproxy container in the proxy VM, through its tunnel: the tunnel forwards the guest's
+// guestGoProxy to the relay's socket for its port (-R, D-511), and the session's GOPROXY and registry settings point at
+// it (driver.RegistryEnv). Golden provisioning's tunnel forwards it too, for the npm and pip installs
+// (provisionRegistry). Any other llm session's tunnel has no such forward.
 
 // guestGoProxy is the guest's end of the forward to the Go module proxy.
 const guestGoProxy = "127.0.0.1:3131"

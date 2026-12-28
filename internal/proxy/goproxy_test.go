@@ -89,6 +89,7 @@ func TestGoProxySubnet(t *testing.T) {
 		"HTTPS_PROXY: http://emu-proxy-goproxy:" + strconv.Itoa(SquidPortGoProxy),
 		`"127.0.0.1:${` + ProxyPortGoProxyEnv + ":-" + strconv.Itoa(PortsAt(DefaultPortBase).GoProxy()) + "}:" + strconv.Itoa(goproxy.Port) + `"`,
 		"${" + GoProxyImageEnv + ":-", "${" + goProxyCacheEnv + ":-", "${" + goProxyUserEnv + ":-",
+		goProxyRefuseEnv + ": ${" + goProxyRefuseEnv + ":-" + ps.LLM.String() + "}",
 		"container_name: ${" + objectPrefixEnv + ":-emu-}goproxy", "\n  " + goProxyService + ":\n", "pull_policy: never",
 	} {
 		if !strings.Contains(string(compose), want) {
@@ -153,13 +154,13 @@ func TestUpRuns(t *testing.T) {
 	}
 }
 
-// The self-check expects the Go module proxy to answer on dev and nothing to answer on llm.
+// The self-check expects the Go module proxy to answer a session that reaches it and nothing to answer any other.
 func TestGoProxyCheck(t *testing.T) {
-	if got := GoProxyCheck(NetDev, "http://g:1"); got != "http://g:1/sumdb/sum.golang.org/supported=200" {
-		t.Errorf("dev: %s", got)
+	if got := GoProxyCheck(true, "http://g:1"); got != "http://g:1/sumdb/sum.golang.org/supported=200" {
+		t.Errorf("with the registry proxy: %s", got)
 	}
-	if got := GoProxyCheck(NetLLM, "http://g:1"); got != "http://g:1/sumdb/sum.golang.org/supported=000" {
-		t.Errorf("llm: %s", got)
+	if got := GoProxyCheck(false, "http://g:1"); got != "http://g:1/sumdb/sum.golang.org/supported=000" {
+		t.Errorf("without it: %s", got)
 	}
 }
 

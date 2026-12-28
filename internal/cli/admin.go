@@ -31,6 +31,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   review [--json] [--task NAME] [--branch NAME] [repo]   list imported branches (a task's with --task), or show one's commits and diff without running repo code
   land [--json] --branch NAME [--task NAME] [--apply] [repo]   merge (or with --apply stage) one imported commit into the checked-out branch after
                    your confirmation in emu's own window (Touch ID or login password); land --abort [repo] undoes an interrupted one
+  land --import [--new-branch] [repo]   import, print each ready branch's diff, then land them behind one confirmation
   sync [--branch NAME] [repo]   fetch the host's branch into refs/host/ in the repo's workspace (refused while a session is live)
   verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (registry proxy only), against HEAD or an imported branch; exits 1 when its result flags the commit
   verify --suggest [repo]   print the policy lines for a verify command, from the check or test recipe of the repo's justfile; runs and writes nothing

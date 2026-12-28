@@ -102,6 +102,8 @@ type RunOptions struct {
 	BuildOutput     []string      // the repo's policy build_output patterns
 	Image           imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
 	IssuesRepo      ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
+	// LLMRegistry is the repo's policy llm_registry: its llm sessions reach emu's registry proxy (HasRegistry).
+	LLMRegistry bool
 	// AllowPublicTracker is the repo's policy allow_public_tracker; GHHost the global gh_host ("" is github.com).
 	AllowPublicTracker bool
 	GHHost             string

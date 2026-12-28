@@ -11,7 +11,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// afterSession is what emu run does once the session ended and its import question was answered: it points at the
+// afterSession is what emu run does once the session ended and its landing question was answered: it points at the
 // drafts the session left in the outbox, and offers to start emu outbox --file on them. err is emu.Run's result, and
 // only a session that started (its exit status is the tool's) leaves drafts to offer.
 func afterSession(c *config.Config, repoArg string, err error, con sys.Console) {

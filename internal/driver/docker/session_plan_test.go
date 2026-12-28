@@ -183,6 +183,13 @@ func TestContainerRegistryEnv(t *testing.T) {
 	if llm := args(driver.RunOptions{Net: proxy.NetLLM}); strings.Contains(llm, "GOPROXY") || strings.Contains(llm, "emu-goproxy") {
 		t.Errorf("llm args name the Go module proxy: %s", llm)
 	}
+	keyed := args(driver.RunOptions{Net: proxy.NetLLM, LLMRegistry: true})
+	for _, want := range []string{" GOPROXY=http://emu-goproxy:3150 ", ",emu-goproxy ", " npm_config_registry=http://emu-goproxy:3150/npm/ ",
+		" HTTPS_PROXY=http://emu-proxy:3128 "} {
+		if !strings.Contains(keyed, want) {
+			t.Errorf("llm args with llm_registry lack %q: %s", want, keyed)
+		}
+	}
 	own := args(driver.RunOptions{Net: proxy.NetDev, Env: map[string]string{"GOPROXY": "direct"}})
 	if strings.Count(own, "GOPROXY=") != 1 || !strings.Contains(own, " GOPROXY=direct ") {
 		t.Errorf("policy GOPROXY: %s", own)

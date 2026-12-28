@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -45,18 +46,19 @@ func TestParseSessionNetwork(t *testing.T) {
 		want sessionNetwork
 		ok   bool
 	}{
-		{"n-net\t1700000000\t\t\t", sessionNetwork{Name: "n-net", Deadline: 1700000000}, true},
-		{"n-net\t1700000000\t\tabc\t", sessionNetwork{Name: "n-net", Deadline: 1700000000, Instance: "abc"}, true},
-		{"n-net\t1700000000\temu-proxy n \t\t", sessionNetwork{Name: "n-net", Deadline: 1700000000, Attached: []string{"emu-proxy", "n"}}, true},
-		{"n-net\t1700000000\t\t\t172.30.128.16/28 ", sessionNetwork{Name: "n-net", Deadline: 1700000000, Subnets: []netip.Prefix{netip.MustParsePrefix("172.30.128.16/28")}}, true},
-		{"n-net\t\t\t\t", sessionNetwork{}, false},
-		{"n-net\tsoon\t\t\t", sessionNetwork{}, false},
+		{"n-net\t1700000000\t\t\t\t", sessionNetwork{Name: "n-net", Deadline: 1700000000}, true},
+		{"n-net\t1700000000\t\t\t\t1", sessionNetwork{Name: "n-net", Deadline: 1700000000, Registry: true}, true},
+		{"n-net\t1700000000\t\tabc\t\t", sessionNetwork{Name: "n-net", Deadline: 1700000000, Instance: "abc"}, true},
+		{"n-net\t1700000000\temu-proxy n \t\t\t", sessionNetwork{Name: "n-net", Deadline: 1700000000, Attached: []string{"emu-proxy", "n"}}, true},
+		{"n-net\t1700000000\t\t\t172.30.128.16/28 \t", sessionNetwork{Name: "n-net", Deadline: 1700000000, Subnets: []netip.Prefix{netip.MustParsePrefix("172.30.128.16/28")}}, true},
+		{"n-net\t\t\t\t\t", sessionNetwork{}, false},
+		{"n-net\tsoon\t\t\t\t", sessionNetwork{}, false},
 		{"n-net\t1700000000\t\t", sessionNetwork{}, false},
-		{"n-net\t1700000000\t\t\tnot-a-subnet", sessionNetwork{}, false},
+		{"n-net\t1700000000\t\t\tnot-a-subnet\t", sessionNetwork{}, false},
 	}
 	for _, tc := range tests {
 		got, err := parseSessionNetwork(tc.line)
-		if (err == nil) != tc.ok || tc.ok && (got.Name != tc.want.Name || got.Deadline != tc.want.Deadline || got.Instance != tc.want.Instance || len(got.Attached) != len(tc.want.Attached) || !slices.Equal(got.Subnets, tc.want.Subnets)) {
+		if (err == nil) != tc.ok || tc.ok && (got.Name != tc.want.Name || got.Deadline != tc.want.Deadline || got.Instance != tc.want.Instance || got.Registry != tc.want.Registry || len(got.Attached) != len(tc.want.Attached) || !slices.Equal(got.Subnets, tc.want.Subnets)) {
 			t.Errorf("parseSessionNetwork(%q) = %+v, %v", tc.line, got, err)
 		}
 	}
@@ -155,11 +157,33 @@ func TestCountLiveIgnoresAbandonedNetworks(t *testing.T) {
 	}
 }
 
-// createSessionNetInFakeDocker creates a session network of profile p in the fake docker's child process.
-func createSessionNetInFakeDocker(p proxy.NetProfile) error {
+// createSessionNetInFakeDocker creates a session network of profile p in the fake docker's child process, with the
+// registry proxy on dev or when registry is set.
+func createSessionNetInFakeDocker(p proxy.NetProfile, registry bool) error {
 	id := SessionID{s: "emu-shell-r-1a2b3c-7"}
-	_, err := createSessionNet(context.Background(), p, proxy.Class{Tool: tool.ToolShell}, id, repo.SlugFor("/r"), 1, 7)
+	_, err := createSessionNet(context.Background(), p, registry || p == proxy.NetDev, proxy.Class{Tool: tool.ToolShell}, id, repo.SlugFor("/r"), 1, 7)
 	return err
+}
+
+// Of the llm sessions' networks only one with llm_registry is joined by the Go module proxy, and it carries the label
+// that has a recreated proxy joined to it again.
+func TestLLMSessionNetRegistry(t *testing.T) {
+	for _, registry := range []bool{false, true} {
+		t.Run(strconv.FormatBool(registry), func(t *testing.T) {
+			dir, child := inFakeDocker(t, "[ \"$1\" != network ] || echo \"$*\" >> \"$dir/calls\"\nexit 0\n")
+			if !child {
+				return
+			}
+			if err := createSessionNetInFakeDocker(proxy.NetLLM, registry); err != nil {
+				t.Fatal(err)
+			}
+			calls := fakeCalls(t, dir)
+			joined := strings.Contains(calls, "network connect") && strings.Contains(calls, " "+proxy.GoProxyContainer()+"\n")
+			if joined != registry || strings.Contains(calls, "--label "+registryLabel+"=1") != registry {
+				t.Errorf("registry %v:\n%s", registry, calls)
+			}
+		})
+	}
 }
 
 func fakeCalls(t *testing.T, dir string) string {
@@ -180,7 +204,7 @@ esac
 	if !child {
 		return
 	}
-	if err := createSessionNetInFakeDocker(proxy.NetLLM); err != nil {
+	if err := createSessionNetInFakeDocker(proxy.NetLLM, false); err != nil {
 		t.Error(err)
 	}
 }
@@ -193,7 +217,7 @@ esac
 	if !child {
 		return
 	}
-	if err := createSessionNetInFakeDocker(proxy.NetDev); err != nil {
+	if err := createSessionNetInFakeDocker(proxy.NetDev, false); err != nil {
 		t.Error(err)
 	}
 	if calls := fakeCalls(t, dir); strings.Contains(calls, "network rm") {
@@ -211,7 +235,7 @@ esac
 	if !child {
 		return
 	}
-	if err := createSessionNetInFakeDocker(proxy.NetLLM); err == nil || !strings.Contains(err.Error(), "docker network inspect") {
+	if err := createSessionNetInFakeDocker(proxy.NetLLM, false); err == nil || !strings.Contains(err.Error(), "docker network inspect") {
 		t.Errorf("err = %v, want the failed inspect", err)
 	}
 	calls := fakeCalls(t, dir)
@@ -228,7 +252,7 @@ esac
 	if !child {
 		return
 	}
-	if err := createSessionNetInFakeDocker(proxy.NetLLM); err == nil || !strings.Contains(err.Error(), "No such container") {
+	if err := createSessionNetInFakeDocker(proxy.NetLLM, false); err == nil || !strings.Contains(err.Error(), "No such container") {
 		t.Errorf("err = %v, want the failed join", err)
 	}
 	if calls := fakeCalls(t, dir); !strings.Contains(calls, "network rm") {

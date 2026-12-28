@@ -55,15 +55,18 @@ type taskDoctor struct {
 }
 
 // langReach says, for each language a repo's tracked files show, what a task's worker on the dev profile gets to
-// fetch its dependencies (docs/reference/allowlist.md, "Go modules" and "npm, PyPI and crates.io"). On llm it gets none
-// of it.
-var langReach = map[repo.Lang]struct{ name, dev string }{
-	repo.LangGo:     {"go modules", "GOPROXY is emu's module proxy"},
-	repo.LangNode:   {"npm packages", "npm, pnpm, yarn and bun use emu's registry proxy"},
-	repo.LangPython: {"python packages", "pip and uv use emu's registry proxy (PIP_INDEX_URL, UV_DEFAULT_INDEX)"},
-	repo.LangRust:   {"rust crates", "cargo uses emu's registry proxy; rustup reaches static.rust-lang.org"},
-	repo.LangElixir: {"hex packages", "mix reaches hex.pm and repo.hex.pm"},
-	repo.LangSwift:  {"swift packages", "SwiftPM reaches GitHub, and CocoaPods its CDN on the macOS VM route"},
+// fetch its dependencies (docs/reference/allowlist.md, "Go modules" and "npm, PyPI and crates.io"), and on the llm
+// profile with the repo's llm_registry ("": nothing). On llm without the key it gets none of it.
+var langReach = map[repo.Lang]struct{ name, dev, llm string }{
+	repo.LangGo: {"go modules", "GOPROXY is emu's module proxy", "GOPROXY is emu's module proxy, with no fallback to GitHub"},
+	repo.LangNode: {"npm packages", "npm, pnpm, yarn and bun use emu's registry proxy",
+		"npm, pnpm, yarn and bun use emu's registry proxy; git dependencies fail"},
+	repo.LangPython: {"python packages", "pip and uv use emu's registry proxy (PIP_INDEX_URL, UV_DEFAULT_INDEX)",
+		"pip and uv use emu's registry proxy (PIP_INDEX_URL, UV_DEFAULT_INDEX)"},
+	repo.LangRust: {"rust crates", "cargo uses emu's registry proxy; rustup reaches static.rust-lang.org",
+		"cargo and rustup use emu's registry proxy"},
+	repo.LangElixir: {"hex packages", "mix reaches hex.pm and repo.hex.pm", "mix uses emu's registry proxy (HEX_MIRROR)"},
+	repo.LangSwift:  {"swift packages", "SwiftPM reaches GitHub, and CocoaPods its CDN on the macOS VM route", ""},
 }
 
 // taskChecks are the checks of `emu doctor --task`: whether a task of the repo can start, what its worker reaches for
@@ -83,12 +86,16 @@ func taskChecks(t taskDoctor) []doctorCheck {
 	if e, ok := effectiveOf(t.policy.TaskSettings(t.root), "task_net"); ok {
 		netSrc = string(e.Source)
 	}
-	if net == proxy.NetDev {
-		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net dev (%s): model API, GitHub, registry proxy, allow_dev hosts", netSrc), ""))
-	} else {
-		out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net llm (%s): the model API and allow_llm hosts only", netSrc), ""))
+	_, llmRegistry := effectiveOf(t.settings, "llm_registry")
+	reach := "the model API and allow_llm hosts only"
+	switch {
+	case net == proxy.NetDev:
+		reach = "model API, GitHub, registry proxy, allow_dev hosts"
+	case llmRegistry:
+		reach = "the model API, allow_llm hosts and, with llm_registry, the registry proxy"
 	}
-	out = append(out, langChecks(t, net, table)...)
+	out = append(out, check("worker network", checkOK, fmt.Sprintf("task_net %s (%s): %s", net, netSrc, reach), ""))
+	out = append(out, langChecks(t, net, llmRegistry, table)...)
 
 	out = append(out, issuesRepoCheck(t, table))
 	out = append(out, loginChecks(t)...)
@@ -120,8 +127,9 @@ func taskChecks(t taskDoctor) []doctorCheck {
 	return append(out, proxyCheck(t.proxy))
 }
 
-// langChecks reports, for each language the repo uses, whether a task's worker on net can fetch its dependencies.
-func langChecks(t taskDoctor, net proxy.NetProfile, table string) []doctorCheck {
+// langChecks reports, for each language the repo uses, whether a task's worker on net can fetch its dependencies;
+// llmRegistry is the repo's llm_registry.
+func langChecks(t taskDoctor, net proxy.NetProfile, llmRegistry bool, table string) []doctorCheck {
 	var out []doctorCheck
 	for _, l := range t.langs {
 		r, ok := langReach[l]
@@ -129,10 +137,17 @@ func langChecks(t taskDoctor, net proxy.NetProfile, table string) []doctorCheck 
 			continue
 		}
 		c := doctorCheck{Route: doctorTasks, Name: r.name, State: checkOK, Detail: r.dev}
-		if net != proxy.NetDev {
+		switch {
+		case net == proxy.NetDev:
+		case llmRegistry && r.llm != "":
+			c.Detail = r.llm
+		default:
 			c.State, c.Brief = checkMissing, r.name+": no package registry"
 			c.Detail = "no package registry on task_net llm"
 			c.Fix = `task_net = "dev" in ` + table
+			if r.llm != "" {
+				c.Fix = `llm_registry = true (registries alone) or ` + c.Fix
+			}
 		}
 		out = append(out, c)
 	}

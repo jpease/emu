@@ -33,17 +33,17 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
@@ -3567,6 +3567,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Rejected: the registry hosts on the dev listener (reopens publishing).
 - **Amended (#64):** the same container serves container images read-only, on a listener of its own whose root is
   `/v2/` (D-430), with its own token handling (D-431) and digest-checked cache (D-432).
+- **Amended (#474):** an `llm` session of a repo with `llm_registry = true` has the registries too (D-641).
 
 ### uv.lock goes through a git clean filter in dev sessions; proxy URLs stop the import (#243) {#D-118}
 
@@ -3756,6 +3757,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The outbox is read once more at session end: by a helper container on the container route, from `home.tar` on the
     macOS VM route.
   - Under a schedule, `--no-input` or piped streams, nothing is asked.
+- **Amended (#452):** one question, `Review and land now?`, replaces the import and review questions (D-640).
 
 ### Host agents delegate work to emu tasks: the task model and its trust rules (#259, #260) {#D-123}
 
@@ -10373,3 +10375,54 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** the clone's configuration gave every session the owner's name and address, which it does not need.
 - **Consequence:** imported commits carry the neutral author until the owner rewrites or squashes them. The history in
   the clone still names its authors.
+
+### One question at the end of a session runs the import, the review and the landing (#452) {#D-640}
+
+- **Decision (owner):** at a terminal, the end of a session with unimported work asks `Review and land now?`, default
+  no. A yes imports, prints the diff of each ready branch and opens the confirmation window for the series.
+  - The window stays the only confirmation (D-149), and `emu import` merges nothing (D-030, D-125).
+  - A blocked import, a flagged verify or a dirty host tree prints its refusal and stops.
+  - A no names the command for later. On a Linux host the flow ends in the refusal that prints the merge command.
+- **Decision (implementer):** the command is `emu land --import`, and the question runs it.
+  - The series is the one `emu land` with no `--branch` plans (D-535), the tasks' ready branches included.
+  - A flagged branch of the repo's own workspace stops the flow also when its base failed too, where `emu land` would
+    offer it. A task's flagged branch follows D-535.
+  - The diffs are shown after the plan and before the combined verify. The window then reads the reviewed record again,
+    so it says that a diff was read only when a terminal showed that commit.
+  - The import ends a schedule's refused-import pause, as `emu import` does.
+- **Reason:** the owner typed `emu land` after answering two questions, and a bare agent CLI needs none of it.
+- **Rejected:** `emu import --land`. The import command would then merge, against D-030.
+
+### `llm_registry` gives a repo's `llm` sessions the registry proxy (#474) {#D-641}
+
+- **Decision (owner):** the repo-only key `llm_registry`, off by default, lets `llm` sessions reach emu's registry proxy
+  and nothing else. They get no GitHub and no web proxy, and `GOPROXY` has no `direct`.
+  - Tasks start on `llm` (D-127) and follow the key.
+  - security.md, allowlist.md, policy-keys.md and the start banner name the channel it opens.
+- **Decision (implementer):**
+  - The session gets the settings of a verify run (D-181), `HEX_MIRROR` and `RUSTUP_DIST_SERVER` included: it reaches
+    neither repo.hex.pm nor static.rust-lang.org directly.
+  - On the container route the Go module proxy joins the session's network, which the label `emu.registry` marks for a
+    later rejoin. On the VM routes the tunnel forwards its port.
+  - The proxy's image route (D-430) refuses the llm pool's addresses, since the container it runs in is on the session's
+    network. A VM session has no forward to it.
+  - The start self-check expects the registry proxy to answer and github.com to be refused.
+  - `emu-verify` learns from a staged file whether the session has the registry proxy.
+  - The public-tracker rule (D-100) and the HOME notice still count such a session as `llm`.
+- **Reason:** on `llm` a task could not add a dependency or start on an empty HOME, and `dev` also opens GitHub, where an
+  attacker's token can push.
+- **Consequence:** the session chooses the package names and versions it asks for, and the requests reach the upstream
+  registries. An injected agent can encode data in them. A Go module path names a host, which proxy.golang.org asks for a
+  module it does not hold.
+- **Rejected:** filling HOME on the host from the lockfile before the session. It opens no path out, but the agent could
+  not add a dependency.
+
+### The session image has node's headers, so native npm addons compile with no download (#464) {#D-642}
+
+- **Decision (owner):** the image copies `/usr/local/include/node` from the Node stage and sets
+  `npm_config_nodedir=/usr/local`.
+- **Reason:** `node-gyp` downloads missing headers from nodejs.org, which no allowlist names. The copied headers match
+  the shipped `node` and need no egress.
+- **Consequence:** npm 11 warns about the variable on every command, and says that its next major version stops
+  supporting it. `node-gyp` 12 still reads it, and prefers `npm_package_config_node_gyp_nodedir`.
+- **Rejected:** nodejs.org on the dev list. The import gate, which has no web proxy, would still fail.

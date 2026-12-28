@@ -12,7 +12,8 @@ import (
 
 // After the proxy and the Go module proxy are recreated, each live session network gets them back as createNet and
 // createSessionNet gave them: the proxy everywhere (aliased on the key forwarder and MCP gateway networks), the Go
-// module proxy on dev session networks alone. Nothing is joined twice, and a network the sweep removes is left.
+// module proxy on dev session networks and llm ones with llm_registry. Nothing is joined twice, and a network the sweep
+// removes is left.
 func TestReconnectPlan(t *testing.T) {
 	pools, err := proxy.ParsePools("", "", "")
 	if err != nil {
@@ -27,6 +28,7 @@ func TestReconnectPlan(t *testing.T) {
 		{Name: "d-keysnet", Deadline: live, Attached: []string{"d-keys"}},
 		{Name: "d-mcpnet", Deadline: live, Attached: []string{"d-mcp"}},
 		{Name: "l-net", Deadline: live, Attached: []string{"l"}, Subnets: []netip.Prefix{llmNet}},
+		{Name: "lr-net", Deadline: live, Attached: []string{"lr"}, Subnets: []netip.Prefix{llmNet}, Registry: true},
 		{Name: "joined-net", Deadline: live, Attached: []string{"j", proxy.ProxyContainer(), proxy.GoProxyContainer()}, Subnets: []netip.Prefix{devNet}},
 		{Name: "halfjoined-net", Deadline: live, Attached: []string{"h", proxy.ProxyContainer()}, Subnets: []netip.Prefix{devNet}},
 		{Name: "killed-net", Deadline: old, Attached: []string{proxy.ProxyContainer()}, Subnets: []netip.Prefix{devNet}},
@@ -54,6 +56,8 @@ func TestReconnectPlan(t *testing.T) {
 		"--alias emu-proxy-keys d-keysnet emu-proxy",
 		"--alias emu-proxy-mcp d-mcpnet emu-proxy",
 		"l-net emu-proxy",
+		"lr-net emu-proxy",
+		"lr-net emu-goproxy",
 		"halfjoined-net emu-goproxy",
 		"emu-verify-v-vnet emu-goproxy",
 		"emu-verify-x-vhnet emu-goproxy",

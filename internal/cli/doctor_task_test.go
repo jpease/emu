@@ -270,6 +270,26 @@ func TestDoctorTaskLanguages(t *testing.T) {
 			t.Errorf("%s on dev: %+v", name, c)
 		}
 	}
+	// With llm_registry an llm task installs packages, except Swift's, which come from GitHub.
+	keyed := checksByName(t, taskChecks(taskDoctorFor(t, root, "tool = \"claude\"\n[repo.%[1]q]\nllm_registry = true\n", all...)))
+	for _, l := range all {
+		c := keyed[langReach[l].name]
+		if l == repo.LangSwift {
+			if c.State != checkMissing || strings.Contains(c.Fix, "llm_registry") {
+				t.Errorf("swift with llm_registry: %+v", c)
+			}
+			continue
+		}
+		if c.State != checkOK || c.Detail != langReach[l].llm {
+			t.Errorf("%s with llm_registry: %+v", c.Name, c)
+		}
+		if fix := llm[c.Name].Fix; !strings.Contains(fix, "llm_registry = true") {
+			t.Errorf("%s without the key: fix %q does not name it", c.Name, fix)
+		}
+	}
+	if c := keyed["worker network"]; !strings.Contains(c.Detail, "with llm_registry, the registry proxy") {
+		t.Errorf("worker network with llm_registry: %+v", c)
+	}
 	none := taskChecks(taskDoctorFor(t, root, `tool = "claude"`))
 	for _, c := range none {
 		for _, r := range langReach {

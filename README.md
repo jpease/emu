@@ -61,6 +61,13 @@ covers API keys and the other agents.
 ```sh
 cd ~/path/to/repo
 emu run claude                            # the agent works on a clone
+```
+
+When the session ends, emu asks `Review and land now?`. A yes imports the agent's commits, prints their diff and opens
+a window where you confirm the merge with Touch ID or your password. `emu land --import` does the same later. The steps
+are also separate commands:
+
+```sh
 emu import                                # its commits come back as branches under refs/agent/
 emu review                                # list those branches
 emu review --branch NAME                  # one branch's commits and diff
@@ -101,7 +108,7 @@ Doesn't stop:
 
 - The allowlist filters by hostname. An agent that a prompt injection hands a token can push to github.com (on
   `--net dev`) or send data to its own vendor's hosts under an attacker's account. `--net llm` removes GitHub and the
-  package registries.
+  package registries. The policy key `llm_registry` gives a repo's `llm` sessions the registries back.
 - Bad code. Imported work is untrusted, so review it before you land it.
 - Your model vendor's retention and training settings. emu sets and checks none of them.
 - On a Linux host, a session shares the host's kernel with everything else on it. On macOS each session has its own VM.

@@ -72,7 +72,8 @@ These must fail or refuse:
 
 And these must hold:
 
-- The Go module proxy answers on `dev` and is unreachable on `llm`.
+- The Go module proxy answers on `dev`, and on `llm` with the repo's `llm_registry`. It is unreachable on any other `llm`
+  session.
 - The session's own listener passes a CONNECT to its vendor's API host. With a held key it must refuse that host
   instead, and pass another host of its list.
 - `github.com` passes only on `dev`.

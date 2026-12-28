@@ -355,7 +355,7 @@ func (o runCommand) ExecSession(ctx context.Context, c *config.Config) error {
 	_, span := sys.StartSpan(ctx, spanReapCheck)
 	warnReapNotLoaded(c.StateDir)
 	span.End(nil)
-	err := emu.Run(ctx, c, o.RunOptions)
+	err := emu.Run(ctx, c, o.RunOptions, func(repoArg string) error { return landCommand{RepoArg: repoArg, Import: true}.Exec(c) })
 	_, span = sys.StartSpan(driver.ToolExited(ctx), spanOutboxOffer)
 	afterSession(c, o.RepoArg, err, sys.StdConsole())
 	span.End(nil)
@@ -380,13 +380,17 @@ func (o importCommand) Exec(c *config.Config) error {
 func (o syncCommand) Exec(c *config.Config) error   { return emu.Sync(c, repo.SyncOptions(o)) }
 func (o verifyCommand) Exec(c *config.Config) error { return emu.Verify(c, importer.VerifyOptions(o)) }
 func (o landCommand) Exec(c *config.Config) error {
-	return emu.Land(c, importer.LandOptions(o), func(root repo.Path) (importer.Landables, error) {
+	tasks := func(root repo.Path) (importer.Landables, error) {
 		h, err := task.StdHost(c)
 		if err != nil {
 			return importer.Landables{}, err
 		}
 		return h.Landable(root, time.Now())
-	})
+	}
+	if o.Import {
+		return emu.ImportAndLand(c, importer.LandOptions(o), tasks, func(root repo.Path) { schedule.ClearRefused(c.StateDir, root.String()) })
+	}
+	return emu.Land(c, importer.LandOptions(o), tasks)
 }
 func (o rmCommand) Exec(c *config.Config) error    { return emu.Remove(c, workspace.RmOptions(o)) }
 func (o gcCommand) Exec(c *config.Config) error    { return emu.GC(c, workspace.GCOptions(o)) }
