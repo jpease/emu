@@ -76,7 +76,7 @@ The agent CLIs sit on the read-only root filesystem, ahead of every HOME directo
 | Command | Deletes |
 |---|---|
 | `emu rm` | Both volumes. |
-| `--fresh` | The workspace, then re-clones. Keeps HOME, unless the workspace was made for another repository that once sat at the same path. |
+| `--fresh` | The workspace, then re-clones. Keeps HOME, unless the workspace was made for another repository that once sat at the same path. Then the workspace and HOME of every route go. |
 | `emu clean --home` | HOME only. |
 
 None of them deletes the agent transcripts emu copied to the host at each session's end

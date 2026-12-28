@@ -779,7 +779,7 @@ func warnDeniedIncludes(root repopkg.Path, paths []repopkg.IncludePath) error {
 }
 
 // preflight proves the workspace idle, checks the backend, and under --fresh discards the clone (and, when the
-// workspace is another repository's, its HOME).
+// workspace is another repository's, its HOME and those of the other routes).
 func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, lock *workspace.Lock) (workspace.Idle, error) {
 	sctx, span := sys.StartSpan(ctx, spanLive)
 	live, err := d.Live(sctx, w.Slug)
@@ -807,7 +807,7 @@ func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver
 	}
 	if o.Fresh {
 		sctx, span = sys.StartSpan(ctx, spanFresh)
-		err = freshDiscard(c, sctx, d, o, root, w, idle)
+		err = freshDiscard(c, sctx, d, o, root, w, idle, lock)
 		span.End(err)
 		if err != nil {
 			return workspace.Idle{}, err
@@ -816,20 +816,70 @@ func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver
 	return idle, nil
 }
 
-// freshDiscard is --fresh's part of preflight: it checks the workspace's work, asks, and discards it.
-func freshDiscard(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, idle workspace.Idle) error {
+// freshTarget is a workspace --fresh discards: w on d, proven idle.
+type freshTarget struct {
+	d    driver.Driver
+	w    workspace.Info
+	idle workspace.Idle
+}
+
+// freshDiscard is --fresh's part of preflight: it checks the work of the workspaces to go, asks, and discards them.
+// These are w, the one on the session's route d, and, when the record names another repository, those of the other
+// routes: the record is one for all of them, and says nothing of that repository once --fresh replaced it.
+func freshDiscard(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, idle workspace.Idle,
+	lock *workspace.Lock) error {
 	other, err := workspace.OtherRepo(c, w.Slug, root)
 	if err != nil {
 		return err
 	}
-	if err := freshRemovable(w, workOf(ctx, c, w, &root), o.Force, other); err != nil {
-		return err
+	targets := []freshTarget{{d, w, idle}}
+	if other != "" {
+		more, err := otherRouteTargets(ctx, c, d, w.Slug, lock)
+		if err != nil {
+			return err
+		}
+		targets = append(targets, more...)
 	}
-	question, what := freshAsk(w, other)
+	ws := make([]workspace.Info, len(targets))
+	for i, t := range targets {
+		ws[i] = t.w
+		if err := freshRemovable(t.w, workOf(ctx, c, t.w, &root), o.Force, other); err != nil {
+			return err
+		}
+	}
+	question, what := freshAsk(ws, other)
 	if err := confirmDestroy(o.Force, question, what); err != nil {
 		return err
 	}
-	return discardForFresh(c, ctx, d, idle, root, other)
+	return discardForFresh(c, ctx, targets, root, other)
+}
+
+// otherRouteTargets is slug's workspaces on the backends other than d. One that cannot be listed is an error: it may
+// hold a HOME of the old repository.
+func otherRouteTargets(ctx context.Context, c *config.Config, d driver.Driver, slug repopkg.Slug, lock *workspace.Lock) ([]freshTarget, error) {
+	var out []freshTarget
+	for _, r := range Drivers(c).All() {
+		if r.Kind() == d.Kind() {
+			continue
+		}
+		ws, _, err := r.Inventory(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(ws, func(w workspace.Info) bool { return w.Slug == slug }) {
+			continue
+		}
+		live, err := r.Live(ctx, slug)
+		if err != nil {
+			return nil, err
+		}
+		idle, err := workspace.ProveIdle(lock, live)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, freshTarget{r, workspace.Info{Kind: r.Kind(), Slug: slug}, idle})
+	}
+	return out, nil
 }
 
 // freshRemovable is --fresh's work check. Work in a workspace made for another repository cannot be imported into
@@ -841,29 +891,36 @@ func freshRemovable(w workspace.Info, s workspace.WorkState, force bool, other s
 	return sys.Refuse(fmt.Sprintf("%s holds work (%s) from another repository\n  seeded from %s; emu import cannot bring it into this one\n  --force deletes it", w, s, other), sys.Rerun("--force"))
 }
 
-// freshAsk is --fresh's question and its refusal's subject. other is the repository the workspace's record names
-// when it is not the one being run (workspace.OtherRepo): its HOME goes too, and the question says so.
-func freshAsk(w workspace.Info, other string) (question, what string) {
+// freshAsk is --fresh's question and its refusal's subject for ws, the workspaces to go. other is the repository the
+// record names when it is not the one being run (workspace.OtherRepo): each workspace's HOME goes too, and the question
+// says so.
+func freshAsk(ws []workspace.Info, other string) (question, what string) {
 	if other == "" {
-		return "--fresh discards the " + w.String() + " (if there is one) and re-clones the repo. Continue?",
+		return "--fresh discards the " + workspaceNames(ws) + " (if there is one) and re-clones the repo. Continue?",
 			"emu run --fresh discards the repo's workspace"
 	}
-	return "--fresh discards the " + w.String() + " and its HOME (logins, tool settings, caches), both made for another repository, " + other + ", then re-clones this one. Continue?",
-		"emu run --fresh discards the workspace and HOME made for another repository (" + other + ")"
+	return "--fresh discards " + workspaceNames(ws) + " with HOME (logins, tool settings, caches), made for another repository, " + other + ", then re-clones this one. Continue?",
+		"emu run --fresh discards " + workspaceNames(ws) + " with HOME, made for another repository (" + other + "),"
 }
 
-// discardForFresh is --fresh's deletion. The clone goes, and HOME stays, unless other names another repository
-// (workspace.OtherRepo): its HOME goes with it and the host's record starts over (workspace.Replace). The record is
-// replaced only after the driver deleted what it held, so a failure leaves it naming the old repository and the next
-// --fresh does the same again.
-func discardForFresh(c *config.Config, ctx context.Context, d driver.Driver, idle workspace.Idle, root repopkg.Path, other string) error {
+// discardForFresh is --fresh's deletion of targets, at least one, all of one slug. The clone goes, and HOME stays,
+// unless other names another repository (workspace.OtherRepo): each HOME goes with its clone and the host's record
+// starts over (workspace.Replace). The record is replaced only after the drivers deleted what they held, so a failure
+// leaves it naming the old repository and the next --fresh does the same again.
+func discardForFresh(c *config.Config, ctx context.Context, targets []freshTarget, root repopkg.Path, other string) error {
+	scope := driver.ScopeClone
+	if other != "" {
+		scope = driver.ScopeAll
+	}
+	for _, t := range targets {
+		if err := t.d.Destroy(ctx, t.idle, scope); err != nil {
+			return err
+		}
+	}
 	if other == "" {
-		return d.Destroy(ctx, idle, driver.ScopeClone)
+		return nil
 	}
-	if err := d.Destroy(ctx, idle, driver.ScopeAll); err != nil {
-		return err
-	}
-	return workspace.Replace(c, idle.Slug, root)
+	return workspace.Replace(c, targets[0].idle.Slug, root)
 }
 
 // sessionEnded tells the user how to bring work back, and warns when the workspace holds work the host lacks. It

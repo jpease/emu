@@ -208,7 +208,7 @@ A different repository (a new clone where the old one was deleted, or a slug col
 
 `emu rm <slug>` and `--fresh` (which clones again) still work. `emu task start` is refused too, with its own message: the old record blocks every task of the repo until `emu rm <slug>`, which also removes the repo's tasks. `emu import` cannot bring back the old workspace's or its tasks' commits, so the refusals name `emu rm --archive DIR <slug>` (or the repo's path) to save them as bundles first ([Archiving before removal](#archiving-before-removal---archive)).
 
-When the host record names another repository than the one at the path, `--fresh` also discards that workspace's HOME (logins, tool settings, caches), as `emu clean --home` does, and its question says so. Only once the deletion is done does the record take the new identity and forget the HOME's recorded use, the outbox's filed record and the tool-config manifest. A declined or failed `--fresh` changes nothing.
+When the host record names another repository than the one at the path, `--fresh` also discards that workspace's HOME (logins, tool settings, caches), as `emu clean --home` does, and its question says so. It does this for the repo's workspace on every [route](running.md#routes), and refuses when one of them cannot be read. Only once the deletion is done does the record take the new identity and forget the HOME's recorded use, the outbox's filed record and the tool-config manifest. A declined or failed `--fresh` changes nothing.
 
 Only the host's record is compared, so a workspace whose record was lost keeps its HOME under `--fresh`.
 

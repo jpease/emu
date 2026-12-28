@@ -2677,6 +2677,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     workspace with `workspace.OtherRepo` and asks. It then calls `Destroy` with `ScopeAll` instead of `ScopeClone`, and
     only then `workspace.Replace`. That records the new identity and date, and none of the HOME's recorded use, the
     outbox's filed record or the tool-config manifest (`ResetHome`).
+    - **Amended (#498):** the workspaces of every route go this way before the record is replaced, since it is one for
+      all of them. A route that cannot be listed refuses the `--fresh`.
   - `Admit` lets `--fresh` through without writing the record. A declined or failed `--fresh` therefore changes
     nothing, and the next one still sees the other repository.
   - **Shallow clones (#168):** `repo.RootCommits` refuses a shallow clone, naming `git -C <repo> fetch --unshallow`.
