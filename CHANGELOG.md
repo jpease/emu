@@ -8,6 +8,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu diff` shows what a running session has changed so far, committed or not, without stopping it (#453).
+- On a Linux host, `container_runtime` in `policy.toml` runs sessions, verify runs and helpers in a Docker runtime you
+  installed, such as gVisor's `runsc` (#445).
 - `emu run --uncommitted` (policy `seed_uncommitted`) starts a session from your uncommitted changes to tracked files.
   Import leaves them out, and `emu land` keeps them (#451).
 - Sessions and verify runs have your submodules' files, read-only, from your own copies (#471).
@@ -145,6 +148,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- The recovery hints for a task's VM workspace name the task, so they no longer act on the repo's own workspace.
 - npm no longer warns about an unknown `nodedir` setting in sessions (#484).
 - On the VM routes the first Ctrl-C during an export no longer ends it. Ctrl-C in a session without a terminal ends the
   tool and still exports its work (#517).
