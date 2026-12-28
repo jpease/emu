@@ -566,7 +566,7 @@ This section covers what happens to a VM session that ends without a clean stop.
 
   Nothing deletes it automatically.
 
-  While `vm_dir` is missing (an unmounted volume) or unset, the clone cannot be listed, but `meta.json` still names it
+  While `vm_dir` is missing (an unmounted volume), the clone cannot be listed, but `meta.json` still names it
   as started and not as exported. `Status` then reports the workspace as unexported with the missing `vm_dir` as the
   reason, `Inventory` leaves it unsized, and `Export`, the outbox, `clean --home` and a session's start refuse. A
   `Destroy` after `--force` drops the record too, so `emu reap` deletes the clone once `vm_dir` is back.

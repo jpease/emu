@@ -139,9 +139,6 @@ func (d *Driver) basePlan(slug repo.Slug, repoRoot, trial string) (sessionPlan, 
 	if err != nil {
 		return sessionPlan{}, err
 	}
-	if vmDir == "" {
-		return sessionPlan{}, sys.Errorf("vm_dir is not set in policy.toml (the VM images' directory)")
-	}
 	g, err := d.golden(vmDir, trial)
 	if err != nil {
 		return sessionPlan{}, err

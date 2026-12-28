@@ -133,8 +133,8 @@ of the port and pool settings above.
 - **What stays:** a workspace volume with unimported commits or changes, one whose work cannot be measured (repo moved, or
   the instance's image gone), and a quarantined one, each with its HOME volume and the image that reads it. The output
   names them with the reason and the `docker volume rm` that deletes them anyway.
-- **Directories:** `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` are named and left in place. They hold VM workspaces, session
-  records and transcripts. The VM images in `vm_dir` stay too.
+- **Directories:** `EMU_STATE`, `EMU_CONFIG`, `EMU_TMP` and the VM images' `vm_dir` are named and left in place.
+  `EMU_STATE` holds VM workspaces, session records and transcripts.
 - An unreadable policy (such as a key a newer emu dropped) does not stop the purge. The instance's VMs are then neither
   checked nor stopped, and the output says so.
 

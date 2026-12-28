@@ -33,9 +33,6 @@ var cloneName = regexp.MustCompile(`^(.+)-[0-9]+\.bundle$`)
 
 // list is every clone by slug, and the entries of the directory that are no clone of a workspace.
 func (c clones) list() (map[repo.Slug][]string, []string, error) {
-	if c.dir == "" {
-		return nil, nil, nil
-	}
 	ents, err := os.ReadDir(c.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -338,7 +335,7 @@ func (d *Driver) removeUnstarted(clones []string) error {
 // (reapSlotHosts).
 func (d *Driver) Reap(ctx context.Context) error {
 	vmDir, err := d.vmDir()
-	if err != nil || vmDir == "" {
+	if err != nil {
 		return err
 	}
 	all, _, err := d.clones(vmDir).list()

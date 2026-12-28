@@ -308,7 +308,11 @@ func (p purgePlan) print(out io.Writer, c *config.Config, name string) {
 			sys.TryLine("docker volume rm "+strings.Join(volumes, " ")))
 	}
 	b.WriteString("Instance directories, left in place:\n")
-	for _, d := range []string{c.StateDir, c.ConfigDir, c.TmpDir} {
+	dirs := []string{c.StateDir, c.ConfigDir, c.TmpDir}
+	if p, err := policy.LoadGlobalPolicy(c.ConfigDir); err == nil { // without a readable policy, vm_dir is not known
+		dirs = append(dirs, p.VMDir)
+	}
+	for _, d := range dirs {
 		if _, err := os.Stat(d); err == nil {
 			fmt.Fprintf(&b, "  %s\n", filepath.Clean(d))
 		}

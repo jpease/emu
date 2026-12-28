@@ -70,7 +70,7 @@ func TestMissingVMDirHidesNoLeftoverClone(t *testing.T) {
 	}
 }
 
-// An unset vm_dir hides the clone as a missing one does. A store whose started clone was exported, or that has none,
+// A default vm_dir that does not exist hides the clone as a missing volume does. A store whose started clone was exported, or that has none,
 // is whole without vm_dir.
 func TestVMDirMattersOnlyToAnUnexportedClone(t *testing.T) {
 	r := newRig(t)
