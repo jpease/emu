@@ -51,6 +51,9 @@ services:
       # with squid -k reconfigure while the proxy runs.
       - ${EMU_PROXY_DIR:-./proxy}/sessions:/etc/squid/sessions:ro
       - proxy-log:/var/log/squid
+    logging:
+      driver: local
+      options: { max-size: 10m, max-file: "3" }
     mem_limit: 256m
     cpus: 0.5
     pids_limit: 256
@@ -86,6 +89,10 @@ services:
       - "127.0.0.1:${EMU_PORT_GOPROXY:-3150}:3150"
     volumes:
       - ${EMU_GOPROXY_CACHE:-./gomod}:/cache
+    # A line per request, which emu reads to count a verify run's failed fetches.
+    logging:
+      driver: local
+      options: { max-size: 10m, max-file: "3" }
     read_only: true
     cap_drop:
       - ALL

@@ -64,6 +64,7 @@ func TestMCPArgs(t *testing.T) {
 		{"--name", p.id.MCP(), "--network", p.id.MCPNetwork()},
 		{"-e", "HTTPS_PROXY=http://emu-proxy-mcp:3131", "emu-mcpgw:4567", "--port", "8080"},
 		{"--memory", "128m", "--memory-swap", "128m", "--cpus", "1", "--pids-limit", "64", "--ulimit", "core=0"},
+		strings.Fields(SidecarLogOpts),
 	} {
 		if !containsRun(a, run) {
 			t.Errorf("gateway args %q lack %q", a, run)

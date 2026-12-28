@@ -143,6 +143,9 @@ func TestKeyArgs(t *testing.T) {
 	if !slices.Contains(a, "--read-only") {
 		t.Errorf("args %q not read-only", a)
 	}
+	if !containsRun(a, strings.Fields(SidecarLogOpts)) {
+		t.Errorf("args %q do not bound the container's log", a)
+	}
 	// The session's own label, reused: emu watch and emu reap find the forwarder through it.
 	want := []string{"emu=1", "emu.deadline=1795003600", "emu.session=" + p.id.String(), instanceLabel + "=" + currentInstance()}
 	if got := labels(a); !slices.Equal(got, want) {

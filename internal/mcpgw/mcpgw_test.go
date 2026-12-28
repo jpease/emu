@@ -488,6 +488,21 @@ func post(g *Gateway, path string, body []byte, h http.Header) *httptest.Respons
 	return w
 }
 
+// A session chooses the method and the path, so a log line holds neither at its full length.
+func TestLogLinesAreBounded(t *testing.T) {
+	up := httptest.NewServer(http.NotFoundHandler())
+	defer up.Close()
+	g, _ := newTestGateway(t, up, io.Discard)
+	var logs bytes.Buffer
+	g.logTo = log.New(&logs, "", 0)
+	long := strings.Repeat("a", 1<<20)
+	g.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/"+long, nil))
+	g.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(long, "/x", nil))
+	if n := strings.Count(logs.String(), "\n"); n != 2 || logs.Len() > 1024 {
+		t.Errorf("%d log lines of %d bytes together", n, logs.Len())
+	}
+}
+
 func TestGatewayEndToEnd(t *testing.T) {
 	fake := &fakeMCP{}
 	up := httptest.NewServer(fake)

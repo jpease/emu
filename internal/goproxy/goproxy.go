@@ -205,8 +205,8 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.logged(w, r, s.serve) }
 
 // logged serves one request with serve and logs its client's address, method, path (escaped, so it holds no control
-// character) and status. The address tells one client's failed fetches from another's: emu counts a verify run's
-// 5xx answers by it (D-181).
+// character) and status. The client chooses the method and the path, so each is cut. The address tells one client's
+// failed fetches from another's: emu counts a verify run's 5xx answers by it (D-181).
 func (s *Server) logged(w http.ResponseWriter, r *http.Request, serve func(http.ResponseWriter, *http.Request)) {
 	sw := &statusWriter{ResponseWriter: w}
 	serve(sw, r)
@@ -217,7 +217,15 @@ func (s *Server) logged(w http.ResponseWriter, r *http.Request, serve func(http.
 	if err != nil {
 		client = "-"
 	}
-	s.log.Printf("%s %s %s %d", client, r.Method, r.URL.EscapedPath(), sw.status)
+	s.log.Printf("%s %s %s %d", client, cut(r.Method, 32), cut(r.URL.EscapedPath(), 512), sw.status)
+}
+
+// cut is s, or its first n bytes and "..." when it is longer.
+func cut(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "..."
+	}
+	return s
 }
 
 // serve refuses every method but GET and HEAD (405) and every path outside the protocol (404).

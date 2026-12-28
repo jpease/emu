@@ -294,3 +294,22 @@ func TestLogsMethodPathStatus(t *testing.T) {
 		t.Errorf("log:\n%s", out)
 	}
 }
+
+// A session chooses the method and the path, so a line holds neither at its full length. It keeps the six fields emu
+// reads a verify run's failed fetches from.
+func TestLogLinesAreBounded(t *testing.T) {
+	u := newUpstream(t)
+	p, _, log := newProxy(t, u)
+	long := strings.Repeat("a", 1<<20)
+	get(t, p, http.MethodGet, "/"+long)
+	get(t, p, long, "/x")
+	lines := strings.Split(strings.TrimSuffix(log.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("%d log lines, want 2", len(lines))
+	}
+	for _, l := range lines {
+		if len(l) > 1024 || len(strings.Fields(l)) != 6 {
+			t.Errorf("a log line of %d bytes and %d fields", len(l), len(strings.Fields(l)))
+		}
+	}
+}
