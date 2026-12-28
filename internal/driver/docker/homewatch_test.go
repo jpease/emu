@@ -106,7 +106,7 @@ func TestNoteChangesUnreadableListingSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, note := range []string{"note: HOME: could not check what changed; treat HOME as changed",
-		"note: workspace: could not check .git/config and .git/hooks; treat them as changed\n  try: emu run --fresh"} {
+		"note: workspace: could not check .git/config, .git/hooks and .git/info; treat them as changed\n  try: emu run --fresh"} {
 		if n := strings.Count(string(b), note); n != 2 {
 			t.Errorf("%d times %q in:\n%s", n, note, b)
 		}

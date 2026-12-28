@@ -218,8 +218,8 @@ session starts with a new HOME. `emu rm` deletes both.
 ## What persists in the clone
 
 The workspace's clone also stays from one session to the next, until `emu run --fresh` or `emu rm`. `.git/config`,
-`.git/hooks` and build output the workspace keeps can hold something an earlier session left. The next session's git and
-build tools load it.
+`.git/hooks`, `.git/info` and build output the workspace keeps can hold something an earlier session left. The next
+session's git and build tools load it.
 
 emu narrows this as it does for HOME, and refuses no session:
 
@@ -227,13 +227,12 @@ emu narrows this as it does for HOME, and refuses no session:
   was used. A `dev` session in a clone that saw an `llm` session or staged GitHub text gets a warning. The warning names
   `emu run --fresh`, and `emu clean --home` too when the HOME saw one as well. `--fresh` alone keeps HOME. For a task's
   workspace it names `emu rm <workspace>` instead, which deletes both.
-- **It lists changes.** At each session start emu names `.git/config` and each file in `.git/hooks` that changed since
-  the last session start. The limits of [the HOME listing](#it-lists-changed-config) apply. The `.sample` files git puts
-  beside hooks are left out, since git never runs them.
+- **It lists changes.** At each session start emu names `.git/config`, `.git/info/attributes`, `.git/info/exclude` and
+  each file in `.git/hooks` that changed since the last session start. Attributes can name a filter that runs a command,
+  and an exclude hides a file from `git status`. The limits of [the HOME listing](#it-lists-changed-config) apply. The
+  `.sample` files git puts beside hooks are left out, since git never runs them.
 
-On the VM routes the second session of a new clone always names `.git/config`, because the first one's guest wrote it.
-
-The listing leaves out the git config and hooks of submodules, attributes in `.git/info`, and build output.
+The listing leaves out the git config and hooks of submodules, and build output.
 
 ## Contents and toolchains
 

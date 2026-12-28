@@ -251,6 +251,38 @@ func TestRecordTakesEmusOwnWrites(t *testing.T) {
 	}
 }
 
+// Attributes can name a filter that runs a command, and excludes hide files, so both are watched. A manifest from before
+// they were knows of neither: the excludes git gives every clone are not called changed then, and attributes, which no
+// clone starts with, are.
+func TestCloneInfoFilesAreWatched(t *testing.T) {
+	const note = "note: workspace: .git/info/%s changed since the last session start; this session's git loads it\n"
+	dir, file := t.TempDir(), filepath.Join(t.TempDir(), "m.json")
+	put := func(name, text string) {
+		writeTree(t, dir, fixture{files: map[string]string{".git/config": "c", ".git/info/" + name: text}})
+	}
+	start := func() string {
+		var out bytes.Buffer
+		if err := Clone.Report(&out, file, "c", guestManifest(t, Clone, dir), nil); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	put("exclude", "git's own")
+	start()
+	put("exclude", "x")
+	put("attributes", "* filter=x")
+	if got, want := start(), strings.ReplaceAll(note, "%s", "attributes")+strings.ReplaceAll(note, "%s", "exclude"); got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	old := `{"c":{"!depth":"8",".git/config":"` + guestManifest(t, Clone, dir)[".git/config"] + `"}}`
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := start(), strings.ReplaceAll(note, "%s", "attributes"); got != want {
+		t.Errorf("after an upgrade: %q, want %q", got, want)
+	}
+}
+
 // A sync between two sessions changes files itself. The next start does not name those, and still names what the last
 // session's tool changed, in a file the sync changed too.
 func TestAdoptTakesASyncsWritesOnly(t *testing.T) {

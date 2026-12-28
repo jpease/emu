@@ -11038,6 +11038,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Listing build output: every session changes it.
 - **Amended (D-759):** a new clone on a VM route is listed in the guest, so its second session no longer names
   `.git/config`.
+- **Amended:** `.git/info/attributes` and `.git/info/exclude` are listed too, since attributes can name a filter that
+  runs a command. A manifest from before that knows of neither, so the first start after it does not name the excludes, which
+  every clone has.
 
 ### A repo can have named workspaces beside its own, each with a slug of its own (#454) {#D-725}
 

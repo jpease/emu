@@ -51,9 +51,13 @@ func newTree(t Tree) *Tree {
 var Home = newTree(Tree{Watched: homeWatched, name: "HOME", prefix: "~/", loads: "this session loads it",
 	uncheck: "could not check what changed; treat HOME as changed"})
 
-// Clone is a workspace's clone: its git config and hooks. git never runs the ".sample" files it puts beside hooks.
-var Clone = newTree(Tree{Watched: []string{".git/config", ".git/hooks"}, name: "workspace", loads: "this session's git loads it",
-	uncheck: "could not check .git/config and .git/hooks; treat them as changed", archived: "repo/", ignored: ".sample"})
+// excludeFile lists files git leaves out of a clone's status. git gives every clone one.
+const excludeFile = ".git/info/exclude"
+
+// Clone is a workspace's clone: its git config, its hooks, the attributes that can name a filter which runs a command,
+// and the excludes that hide a file. git never runs the ".sample" files it puts beside hooks.
+var Clone = newTree(Tree{Watched: []string{".git/config", ".git/hooks", ".git/info/attributes", excludeFile}, name: "workspace", loads: "this session's git loads it",
+	uncheck: "could not check .git/config, .git/hooks and .git/info; treat them as changed", archived: "repo/", ignored: ".sample"})
 
 // homeWatched are the HOME-relative files and directories a shell, git or an agent CLI loads at start: shell startup
 // files, git's config, each CLI's settings, instructions, hooks, commands and MCP server definitions.
@@ -103,6 +107,8 @@ const (
 	// heldKey marks a stored manifest the tree could not be compared with yet, which Record leaves alone.
 	heldKey  = "!held"
 	oldDepth = 3
+	// infoKey is in every stored manifest since the clone's .git/info is watched.
+	infoKey = "!info"
 )
 
 // entry is one file or link at or below a watched root, before the cap picks the ones recorded.
@@ -479,7 +485,7 @@ func Adopt(file, kind string, before, after Manifest) error {
 }
 
 func record(file string, all map[string]Manifest, kind string, now Manifest) error {
-	now[depthKey] = strconv.Itoa(MaxDepth)
+	now[depthKey], now[infoKey] = strconv.Itoa(MaxDepth), "i"
 	all[kind] = now
 	return write(file, all)
 }
@@ -537,6 +543,9 @@ func (t *Tree) printChanges(out io.Writer, prev, now Manifest, seeded []string) 
 	uncompared := map[string]int{}
 	var changed []string
 	for _, p := range Changed(prev, now, seeded) {
+		if p == excludeFile && prev[infoKey] == "" { // every clone has one, and prev did not look
+			continue
+		}
 		if root := t.rootOf(p, true); shallow && depthBelow(root, p) > oldDepth {
 			uncompared[root]++
 			continue
