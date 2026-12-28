@@ -2,4 +2,3 @@
 # SwiftPM resolves over GitHub, which git reaches through emu's registry proxy. Add exact hosts as `emu denied` shows
 # misses.
 cdn.cocoapods.org
-trunk.cocoapods.org

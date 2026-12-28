@@ -57,6 +57,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- **Breaking:** `dev` sessions read GitHub through emu's registry proxy and cannot push there. git, Git LFS and the git
+  dependencies of package managers work. A tool that opens github.com itself is refused: scripts that call `curl`, npm
+  packages that download a prebuilt file, SwiftPM binary targets, CocoaPods `:http` sources. List `github.com` and its
+  download host in the repo's `allow_dev` to open it again (#442).
+- **Breaking:** Hex packages, Hex and rebar3 come through the registry proxy too. Private Hex organizations do not work in
+  sessions yet.
+- `trunk.cocoapods.org`, where CocoaPods publishes, is no longer on the Swift list. `pod install` does not use it.
 - `vm_dir` has a default, `~/.local/share/emu/vm`, so `emu vm golden linux` works without a policy file (#423).
 - On a Mac with less than 16 GB, a session's default memory fits the VM memory cap. `emu doctor` shows how many default
   sessions fit (#424).
