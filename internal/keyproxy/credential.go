@@ -15,13 +15,16 @@ import (
 )
 
 // Credential is one host credential the forwarder holds besides provider keys (#242): a token for a fixed HTTPS host
-// that the session reaches under Path() with a placeholder in place of the token. The forwarder sends only GET and
+// that the session reaches under Path() with a placeholder in place of the token. With Kind KindGit it fetches git
+// repositories (gitHandler), and Header, Scheme and Headers are empty. Otherwise the forwarder sends only GET and
 // HEAD, without a body, on the declared path prefixes, with only readHeaders and the declared Headers of the
 // client's, and sets Header to Scheme followed by Value. Everything but Value is the policy's declaration and travels
 // on the forwarder's command line (Spec); Value travels on its stdin only.
 type Credential struct {
 	Name    string   `json:"name"`
 	Host    string   `json:"host"`
+	Kind    string   `json:"kind,omitempty"` // "" or KindGit
+	User    string   `json:"user,omitempty"` // KindGit: the user name sent with Value as the password
 	Header  string   `json:"header"`
 	Scheme  string   `json:"scheme,omitempty"`
 	Paths   []string `json:"paths"`
@@ -148,12 +151,18 @@ func (c Credential) checkForwarded(name string) error {
 
 // Check refuses a declaration the forwarder could not enforce as written: see CheckCredentialName,
 // CheckCredentialHost and CheckCredentialPath; Header a header name that is Authorization or not one of
-// refusedHeaders, Scheme printable ASCII, at most 32 bytes, and Headers forwardable names. Value is not checked here
-// (CheckKey).
+// refusedHeaders, Scheme printable ASCII, at most 32 bytes, and Headers forwardable names; or for KindGit none of the
+// three and a User (checkGit). Value is not checked here (CheckKey).
 func (c Credential) Check() error {
 	errs := []error{CheckCredentialName(c.Name), CheckCredentialHost(c.Host)}
 	h := strings.ToLower(c.Header)
 	switch {
+	case c.Kind == KindGit:
+		errs = append(errs, c.checkGit())
+	case c.Kind != "":
+		errs = append(errs, fmt.Errorf("kind %q is not git, the one kind there is", c.Kind))
+	case c.User != "":
+		errs = append(errs, errors.New("user applies to kind git only"))
 	case !headerName.MatchString(c.Header):
 		errs = append(errs, fmt.Errorf("header %q is not a header name", c.Header))
 	case h != "authorization" && refusedHeader(h):
@@ -227,8 +236,20 @@ func (c Credential) refusal(req *http.Request, rest string) (int, string) {
 	return 0, ""
 }
 
+// below is req for the escaped upstream path rest, which checkSegments admitted, so it unescapes.
+func below(req *http.Request, rest string) *http.Request {
+	out := req.Clone(req.Context())
+	out.URL.Path, _ = url.PathUnescape(rest)
+	out.URL.RawPath = rest
+	return out
+}
+
 // credentialHandler forwards requests under c's Path to upstream through rt, with the held value in c's header.
-func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger) http.Handler {
+// packs are the forwarder's slots for git pack requests (newPackSlots), which another kind does not use.
+func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger, packs chan struct{}) http.Handler {
+	if c.Kind == KindGit {
+		return gitHandler(c, upstream, rt, logTo, packs)
+	}
 	value := c.Scheme + c.Value
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -238,6 +259,7 @@ func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, lo
 					pr.Out.Header.Del(name)
 				}
 			}
+			pr.Out.Trailer = nil // no header filter sees it
 			pr.Out.Header.Set(c.Header, value)
 		},
 		Transport:     rt,
@@ -261,10 +283,7 @@ func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, lo
 			abandonBody(w)
 			refuse(sw, code, why)
 		} else {
-			out := req.Clone(req.Context())
-			out.URL.Path, _ = url.PathUnescape(rest) // checkSegments admitted rest, so it unescapes
-			out.URL.RawPath = rest
-			rp.ServeHTTP(sw, out)
+			rp.ServeHTTP(sw, below(req, rest))
 		}
 		logTo.Printf("%s %q %d", req.Method, req.URL.Path, sw.code())
 	})
@@ -279,6 +298,7 @@ func Forwarder(providers http.Handler, creds []Credential, egress *url.URL, logT
 		return nil, errors.New("no key or credential to hold")
 	}
 	byName := map[string]http.Handler{}
+	packs := newPackSlots()
 	for _, c := range creds {
 		if err := c.Check(); err != nil {
 			return nil, fmt.Errorf("credential %s: %w", c.Name, err)
@@ -294,7 +314,7 @@ func Forwarder(providers http.Handler, creds []Credential, egress *url.URL, logT
 		if err != nil {
 			return nil, err
 		}
-		byName[c.Name] = credentialHandler(c, up, rt, logTo)
+		byName[c.Name] = credentialHandler(c, up, rt, logTo, packs)
 	}
 	if len(byName) == 0 {
 		return providers, nil

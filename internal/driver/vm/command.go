@@ -247,7 +247,7 @@ func (DoctorCommand) Exec(c *config.Config) error {
 	} else {
 		fmt.Println("proxy VM: " + detail)
 	}
-	if over := linuxMemOverHost(c.ConfigDir, hostMemory); over != "" {
+	if over := memOverHost(c.ConfigDir, hostMemory); over != "" {
 		sys.Warn("%s", over)
 	}
 	if len(msgs) > 0 {

@@ -13,7 +13,7 @@ import (
 
 // Credential is one host credential a repo's policy gives its dev sessions: what the key forwarder holds
 // (Value empty until HoldCredentials reads Source from the env file), and the session variables that receive its base
-// URL and the placeholder.
+// URL and the placeholder, none for a git credential (GitCredentialConfig).
 type Credential struct {
 	keyproxy.Credential
 	Source   string   // the env-file variable that holds the value
@@ -75,6 +75,16 @@ func CredentialEnv(cs []Credential, url string) []string {
 		}
 	}
 	return env
+}
+
+// GitCredentialConfig is the git configuration that sends a session's git to the git credentials among cs at the
+// forwarder's url (GitConfigEnv).
+func GitCredentialConfig(cs []Credential, url string) [][2]string {
+	var kv [][2]string
+	for _, c := range cs {
+		kv = append(kv, c.GitConfig(url)...)
+	}
+	return kv
 }
 
 // CredentialArgs are the forwarder's --credential flags for cs, in the order their values go on its stdin.

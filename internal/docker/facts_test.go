@@ -55,10 +55,10 @@ func TestFactsAskTheDaemonOncePerStart(t *testing.T) {
 	}
 }
 
-// The engine's CPU count is asked once per start, and an answer that is not a positive count is an error, not a
-// count.
-func TestEngineCPUs(t *testing.T) {
-	answer := "8\n"
+// The engine's CPU count and memory are asked once per start, together, and an answer that is not a positive count is
+// an error, not a count.
+func TestEngineCPUsAndMemory(t *testing.T) {
+	answer := "8 16766414848\n"
 	calls := stubDaemon(t, func(args []string) ([]byte, error) {
 		if args[0] != "info" {
 			t.Errorf("asked %q", args)
@@ -70,11 +70,14 @@ func TestEngineCPUs(t *testing.T) {
 		if n, err := EngineCPUs(ctx); err != nil || n != 8 {
 			t.Fatalf("EngineCPUs = %d, %v", n, err)
 		}
+		if n, err := EngineMemory(ctx); err != nil || n != 16766414848 {
+			t.Fatalf("EngineMemory = %d, %v", n, err)
+		}
 	}
 	if calls() != 1 {
 		t.Errorf("%d daemon calls in one start, want 1", calls())
 	}
-	for _, bad := range []string{"", "0", "-2", "eight", "<no value>"} {
+	for _, bad := range []string{"", "0 1", "-2 1", "eight 1", "<no value>", "8", "8 0", "8 -1", "8 lots"} {
 		answer = bad
 		if n, err := EngineCPUs(context.Background()); err == nil {
 			t.Errorf("answer %q: EngineCPUs = %d, want an error", bad, n)

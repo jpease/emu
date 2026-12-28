@@ -22,7 +22,7 @@ Find the page by what you want to do. The [README](../README.md) has the short p
 | Work on a macOS, iOS or watchOS Swift repo | [apple.md](apple.md) | [Setup](apple.md#setup) |
 | Try a new macOS golden without replacing the current one | [apple.md](apple.md) | [Trying a golden without replacing the current one](apple.md#trying-a-golden-without-replacing-the-current-one) |
 | Clean up after an interrupted macOS VM session | [apple.md](apple.md) | [Interrupted sessions](apple.md#interrupted-sessions) |
-| Size `mem`, `docker_mem` and `linux_vm_mem` for Linux VM sessions | [linux-vm-load.md](linux-vm-load.md) | [Sizing](linux-vm-load.md#sizing) |
+| Size `mem`, `docker_mem` and `vm_mem` for Linux VM sessions | [linux-vm-load.md](linux-vm-load.md) | [Sizing](linux-vm-load.md#sizing) |
 | Contain a session I suspect was compromised | [incident-response.md](incident-response.md) | |
 | Put a key or token where every session finds it | [guides/credentials.md](guides/credentials.md) | |
 | Resume a repo's workspace, bring in host commits or start over | [guides/iterating-on-a-repo.md](guides/iterating-on-a-repo.md) | |

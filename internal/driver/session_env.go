@@ -32,13 +32,26 @@ func PolicyEnv(env map[string]string) []string {
 	return out
 }
 
-// SessionEnv is what every session's tool sees beyond the route's own variables, as NAME=value: the repo's policy
-// env in name order, then emu's identity and caps, then the pinned CLIs' update switches (a session's CLIs are
-// pinned and their install prefix is read-only, so a self-update only fails), then the tool's own sandbox variables
-// (Tool.SandboxEnv). cpus and memBytes are the session's real caps: the container's --cpus and --memory, or the VM's
-// vCPUs and memory. Policy env cannot name any of the variables after it (ReservedEnv), so they never collide.
+// HostColorTerm is the host's COLORTERM value v when it is one that says the terminal shows true colour, else "".
+func HostColorTerm(v string) string {
+	if v == "truecolor" || v == "24bit" {
+		return v
+	}
+	return ""
+}
+
+// SessionEnv is what every session's tool sees beyond the route's own variables, as NAME=value: the host's COLORTERM
+// (o.ColorTerm) unless the repo's policy env sets it, that policy env in name order, then emu's identity and caps, then
+// the pinned CLIs' update switches (a session's CLIs are pinned and their install prefix is read-only, so a self-update
+// only fails), then the tool's own sandbox variables (Tool.SandboxEnv). cpus and memBytes are the session's real caps:
+// the container's --cpus and --memory, or the VM's vCPUs and memory. Policy env cannot name any of the variables after
+// it (ReservedEnv), so they never collide.
 func SessionEnv(o *RunOptions, route, cpus string, memBytes int64) []string {
-	env := append(PolicyEnv(o.Env), "EMU_SESSION=1", "EMU_TOOL="+string(o.Tool), "EMU_NET="+string(o.Net), "EMU_CPUS="+cpus,
+	var env []string
+	if o.ColorTerm != "" {
+		env = unlessPolicyEnv(o, []string{"COLORTERM=" + o.ColorTerm})
+	}
+	env = append(append(env, PolicyEnv(o.Env)...), "EMU_SESSION=1", "EMU_TOOL="+string(o.Tool), "EMU_NET="+string(o.Net), "EMU_CPUS="+cpus,
 		"EMU_MEM_BYTES="+strconv.FormatInt(memBytes, 10), "EMU_ROUTE="+route,
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 	return append(env, o.Tool.SandboxEnv()...)
@@ -119,9 +132,10 @@ func SessionVerifyEnv(o *RunOptions, url string) []string {
 // GitConfigEnv is the session's git settings as GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n, which git
 // applies after every config file, so an edit to the repo's .git/config does not replace them: with the registry proxy
 // (HasRegistry) the uv.lock attributes file and clean filter for it at url (D-118), then core.hooksPath at hooks, the
-// route's read-only directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133). As
-// with RegistryEnv, a variable the repo's policy env sets wins. None when neither applies.
-func GitConfigEnv(o *RunOptions, url, hooks string) []string {
+// route's read-only directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133), then
+// creds, the settings that send git to the held git credentials (GitCredentialConfig). As with RegistryEnv, a variable
+// the repo's policy env sets wins. None when none applies.
+func GitConfigEnv(o *RunOptions, url, hooks string, creds [][2]string) []string {
 	var kv [][2]string
 	if o.HasRegistry() {
 		kv = append(kv, [2]string{"core.attributesFile", RegistryAttributes}, [2]string{"filter.emu-registry.clean", registryCleanFilter(url)})
@@ -129,6 +143,7 @@ func GitConfigEnv(o *RunOptions, url, hooks string) []string {
 	if hasCommitHooks(o) {
 		kv = append(kv, [2]string{"core.hooksPath", hooks})
 	}
+	kv = append(kv, creds...)
 	if len(kv) == 0 {
 		return nil
 	}
@@ -179,11 +194,11 @@ func registryVars(url string) []string {
 	}
 }
 
-// RegistryVar reports whether name is one of a dev session's RegistryEnv or GitConfigEnv variables, which a repo's
-// policy env replaces.
+// RegistryVar reports whether name is one of a dev session's RegistryEnv variables or one GitConfigEnv may set, which a
+// repo's policy env replaces.
 func RegistryVar(name string) bool {
-	all := append(registryVars("http://x"), GitConfigEnv(&RunOptions{Net: proxy.NetDev, CommitHook: "x"}, "http://x", "/x")...)
-	return slices.ContainsFunc(all, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
+	return name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") ||
+		slices.ContainsFunc(registryVars("http://x"), func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
 }
 
 // ReadPathRecord reads a host-side record of the context paths a refresh copied into a clone, one per line; none

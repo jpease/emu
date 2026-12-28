@@ -112,7 +112,7 @@ One session with `docker = true`, the Docker workload, at three sizes. No run ha
     0.65 GiB, with `footprint` still 2.06 GiB and no swap-outs.
   - The guest kept working: the Docker stack came down in 1.2 s afterwards.
   - The fall exceeds the 0.9 GiB cache excess because the host also compressed the VM's pages, which `footprint` still
-    counts. So `ps` does not measure a VM's cost under pressure; the host loses `mem`, as `linux_vm_mem` counts it.
+    counts. So `ps` does not measure a VM's cost under pressure; the host loses `mem`, as `vm_mem` counts it.
   - Not separated: whether the disk cache drops without compression. Only the `warn` level was tried.
 - **Uncached guest disk.** Five interleaved runs each of the Docker workload on a quiet host:
 
@@ -139,7 +139,7 @@ One session with `docker = true`, the Docker workload, at three sizes. No run ha
 
 ## Caps and the disk floor
 
-- **`linux_vm_mem`.** At `10g`, with two 4 GiB sessions and the proxy VM running, a third was refused in 0.8 s, naming
+- **`vm_mem`.** At `10g`, with two 4 GiB sessions and the proxy VM running, a third was refused in 0.8 s, naming
   the three holders and sizes. With `--wait` it queued, and its tool started 9 s after the two ended.
 - **`machine_cap`.** At the default of 2, with the cap full, `emu task start` was refused in 0.1 s, naming the holders.
   With `--wait` the task queued, and `emu task cancel` took it off the queue before a session started. The holders in
@@ -156,7 +156,7 @@ One session with `docker = true`, the Docker workload, at three sizes. No run ha
 - **`docker_mem` defaults to as much again as `mem`.** A stack of three small containers ran in 1 GiB + 1 GiB, 12 %
   slower than in 2 GiB + 2 GiB. Set `docker_mem` to what the stack's containers hold; the engine does not enforce their
   own `--memory`.
-- **`linux_vm_mem` is the sum you can spare.** Count each session's VM and the proxy VM's 2 GiB, and expect a working VM
+- **`vm_mem` is the sum you can spare.** Count each VM, Linux and macOS, and the proxy VM's 2 GiB. Expect a working VM
   to show up to 1.9 times its size as resident. On this host 14 GiB of Linux VMs ran beside other work with no swap,
   the compressor taking 1.1 to 1.3 GiB more, some of it the proxy VM's memory or Docker Desktop's. The default (half the
   host's memory) was not run.
@@ -167,7 +167,7 @@ One session with `docker = true`, the Docker workload, at three sizes. No run ha
 
 ## Not measured
 
-- The default sizes, four sessions at once and the default `linux_vm_mem`.
+- The default sizes, four sessions at once and the default `vm_mem`.
 - An agent CLI in the session: the workloads were scripts.
 - A host that swaps (its effect on a guest's disk is tracked separately).
 - A repo larger than emu's, or a Docker stack with large images.

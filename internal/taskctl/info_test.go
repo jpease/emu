@@ -28,7 +28,7 @@ func (f *fixture) writePolicy(t *testing.T, text string) {
 }
 
 // task_info answers from the policy as it is at each call, without a restart of the server or a new tools/list: the
-// default tool, task_tools, machine_cap with the slots held now, task_net, task_yolo, the caps, and whether
+// default tool, task_tools, machine_cap with the slots held now, task_net, llm_registry, task_yolo, the caps, and whether
 // issues_repo, verify and commit hooks are set. It carries no path, command or credential from the policy.
 func TestTaskInfoReadsThePolicyAtEachCall(t *testing.T) {
 	f := newFixture(t, false)
@@ -39,7 +39,7 @@ func TestTaskInfoReadsThePolicyAtEachCall(t *testing.T) {
 
 	doc := cl.ok("task_info", `{}`)
 	if doc["tool"] != "claude" || doc["machine_cap"] != float64(4) || doc["slots_in_use"] != float64(0) ||
-		doc["task_net"] != "llm" || doc["task_yolo"] != true || doc["issues_repo_set"] != false ||
+		doc["task_net"] != "llm" || doc["llm_registry"] != false || doc["task_yolo"] != true || doc["issues_repo_set"] != false ||
 		doc["verify_set"] != false || doc["commit_hooks_set"] != false {
 		t.Errorf("task_info under the fixture's policy = %v", doc)
 	}
@@ -53,11 +53,11 @@ func TestTaskInfoReadsThePolicyAtEachCall(t *testing.T) {
 	}
 	defer slot.Release()
 	hook, verify := "HOOK-CMD-MARKER", "VERIFY-CMD-MARKER"
-	f.writePolicy(t, fmt.Sprintf("machine_cap = 2\n[repo.%q]\ntool = \"codex\"\ntask_net = \"dev\"\ntask_yolo = false\nmem = \"6g\"\ncpus = 3\n"+
+	f.writePolicy(t, fmt.Sprintf("machine_cap = 2\n[repo.%q]\ntool = \"codex\"\ntask_net = \"dev\"\nllm_registry = true\ntask_yolo = false\nmem = \"6g\"\ncpus = 3\n"+
 		"timeout = \"2h\"\nissues_repo = \"acme/tracker\"\nverify = %q\ncommit_hook = %q\ntask_tools = { omp = [] }\n", f.root, verify, hook))
 	doc = cl.ok("task_info", `{}`)
 	if doc["tool"] != "codex" || doc["machine_cap"] != float64(2) || doc["slots_in_use"] != float64(1) ||
-		doc["task_net"] != "dev" || doc["task_yolo"] != false || doc["issues_repo_set"] != true ||
+		doc["task_net"] != "dev" || doc["llm_registry"] != true || doc["task_yolo"] != false || doc["issues_repo_set"] != true ||
 		doc["verify_set"] != true || doc["commit_hooks_set"] != true {
 		t.Errorf("task_info after the owner's edit = %v", doc)
 	}
@@ -95,7 +95,7 @@ func TestTaskInfoReportsCapacity(t *testing.T) {
 	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/linux-slots", "0", "emu-aaaaaa session, 6 GiB, pid 1")
 	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/linux-slots", "1", "emu-bbbbbb session, 4 GiB, pid 2")
 	testinstance.HoldSlot(t, f.c.HostStateDir, "vm/proxy-slots", "0", "proxy VM of the default instance, 2 GiB, pid 3")
-	f.writePolicy(t, fmt.Sprintf("machine_cap = 3\nlinux_vm_mem = \"32g\"\n[repo.%q]\ntool = \"claude\"\nmin_free = \"15g\"\n", f.root))
+	f.writePolicy(t, fmt.Sprintf("machine_cap = 3\nvm_mem = \"32g\"\n[repo.%q]\ntool = \"claude\"\nmin_free = \"15g\"\n", f.root))
 	cl := f.dial(t)
 	cl.initialize()
 	doc := cl.ok("task_info", `{}`)
@@ -103,7 +103,8 @@ func TestTaskInfoReportsCapacity(t *testing.T) {
 		"machine_cap":    map[string]any{"limit": 3.0, "in_use": 0.0},
 		"macos_vm_slots": map[string]any{"limit": 2.0, "in_use": 0.0},
 		"linux_vm_slots": map[string]any{"limit": 4.0, "in_use": 2.0},
-		"linux_vm_mem":   map[string]any{"limit_gib": 32.0, "in_use_gib": 12.0},
+		"container_mem":  nil,
+		"vm_mem":         map[string]any{"limit_gib": 32.0, "in_use_gib": 12.0},
 		"disks":          []any{map[string]any{"name": "vm_dir", "free_bytes": float64(100 * sys.GiB), "min_free_bytes": float64(15 * sys.GiB)}},
 	}
 	if got := doc["capacity"]; !reflect.DeepEqual(got, want) {

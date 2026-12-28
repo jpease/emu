@@ -67,6 +67,32 @@ func TestPlanContainerCredentialOnly(t *testing.T) {
 	}
 }
 
+// A git credential reaches the session as git settings alone: no variable of its own, and the token only on the
+// forwarder's stdin.
+func TestPlanContainerGitCredential(t *testing.T) {
+	c := driver.Credential{Credential: keyproxy.Credential{Name: "private", Kind: keyproxy.KindGit, User: keyproxy.GitUser,
+		Host: "github.com", Paths: []string{"/jpease/private"}, Value: fakeCredential}, Source: "EMU_GIT_TOKEN"}
+	o := driver.RunOptions{Tool: tool.ToolShell, CPUs: "2", Net: proxy.NetDev, Timeout: sys.Timeout(time.Hour)}
+	p, err := planContainer(&o, repo.SlugFor("/r/s"), "img", containerHost{creds: []driver.Credential{c}, keyImage: "emu-keyproxy:0123",
+		term: "xterm", pid: 7, now: time.Unix(1795000000, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "url.http://" + p.keys.name + ":8080/cred/private/jpease/private.insteadOf"
+	env := envValues(p.args)
+	if !slices.Equal(env["GIT_CONFIG_KEY_2"], []string{base}) || !slices.Equal(env["GIT_CONFIG_VALUE_2"], []string{"https://github.com/jpease/private"}) {
+		t.Errorf("git settings %q = %q", env["GIT_CONFIG_KEY_2"], env["GIT_CONFIG_VALUE_2"])
+	}
+	for _, s := range [][]string{p.args, p.keys.args, p.env} {
+		if strings.Contains(strings.Join(s, " "), "FAKE") {
+			t.Errorf("credential value in %q", s)
+		}
+	}
+	if !strings.Contains(strings.Join(env["NO_PROXY"], ""), p.keys.name) {
+		t.Errorf("NO_PROXY %q leaves the forwarder to the web proxy", env["NO_PROXY"])
+	}
+}
+
 // A dev session of a repo whose policy table has no credentials key gets no forwarder, no variable and no banner line
 // for a declared credential.
 func TestPlanContainerUnlistedCredential(t *testing.T) {

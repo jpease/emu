@@ -62,9 +62,9 @@ func startTool() tool {
 			"status. A name the repo already has returns that task and starts nothing, and says so: that is no retry, " +
 			"so to try again after a task ended or was refused, start one with a new name. The exception is a task " +
 			"whose session never started for a reason of emu's (its allowed_actions offer start): a start of its name " +
-			"starts it again on its workspace. When the machine cap is full " +
-			"the start is refused, or with wait \"true\" the task is queued and its session starts on its own when a slot " +
-			"frees (task_cancel takes it off the queue). Refused when gitleaks finds a secret in the prompt, which an " +
+			"starts it again on its workspace. When the host has no room (the machine cap, " +
+			"the VM slots, the sessions' memory) the start is refused, or with wait \"true\" the task is queued and its session " +
+			"starts on its own when there is (task_cancel takes it off the queue). Refused when gitleaks finds a secret in the prompt, which an " +
 			"untrusted session reads, and when tool or model is not on the owner's task_tools list for the repo (with no " +
 			"list, neither is accepted). issues names issues of the repo's own tracker (the policy's issues_repo) by number: " +
 			"emu fetches them with the host's gh when each of the task's sessions starts and stages them there as " +
@@ -81,7 +81,7 @@ func startTool() tool {
 			{"model", "the model to run the tool on, a short identifier from the owner's task_tools list for the tool (default: the tool's own)", false},
 			{"issues", "issue numbers of the repo's tracker to stage in the task's session as untrusted data, separated by commas or " +
 				"spaces (\"187,197\" or \"187 197\"); at most 20, each once", false},
-			{"wait", "\"true\" queues the task when the machine cap is full: it is queued at once and starts when a slot frees; " +
+			{"wait", "\"true\" queues the task when the host has no room: it is queued at once and starts when there is; " +
 				"\"false\" (the default) refuses the start instead", false}},
 		run: (*Server).start,
 	}
@@ -159,7 +159,7 @@ func sendTool() tool {
 			"when it ends cleanly. Refused when the task's session still runs, when the owner cancelled the task at a " +
 			"terminal (only the owner continues it), when it ended otherwise or " +
 			"was refused, when its first session never started (allowed_actions offer start instead), when its tool " +
-			"is gemini or has printed no conversation id, when the machine cap is full, when base is given for a task " +
+			"is gemini or has printed no conversation id, when the host has no room for it, when base is given for a task " +
 			"whose state is not imported, and when gitleaks finds a secret in the text, which an untrusted session " +
 			"reads. The scan does not stop source or other host data: what you may read decides that. The record " +
 			"keeps the text's length and SHA-256, never the text.",

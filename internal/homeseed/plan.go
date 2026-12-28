@@ -123,26 +123,26 @@ func Check(home string, extra []string, entries []Entry) (Seed, error) {
 	if len(entries) == 0 {
 		return Seed{}, nil
 	}
-	realHome, err := filepath.EvalSymlinks(home)
+	c, err := newChecker(home, extra)
 	if err != nil {
-		return Seed{}, sys.Errorf("%s: cannot resolve your home %s: %v", Label, home, err)
+		return Seed{}, err
 	}
-	c := checker{g: newGuard(home, realHome, extra), home: home, realHome: realHome, label: Label}
-	var roots []string
 	for _, e := range entries {
-		dest, err := c.entry(e)
-		if err != nil {
+		if err := c.add(e); err != nil {
 			return Seed{}, err
 		}
-		for _, r := range roots {
-			if overlaps(r, dest) {
-				return Seed{}, sys.Errorf("%s %s: lands on ~/%s, which another entry already seeds (~/%s)", Label, e, dest, r)
-			}
-		}
-		roots = append(roots, dest)
 	}
 	c.seed.entries = entries
 	return c.seed, nil
+}
+
+// newChecker is Check's checker before any entry.
+func newChecker(home string, extra []string) (*checker, error) {
+	realHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil, sys.Errorf("%s: cannot resolve your home %s: %v", Label, home, err)
+	}
+	return &checker{g: newGuard(home, realHome, extra), home: home, realHome: realHome, label: Label}, nil
 }
 
 // checker accumulates a Seed across entries.
@@ -150,10 +150,26 @@ type checker struct {
 	g              guard
 	home, realHome string
 	seed           Seed
+	roots          []string // where the entries added so far land
 	size           int64
 	label          string // the key errors name
 	treeNames      bool   // the deny list's names apply below each walked root only (CheckTrees)
 	lex            string // the walked root as written, before symlinks were followed
+}
+
+// add checks e, clear of the entries before it, and adds its items.
+func (c *checker) add(e Entry) error {
+	dest, err := c.entry(e)
+	if err != nil {
+		return err
+	}
+	for _, r := range c.roots {
+		if overlaps(r, dest) {
+			return sys.Errorf("%s %s: lands on ~/%s, which another entry already seeds (~/%s)", Label, e, dest, r)
+		}
+	}
+	c.roots = append(c.roots, dest)
+	return nil
 }
 
 // entry checks one entry, adds its items and returns its destination.

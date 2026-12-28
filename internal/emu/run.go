@@ -78,7 +78,7 @@ Arguments after -- go to the tool; for shell they are the command to run instead
   --force          with --fresh: discard the workspace even when it holds unimported work, and do not ask
   --include PATH   copy an untracked or ignored path into the workspace (repeatable)
   --force-linux    run an Apple-platform repo on the Linux route instead of a macOS VM
-  --wait           on the VM routes, queue instead of refusing when no VM can start now
+  --wait           queue instead of refusing when the host has no VM slot or memory for the session
   --golden NAME    macOS VM route: clone the trial golden NAME instead of the newest golden
   --issue N        stage issue N of the policy's issues_repo at $EMU_CONTEXT/issue-N.md, read-only (repeatable)
   --pr N           the same for pull request N, as $EMU_CONTEXT/pr-N.md (repeatable)
@@ -400,6 +400,8 @@ type LandFlow func(repoArg string) error
 // Run starts an agent session. Apple-platform repos take the macOS VM backend and never fall back to another. ctx is
 // the trace parent of its steps (the run's session.start, driver.StartPhases). land is what a yes at its end runs.
 func Run(ctx context.Context, c *config.Config, o *driver.RunOptions, land LandFlow) error {
+	o.Held = tickSlot() // first, so that no process started before the session inherits the slot
+	defer o.Held.Release()
 	rc, err := runRepo(ctx, c, o, land)
 	if err != nil {
 		return err
@@ -467,6 +469,9 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	}
 	// Before the workspace lock: a prompt, or the rebuild a match makes, must not hold it (D-556).
 	if land != nil {
+		if err := offerHomeSeed(c, o, &rp); err != nil {
+			return 0, "", err
+		}
 		if err := cliCheck(ctx, c, d, o, root); err != nil {
 			return 0, "", err
 		}
@@ -686,16 +691,17 @@ func refuseShellFlags(o *driver.RunOptions) error {
 		"emu run shell -- bash "+o.Extra[0]+" '<command>'")
 }
 
-// resolveRun applies policy to o, refuses a repo whose policy turns docker on off the Linux VM route (DECISIONS D-360,
-// D-470), reads the host's commit-attribution keys for a claude session (claudeSettings), and checks the include paths
-// (the policy's, then --include) and context paths against the repo: inside it, not build output, and no path both
-// included and context. It checks the policy's home_seed against the host last, so a refused entry stops the run
-// before anything is seeded or copied.
+// resolveRun applies policy and the host's COLORTERM to o, refuses a repo whose policy turns docker on off the Linux VM
+// route (DECISIONS D-360, D-470), reads the host's commit-attribution keys for a claude session (claudeSettings), and
+// checks the include paths (the policy's, then --include) and context paths against the repo: inside it, not build
+// output, and no path both included and context. It checks the policy's home_seed against the host last, so a refused
+// entry stops the run before anything is seeded or copied.
 func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
 	repo := root.String()
 	if err := policy.ApplyPolicy(c, o, repo, d.Defaults()); err != nil {
 		return resolvedRun{}, err
 	}
+	o.ColorTerm = driver.HostColorTerm(os.Getenv("COLORTERM"))
 	if o.Docker {
 		if err := policy.DockerRefusal("docker", d.Kind()); err != nil {
 			return resolvedRun{}, err

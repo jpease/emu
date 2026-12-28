@@ -6,9 +6,11 @@ package wsscript
 // made in a session never survives it, then each new copy is moved in and its path printed on stdout: the host
 // records exactly the printed paths it asked for. Nothing is written through a symlink the session made: a symlink
 // or a file in the way of a destination's parent, and a symlink at the destination, is removed and replaced (a
-// failed removal fails the script). A regular file or directory the record does not name (one the tool wrote
-// itself) is left as it is and named on stderr, and not printed, so the host refuses the session start. A recorded
-// path below a symlink or a non-directory is not deleted. Directories it creates stay.
+// failed removal fails the script). So is a file holding nothing but the guide block the image's entrypoint writes
+// (point_to_guide, image/emu-entrypoint.sh), which every HOME has after its first container session. Any other regular
+// file or directory the record does not name (one the tool wrote itself) is left as it is and named on stderr, and not
+// printed, so the host refuses the session start. A recorded path below a symlink or a non-directory is not deleted.
+// Directories it creates stay.
 const HomeSeedScript = `
 set -e
 cd -- "$1"
@@ -40,6 +42,13 @@ mkparents() {
     if [ ! -w "$d" ]; then chmod u+rwx "./$d"; fi
   done
 }
+guide_only() {
+  [ -f "$1" ] && awk '
+    $0 == "<!-- emu:begin -->" { skip = 1; seen = 1; next }
+    skip { if ($0 == "<!-- emu:end -->") skip = 0; next }
+    NF { own = 1 }
+    END { exit !(seen && !skip && !own) }' < "$1"
+}
 for p in "${prev[@]}"; do
   if blocked "$p"; then continue; fi
   emu_rm "$p"
@@ -50,7 +59,7 @@ trap 'emu_rm "$stage"' EXIT
 tar -xf /in/home.tar -C "$stage" --no-same-owner
 for p in "${new[@]}"; do
   mkparents "$p"
-  if [ -L "$p" ]; then rm -f -- "$p"; fi
+  if [ -L "$p" ] || guide_only "$p"; then rm -f -- "$p"; fi
   if [ -e "$p" ]; then
     echo "emu: note: home_seed: ~/$p is already in HOME and emu did not put it there; left as it is (remove it to seed it)" >&2
     continue

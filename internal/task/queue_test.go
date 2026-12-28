@@ -13,12 +13,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 )
@@ -82,6 +84,54 @@ func TestStartWaitQueuesAtAFullCapAndStartsWhenASlotFrees(t *testing.T) {
 		s.Release()
 		return err == nil
 	})
+}
+
+// With the session's slot taken and the machine cap free, a queued runner holds no machine slot while it waits. Once
+// there is room it holds both, and the session's slot is free again when the session is over. A killed runner leaks
+// neither.
+func TestQueuedRunnerWaitsForTheSessionSlotHoldingNothing(t *testing.T) {
+	// Serial: the 2s limit on a subprocess start is too short beside parallel tests.
+	f := newFixture(t, 1)
+	taken, ok, err := slotfile.TryLock(sessionSlot(f.c))
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	out, _ := f.startCallerWait(t, "fix-login", "fix the login", "go", true)
+	if !strings.Contains(out, "task fix-login: queued\n") || !strings.Contains(out, "the session slot is in use") {
+		t.Fatalf("start --wait printed %q; want the task queued on the session slot", out)
+	}
+	waitFor(t, "three looks of the runner", func() bool { return f.fullLooks() >= 3 })
+	waitFor(t, "the machine cap to be free while the task waits", func() bool {
+		held, err := machinecap.Holders(f.c.HostStateDir)
+		return err == nil && len(held) == 0
+	})
+	if f.sessionStarted() {
+		t.Fatal("the session started without its slot")
+	}
+	_ = taken.Close()
+	waitFor(t, "the session to start", f.sessionStarted)
+	if held, err := machinecap.Holders(f.c.HostStateDir); err != nil || len(held) != 1 || f.sessionSlotFree(t) {
+		t.Errorf("running, the machine cap is held by %q, %v and the session slot is free: %v; want both held", held, err, f.sessionSlotFree(t))
+	}
+	run := f.task(t, "fix-login").Status
+	if err := syscall.Kill(run.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the killed runner's slots to be free", func() bool {
+		held, err := machinecap.Holders(f.c.HostStateDir)
+		return err == nil && len(held) == 0 && f.sessionSlotFree(t)
+	})
+}
+
+// sessionSlotFree reports whether nothing holds the session slot (lockRoom).
+func (f fixture) sessionSlotFree(t *testing.T) bool {
+	t.Helper()
+	file, free, err := slotfile.TryLock(sessionSlot(f.c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+	return free
 }
 
 // cancel of a queued task ends it before its session starts: its runner is gone at once, the cap is as full as before
@@ -188,7 +238,7 @@ func TestStartWaitSpawnsAWaitingRunnerOnlyWhenTheCapIsFull(t *testing.T) {
 	}
 	out.Reset()
 	if err := Start(h, StartOptions{Name: taskName(t, "second"), RepoArg: f.root, Prompt: "again", Wait: true}); err != nil ||
-		!strings.Contains(out.String(), "(queued): no new session was started") || !strings.Contains(out.String(), "queued for a slot") || len(spawned) != 2 {
+		!strings.Contains(out.String(), "(queued): no new session was started") || !strings.Contains(out.String(), "it is queued; wait for it") || len(spawned) != 2 {
 		t.Errorf("a start of the queued name: %v, %q", err, out.String())
 	}
 }
@@ -289,7 +339,7 @@ func TestAQueuedRunnerLeavesATaskThatIsNotItsToWaitFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []workspace.TaskStatus{
-		{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while queued for a machine slot"},
+		{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while queued"},
 		{State: workspace.TaskQueued, PID: other, PIDStart: start},
 	} {
 		if _, err := workspace.UpdateTaskStatus(f.c, tk, func(cur *workspace.TaskStatus) { *cur = s }); err != nil {

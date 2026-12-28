@@ -19,9 +19,9 @@ func infoTool() tool {
 			"tools/list is asked again): the tool a start without tool runs (the policy tool, else the lead's own; null when neither), task_tools " +
 			"(each tool with the models a start may pick; null when the owner set none, so tool and model are refused), " +
 			"machine_cap and slots_in_use (task sessions and schedule ticks of every repo running now; null when emu " +
-			"cannot count them), capacity (the use of every limit now: machine_cap, the VM slots, linux_vm_mem in GiB and free " +
-			"disk; null where the host has no such limit or emu cannot read it), task_net, task_yolo, the caps each task " +
-			"runs under, and whether issues_repo, verify and commit hooks are set. Names and settings only. Call it before " +
+			"cannot count them), capacity (the use of every limit now: machine_cap, the VM slots, vm_mem or container_mem in GiB and free " +
+			"disk; null where the host has no such limit or emu cannot read it), task_net, llm_registry (whether a task on " +
+			"llm installs packages through emu's registry proxy), task_yolo, the caps each task runs under, and whether issues_repo, verify and commit hooks are set. Names and settings only. Call it before " +
 			"you plan a batch: more tasks than machine_cap minus slots_in_use refuse or queue. Takes no arguments and " +
 			"changes nothing.",
 		run: (*Server).info,
@@ -37,6 +37,7 @@ type infoDoc struct {
 	SlotsInUse  *int                `json:"slots_in_use"` // Capacity's machine_cap.in_use
 	Capacity    emu.CapacityTotals  `json:"capacity"`     // the totals of emu ls, without the holders
 	TaskNet     string              `json:"task_net"`
+	LLMRegistry bool                `json:"llm_registry"`
 	TaskYolo    bool                `json:"task_yolo"`
 	Caps        map[string]capDoc   `json:"caps"`
 	IssuesRepo  bool                `json:"issues_repo_set"`
@@ -62,8 +63,8 @@ func infoOf(p *policy.Policy, root string, def driver.Defaults, lead toolpkg.Too
 	o := driver.RunOptions{Given: map[string]bool{}}
 	settings := p.Apply(&o, root, def)
 	d := infoDoc{TaskTools: p.TaskTools(root), MachineCap: p.MachineCap(), Capacity: use, TaskNet: string(p.TaskNet(root)),
-		TaskYolo: p.TaskYolo(root), Caps: map[string]capDoc{}, IssuesRepo: !o.IssuesRepo.IsZero(), Verify: o.Verify != "",
-		CommitHooks: o.CommitHook != "" || o.CommitMsgHook != ""}
+		LLMRegistry: o.LLMRegistry, TaskYolo: p.TaskYolo(root), Caps: map[string]capDoc{}, IssuesRepo: !o.IssuesRepo.IsZero(),
+		Verify: o.Verify != "", CommitHooks: o.CommitHook != "" || o.CommitMsgHook != ""}
 	if use.MachineCap != nil {
 		d.SlotsInUse = &use.MachineCap.InUse
 	}

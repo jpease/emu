@@ -14,6 +14,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -108,7 +109,7 @@ func (d *Driver) reapProxyVM() error {
 		return nil // the instance never ran a proxy VM
 	}
 	// Held to the end, so that no supervisor starts and publishes its state while a dead one's is cleared.
-	lock, free, err := tryLock(p.runLock())
+	lock, free, err := slotfile.TryLock(p.runLock())
 	if err != nil || !free {
 		return err
 	}

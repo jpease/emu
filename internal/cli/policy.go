@@ -57,7 +57,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   task_notify = true                  # notify (macOS) when a task waits, imports, is refused or ends; global, or [repo], which wins; default false
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
   machine_cap = 2                     # task sessions and schedule ticks running at once (1-16); global only
-  linux_vm_mem = "24g"                # memory the Linux session VMs get at once, every instance's; global only; default half the host's
+  vm_mem = "24g"                      # memory all VMs get at once, every instance's; global only; default half the host's
   unattended_overrides = ["allow"]    # emu denied --allow --yes may run without a terminal; global only
   vm_runtimes = ["27.2", "27.1"]      # simulator runtimes the golden carries ("watchOS 27.2" for watch); global only; default: the newest iOS
   home_seed = [                       # copied into each session's HOME, fresh at every start; global only
@@ -77,6 +77,12 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   source = "EMU_GITHUB_READ_TOKEN"    # env-file variable holding the token
   paths = ["/repos/owner/"]           # required; GET and HEAD only
   url_env = ["GITHUB_API_URL"]        # set to the forwarder's base URL; token_env gets emu-proxy-held
+
+  [credential.private]                # kind = "git": sessions fetch these private repositories; a push is refused
+  kind = "git"
+  host = "github.com"
+  source = "EMU_GIT_READ_TOKEN"
+  paths = ["/owner/lib"]              # repositories; ending in / is every one below
 
   [[vm_tools]]                  # the golden's pinned guest tool set, root-owned; global only; one table per tool
   name = "just"                 # kind = "archive" (default): the host downloads url and checks sha256
@@ -206,7 +212,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem), kind)...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
-		settingsItem(p.VMSettings()...), settingsItem(p.LinuxSettings()...), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
+		settingsItem(p.VMSettings()...), settingsItem(p.VMMemSetting()), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
 		settingsItem(p.TaskNotifySetting(dir, runtime.GOOS)),
 		settingsItem(p.UnattendedSetting(dir)...))
 }

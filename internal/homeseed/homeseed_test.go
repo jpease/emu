@@ -213,6 +213,39 @@ func refresh(t *testing.T, s Seed, agentHome, record string) string {
 	return stderr.String()
 }
 
+// The image's entrypoint writes a context file holding only its pointer to the guide into every HOME, so a path listed
+// after a repo's first session replaces that file. One with text of its own is left and named.
+func TestRefreshReplacesTheEntrypointsGuidePointer(t *testing.T) {
+	host, agent, ctx := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(ctx, "emu-guide.md"), "guide\n")
+	write(t, filepath.Join(agent, ".codex/AGENTS.md"), "the session's own\n")
+	cmd := exec.Command("bash", "../../image/emu-entrypoint.sh", "true")
+	cmd.Env = append(os.Environ(), "HOME="+agent, "EMU_CONTEXT="+ctx, "EMU_RUSTUP_SRC="+filepath.Join(ctx, "none"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("entrypoint: %v\n%s", err, out)
+	}
+	if !strings.Contains(read(t, filepath.Join(agent, ".claude/CLAUDE.md")), "emu-guide.md") {
+		t.Fatal("the entrypoint wrote no pointer")
+	}
+	write(t, filepath.Join(host, ".claude/CLAUDE.md"), "owner rules\n")
+	write(t, filepath.Join(host, ".codex/AGENTS.md"), "owner rules\n")
+	s, err := Check(host, nil, entries(t, "~/.claude/CLAUDE.md", "~/.codex/AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(t.TempDir(), "record")
+	stderr := refresh(t, s, agent, record)
+	if got := read(t, filepath.Join(agent, ".claude/CLAUDE.md")); got != "owner rules\n" {
+		t.Errorf("CLAUDE.md = %q", got)
+	}
+	if got := read(t, filepath.Join(agent, ".codex/AGENTS.md")); !strings.HasPrefix(got, "the session's own\n") || !strings.Contains(stderr, ".codex/AGENTS.md") {
+		t.Errorf("AGENTS.md = %q, stderr %q", got, stderr)
+	}
+	if rec, err := ReadRecord(record); err != nil || !slices.Equal(rec, []string{".claude/CLAUDE.md"}) {
+		t.Errorf("record %q, %v", rec, err)
+	}
+}
+
 // A directory the session made read-only does not stop the next refresh from replacing what emu seeded in it.
 func TestRefreshIntoAReadOnlyDirectory(t *testing.T) {
 	host, agent := t.TempDir(), t.TempDir()

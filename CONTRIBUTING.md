@@ -162,6 +162,8 @@ A new docker test must hold beside another instance's tests:
 
 - Limit a Docker listing to its own objects, by the session's name or the label `emu.instance.name`.
 - Give a fixed name or host port to one test only.
+- Each instance has an `EMU_HOST_STATE` of its own, and so its own container memory budget: 14 GiB on a 16 GB host. A
+  test that runs two sessions at once gives them a small `--mem`.
 - Free space on Docker's disk is shared. A test that measures it calls `testinstance.QuietDisk(t)`. A `keys` test that
   builds an image or runs a session starts with `testinstance.WritesDisk(t)`; the two wait for each other.
 
@@ -179,9 +181,9 @@ emu build base                            # builds emu:latest and the helpers in
 emu vm golden linux                       # the golden, with those images in it
 ```
 
-The build VM counts as a Linux VM against `linux_vm_mem`. Its network is the proxy VM's dev allowlists and the Debian
-archive; the host pulls every image a Dockerfile names. With no golden yet, the proxy VM clones the build bundle. These
-images are in emu's cache, which Docker does not read, so the integration tests below need their own.
+The build VM takes a Linux VM slot and counts against `vm_mem`. Its network is the proxy VM's dev allowlists and the
+Debian archive; the host pulls every image a Dockerfile names. With no golden yet, the proxy VM clones the build bundle.
+These images are in emu's cache, which Docker does not read, so the integration tests below need their own.
 
 ### Your emu stays running
 

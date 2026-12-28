@@ -27,6 +27,7 @@ import (
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/registry"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -468,7 +469,7 @@ func newStandIn(t *testing.T, digest func(current string) string) *standIn {
 func (s *standIn) boot(t *testing.T, digest string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	lock, free, err := tryLock(s.p.runLock())
+	lock, free, err := slotfile.TryLock(s.p.runLock())
 	if err != nil || !free {
 		t.Error("the run lock is held: ", free, err)
 		return
@@ -523,7 +524,7 @@ func TestEnsureCurrentReplacesAStaleProxyVM(t *testing.T) {
 // their restarts still join it.
 func TestEnsureCurrentRefusesAStaleProxyVMInUse(t *testing.T) {
 	s := newStandIn(t, asIs)
-	other, _, err := tryLock(s.p.useLock())
+	other, _, err := slotfile.TryLock(s.p.useLock())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +548,7 @@ func TestEnsureCurrentRefusesAStaleProxyVMInUse(t *testing.T) {
 // Starts take turns: one waits while another holds the start lock.
 func TestEnsureCurrentWaitsForTheStartLock(t *testing.T) {
 	s := newStandIn(t, asIs)
-	held, free, err := tryLock(s.p.startLock())
+	held, free, err := slotfile.TryLock(s.p.startLock())
 	if err != nil || !free {
 		t.Fatal(free, err)
 	}
@@ -722,7 +723,7 @@ func TestProxyVMEnsureNamesASupervisorThatNeverRan(t *testing.T) {
 	}
 }
 
-// A proxy VM counts against the Linux VMs' memory cap, and holds neither the vm-pf rules up nor a session clone back
+// A proxy VM counts against the memory cap, and holds neither the vm-pf rules up nor a session clone back
 // from the reaper (D-464, D-565).
 func TestProxySlotsAccounting(t *testing.T) {
 	host := t.TempDir()
@@ -757,7 +758,7 @@ func TestProxyVMPaths(t *testing.T) {
 	}
 }
 
-// A Linux VM session counts its proxy VM's memory: one that cannot fit beside it is refused at once, naming the proxy
+// A VM session counts its proxy VM's memory: one that cannot fit beside it is refused at once, naming the proxy
 // VM, and while the proxy VM holds no slot its memory is reserved in every start (D-464).
 func TestMemCapCountsTheProxyVM(t *testing.T) {
 	c := memCap{limit: 6, mine: 5, proxy: proxyVMMemGB, reserve: proxyVMMemGB}
@@ -905,7 +906,7 @@ func supervisorProcess(t *testing.T, p proxyVM, script string) {
 // holdRunLock takes p's run lock, as a supervisor does.
 func holdRunLock(t *testing.T, p proxyVM) {
 	t.Helper()
-	f, free, err := tryLock(p.runLock())
+	f, free, err := slotfile.TryLock(p.runLock())
 	if err != nil || !free {
 		t.Fatal(free, err)
 	}

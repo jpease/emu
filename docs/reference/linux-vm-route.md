@@ -57,7 +57,7 @@ route's sessions clone the golden made from it ([Linux VM route](#linux-vm-route
   - The session host key is made on the host and pinned before the guest first runs. The `admin` and `agent` keys come
     from `~/.config/emu/vm/linux/`.
   - It boots the guest twice (at most 10 and 45 minutes, 2 CPUs and 2 GB each). The second boot takes a Linux slot under
-    `linux_vm_mem` and loads the session images into the guest's Docker.
+    `vm_mem` and loads the session images into the guest's Docker.
 - **Which images go in.** All come from the host's image cache (`~/.local/state/emu-host-shared/images/`), so the host
   needs no Docker.
   - The session image (`emu:latest`) is the one `image.pin` pins for this emu's `image/` sources. When no pin names them,
@@ -85,7 +85,7 @@ route's sessions clone the golden made from it ([Linux VM route](#linux-vm-route
 On macOS every session of the Linux route runs in a Linux VM of its own, cloned from the newest Linux golden
 (`emu vm golden linux`) and deleted at the session's end. `--force-linux` and `route = "container"` take it too; Apple
 repos keep the macOS VM route. A Linux host runs the route in Docker containers. `emu policy show` prints
-`linux_vm_mem`.
+`vm_mem`.
 
 **The VM has no network device.** Its only connection is the ssh emu opens to it over vsock, a socket between the host
 and one VM, and that ssh's tunnel to the proxy is the session's only way out. So the route needs no `sudo`, no
@@ -191,7 +191,7 @@ one ([Policy file](policy-file.md)).
 - **Testcontainers.** The override and socket path above are set for it. Its reaper (Ryuk) pulls under the image rule
   above and mounts the socket at that path. `TESTCONTAINERS_RYUK_DISABLED` is a Testcontainers setting, which emu does not define. emu stops the engine at the session's end
   regardless.
-- The VM gets `mem` plus `docker_mem` (default: as much again, so 12 GiB at the defaults), under `linux_vm_mem`. The
+- The VM gets `mem` plus `docker_mem` (default: as much again, so 12 GiB at the defaults), under `vm_mem`. The
   banner names the engine's share. Nested containers' own `--memory` and `--cpus` are not enforced (no cgroups); the VM's
   size bounds them. A compose stack of Postgres, Redis and a built image ran in 1 GiB plus 1 GiB, 12 % slower than in
   2 GiB plus 2 GiB ([linux-vm-load.md](../linux-vm-load.md#docker-sessions)).
@@ -205,15 +205,24 @@ one ([Policy file](policy-file.md)).
 ### Slots and the memory cap
 
 Linux VMs do not count against the two macOS VMs. They take one of four slots of their own
-(`$EMU_HOST_STATE/vm/linux-slots/0` to `3`), shared by every instance. A session starts only while the memory of every
-running Linux VM, its own included, fits under the global `linux_vm_mem` (a size, at least `1g`, default half the host's
-memory). Beyond either, it is refused, naming the holders, or with `--wait` queued. `linux_vm_mem` must be at least `mem`
-plus the proxy VM's 2 GB; a larger VM is refused at once, never queued.
+(`$EMU_HOST_STATE/vm/linux-slots/0` to `3`), shared by every instance.
+
+All VMs share one memory budget, the global `vm_mem` (a size, at least `1g`, default half the host's memory). It covers
+macOS VMs, Linux VMs and [proxy VMs](#the-proxy-vm), of every instance.
+
+- A VM starts only while its memory and that of every running VM fit under `vm_mem`. This holds for sessions, the
+  recovery of a killed session, verify runs, build VMs, `emu vm open`, `emu vm doctor`'s clone and golden commands.
+- With no slot free or the budget used up, the start is refused, naming the holders. `emu run --wait` queues it.
+- `vm_mem` must be at least a session's `mem` plus the proxy VM's 2 GB. A larger VM is refused at once, never queued.
+- On a host with 16 GB of memory the default is 8 GiB, so a session can have at most 6 GiB. Raise `vm_mem` for a larger
+  one.
+
+A policy that sets the key's old name, `linux_vm_mem`, is refused with an error naming `vm_mem`.
 
 `emu ls` shows the slots and memory in use, and each holder ([Capacity](workspaces.md#capacity)).
 
-When `linux_vm_mem` is above the host's memory, it no longer protects the host. `emu vm doctor` and each start of a
-Linux VM session then warn, naming both sizes, and go on.
+When `vm_mem` is above the host's memory, it no longer protects the host. `emu vm doctor` and each start of a VM session
+then warn, naming both sizes, and go on.
 
 A Linux VM has no memory balloon: its memory goes back to the host when the session ends. So size `mem` for the work.
 Exit an interactive session to return its memory. `idle_timeout` never ends a session at a terminal; it applies only to
@@ -222,8 +231,8 @@ of starting; sizing measurements are in [linux-vm-load.md](../linux-vm-load.md).
 
 ### Memory pressure
 
-`linux_vm_mem` counts only emu's Linux VMs. So before a VM starts, on either VM route, emu also reads the memory pressure
-level macOS reports for the whole host:
+`vm_mem` counts only emu's VMs. So before a VM starts, on either VM route, emu also reads the memory pressure level macOS
+reports for the whole host:
 
 - **Critical:** the start is refused with `the host's memory pressure is critical`, or with `--wait` queued until the
   level drops. This covers sessions, the recovery of a killed session, verify runs, build VMs, `emu vm open`,
@@ -270,8 +279,8 @@ A macOS VM session needs a Linux golden for it (`emu vm golden linux`).
   failed boots in a row, or three crashes within 30 minutes. `emu vm proxy status` and the sessions say why, and the next
   `emu run` tries again.
 - **Slot and memory.** It takes one of four proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`), 2 vCPUs and 2 GB. Each
-  Linux VM session counts those 2 GB under `linux_vm_mem`, so the proxy VM can always boot again. A macOS VM session does
-  not count it. It held 1.2 to 1.5 GiB of host memory and a median 0.3 % of one core when idle
+  VM session, Linux or macOS, counts those 2 GB under `vm_mem`, so the proxy VM can always boot again. It held
+  1.2 to 1.5 GiB of host memory and a median 0.3 % of one core when idle
   ([linux-vm-load.md](../linux-vm-load.md#the-proxy-vm)).
 - **An older allowlist.** A session, verify run, build, golden provisioning or `emu up` restarts a proxy VM whose
   allowlists the policy no longer renders, when no other emu process uses it. Otherwise the start is refused, naming
@@ -304,7 +313,7 @@ Paths shortened: `~/.local/state/emu` stands for the state directory.
 - its `.images` holds a session image built from this emu's sources;
 - the admin's and agent's keys exist.
 
-It also warns when `linux_vm_mem` is above the host's memory.
+It also warns when `vm_mem` is above the host's memory.
 
 It prints `Linux golden: OK`, or each problem with `emu vm golden linux` to fix it. A golden made before emu recorded its
 image sources or loaded the session image fails the check. Make a new one.

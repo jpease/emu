@@ -36,6 +36,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   task whose session emu or the machine stopped has an `end_reason` (`deadline`, `idle-timeout`, `disk-floor`, `oom`,
   `signal`, `egress-lost`, `vm-exited`), and `detail` names the limit: report both to the owner; do not guess a cause
   (a smaller job for `oom`, the owner's `mem` or `idle_timeout` setting to raise).
+  When the owner set `task_verify_retries`, a task whose verify failed stays `running` while emu sends the failure back
+  to it, and `detail` names the retry.
 - `task_result` (`name`, optional `wait_seconds`) returns what a subagent would: the task's branches with their review flags and verify
   result (a branch still at the commit the task started from is not the task's work: it is listed in `unchanged`,
   never in `branches`; a branch whose commits another task's branch holds as rebased or squashed copies is listed in
@@ -73,7 +75,7 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
   another task for the same work unless the owner asks.
 - Only one task per name; a start for a name that exists reports that task and starts nothing (its output says "no new
   session was started"). It is not a retry. If emu says the machine is full, either tell the owner and try again
-  later, or start with `wait` set to `"true"`: the task is then `queued` and starts on its own when a slot frees.
+  later, or start with `wait` set to `"true"`: the task is then `queued` and starts on its own when there is room.
   Queued tasks start in no set order and wait without a time limit; cancel the ones you no longer need.
 
 ## Draft issues for the owner
@@ -90,14 +92,15 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 ## Plan a batch
 
 - Call `task_info` before you plan. It returns, from the owner's policy as it is now: `tool` (what a start without
-  `tool` runs: the policy tool, else your own), `task_tools` (the only `tool` and `model` values a start accepts;
-  null when the owner set none, so both are refused), `machine_cap` and `slots_in_use` (how many tasks and schedule
-  ticks of any repo run now), `capacity` (what is in use of each limit: the VM slots, `linux_vm_mem` in GiB, free disk;
-  null where there is none), `task_net`, `task_yolo`, `caps` (`mem`, `cpus`, `timeout`, `idle_timeout`, `min_free`),
-  and whether `issues_repo`, `verify` and commit hooks are set. Plan with it: no more tasks at once than `machine_cap`
-  minus `slots_in_use` start; the rest are refused or, with `wait`, queued. A task that finds no VM slot, memory or
-  disk left ends instead, so leave room in `capacity` for each. Call it again before a new batch: the owner may have
-  changed the policy, and only `task_info` shows that at once.
+  `tool` runs: the policy tool, else your own), `task_tools` (the only `tool` and `model` values a start accepts; null
+  when the owner set none, so both are refused), `machine_cap` and `slots_in_use` (how many tasks and schedule ticks of
+  any repo run now), `capacity` (what is in use of each limit: the VM slots, `vm_mem` or on a Linux host `container_mem`
+  in GiB, free disk; null where there is none), `task_net`, `llm_registry` (true when an `llm` task can install
+  packages), `task_yolo`, `caps` (`mem`, `cpus`, `timeout`, `idle_timeout`, `min_free`), and whether `issues_repo`, `verify` and commit hooks are set. Plan with it: no more tasks
+  at once than `machine_cap` minus `slots_in_use` start, and each also needs memory and, where there are VM slots, one
+  of those in `capacity`; the rest are refused or, with `wait`, queued. A task that finds too little disk ends instead,
+  so leave room for each. Call it again before a new batch: the owner may have changed the policy, and only `task_info`
+  shows that at once.
 - Queued tasks (`wait` `"true"`) start in no set order. When one task needs another's work, start it only after the
   earlier one is `imported` and the owner has landed it (then pass `base`), or give both issues to one task.
 - Put issues that change the same files, or one change and its docs, in one task. Several tasks that edit the same

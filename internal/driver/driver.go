@@ -14,6 +14,7 @@ import (
 	"github.com/jpease/emu/internal/mcprun"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/siblings"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
@@ -111,6 +112,10 @@ const (
 // backend in Registry.exportOrder.
 var ErrNoClone = errors.New("no clone")
 
+// Room takes what one session needs of the host, all of it or nothing: the slot to hand the session (RunOptions.Held),
+// or why there is no room now, naming the holders.
+type Room func() (held *slotfile.Held, why string, err error)
+
 // Driver is one backend: where a repo's workspace lives and its sessions run. The workflow (Run, Import, Sync, ls,
 // rm, gc, clean, reap, policy show) keeps policy, the per-repo lock, records and the host half of import, and calls
 // a Driver for everything else.
@@ -123,6 +128,11 @@ type Driver interface {
 	// Doctor refuses unless a session on repo can start now, including the --min-free floor on the disk the
 	// session writes to. It never falls back to another backend.
 	Doctor(ctx context.Context, repo repo.Path, minFree sys.Size) error
+
+	// Room is how to take, without waiting, what a session of o on the repo at root takes of the host's shared limits on
+	// this backend, for purpose; nil when it takes nothing. o has the policy applied. The error says why such a
+	// session can never start.
+	Room(o RunOptions, root, purpose string) (Room, error)
 
 	// Inventory lists this backend's workspaces and the names of its emu storage that belongs to no workspace;
 	// (nil, nil, nil) when the backend is not set up on this host. Its error says which backend was not listed.

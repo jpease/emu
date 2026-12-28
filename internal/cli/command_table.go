@@ -94,7 +94,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			{"--fresh", valueHint{}, "discard the workspace and re-clone"},
 			{"--force", valueHint{}, "with --fresh, discard unimported work too, and do not ask (required without a terminal)"},
 			{"--force-linux", valueHint{}, "run Apple-platform repos in the Linux container instead of a macOS VM"},
-			{"--wait", valueHint{}, "on the VM routes, queue instead of refusing when no VM can start now"},
+			{"--wait", valueHint{}, "queue instead of refusing when the host has no VM slot or memory for the session"},
 			{"--golden", text("NAME"), "macOS VM route: clone the trial golden NAME instead of the newest golden"},
 			{"--issue", text("N"), "stage this GitHub issue of the repo's issues_repo, read-only"},
 			{"--pr", text("N"), "stage this pull request of the repo's issues_repo, read-only"},
@@ -379,7 +379,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 					"run this tool, if the repo's task_tools lists it (default: the policy tool)"},
 				{"--model", text("MODEL"), "run the tool on this model, if the repo's task_tools lists it (default: the tool's own)"},
 				{"--issue", text("N"), "stage issue N of the repo's policy issues_repo for the task's sessions (repeatable; untrusted input)"},
-				{"--wait", valueHint{}, "queue the task while the machine cap is full instead of refusing the start"},
+				{"--wait", valueHint{}, "queue the task while the host has no room instead of refusing the start"},
 			},
 		},
 		{

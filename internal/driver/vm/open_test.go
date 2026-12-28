@@ -17,6 +17,7 @@ import (
 
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -82,7 +83,7 @@ func (r *rig) checkOpenGone() {
 		r.t.Error("the run's hosts are still listed")
 	}
 	for n := range macSlots.count {
-		f, ok, err := tryLock(macSlots.path(r.c.HostStateDir, n))
+		f, ok, err := slotfile.TryLock(macSlots.path(r.c.HostStateDir, n))
 		if err != nil || !ok {
 			r.t.Errorf("slot %d still held: %v", n, err)
 			continue
@@ -98,7 +99,7 @@ func TestOpenOrderAndAdmin(t *testing.T) {
 	var leased, hosts, holder string
 	r := openRig(t, func(r *rig) {
 		b, _ := os.ReadFile(r.hostsLease(0))
-		leased, holder = string(b), r.slotHolder(0)
+		leased, holder = string(b), r.slotHolder()
 		h, _ := os.ReadFile(r.hostsList(0))
 		hosts = string(h)
 		closeWindow(r)
@@ -226,8 +227,8 @@ func TestOpenEndings(t *testing.T) {
 	}
 }
 
-// Both slots taken refuses the run, and so do a --admin without a terminal and a login with no desktop, before any
-// clone is made.
+// Both slots taken refuses the run, and so do a full memory budget, a --admin without a terminal and a login with no
+// desktop, before any clone is made.
 func TestOpenRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -244,6 +245,13 @@ func TestOpenRefusals(t *testing.T) {
 				r.t.Cleanup(s.release)
 			}
 		}, "both macOS VM slots are in use"},
+		{"memory budget full", OpenCommand{}, func(r *rig) {
+			s, err := linuxSlots.take(r.c.HostStateDir, slotfile.Sized("web session", 26))
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			r.t.Cleanup(s.release)
+		}, "26 GiB in use (web session, 26 GiB"},
 		{"no terminal for the password", OpenCommand{Admin: true}, nil, "terminal"},
 		{"no desktop session", OpenCommand{}, func(r *rig) { r.manager = "Background" }, "desktop session"},
 		{"registry host", OpenCommand{AllowHosts: []string{"registry.npmjs.org"}}, nil, "--allow-host"},

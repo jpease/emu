@@ -2,6 +2,8 @@
 
 A session's HOME is per repo and starts empty, without the instructions, skills and agent definitions in your own home (`~/.claude/CLAUDE.md`, `~/.omp/agent/AGENTS.md`, `~/.omp/agent/agents/`). The global policy key `home_seed` copies chosen host files and directories into it at every session start, on the docker and macOS VM drivers.
 
+[The first attended run](#the-offer-at-the-first-attended-run) offers to fill it in.
+
 - Each entry is `{ from = "...", to = "..." }`.
   - `from` is `~/PATH` or an absolute host path, a file or directory.
   - A source in your home lands at the same path below the session's HOME (`~/.claude/CLAUDE.md` becomes `/home/agent/.claude/CLAUDE.md`).
@@ -10,7 +12,7 @@ A session's HOME is per repo and starts empty, without the instructions, skills 
 - The refresh deletes only paths it placed, from a host record (`$EMU_STATE/home-seed/<slug>` for docker, `home-seed.applied` in the VM store), never anything the session wrote. `emu rm` drops the record with HOME.
   - Files the session or tool writes beside seeded ones stay, such as a login next to seeded settings.
   - A seeded path the session turned into a directory is replaced whole.
-  - A regular file or directory at a new destination that emu did not place (such as settings the tool wrote before you listed it) is left, named on stderr, and the session start is refused. Delete it in HOME to let the seed land.
+  - A regular file or directory at a new destination that emu did not place (such as settings the tool wrote before you listed it) is left, named on stderr, and the session start is refused. Delete it in HOME to let the seed land. A context file that holds only emu's pointer to its guide, which every container session writes, is replaced.
   - A symlink or a file in the way of a seeded path (as parent or destination) is removed and replaced, never followed, so a session cannot keep its own copy that way. A failed removal refuses the start.
   - A recorded path below a symlink or non-directory is not deleted through it.
   - `seeding HOME from home_seed` is printed only after every path was placed (the VM driver prints a count).
@@ -31,6 +33,33 @@ A session's HOME is per repo and starts empty, without the instructions, skills 
 - Skill and agent-definition directories (`~/.claude/skills`, `~/.omp/agent/agents`) can be listed. They are executable instructions, and the agent can edit its copy until the session ends.
 - With nothing listed and nothing placed before, no refresh runs and no extra container starts.
 - On docker the refresh runs in a network-less hardened container as the agent user with the HOME volume mounted. On the macOS VM driver the host queues the files and the guest applies them after the workspace and before the tool.
+
+## The offer at the first attended run
+
+An `emu run` at a terminal looks for your own instructions for the tool it starts when the policy file does not set
+`home_seed`. It lists what it finds and asks once whether to copy them into sessions. A yes adds the `home_seed`
+entries to `policy.toml`, so every repo's sessions get them, starting with this one.
+
+| Tool | Looked for |
+|---|---|
+| claude | `CLAUDE.md`, `skills`, `commands` and `agents` in `~/.claude`, or in `$CLAUDE_CONFIG_DIR` |
+| codex | `AGENTS.md`, `AGENTS.override.md`, `prompts`, `agents` and each skill in `skills`, in `~/.codex` or `$CODEX_HOME`; `~/.agents/skills` |
+| gemini | `GEMINI.md`, `skills`, `commands` and `agents` in `~/.gemini` |
+| omp | `AGENTS.md`, `skills`, `commands` and `agents` in `~/.omp/agent`, or in `$PI_CODING_AGENT_DIR` |
+
+- Settings files, `~/.claude.json`, logins and session stores are never offered.
+- Skills, commands and agent definitions are instructions an agent executes. The agent can edit its session's copy until
+  the session ends.
+- Each path goes through the checks above first. A directory that fails one, such as one holding a denied file, is left
+  out of the offer and named with the reason.
+- codex skills are listed one by one, because codex unpacks skills of its own into the same directory. Add a later skill
+  to `home_seed` yourself.
+- A no writes nothing to the policy file, and emu does not ask again for any tool. The answer is the file
+  `$EMU_HOST_STATE/home-seed-declined`; delete it to be asked again.
+- The offer covers the tool of that run. Once `home_seed` is set, also to `[]`, emu does not ask, so add another tool's
+  paths yourself.
+- Under `--no-input`, without a terminal, in tasks and in scheduled runs emu asks nothing.
+- When the policy file cannot be edited, emu prints the lines to add and starts the session without them.
 
 ## Commit attribution
 

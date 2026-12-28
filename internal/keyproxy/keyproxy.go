@@ -8,6 +8,7 @@ package keyproxy
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -258,26 +259,10 @@ func (r route) bodyRefusal(w http.ResponseWriter, req *http.Request, p pathRule,
 	if ce := req.Header.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
 		return http.StatusUnsupportedMediaType, "a compressed request body is not forwarded"
 	}
-	if req.ContentLength > maxBody {
-		return http.StatusRequestEntityTooLarge, fmt.Sprintf("the request body is larger than %d MiB", maxBody>>20)
-	}
-	release, code, why := g.begin(w, req)
+	b, code, why := g.read(w, req, maxBody, false)
 	if why != "" {
 		return code, why
 	}
-	b, err := io.ReadAll(io.LimitReader(req.Body, maxBody+1))
-	release(err == nil)
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		abandonBody(w)
-		return http.StatusRequestTimeout, "the request body did not arrive in time"
-	}
-	if err != nil {
-		return http.StatusBadRequest, "the request body could not be read"
-	}
-	if len(b) > maxBody {
-		return http.StatusRequestEntityTooLarge, fmt.Sprintf("the request body is larger than %d MiB", maxBody>>20)
-	}
-	req.Body, req.ContentLength, req.TransferEncoding = io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
 	if p.method == http.MethodGet {
 		if len(b) > 0 {
 			return http.StatusBadRequest, "a GET request carries no body"
@@ -342,6 +327,47 @@ func (g *bodyGate) begin(w http.ResponseWriter, req *http.Request) (release func
 func abandonBody(w http.ResponseWriter) {
 	w.Header().Set("Connection", "close")
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+}
+
+// read reads req's body through g, gunzipped with gz, and leaves the bytes it returns in req.Body, without the
+// Content-Encoding they no longer have. A body over limit bytes, as sent or gunzipped, is refused, as is one that does
+// not arrive in time.
+func (g *bodyGate) read(w http.ResponseWriter, req *http.Request, limit int64, gz bool) ([]byte, int, string) {
+	tooLarge := fmt.Sprintf("the request body is larger than %d MiB", limit>>20)
+	if req.ContentLength > limit {
+		return nil, http.StatusRequestEntityTooLarge, tooLarge
+	}
+	release, code, why := g.begin(w, req)
+	if why != "" {
+		return nil, code, why
+	}
+	sent := &io.LimitedReader{R: req.Body, N: limit + 1}
+	b, err := readBody(sent, limit, gz)
+	release(err == nil)
+	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		abandonBody(w)
+		return nil, http.StatusRequestTimeout, "the request body did not arrive in time"
+	case sent.N == 0 || int64(len(b)) > limit:
+		return nil, http.StatusRequestEntityTooLarge, tooLarge
+	case err != nil:
+		return nil, http.StatusBadRequest, "the request body could not be read"
+	}
+	req.Body, req.ContentLength, req.TransferEncoding = io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
+	req.Header.Del("Content-Encoding")
+	return b, 0, ""
+}
+
+// readBody is r's bytes, gunzipped with gz, up to one past limit.
+func readBody(r io.Reader, limit int64, gz bool) ([]byte, error) {
+	if gz {
+		z, err := gzip.NewReader(r)
+		if err != nil {
+			return nil, err
+		}
+		r = z
+	}
+	return io.ReadAll(io.LimitReader(r, limit+1))
 }
 
 // headerHasToken reports whether one of h's name lines lists token, comma-separated, in any case.
@@ -476,6 +502,7 @@ func newGatedHandler(r route, upstream *url.URL, key string, rt http.RoundTrippe
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream) // also sets the outbound Host to the upstream's
 			r.filterHeaders(pr.Out.Header)
+			pr.Out.Trailer = nil // filled by the body read, and filterHeaders does not see it
 			pr.Out.Header.Set(r.header, value)
 			for _, h := range fromKey {
 				pr.Out.Header.Set(h[0], h[1])

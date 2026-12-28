@@ -201,52 +201,47 @@ func (d *Driver) sizeFor(o driver.RunOptions, repoRoot string) (vmSize, error) {
 	return sizeOf(&mem, o.CPUs, linuxMinMemGB, "a Linux VM")
 }
 
-// LinuxVMMemCapGB is the memory in GiB the Linux VM route's VMs may hold at once (D-402): the policy's linux_vm_mem,
-// else half the host's memory (fromPolicy false). It is what `emu doctor --task` weighs a repo's mem and machine_cap
-// against.
-func LinuxVMMemCapGB(configDir string) (limit uint64, fromPolicy bool, err error) {
+// VMMemCapGB is the memory in GiB all VMs may hold at once (D-402): the policy's vm_mem, else half the host's memory
+// (fromPolicy false).
+func VMMemCapGB(configDir string) (limit uint64, fromPolicy bool, err error) {
 	p, err := policy.LoadGlobalPolicy(configDir)
 	if err != nil {
 		return 0, false, err
 	}
-	if limit = uint64(p.LinuxVMMem / sys.Mem(sys.GiB)); limit != 0 {
+	if limit = uint64(p.VMMem / sys.Mem(sys.GiB)); limit != 0 {
 		return limit, true, nil
 	}
 	host, err := hostMemory()
 	if err != nil {
-		return 0, false, sys.Errorf("cannot read the host's memory (%v); set linux_vm_mem in policy.toml", err)
+		return 0, false, sys.Errorf("cannot read the host's memory (%v); set vm_mem in policy.toml", err)
 	}
 	return host / uint64(sys.GiB) / 2, false, nil
 }
 
-// linuxMemOverHost warns of a policy linux_vm_mem above the host's memory (hostMem, in bytes), which then caps nothing;
+// memOverHost warns of a policy vm_mem above the host's memory (hostMem, in bytes), which then caps nothing;
 // "" when it fits, is unset or either cannot be read (the start that needs them says so).
-func linuxMemOverHost(configDir string, hostMem func() (uint64, error)) string {
+func memOverHost(configDir string, hostMem func() (uint64, error)) string {
 	p, err := policy.LoadGlobalPolicy(configDir)
-	if err != nil || p.LinuxVMMem == 0 {
+	if err != nil || p.VMMem == 0 {
 		return ""
 	}
 	host, err := hostMem()
-	if err != nil || uint64(p.LinuxVMMem) <= host {
+	if err != nil || uint64(p.VMMem) <= host {
 		return ""
 	}
-	return fmt.Sprintf("linux_vm_mem is %s, but this host has %s of memory\n  fix: lower linux_vm_mem in policy.toml",
-		p.LinuxVMMem, sys.Mem(host))
+	return fmt.Sprintf("vm_mem is %s, but this host has %s of memory\n  fix: lower vm_mem in policy.toml",
+		p.VMMem, sys.Mem(host))
 }
 
-// memCap is the Linux VM route's memory cap for a VM of size (D-402): the policy's linux_vm_mem, else half the host's
-// memory; nil on the macOS VM route, whose two slots are its cap. A session's or verify run's VM (forSession) also
-// counts its instance's proxy VM (D-464): in what can ever fit, and reserved while that proxy VM holds no slot.
-func (d *Driver) memCap(size vmSize, forSession bool) (*memCap, error) {
-	if !d.plat.linux {
-		return nil, nil
-	}
-	limit, _, err := LinuxVMMemCapGB(d.c.ConfigDir)
+// memCap is the memory cap (VMMemCapGB) for a VM of size. One that uses the instance's proxy VM (proxied) also counts
+// that VM (D-464): in what can ever fit, and reserved while it holds no slot.
+func (d *Driver) memCap(size vmSize, proxied bool) (*memCap, error) {
+	limit, _, err := VMMemCapGB(d.c.ConfigDir)
 	if err != nil {
 		return nil, err
 	}
 	c := &memCap{limit: limit, mine: size.memGB}
-	if forSession {
+	if proxied {
 		c.proxy = proxyVMMemGB
 		if st, up, err := d.proxyVM().status(); err != nil || !up || !st.Ready {
 			c.reserve = proxyVMMemGB

@@ -25,7 +25,7 @@ func credForwarder(t *testing.T) (http.Handler, *recorder, *syncBuffer) {
 		t.Fatal(err)
 	}
 	rec, logs := &recorder{}, &syncBuffer{}
-	return credentialHandler(c, up, rec, log.New(logs, "", 0)), rec, logs
+	return credentialHandler(c, up, rec, log.New(logs, "", 0), nil), rec, logs
 }
 
 // A read under an allowed prefix reaches the fixed host on the path below the credential's, query intact, with the

@@ -23,6 +23,35 @@ func TestSessionEnv(t *testing.T) {
 	}
 }
 
+// The host's COLORTERM reaches a session of either route when it names true colour, unless the repo's policy env sets
+// its own.
+func TestSessionEnvColorTerm(t *testing.T) {
+	for _, tc := range []struct{ host, policy, want string }{
+		{"truecolor", "", "COLORTERM=truecolor"},
+		{"24bit", "", "COLORTERM=24bit"},
+		{"", "", ""},
+		{"yes", "", ""},
+		{"truecolor\nEVIL=1", "", ""},
+		{"truecolor", "24bit", "COLORTERM=24bit"},
+	} {
+		o := &RunOptions{Tool: tool.ToolClaude, Net: proxy.NetLLM, ColorTerm: HostColorTerm(tc.host)}
+		if tc.policy != "" {
+			o.Env = map[string]string{"COLORTERM": tc.policy}
+		}
+		for _, route := range []string{RouteContainer, RouteVM} {
+			var got []string
+			for _, kv := range SessionEnv(o, route, "4", 1) {
+				if strings.HasPrefix(kv, "COLORTERM=") {
+					got = append(got, kv)
+				}
+			}
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("host %q, policy %q, %s: %q, want %q", tc.host, tc.policy, route, got, tc.want)
+			}
+		}
+	}
+}
+
 // emu-verify's command gets the import gate's registry settings (VerifyRegistryEnv), with GOPROXY's direct dropped, on
 // either profile. It loses the session's web proxy variables unless the repo sets verify_allow. A setting the repo's
 // policy env names is left to it, as at the gate.
@@ -66,7 +95,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/5f/56/a-0.8.0.tar.gz", 
 	for _, url := range []string{"http://emu-goproxy:3150", "http://127.0.0.1:3131"} {
 		dir := t.TempDir()
 		env := os.Environ()
-		for _, kv := range GitConfigEnv(&RunOptions{Net: proxy.NetDev}, url, "") {
+		for _, kv := range GitConfigEnv(&RunOptions{Net: proxy.NetDev}, url, "", nil) {
 			if kv == "GIT_CONFIG_VALUE_0="+RegistryAttributes {
 				kv = "GIT_CONFIG_VALUE_0=" + attrs // the image's file, here from the source tree
 			}

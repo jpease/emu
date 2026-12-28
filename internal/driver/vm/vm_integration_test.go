@@ -61,6 +61,7 @@ import (
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
@@ -486,7 +487,7 @@ func waitSlots(t *testing.T, stateDir string, n int) {
 	for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
 		taken := 0
 		for s := range macSlots.count {
-			f, ok, err := tryLock(macSlots.path(stateDir, s))
+			f, ok, err := slotfile.TryLock(macSlots.path(stateDir, s))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/workspace"
 	"github.com/jpease/emu/internal/wsscript"
 )
@@ -369,7 +370,7 @@ func TestDestroyRefusesARunningClone(t *testing.T) {
 	r := newRig(t)
 	clone := r.clonePath(1)
 	writeFile(t, filepath.Join(clone, "lock"), "")
-	f, ok, err := tryLock(filepath.Join(clone, "lock"))
+	f, ok, err := slotfile.TryLock(filepath.Join(clone, "lock"))
 	if err != nil || !ok {
 		t.Fatal(err)
 	}

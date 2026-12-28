@@ -14,15 +14,14 @@ import (
 )
 
 // Facts memoizes what the daemon answers about itself and its images for the length of one command's start, so the
-// steps of `emu run` that each need the engine's version or CPU count or the session image's id, platform and labels
-// ask once.
-// A context carries it (WithFacts); without one every call asks the daemon, as `emu reap` and the long-lived
-// processes must, since the daemon can go away under them. Only successes are kept, and an image is kept under its
-// name for as long as the command runs: nothing in a start rebuilds the session image.
+// steps of `emu run` that each need the engine's version, CPU count or memory, or the session image's id, platform and
+// labels ask once. A context carries it (WithFacts); without one every call asks the daemon, as `emu reap` and the
+// long-lived processes must, since the daemon can go away under them. Only successes are kept, and an image is kept
+// under its name for as long as the command runs: nothing in a start rebuilds the session image.
 type Facts struct {
 	mu      sync.Mutex
 	version string
-	cpus    int
+	engine  engineInfo
 	images  map[string]ImageInfo
 }
 
@@ -78,30 +77,49 @@ func ServerVersion(ctx context.Context) (string, error) {
 	return v, nil
 }
 
-// EngineCPUs is the number of CPUs of the machine the Docker engine runs on (on macOS, Docker's VM): `docker info`'s
-// NCPU. ctx is the trace parent of its docker info.
+// engineInfo is what the daemon says of the machine the Docker engine runs on (on macOS, Docker's VM).
+type engineInfo struct {
+	cpus int
+	mem  uint64 // bytes
+}
+
+// EngineCPUs is the engine's number of CPUs: `docker info`'s NCPU. ctx is the trace parent of its docker info.
 func EngineCPUs(ctx context.Context) (int, error) {
+	e, err := askEngine(ctx)
+	return e.cpus, err
+}
+
+// EngineMemory is the engine's memory in bytes: `docker info`'s MemTotal. ctx is the trace parent of its docker info.
+func EngineMemory(ctx context.Context) (uint64, error) {
+	e, err := askEngine(ctx)
+	return e.mem, err
+}
+
+func askEngine(ctx context.Context) (engineInfo, error) {
 	f := factsOf(ctx)
 	if f != nil {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.cpus > 0 {
-			return f.cpus, nil
+		if f.engine.cpus > 0 {
+			return f.engine, nil
 		}
 	}
-	out, err := ask(ctx, "info", "--format", "{{.NCPU}}")
+	out, err := ask(ctx, "info", "--format", "{{.NCPU}} {{.MemTotal}}")
 	if err != nil {
-		return 0, err
+		return engineInfo{}, err
 	}
-	s := strings.TrimSpace(string(out))
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("docker info reports %q CPUs", s)
+	cpus, mem, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	var e engineInfo
+	if e.cpus, err = strconv.Atoi(cpus); err != nil || e.cpus <= 0 {
+		return engineInfo{}, fmt.Errorf("docker info reports %q CPUs", cpus)
+	}
+	if e.mem, err = strconv.ParseUint(mem, 10, 63); err != nil || e.mem == 0 {
+		return engineInfo{}, fmt.Errorf("docker info reports %q bytes of memory", mem)
 	}
 	if f != nil {
-		f.cpus = n
+		f.engine = e
 	}
-	return n, nil
+	return e, nil
 }
 
 // ImageInfo is what the session start reads of a local image.

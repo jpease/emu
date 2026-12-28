@@ -95,6 +95,29 @@ func TestCredentialKeys(t *testing.T) {
 	}
 }
 
+const gitCredentialTable = "[credential.private]\nkind = \"git\"\nhost = \"github.com\"\nsource = \"EMU_GIT_TOKEN\"\npaths = [\"/jpease/\"]\n"
+
+// A git credential needs no session variable, sends a default user name, and a repo gets it only by listing it.
+func TestGitCredentialTable(t *testing.T) {
+	p, err := ParsePolicy("p.toml", gitCredentialTable+"[repo.\"/a\"]\ncredentials = [\"private\"]\n[repo.\"/a\".credential_paths]\n"+
+		"private = [\"/jpease/lib\"]\n[repo.\"/b\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := p.Credentials("/a")
+	if len(cs) != 1 || cs[0].Kind != "git" || cs[0].User != "x-access-token" || cs[0].Header != "" || cs[0].Scheme != "" ||
+		!slices.Equal(cs[0].Paths, []string{"/jpease/lib"}) {
+		t.Fatalf("Credentials(/a) = %+v", cs)
+	}
+	if got := p.Credentials("/b"); len(got) != 0 {
+		t.Errorf("Credentials(/b) = %+v", got)
+	}
+	want := Effective{"credential", "private github.com /jpease/lib (from EMU_GIT_TOKEN; git fetch; --net dev only)", FromRepo}
+	if got := p.Apply(&driver.RunOptions{}, "/a", driver.Defaults{}); !slices.Contains(got, want) {
+		t.Errorf("policy show lacks %q: %q", want, got)
+	}
+}
+
 // emu policy show names the line a repo without the credentials key needs.
 func TestCredentialSettingNamesTheLineToAdd(t *testing.T) {
 	p, err := ParsePolicy("p.toml", credentialPolicy)
@@ -146,6 +169,13 @@ func TestCredentialRefusals(t *testing.T) {
 		"paths of left out": {table + `[repo."/a"]` + "\ncredentials = []\n[repo.\"/a\".credential_paths]\ngithub = [\"/repos/jpease/emu/\"]\n", "leave"},
 		"bad repo path":     {table + `[repo."/a".credential_paths]` + "\ngithub = [\"/repos/jpease/../x/\"]\n", ". or .."},
 		"source taken":      {table + y + "host = \"b.example.com\"\nsource = \"GITHUB_API_URL\"\nurl_env = [\"U\"]\n", "also named"},
+		"other kind":        {x + "kind = \"npm\"\nhost = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"U\"]\n", "is not git"},
+		"user without git":  {x + "user = \"u\"\nhost = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"U\"]\n", "kind git only"},
+		"git without paths": {strings.Replace(gitCredentialTable, "paths = [\"/jpease/\"]\n", "", 1), "paths: required"},
+		"git url_env":       {gitCredentialTable + "url_env = [\"U\"]\n", "do not apply to kind git"},
+		"git header":        {gitCredentialTable + "header = \"X-K\"\n", "do not apply to kind git"},
+		"git user":          {gitCredentialTable + "user = \"a:b\"\n", "user"},
+		"git config var":    {x + "host = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"GIT_CONFIG_KEY_9\"]\n", "set by emu"},
 		"refused header":    {x + "host = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"U\"]\nheaders = [\"Cookie\"]\n", "Cookie"},
 	}
 	for name, tc := range cases {

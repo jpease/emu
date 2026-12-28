@@ -68,9 +68,13 @@ func (d *Driver) open(ctx context.Context, o OpenCommand, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	mem, err := d.memCap(p.size, true)
+	if err != nil {
+		return err
+	}
 	s := d.newSession(ctx, p)
 	defer s.close()
-	sl, err := d.plat.slots.sessionSlot(s.ctx, d.fx.clk, d.c.HostStateDir, d.holder(openPurpose, p.size), false, "", nil, d.fx.admit)
+	sl, err := d.plat.slots.sessionSlot(s.ctx, d.fx.clk, d.c.HostStateDir, openPurpose, false, "", mem, d.fx.admit)
 	if err != nil {
 		return sys.InterruptOr(s.ctx, err)
 	}

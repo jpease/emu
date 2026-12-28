@@ -104,7 +104,7 @@ Remote MCP servers (through emu's gateway; see emu mcp login --help):
 Scheduled runs (macOS launchd; see emu schedule add --help):
   schedule add NAME (--every DUR | --at HH:MM) [--repo DIR] [--notify] [--max-load N] [--quiet HH:MM-HH:MM] [--yes] -- RUN_ARGS...   after showing the stored command lines and
                    asking, install a LaunchAgent that runs 'emu run RUN_ARGS' (no more often than every 15m), then, if it exited 0, emu import;
-                   a tick skips, logging why, under load, in quiet hours (policy.toml quiet) or when the machine cap is full
+                   a tick skips, logging why, under load, in quiet hours (policy.toml quiet) or when the host has no room
   schedule ls [--json]                list schedules: timer, repo, stored emu run arguments, last result
   schedule rm [--force] NAME          unload a schedule's LaunchAgent and delete it (its log is kept)
   schedule resume NAME                run a schedule again after a refused import paused it
@@ -112,7 +112,7 @@ Scheduled runs (macOS launchd; see emu schedule add --help):
 Delegated tasks (a lead agent's sessions; see emu task start --help and docs/design/host-tasks.md):
   task start NAME --prompt TEXT [--base BRANCH] [repo]   start task NAME detached in a workspace of its own on the repo's
                    policy tool and caps and --net llm (task_net in policy.toml may give dev); returns at once with its
-                   state; a clean end imports to refs/agent/<task workspace>/*; refused when the machine cap is full
+                   state; a clean end imports to refs/agent/<task workspace>/*; refused when the host has no room
   task ls [--json] [--state STATE] [--names NAMES] [--wait DUR] [--all] [repo]   every task of the repo: state, start, deadline,
                    branch count, verify result and conflicts; --wait first blocks until one of the listed tasks stops running;
                    finished tasks over 14 days old whose work the conflict check cannot place are left out unless --all
@@ -200,7 +200,7 @@ Docs: {docs}/reference/allowlist.md#reading-the-proxy-log
 	lsUsage = `usage: emu ls [--json]
 
 List workspaces on both routes (size, last use, work emu import has not brought back, source repo), then the running
-containers and VM sessions, and the use of each limit: machine_cap, the VM slots, linux_vm_mem and free disk.
+containers and VM sessions, and the use of each limit: machine_cap, the VM slots, vm_mem or container_mem and free disk.
 
   --json  print one JSON object instead of text
 

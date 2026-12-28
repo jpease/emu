@@ -85,20 +85,21 @@ A branch's `allowed_actions` follow [Review JSON](review.md#review-json-emu-revi
 
 ### Capacity
 
-The `capacity:` block of `emu ls` shows how much of each limit is in use now, over every emu instance on the host. `held by:` then names each holder with its VM's memory. Reading it takes no slot.
+The `capacity:` block of `emu ls` shows how much of each limit is in use now, over every emu instance on the host. `held by:` then names each holder with its memory. Reading it takes no slot.
 
 | Line, and field of `capacity` | What it counts | Fields |
 | --- | --- | --- |
 | `machine_cap` | Running tasks and schedule ticks ([Machine cap](delegated-tasks.md#machine-cap)). | `limit`, `in_use` |
 | `macos_vm_slots` | macOS VMs: sessions, verify runs, `emu vm open`, golden commands. | `limit`, `in_use` |
 | `linux_vm_slots` | Linux VMs: sessions, verify runs, builds. | `limit`, `in_use` |
-| `linux_vm_mem` | Memory of the Linux VMs and the proxy VMs, in GiB ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)). | `limit_gib`, `in_use_gib` |
+| `vm_mem` | Memory of all macOS, Linux and proxy VMs, in GiB ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)). | `limit_gib`, `in_use_gib` |
+| `container_mem` | On a Linux host, memory of the session and verify containers, in GiB ([Memory budget](resource-limits.md#memory-budget)). | `limit_gib`, `in_use_gib` |
 | `disk`, in JSON the list `disks` | Free space of each disk sessions write to, and the global `min_free`. A start needs [more than the floor](resource-limits.md#enforcement). | `name`, `free_bytes`, `min_free_bytes` |
 
 - `holders` is a list of `{"limit", "holder", "mem_gib"}`. `limit` is the field the holder counts against. `holder` is what it wrote into its slot: the workspace, what it does, its memory and its pid.
 - `mem_gib` is `null` for a task or tick, whose VM is a holder of its own, and for a VM that has not recorded its size yet. That VM is missing from `in_use_gib` too.
-- A proxy VM counts against `linux_vm_mem` alone.
-- On a Linux host sessions run in containers, so the three VM fields are `null` and their lines are left out. The disk is Docker's, read through emu's proxy container. While that one does not run, `free_bytes` is `null`.
+- A proxy VM counts against `vm_mem` alone.
+- On a Linux host sessions run in containers, so the three VM fields are `null` and their lines are left out. On macOS `container_mem` is. The disk is Docker's, read through emu's proxy container. While that one does not run, `free_bytes` is `null`.
 - A field that cannot be read is `null` too, and `notes` say why. `capacity` itself is `null` when the policy cannot be read.
 
 ## Unimported work

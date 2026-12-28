@@ -50,9 +50,11 @@ emu schedule rm deps
   imported` and exits with that status.
 - **Load:** skips when the 1-minute load average (`sysctl vm.loadavg`) is above the core count, or above `--max-load N`.
   Equal is not above. If the load cannot be read, the tick logs that and runs.
-- **Machine cap:** after those checks, a tick holds a slot of the [machine
-  cap](../reference/delegated-tasks.md#machine-cap-disk-and-cleanup) until run and import are done. A full cap skips
-  with `skipped: the machine cap of 2 is reached (<holders>); nothing run`; nothing waits.
+- **No room on the host:** after those checks, a tick takes a slot of the [machine
+  cap](../reference/delegated-tasks.md#machine-cap), a VM slot and the VM's memory [in one
+  step](../reference/delegated-tasks.md#admission). It holds the machine slot until run and import are done. When any of
+  them is full it takes none and skips, such as with `skipped: the machine cap of 2 is reached (<holders>); nothing
+  run`. A tick never waits, even when RUN_ARGS holds `--wait`.
 - **Quiet hours:** a tick starting inside a quiet window skips. The window is `--quiet HH:MM-HH:MM`, else the global
   `quiet` key of `policy.toml` (never merged), and may wrap past midnight. Each tick reads the policy, so an edit takes
   effect without re-adding. An unparsable policy fails the tick (logged, exit 1).

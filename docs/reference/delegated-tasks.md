@@ -43,8 +43,9 @@ emu task start NAME --prompt TEXT [--base BRANCH] [--tool TOOL] [--model MODEL] 
 This opens task NAME's own workspace: slug, clone and empty HOME, with nothing in the host repo (see
 [Workspaces](workspaces.md)). NAME is 1 to 32 lowercase letters, digits and single hyphens.
 
-`start` takes a slot of the machine cap, starts the task's runner, prints `task NAME: running` and returns in well
-under two seconds. On a full machine cap it is refused, or with `--wait` queued (see [Queue](#queue)).
+`start` takes what the task needs of the host ([Admission](#admission)), starts the task's runner, prints
+`task NAME: running` and returns in well under two seconds. Without room it is refused, or with `--wait` queued (see
+[Queue](#queue)).
 
 ### What the workspace is seeded with
 
@@ -65,7 +66,7 @@ committed.
 ### When the name already exists
 
 `start` prints the existing task's state (`queued`, `running`, `ended`, `imported`, `refused`) and starts nothing, even
-on a full machine. It then says
+on a host without room. It then says
 `task NAME already exists (STATE): no new session was started`, and that the prompt was not used. For an ended or refused
 task it adds that a new attempt needs another name. For an `ended` task that `send` takes, it says one of these
 instead:
@@ -197,7 +198,7 @@ the scan was skipped. The prompt is one argument, visible in the process list.
 The runner is emu itself (`emu --no-input task runner ...`, hidden), in its own session like the session watcher, so it
 outlives the caller, its terminal and its process group. It:
 
-- holds the machine slot, or waits for one if queued;
+- holds the machine slot and its session's VM slot, or waits for them if queued;
 - records itself in `$EMU_STATE/tasks/<repo slug>/<name>.json` (mode 600, written only by emu: state, detail, runner
   pid);
 - runs the session, and logs it with the session's output to `~/Library/Logs/emu-task-<task workspace>.log`.
@@ -209,18 +210,20 @@ them.
 
 ### Queue
 
-`--wait` (`task_start` `wait` `"true"`) queues a start that finds the cap full. With a free slot it runs as without it.
-A queued start records the task `queued`, starts its runner with no slot, and returns in well under two seconds,
-printing `task NAME: queued` and a line naming the cap's holders and the `emu task cancel` that removes it.
+`--wait` (`task_start` `wait` `"true"`) queues a start that finds no room ([Admission](#admission)). With room it runs
+as without it. A queued start records the task `queued`, starts its runner with no slot, and returns in well under two
+seconds, printing `task NAME: queued` and a line naming the full limit's holders and the `emu task cancel` that removes
+it.
 
-- The runner looks for a slot every 2 to 3 seconds and takes it as every start and tick does, so the cap is never
-  passed. It rereads `machine_cap` each time, so raising it starts queued tasks.
+- The runner tries the same admission every 2 to 3 seconds, so no limit is ever passed. It holds nothing in between. It
+  rereads the policy each time, so raising `machine_cap` or `vm_mem` starts queued tasks.
 - The session seeds from BRANCH as committed when it starts.
 - A queued task counts against nothing. Queued tasks start in no set order, and a start or tick without `--wait` can
   take a slot first.
 - There is no time limit. A queued task survives its caller. After a reboot or a killed runner it reads `ended`
-  (`the task's runner exited while it was queued for a machine slot`).
-- `emu task send` is never queued; on a full cap it is refused.
+  (`the task's runner exited while it was queued`).
+- A task whose VM is larger than `vm_mem` can never start, so it is refused even with `--wait`.
+- `emu task send` is never queued; without room it is refused.
 
 ## Ending, cancelling and forgetting a task
 
@@ -282,9 +285,9 @@ Other cases:
   the import has its objects imports nothing.
 - A waiting task has no session or runner, so it ends at once.
 - A queued task ends before its runner takes a slot, and the runner is stopped and waited for. Its `detail` is
-  `cancelled (emu task cancel) while queued for a machine slot; its session never started`, and cancel prints
-  `task NAME: ended; taken off the queue, so nothing ran`. No machine slot was held. A runner
-  that took a slot just before is cancelled as running.
+  `cancelled (emu task cancel) while queued; its session never started`, and cancel prints
+  `task NAME: ended; taken off the queue, so nothing ran`. No slot was held. A runner
+  that took its slots just before is cancelled as running.
 
 ### forget
 
@@ -337,7 +340,7 @@ It resumes the tool's conversation, by the id the session printed, in a new sess
 uncommitted work still is.
 
 Like `start`, `send` takes a machine-cap slot, starts a runner (`emu task runner --resume`) and returns at once with
-`task NAME: running`. It has no `--wait`: a full cap refuses it.
+`task NAME: running`. It has no `--wait`: a host without room refuses it.
 
 - The session keeps the first one's tool (even if the policy now names another), the repo's caps, `--net llm` unless
   `task_net`, and no-prompt mode unless `task_yolo = false`.
@@ -615,7 +618,7 @@ are cached in `$EMU_STATE/conflicts/<repo slug>.json` by commit pair. A full che
 
 | `state` | Meaning |
 |---|---|
-| `queued` | A `--wait` start waiting for a slot ([Queue](#queue)). |
+| `queued` | A `--wait` start waiting for room on the host ([Queue](#queue)). |
 | `running` | The session runs. |
 | `waiting` | The session asked a question ([Questions and waiting](#questions-and-waiting)). |
 | `ended` | Also a dead runner, a task opened and never started, or one past the waiting cap. |
@@ -777,10 +780,27 @@ over every repo. It counts no interactive session and no VM.
   or queued with `--wait` ([Queue](#queue)).
 - A tick skips. A send is refused.
 - The cap never refuses an interactive `emu run`.
-- A task's or tick's VM also needs a free VM slot and, on the Linux VM route, room under `linux_vm_mem`
-  ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)).
 
 Slots are locked files under `$EMU_HOST_STATE/machine/slots/`, held by the runner or tick, so a crash frees its slot.
+
+### Admission
+
+On the VM routes a task's or tick's session also needs a VM. So a start, a send and a tick take three things in one
+step, or nothing:
+
+- a slot of the machine cap;
+- a VM slot of the session's route;
+- the VM's memory under `vm_mem` ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)).
+
+The same step refuses a VM while the host's [memory pressure](linux-vm-route.md#memory-pressure) is critical. A refusal
+names the limit and its holders. A tick skips on any of them.
+
+- The session runs in the VM slot taken for it and gives it up when it ends. The machine slot is held until the import
+  is done.
+- The import's verify run takes a VM slot of its own then. Without one it is reported as not run.
+- A session that `task_verify_retries` starts takes a new VM slot without waiting. Without one the task ends.
+- On a Linux host sessions run in containers. There a start takes the machine slot and the session's memory under the
+  [container memory budget](resource-limits.md#memory-budget).
 
 ### Disk
 

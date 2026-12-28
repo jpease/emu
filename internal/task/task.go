@@ -1,15 +1,16 @@
-// Package task is `emu task start`, `ls`, `status`, `result`, `send`, `cancel` and `forget` (docs/design/host-tasks.md sections 4.4,
-// 4.7, 5.1 to 5.5): a task session started for a lead agent that returns at once, runs on without its caller, and imports
-// itself when it ends cleanly, as a schedule tick does. start takes a slot of the machine cap (D-127), opens the task's
-// workspace (workspace.OpenTask) and leaves the rest to a runner: emu itself, started detached as emu watch is
-// (sys.Detached), holding the slot it was handed until it exits. On a full cap, start --wait records the task queued
-// instead and starts a runner that holds no slot until it takes one that frees (D-192). The runner runs the session in-process (emu.RunTask)
-// and then the import (emu.ImportTask), as a tick runs emu run and then emu import (D-137). Every state is written by
-// emu into the task's record under $EMU_STATE/tasks/ (workspace.UpdateTaskStatus); status and result read it back,
-// with the branches imported from the task's workspace and what its agent left in HOME (result.go). A session that
-// ends its turn with questions in its handoff note leaves the task waiting, holding nothing; send answers it by
-// resuming the tool's conversation in a new session, started by a new runner (send.go). send continues a task whose
-// session exited non-zero the same way, on the same workspace (D-280).
+// Package task is `emu task start`, `ls`, `status`, `result`, `send`, `cancel` and `forget` (docs/design/host-tasks.md
+// sections 4.4, 4.7, 5.1 to 5.5): a task session started for a lead agent that returns at once, runs on without its
+// caller, and imports itself when it ends cleanly, as a schedule tick does. start takes a slot of the machine cap and
+// what the session needs of the host (emu.Admit, D-127, D-651), opens the task's workspace (workspace.OpenTask) and
+// leaves the rest to a runner: emu itself, started detached as emu watch is (sys.Detached), holding the machine slot it
+// was handed until it exits. Without room, start --wait records the task queued instead and starts a runner that holds
+// nothing until there is (D-192). The runner runs the session in-process (emu.RunTask) and then the import
+// (emu.ImportTask), as a tick runs emu run and then emu import (D-137). Every state is written by emu into the task's
+// record under $EMU_STATE/tasks/ (workspace.UpdateTaskStatus); status and result read it back, with the branches
+// imported from the task's workspace and what its agent left in HOME (result.go). A session that ends its turn with
+// questions in its handoff note leaves the task waiting, holding nothing; send answers it by resuming the tool's
+// conversation in a new session, started by a new runner (send.go). send continues a task whose session exited non-zero
+// the same way, on the same workspace (D-280).
 package task
 
 import (
@@ -38,6 +39,7 @@ import (
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/schedule"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
@@ -61,6 +63,9 @@ type Host struct {
 	// send --base, D-300), and returns the commit base named.
 	Reset func(t workspace.Task, base repo.BranchName) (string, error)
 	Sleep func(time.Duration)
+	// Room is what a session of a task of the repo at root takes of the host for holder, besides a slot of the machine
+	// cap (emu.TaskRoom); nil takes nothing more.
+	Room func(root repo.Path, holder string) (driver.Room, error)
 	// Notify shows a desktop notification (schedule.Notify), for task_notify (notify.go).
 	Notify func(title, body string) error
 	// notifyRoot is the repo whose policy a runner's notifications follow; unset outside Runner, which notifies nothing.
@@ -117,6 +122,7 @@ func StdHost(c *config.Config) (Host, error) {
 		Import: func(t workspace.Task) error { return emu.ImportTask(c, t) },
 		Reset:  func(t workspace.Task, base repo.BranchName) (string, error) { return emu.ResetTask(c, t, base) },
 		Sleep:  time.Sleep,
+		Room:   func(root repo.Path, holder string) (driver.Room, error) { return emu.TaskRoom(c, root, holder) },
 		Notify: schedule.Notify,
 		Relay:  relayStdio,
 		Branches: func(t workspace.Task, reads *importer.Reads) ([]importer.BranchStatus, error) {
@@ -147,8 +153,8 @@ func StdHost(c *config.Config) (Host, error) {
 }
 
 // StartOptions is a parsed emu task start: the task's name, the host repo, the base branch (nil: the branch HEAD is
-// on), the prompt, optionally a tool and a model, which must be on the repo's task_tools (D-154), and whether a full
-// machine cap queues the start (Wait, D-192), and optionally numbers of the policy's issues_repo issues its sessions
+// on), the prompt, optionally a tool and a model, which must be on the repo's task_tools (D-154), and whether a host
+// without room queues the start (Wait, D-192), and optionally numbers of the policy's issues_repo issues its sessions
 // stage as $EMU_CONTEXT/issue-N.md (D-522). It has no other field, so nothing else can be asked for.
 type StartOptions struct {
 	Name     repo.TaskName
@@ -159,18 +165,18 @@ type StartOptions struct {
 	LeadTool tool.Tool         // the lead's tool, run when neither Tool nor the policy names one; "" outside emu lead
 	Model    string            // "": the tool's default model
 	Issues   []int             // issues_repo issue numbers every session of the task stages; at most ghctx.MaxTaskIssues, each once
-	Wait     bool              // a full machine cap queues the task instead of refusing the start
+	Wait     bool              // a host without room queues the task instead of refusing the start
 	Surface  workspace.Surface // what called, for the session record; the zero value is the terminal
 }
 
-// Start starts task o.Name of the repo and returns once its runner is started, printing the task's name and state.
-// It refuses, starting nothing, a prompt that is not one argument a tool can take or in which gitleaks finds a
-// secret, a repo whose policy names no task tool, a tool or model its task_tools does not list, and a full machine
-// cap. With o.Wait a full machine cap queues the task instead: it is recorded queued, and its runner, holding no slot,
-// takes one when a slot frees (D-192). A name the repo already has returns that task as it stands and starts nothing,
-// unless its first session never started for a reason of emu's or the machine's: then it starts again (restart, D-231).
-// Started from a linked worktree with no [repo] table of its own, the task is the main checkout's, and starts from the
-// worktree's branch; a quarantined worktree starts none (D-240).
+// Start starts task o.Name of the repo and returns once its runner is started, printing the task's name and state. It
+// refuses, starting nothing, a prompt that is not one argument a tool can take or in which gitleaks finds a secret, a
+// repo whose policy names no task tool, a tool or model its task_tools does not list, and a host without room for it
+// (emu.Admit). With o.Wait such a host queues the task instead: it is recorded queued, and its runner, holding nothing,
+// tries the same admission until there is room (D-192, D-651). A name the repo already has returns that task as it
+// stands and starts nothing, unless its first session never started for a reason of emu's or the machine's: then it
+// starts again (restart, D-231). Started from a linked worktree with no [repo] table of its own, the task is the main
+// checkout's, and starts from the worktree's branch; a quarantined worktree starts none (D-240).
 func Start(h Host, o StartOptions) error {
 	r, err := h.locate(o.RepoArg)
 	if err != nil {
@@ -190,11 +196,11 @@ func Start(h Host, o StartOptions) error {
 	if err != nil {
 		return err
 	}
-	slot, full, err := h.startSlot(o, r.here, r.policy)
+	adm, busy, err := h.startSlot(o, r)
 	if err != nil {
 		return err
 	}
-	defer slot.Release()
+	defer adm.Release()
 	// One write makes the record with its issues: a second write that failed would leave a task nothing runs.
 	t, made, err := workspace.OpenTaskWithIssues(h.C, r.root, o.Name, base, o.Issues)
 	if err != nil {
@@ -205,7 +211,7 @@ func Start(h Host, o StartOptions) error {
 		return nil
 	}
 	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo, o.Issues)
-	return h.launch(t, r.here, r.root, o, slot, full)
+	return h.launch(t, r.here, r.root, o, adm, busy)
 }
 
 // retry is how a task that ended is tried again under its name: retryStart starts again a task whose session never
@@ -248,8 +254,8 @@ func retryOf(t workspace.Task, now time.Time) retry {
 }
 
 // restart starts task t, which a start of its name found, again when its session never started (retryOf: retryStart):
-// on its own workspace and base, with this start's prompt, tool and model, through the machine cap as a new start
-// goes (a full cap refuses it, or with o.Wait queues it). The task moves to running or queued under the repo's tasks
+// on its own workspace and base, with this start's prompt, tool and model, through the admission of a new start (a
+// host without room refuses it, or with o.Wait queues it). The task moves to running or queued under the repo's tasks
 // lock, so of two starts at once only one starts it. Any other task is reported as it stands and nothing starts
 // (reportExisting); a --base other than the task's is refused.
 func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.RunOptions) error {
@@ -260,11 +266,11 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 	if o.Base != nil && o.Base.String() != t.Base {
 		return sys.RefuseNoTry(fmt.Sprintf("task %s starts again from branch %s; nothing started\n  for another base, use another task name", t.Name, t.Base))
 	}
-	slot, full, err := h.startSlot(o, r.here, r.policy)
+	adm, busy, err := h.startSlot(o, r)
 	if err != nil {
 		return err
 	}
-	defer slot.Release()
+	defer adm.Release()
 	moved := false
 	t, err = workspace.UpdateTask(h.C, t, func(cur *workspace.Task) {
 		now := time.Now()
@@ -272,8 +278,8 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 			return
 		}
 		s := workspace.TaskStatus{State: workspace.TaskRunning, Detail: "starting again: the last start's session never started", Updated: now.UTC().Truncate(time.Second)}
-		if full != nil {
-			s.State, s.Detail = workspace.TaskQueued, queuedDetail(full.Limit)
+		if busy != nil {
+			s.State, s.Detail = workspace.TaskQueued, queuedDetail(*busy)
 		}
 		cur.Status, cur.Issues, moved = s, slices.Clone(o.Issues), true
 	})
@@ -286,7 +292,7 @@ func (h Host) restart(t workspace.Task, r located, o StartOptions, opts *driver.
 	}
 	_, _ = fmt.Fprintf(h.Out, "task %s: its last session never started; starting it again\n", t.Name)
 	workspace.NoteTaskStart(h.C, workspace.TaskAction{Root: r.root, Task: t, Surface: o.Surface}, string(opts.Tool), o.Model, opts.Yolo, o.Issues)
-	return h.launch(t, r.here, r.root, o, slot, full)
+	return h.launch(t, r.here, r.root, o, adm, busy)
 }
 
 // located is where a task command runs: the work tree its repo argument names (here), the repo whose tasks that work
@@ -368,52 +374,59 @@ func startBase(o StartOptions, here, root repo.Path) (*repo.BranchName, error) {
 	return &b, err
 }
 
-// startSlot takes the slot of the machine cap the new task's runner will hold. A full machine refuses the start, or
-// with o.Wait queues it: full is the cap's refusal and no slot is held. here is the work tree the start ran in, which
-// the refusal's command names: its branch is the new task's default base (startBase).
-func (h Host) startSlot(o StartOptions, here repo.Path, p *policy.Policy) (machinecap.Slot, *machinecap.Full, error) {
-	slot, err := h.take("task "+o.Name.String(), p)
-	full := machinecap.Full{}
+// startSlot takes what the new task's runner will hold (emu.Admit). A host without room refuses the start, or with
+// o.Wait queues it: busy is the refusal and nothing is held. A session that can never start is refused either way. The
+// refusal's command names r.here, the work tree the start ran in: its branch is the new task's default base
+// (startBase).
+func (h Host) startSlot(o StartOptions, r located) (emu.Admission, *emu.NoRoom, error) {
+	adm, err := h.admit(r.root, "task "+o.Name.String(), r.policy)
+	busy := emu.NoRoom{}
 	switch {
-	case errors.As(err, &full) && o.Wait:
-		return machinecap.Slot{}, &full, nil
-	case errors.As(err, &full):
-		return machinecap.Slot{}, nil, sys.Refuse(full.Error()+"; not started\n  emu task start --wait queues it", startTry(o, here))
+	case errors.As(err, &busy) && o.Wait:
+		return emu.Admission{}, &busy, nil
+	case errors.As(err, &busy):
+		return emu.Admission{}, nil, sys.Refuse(busy.Error()+"; not started\n  emu task start --wait queues it", startTry(o, r.here))
 	}
-	return slot, nil, err
+	return adm, nil, err
 }
 
-// takeSlot takes a slot of the machine cap for holder, or refuses a full machine with try as the command that asks
-// again. A send on a full machine is refused, never queued (D-127, D-192).
-func (h Host) takeSlot(holder string, p *policy.Policy, try string) (machinecap.Slot, error) {
-	slot, err := h.take(holder, p)
-	if full := (machinecap.Full{}); errors.As(err, &full) {
-		return machinecap.Slot{}, sys.Refuse(full.Error()+"; nothing sent", try)
+// admit is emu.Admit for a runner of a task of the repo at root: without waiting, all it needs of the host or
+// emu.NoRoom.
+func (h Host) admit(root repo.Path, holder string, p *policy.Policy) (emu.Admission, error) {
+	room, err := h.room(root, holder)
+	if err != nil {
+		return emu.Admission{}, err
 	}
-	return slot, err
+	return emu.Admit(h.C.HostStateDir, p, holder, room)
 }
 
-// take takes a slot of the machine cap for holder without waiting, or returns machinecap.Full.
-func (h Host) take(holder string, p *policy.Policy) (machinecap.Slot, error) {
-	return machinecap.Take(h.C.HostStateDir, p.MachineCap(), holder)
+// room is h.Room, nil without one.
+func (h Host) room(root repo.Path, holder string) (driver.Room, error) {
+	if h.Room == nil {
+		return nil, nil
+	}
+	return h.Room(root, holder)
 }
+
+// taskHolder is what the runner of task t writes into the slots it holds.
+func taskHolder(t workspace.Task) string { return t.Slug.String() + " task " + t.Name.String() }
 
 // launch starts task t's runner on start options o, notes what the start should know (noteStart), and reports the
-// task. With full nil it hands the runner slot; otherwise the machine cap is full, and it records the task queued
-// first (a restart has already) and starts a runner that waits for a slot (D-192).
-func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, slot machinecap.Slot, full *machinecap.Full) error {
+// task. With busy nil it hands the runner adm; otherwise the host has no room, and it records the task queued first (a
+// restart has already) and starts a runner that waits (D-192).
+func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, adm emu.Admission, busy *emu.NoRoom) error {
 	ro := RunnerOptions{Prompt: o.Prompt, Tool: o.Tool, LeadTool: o.LeadTool, Model: o.Model}
 	var extra []*os.File
-	if full == nil {
-		if err := slot.Label(t.Slug.String() + " task " + t.Name.String()); err != nil {
+	if busy == nil {
+		if err := adm.Label(taskHolder(t)); err != nil {
 			return err
 		}
-		extra = []*os.File{slot.File()}
+		extra = handDown(adm, &ro)
 	} else {
 		ro.Wait = true
 		if _, err := workspace.UpdateTaskStatus(h.C, t, func(s *workspace.TaskStatus) {
 			if s.State == "" {
-				*s = workspace.TaskStatus{State: workspace.TaskQueued, Detail: queuedDetail(full.Limit)}
+				*s = workspace.TaskStatus{State: workspace.TaskQueued, Detail: queuedDetail(*busy)}
 			}
 		}); err != nil {
 			return err
@@ -430,9 +443,9 @@ func (h Host) launch(t workspace.Task, here, root repo.Path, o StartOptions, slo
 		return err
 	}
 	h.report(t)
-	if full != nil && t.Status.State == workspace.TaskQueued {
+	if busy != nil && t.Status.State == workspace.TaskQueued {
 		_, _ = fmt.Fprintf(h.Out, "%s; task %s is queued\n  to take it off the queue:\n%s\n",
-			full.Error(), t.Name, sys.TryLine("emu task cancel "+t.Name.String()+" "+sys.ShellQuote(root.String())))
+			busy.Error(), t.Name, sys.TryLine("emu task cancel "+t.Name.String()+" "+sys.ShellQuote(root.String())))
 	}
 	return nil
 }
@@ -463,9 +476,9 @@ func (h Host) noteStart(t workspace.Task, here, root repo.Path) {
 	}
 }
 
-// queuedDetail is the detail of a task queued at a full machine cap of limit.
-func queuedDetail(limit int) string {
-	return fmt.Sprintf("queued: the machine cap of %d is full; the session starts when a slot frees", limit)
+// queuedDetail is the detail of a task queued on busy.
+func queuedDetail(busy emu.NoRoom) string {
+	return "queued: " + busy.Brief + "; the session starts when there is room"
 }
 
 // issueArgs is --issue N for each of ns: a start that repeats another's request has to name them again.
@@ -539,7 +552,7 @@ func (h Host) reportExisting(t workspace.Task, surface workspace.Surface) {
 	case cur.State == workspace.TaskRunning || cur.State == "":
 		next = "it is still running; wait for it"
 	case cur.State == workspace.TaskQueued:
-		next = "it is queued for a slot; wait for it"
+		next = "it is queued; wait for it"
 	case surface == workspace.SurfaceControl && t.OwnerCancelled():
 		next = "the owner cancelled it at a terminal, so only the owner continues it\n  ask before you start another task for its work"
 	case cur.State == workspace.TaskWaiting:
@@ -599,16 +612,23 @@ func (h Host) rotateLog(t workspace.Task) {
 	}
 }
 
-// slotFD is the descriptor the runner finds its machine slot on: the first of exec.Cmd.ExtraFiles.
-const slotFD = 3
+// slotFD is the descriptor the runner finds its machine slot on, and sessionFD the one of the slot for its first
+// session: the first and second of exec.Cmd.ExtraFiles.
+const (
+	slotFD    = 3
+	sessionFD = 4
+)
 
-// RunnerArgs is the runner's command line: `emu --no-input task runner --slot-fd 3 [--lead-tool T] [--tool T] [--model M]
-// NAME REPO PROMPT`, with o.Wait (a start queued at a full machine cap, D-192) `--wait` in place of `--slot-fd 3`, or with
-// o.Resume (text sent with emu task send) `emu --no-input task runner --slot-fd 3 --resume [--base BRANCH] NAME REPO
-// TEXT`. Only o.Prompt (the start prompt or the text), o.Wait, o.Resume, o.Base, o.LeadTool, o.Tool and o.Model are read; a
-// resumed session takes its tool and model from the task's record.
+// RunnerArgs is the runner's command line: `emu --no-input task runner --slot-fd 3 [--session-fd 4] [--lead-tool T]
+// [--tool T] [--model M] NAME REPO PROMPT`, with o.Wait (a queued start, D-192) `--wait` in place of the descriptors,
+// or with o.Resume (text sent with emu task send) `emu --no-input task runner --slot-fd 3 [--session-fd 4] --resume
+// [--base BRANCH] NAME REPO TEXT`. Only o.Prompt (the start prompt or the text), o.SessionFD, o.Wait, o.Resume, o.Base,
+// o.LeadTool, o.Tool and o.Model are read; a resumed session takes its tool and model from the task's record.
 func RunnerArgs(t workspace.Task, o RunnerOptions) []string {
 	a := []string{"--no-input", "task", "runner", "--slot-fd", strconv.Itoa(slotFD)}
+	if o.SessionFD > 0 {
+		a = append(a, "--session-fd", strconv.Itoa(o.SessionFD))
+	}
 	if o.Wait {
 		a = []string{"--no-input", "task", "runner", "--wait"}
 	}
@@ -632,20 +652,22 @@ func RunnerArgs(t workspace.Task, o RunnerOptions) []string {
 
 // RunnerOptions is a parsed emu task runner.
 type RunnerOptions struct {
-	SlotFD   int  // 0: take a slot
-	Wait     bool // the task is queued: wait for a slot of the machine cap instead of refusing a full one (D-192)
-	Resume   bool
-	Base     *repo.BranchName // with Resume: the host branch the workspace is reset to first (emu task send --base, D-300)
-	Name     repo.TaskName
-	RepoArg  string
-	Prompt   string    // the start prompt, or with Resume the text sent
-	Tool     tool.Tool // a start's choice from the owner's task_tools ("": the policy tool); never with Resume
-	Model    string    // likewise ("": the tool's default model)
-	LeadTool tool.Tool // StartOptions.LeadTool; never with Resume
+	SlotFD int // 0: take what the task needs
+	// SessionFD is the slot that start or send took for the runner's first session, handed down beside SlotFD; 0: none.
+	SessionFD int
+	Wait      bool // the task is queued: wait for room on the host instead of refusing (D-192)
+	Resume    bool
+	Base      *repo.BranchName // with Resume: the host branch the workspace is reset to first (emu task send --base, D-300)
+	Name      repo.TaskName
+	RepoArg   string
+	Prompt    string    // the start prompt, or with Resume the text sent
+	Tool      tool.Tool // a start's choice from the owner's task_tools ("": the policy tool); never with Resume
+	Model     string    // likewise ("": the tool's default model)
+	LeadTool  tool.Tool // StartOptions.LeadTool; never with Resume
 }
 
-// ParseRunner parses `emu task runner [--slot-fd N | --wait] [--lead-tool T] [--tool T] [--model M] [--resume
-// [--base BRANCH]] NAME REPO PROMPT`.
+// ParseRunner parses `emu task runner [--slot-fd N [--session-fd M] | --wait] [--lead-tool T] [--tool T] [--model M]
+// [--resume [--base BRANCH]] NAME REPO PROMPT`.
 func ParseRunner(args []string) (RunnerOptions, error) {
 	o, args, err := parseRunnerOptions(args)
 	if err != nil {
@@ -711,8 +733,8 @@ func parseRunnerBase(o RunnerOptions, args []string) (RunnerOptions, []string, e
 	return o, args[2:], nil
 }
 
-// parseRunnerSlot reads where the runner's machine slot comes from: `--slot-fd N` (handed down), `--wait` (a queued
-// task waits for one) or neither (it takes one). It returns the rest.
+// parseRunnerSlot reads where the runner's slots come from: `--slot-fd N [--session-fd M]` (handed down), `--wait` (a
+// queued task waits for them) or neither (it takes them). It returns the rest.
 func parseRunnerSlot(args []string) (o RunnerOptions, rest []string, err error) {
 	switch {
 	case len(args) >= 2 && args[0] == "--slot-fd":
@@ -720,20 +742,27 @@ func parseRunnerSlot(args []string) (o RunnerOptions, rest []string, err error) 
 		if err != nil || n < slotFD {
 			return o, nil, sys.UsageError{Msg: "--slot-fd needs a descriptor number of at least 3"}
 		}
-		return RunnerOptions{SlotFD: n}, args[2:], nil
+		o, rest = RunnerOptions{SlotFD: n}, args[2:]
+		if len(rest) >= 2 && rest[0] == "--session-fd" {
+			if o.SessionFD, err = strconv.Atoi(rest[1]); err != nil || o.SessionFD <= n {
+				return o, nil, sys.UsageError{Msg: "--session-fd needs a descriptor number above --slot-fd's"}
+			}
+			rest = rest[2:]
+		}
+		return o, rest, nil
 	case len(args) > 0 && args[0] == "--wait":
 		return RunnerOptions{Wait: true}, args[1:], nil
 	}
 	return o, args, nil
 }
 
-// Runner is the task's runner: it holds a machine slot (the one start handed down; with o.Wait one it waits for, the
-// task being queued; else one it takes), records itself as the task's runner, runs the session, and then, as a
-// schedule tick does, imports a clean run's work with no override (rule R8). A refused import leaves the task refused,
-// paused until the owner's emu import --task succeeds; a session that failed, or that emu task cancel stopped, leaves
-// it ended and imports nothing. The workspace stays in every case. A queued task that cancel took off the queue
-// returns before it takes a slot. An import whose verify fails is followed by a session resumed on the failure, on the
-// same slot, up to the repo's task_verify_retries (verifyRetry, D-624).
+// Runner is the task's runner: it holds a machine slot and its first session's (those start handed down; with o.Wait
+// ones it waits for, the task being queued; else ones it takes), records itself as the task's runner, runs the session,
+// and then, as a schedule tick does, imports a clean run's work with no override (rule R8). A refused import leaves the
+// task refused, paused until the owner's emu import --task succeeds; a session that failed, or that emu task cancel
+// stopped, leaves it ended and imports nothing. The workspace stays in every case. A queued task that cancel took off
+// the queue returns before it takes a slot. An import whose verify fails is followed by a session resumed on the
+// failure, on the same slot, up to the repo's task_verify_retries (verifyRetry, D-624).
 func Runner(h Host, o RunnerOptions) error {
 	r, t, err := h.findTaskIn(o.RepoArg, o.Name)
 	if err != nil {
@@ -741,16 +770,16 @@ func Runner(h Host, o RunnerOptions) error {
 	}
 	root, p := r.root, r.policy
 	h.notifyRoot = root.String()
-	var slot machinecap.Slot
+	var adm emu.Admission
 	if o.Wait {
 		var queued bool
-		if slot, p, queued, err = h.waitSlot(p, t); err != nil || !queued {
+		if adm, p, queued, err = h.waitSlot(p, root, t); err != nil || !queued {
 			return err
 		}
-	} else if slot, err = h.runnerSlot(o, p, t); err != nil {
+	} else if adm, err = h.runnerSlot(o, p, root, t); err != nil {
 		return err
 	}
-	defer slot.Release()
+	defer adm.Release()
 	if t, err = h.claim(t); err != nil {
 		return err
 	}
@@ -768,6 +797,7 @@ func Runner(h Host, o RunnerOptions) error {
 	if err := h.resetFor(t, o); err != nil {
 		return err
 	}
+	opts.Held = adm.Session
 	for {
 		next, err := h.runAndImport(ctx, t, root, opts)
 		if next == nil {
@@ -807,6 +837,7 @@ func (h Host) runAndImport(ctx context.Context, t workspace.Task, root repo.Path
 	if relayErr := h.relay(logged, func() { rc, reason, err = h.Session(ctx, t, opts) }); relayErr != nil {
 		err = relayErr
 	}
+	opts.Held.Release() // a session that never took it; the import's verify run needs a slot of its own
 	// The session is over: a cancel from here on leaves the runner to its import. Before the import has its objects the
 	// cancel still ends the runner, with nothing imported; after that it only cuts the import's verify run short.
 	ignored := make(chan os.Signal, 1)
@@ -976,56 +1007,92 @@ func (h Host) keepConversation(t workspace.Task, tl tool.Tool, id string) bool {
 	return true
 }
 
-// runnerSlot is the machine slot the runner holds: the one at o.SlotFD, which start handed down, or a new one.
-func (h Host) runnerSlot(o RunnerOptions, p *policy.Policy, t workspace.Task) (machinecap.Slot, error) {
-	if o.SlotFD > 0 {
-		f := os.NewFile(uintptr(o.SlotFD), "machine-slot")
-		if f == nil {
-			return machinecap.Slot{}, sys.Errorf("no descriptor %d to take the machine slot from", o.SlotFD)
+// runnerSlot is what the runner holds: what start or send handed down at o.SlotFD and o.SessionFD, or what it takes
+// itself.
+func (h Host) runnerSlot(o RunnerOptions, p *policy.Policy, root repo.Path, t workspace.Task) (emu.Admission, error) {
+	if o.SlotFD == 0 {
+		adm, err := h.admit(root, taskHolder(t), p)
+		if busy := (emu.NoRoom{}); errors.As(err, &busy) {
+			return emu.Admission{}, sys.RefuseNoTry(busy.Error())
 		}
-		syscall.CloseOnExec(o.SlotFD) // the session's processes must not hold the slot past the runner
-		return machinecap.Adopt(h.C.HostStateDir, f)
+		return adm, err
 	}
-	slot, err := h.take(t.Slug.String()+" task "+t.Name.String(), p)
-	if full := (machinecap.Full{}); errors.As(err, &full) {
-		return machinecap.Slot{}, sys.RefuseNoTry(full.Error())
+	// Neither may reach the session's processes, which would hold it past the runner.
+	var adm emu.Admission
+	if o.SessionFD > 0 {
+		adm.Session = slotfile.FromFD(o.SessionFD)
 	}
-	return slot, err
+	f := os.NewFile(uintptr(o.SlotFD), "machine-slot")
+	if f == nil {
+		return emu.Admission{}, sys.Errorf("no descriptor %d to take the machine slot from", o.SlotFD)
+	}
+	syscall.CloseOnExec(o.SlotFD)
+	var err error
+	if adm.Machine, err = machinecap.Adopt(h.C.HostStateDir, f); err != nil {
+		adm.Release()
+		return emu.Admission{}, err
+	}
+	if err := adm.Label(taskHolder(t)); err != nil {
+		adm.Release()
+		return emu.Admission{}, err
+	}
+	return adm, nil
 }
 
-// queuePoll is how often a queued task's runner looks for a free slot of the machine cap. Each wait adds up to half as
-// long again at random, so queued runners do not look in step.
+// handDown is adm's files for a runner started with o (exec.Cmd.ExtraFiles), and sets o.SessionFD when it has one for
+// the session.
+func handDown(adm emu.Admission, o *RunnerOptions) []*os.File {
+	extra := []*os.File{adm.Machine.File()}
+	if f := adm.Session.File(); f != nil {
+		o.SessionFD = sessionFD
+		extra = append(extra, f)
+	}
+	return extra
+}
+
+// queuePoll is how often a queued task's runner tries to start. Each wait adds up to half as long again at random, so
+// queued runners do not look in step.
 const queuePoll = 2 * time.Second
 
-// waitSlot is the machine slot a queued task's runner waits for (D-192). It records itself as the queued task's
-// runner, then takes a slot as soon as one is free, looking every queuePoll. It holds no slot while it waits, so the
-// cap counts only work that runs, and machinecap.Take is the one check, as for every start and tick: a queue never
-// passes the cap. Each look reads the policy again, so a raised machine_cap applies; a policy that cannot be read
-// keeps the last one read. It returns queued false, holding nothing, once the task is no longer queued (emu task
-// cancel ended it, or it was removed) or another live runner waits for it; p is the policy of the last look.
-func (h Host) waitSlot(p *policy.Policy, t workspace.Task) (slot machinecap.Slot, _ *policy.Policy, queued bool, err error) {
+// waitSlot is what a queued task's runner waits for (D-192, D-651). It records itself as the queued task's runner, then
+// tries emu.Admit, the one check of every start and tick, every queuePoll until there is room. It holds nothing between
+// two tries, so a queue never passes a limit. Each try reads the policy again, so a raised machine_cap or vm_mem
+// applies; a policy that cannot be read keeps the last one read. It returns queued false, holding nothing, once the
+// task is no longer queued (emu task cancel ended it, or it was removed) or another live runner waits for it; p is the
+// policy of the last look.
+func (h Host) waitSlot(p *policy.Policy, root repo.Path, t workspace.Task) (_ emu.Admission, _ *policy.Policy, queued bool, err error) {
+	none := emu.Admission{}
 	if queued, err = h.claimQueue(t); err != nil || !queued {
-		return slot, p, false, err
+		return none, p, false, err
 	}
-	h.log(t, "queued: waiting for a slot of the machine cap")
-	holder := t.Slug.String() + " task " + t.Name.String()
-	for {
+	h.log(t, "queued: waiting for room on the host")
+	failed := func(err error) (emu.Admission, *policy.Policy, bool, error) {
+		h.settle(t, "the queued task cannot start: "+err.Error(), true)
+		return none, p, false, err
+	}
+	var room driver.Room
+	for looked := false; ; looked = true {
 		cur, ok := workspace.FindTask(h.C, t.Parent, t.Name)
 		if !ok || cur.Slug != t.Slug || cur.Status.State != workspace.TaskQueued {
-			h.log(t, "left the queue before a slot freed (cancelled or removed); nothing started")
-			return slot, p, false, nil
+			h.log(t, "left the queue before there was room (cancelled or removed); nothing started")
+			return none, p, false, nil
 		}
-		if latest, err := h.Policy(); err == nil {
+		latest, perr := h.Policy()
+		if perr == nil {
 			p = latest
 		}
-		slot, err = h.take(holder, p)
-		if err == nil {
-			h.log(t, "took a slot of the machine cap")
-			return slot, p, true, nil
+		if perr == nil || !looked {
+			if room, err = h.room(root, taskHolder(t)); err != nil {
+				return failed(err)
+			}
 		}
-		if !errors.As(err, &machinecap.Full{}) {
-			h.settle(t, "the queued task could not take a machine slot: "+err.Error(), true)
-			return slot, p, false, err
+		adm, err := emu.Admit(h.C.HostStateDir, p, taskHolder(t), room)
+		if err == nil {
+			h.log(t, "the host has room")
+			return adm, p, true, nil
+		}
+		if !errors.As(err, &emu.NoRoom{}) {
+			return failed(err)
 		}
 		h.Sleep(queuePoll + rand.N(queuePoll/2))
 	}
@@ -1395,7 +1462,7 @@ func (h Host) cancelQueued(t workspace.Task, o CancelOptions, root repo.Path) er
 	if _, err := h.cancelTask(t, o.Surface, func(s *workspace.TaskStatus) bool {
 		if s.State == workspace.TaskQueued {
 			run, moved = *s, true
-			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while queued for a machine slot; its session never started", Cancel: true}
+			*s = workspace.TaskStatus{State: workspace.TaskEnded, Detail: "cancelled (emu task cancel) while queued; its session never started", Cancel: true}
 		}
 		return moved
 	}); err != nil {

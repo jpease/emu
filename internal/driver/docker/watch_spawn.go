@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -16,13 +17,15 @@ import (
 const watchLogName = "emu-watch.log"
 
 // planWatchSpawn decides the watcher for emu run in pid (started at start) supervising p: the emu binary run with
-// watch's arguments, detached, its stderr appended to the watch log. It is pure.
-func planWatchSpawn(exe, home string, pid int, start sys.ProcStart, p containerPlan, o *driver.RunOptions) sys.Detached {
+// watch's arguments, detached, its stderr appended to the watch log. The watcher inherits mem's file and never reads
+// it: the session's memory thus stays held while the watcher lives, after a SIGKILL of emu run too. It is pure.
+func planWatchSpawn(exe, home string, pid int, start sys.ProcStart, p containerPlan, o *driver.RunOptions, mem *slotfile.Held) sys.Detached {
 	return sys.Detached{
 		Exe: exe,
 		Args: watchArgs(WatchOptions{PID: pid, PIDStart: start, Session: p.id, Deadline: p.deadline,
 			MinFree: o.MinFree}),
-		Log: filepath.Join(sys.LogDir(home), watchLogName),
+		Log:   filepath.Join(sys.LogDir(home), watchLogName),
+		Extra: []*os.File{mem.File()},
 	}
 }
 
@@ -44,9 +47,9 @@ const (
 // return, once the session container is gone. A SIGKILLed emu run never calls it, and one that cannot show the
 // container gone does not either, so the watcher takes over. ctx is the trace parent of the spawn; the watcher's life is a span under the run's root, which
 // the step that ends it waits on.
-func startWatcher(ctx context.Context, p containerPlan, o *driver.RunOptions, w io.Writer) (end func()) {
+func startWatcher(ctx context.Context, p containerPlan, o *driver.RunOptions, mem *slotfile.Held, w io.Writer) (end func()) {
 	_, span := sys.StartSpan(ctx, spanWatcherSpawn)
-	child, err := spawnWatcher(p, o)
+	child, err := spawnWatcher(p, o, mem)
 	span.End(err)
 	if err != nil {
 		sys.Say(w, sys.WarnLine, "%s", watchWarning(err))
@@ -84,7 +87,7 @@ func endWatcher(w watcherProc, startOf func(int) (sys.ProcStart, bool, error), k
 	}
 }
 
-func spawnWatcher(p containerPlan, o *driver.RunOptions) (watcherProc, error) {
+func spawnWatcher(p containerPlan, o *driver.RunOptions, mem *slotfile.Held) (watcherProc, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return watcherProc{}, err
@@ -98,7 +101,7 @@ func spawnWatcher(p containerPlan, o *driver.RunOptions) (watcherProc, error) {
 	if err != nil || !ok {
 		return watcherProc{}, fmt.Errorf("cannot read own start time: %v", err)
 	}
-	child, err := planWatchSpawn(exe, home, pid, start, p, o).Start()
+	child, err := planWatchSpawn(exe, home, pid, start, p, o, mem).Start()
 	if err != nil {
 		return watcherProc{}, err
 	}

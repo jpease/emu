@@ -206,15 +206,19 @@ func policySetsKey(text, key string) bool {
 	return ok
 }
 
+// prependKey is the policy text with a global key's line, or lines, at its top, apart from what follows.
+func prependKey(text, line string) string {
+	if text == "" {
+		return line + "\n"
+	}
+	return line + "\n\n" + text
+}
+
 // insertAllowHost returns text with h added to the top-level array key.
 func insertAllowHost(text, key string, h proxy.Host) (string, error) {
 	item := fmt.Sprintf("%q", string(h))
 	if !policySetsKey(text, key) {
-		line := key + " = [" + item + "]\n"
-		if text != "" {
-			line += "\n"
-		}
-		return line + text, nil
+		return prependKey(text, key+" = ["+item+"]"), nil
 	}
 	top := text
 	if loc := tableHeader.FindStringIndex(text); loc != nil {

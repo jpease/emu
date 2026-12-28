@@ -18,10 +18,11 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
-	"github.com/jpease/emu/internal/testinstance"
 	"github.com/jpease/emu/internal/workspace"
 )
 
@@ -253,7 +254,10 @@ func TestTickSkips(t *testing.T) {
 			}
 			return sys.ParseQuietWindow(tc.policy)
 		}
-		h.RunCmd = func([]string, io.Writer) (int, error) { t.Errorf("%s: ran a command", tc.name); return 0, nil }
+		h.RunCmd = func([]string, io.Writer, *slotfile.Held) (int, error) {
+			t.Errorf("%s: ran a command", tc.name)
+			return 0, nil
+		}
 		var notes []string
 		h.Notify = func(title, body string) error { notes = append(notes, body); return nil }
 		if err := Tick(h, "n"); err != nil {
@@ -309,7 +313,10 @@ func TestTickSkipsAQuarantinedRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason := workspace.QuarantineReason(slug, q)
-	h.RunCmd = func([]string, io.Writer) (int, error) { t.Error("ran a command while quarantined"); return 0, nil }
+	h.RunCmd = func([]string, io.Writer, *slotfile.Held) (int, error) {
+		t.Error("ran a command while quarantined")
+		return 0, nil
+	}
 	var notes []string
 	h.Notify = func(title, body string) error { notes = append(notes, body); return nil }
 	if err := Tick(h, "n"); err != nil {
@@ -326,7 +333,7 @@ func TestTickSkipsAQuarantinedRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := 0
-	h.RunCmd = func([]string, io.Writer) (int, error) { ran++; return 1, nil }
+	h.RunCmd = func([]string, io.Writer, *slotfile.Held) (int, error) { ran++; return 1, nil }
 	_ = Tick(h, "n")
 	if ran == 0 {
 		t.Error("a lifted quarantine still skips the tick")
@@ -337,55 +344,107 @@ func TestTickRefusesWhenPolicyIsUnreadable(t *testing.T) {
 	h, _, out := testHost(t)
 	writeRecord(t, h, Record{Name: "n"})
 	h.PolicyQuiet = func() (sys.QuietWindow, error) { return sys.QuietWindow{}, errors.New("bad toml") }
-	h.RunCmd = func([]string, io.Writer) (int, error) { t.Error("ran a command"); return 0, nil }
+	h.RunCmd = func([]string, io.Writer, *slotfile.Held) (int, error) { t.Error("ran a command"); return 0, nil }
 	if err := Tick(h, "n"); err == nil || !strings.Contains(out.String(), "cannot decide whether to run: bad toml") {
 		t.Errorf("err %v, log %q", err, out)
 	}
 }
 
-// A tick that finds the machine cap full skips, never queues, and runs nothing; one that gets a slot holds it until
-// its run and import are done (D-127).
+// A tick on a host without room skips, never queues, and runs nothing. One with room hands emu run the session's slot
+// and holds the machine slot until its run and import are done (D-127, D-651).
 func TestTickSkipsAFullMachine(t *testing.T) {
 	h, _, out := testHost(t)
 	h.Load = func() (float64, error) { return 0, nil }
 	h.Cores = 4
 	writeRecord(t, h, Record{Name: "n", Repo: "/r/app"})
-	full := machinecap.Full{Limit: 2, Holders: []string{"emu-a task a", "emu-b task b"}}
-	h.MachineSlot = func(string, string) (func(), error) { return nil, full }
-	h.RunCmd = func([]string, io.Writer) (int, error) { t.Error("ran a command on a full machine"); return 0, nil }
+	full := emu.NoRoom{Why: "VM memory cap reached (vm_mem 8 GiB)\n  6 GiB in use (emu-a session, 6 GiB); this VM needs 6 GiB"}
+	h.Admit = func(Record) (emu.Admission, error) { return emu.Admission{}, full }
+	h.RunCmd = func([]string, io.Writer, *slotfile.Held) (int, error) {
+		t.Error("ran a command on a full machine")
+		return 0, nil
+	}
 	if err := Tick(h, "n"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "skipped: "+full.Error()+"; nothing run") {
-		t.Errorf("log %q, want the full cap as the skip reason", out)
+	if !strings.Contains(out.String(), "skipped: VM memory cap reached (vm_mem 8 GiB); 6 GiB in use (emu-a session, 6 GiB); this VM needs 6 GiB; nothing run\n") {
+		t.Errorf("log %q, want the full limit as the skip reason, on one line", out)
 	}
-	held := false
-	h.MachineSlot = func(string, string) (func(), error) { held = true; return func() { held = false }, nil }
-	h.RunCmd = func([]string, io.Writer) (int, error) {
-		if !held {
-			t.Error("ran a command without a slot of the machine cap")
+	slotPath := filepath.Join(t.TempDir(), "0")
+	f, _, err := slotfile.TryLock(slotPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, err := machinecap.Take(h.StateDir, 1, "emu-c schedule n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capFull := func() bool {
+		s, err := machinecap.Take(h.StateDir, 1, "probe")
+		s.Release()
+		return err != nil
+	}
+	h.Admit = func(Record) (emu.Admission, error) {
+		return emu.Admission{Machine: machine, Session: slotfile.Hold(f)}, nil
+	}
+	h.RunCmd = func(_ []string, _ io.Writer, slot *slotfile.Held) (int, error) {
+		if slot.File() != f || !capFull() {
+			t.Error("emu run got no slot for its session, or the tick holds none of the machine cap")
 		}
 		return 1, nil
 	}
 	_ = Tick(h, "n")
-	if held {
-		t.Error("the tick kept its slot after it ended")
+	if capFull() {
+		t.Error("the tick kept its machine slot after it ended")
+	}
+	if _, free, err := slotfile.TryLock(slotPath); err != nil || !free {
+		t.Errorf("the tick kept its session's slot after it ended: %v", err)
 	}
 }
 
-// Held VM slots, of sessions of either OS, take no slot of the machine cap from a tick (D-600).
-func TestMachineSlotBesideTwoVMSessions(t *testing.T) {
-	root, state := t.TempDir(), t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", root).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
-	}
-	testinstance.HoldSlot(t, state, "vm/slots", "0", "emu-a session, pid 1")
-	testinstance.HoldSlot(t, state, "vm/linux-slots", "0", "emu-b session, 6 GiB, pid 2")
-	release, err := takeMachineSlot(t.TempDir(), state, root, "nightly")
+// The command a tick runs holds the slot it is handed, and it alone: the tick's copy is closed once the command runs,
+// and the slot is free when the command ends.
+func TestRunCmdHandsTheSlotToTheCommand(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "0")
+	f, _, err := slotfile.TryLock(path)
 	if err != nil {
-		t.Fatalf("a tick beside two VM sessions, cap 2: %v; want a slot", err)
+		t.Fatal(err)
 	}
-	release()
+	slot := slotfile.Hold(f)
+	free := func() bool {
+		g, ok, err := slotfile.TryLock(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = g.Close()
+		return ok
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := runCmd([]string{"sh", "-c", `echo "fd $EMU_SCHEDULE_SLOT_FD" >&3; touch "$0/up"; while [ ! -e "$0/go" ]; do sleep 0.05; done`, dir}, io.Discard, slot)
+		done <- err
+	}()
+	for range 200 {
+		if exists(filepath.Join(dir, "up")) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if free() {
+		t.Error("the running command does not hold the slot")
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "fd 3") {
+		t.Errorf("the command wrote %q to its descriptor; want the slot's file at 3, as its environment says", b)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !free() || slot.File() != nil {
+		t.Error("the slot is still held once the command ended")
+	}
 }
 
 func TestTickUnknownSchedule(t *testing.T) {
@@ -445,7 +504,7 @@ func TestTickRunsAndImports(t *testing.T) {
 		stored := withRepo([]string{"--net", "llm", "claude", "--", "-p", prompt}, testRepo)
 		writeRecord(t, h, Record{Name: "nightly", Repo: testRepo, Args: stored, Notify: true})
 		var calls [][]string
-		h.RunCmd = func(argv []string, w io.Writer) (int, error) {
+		h.RunCmd = func(argv []string, w io.Writer, slot *slotfile.Held) (int, error) {
 			calls = append(calls, argv)
 			return tc.runRC, nil
 		}
@@ -505,7 +564,7 @@ func refusedHost(t *testing.T, importRC *int) (Host, *[][]string, *[]string) {
 	h, _, _ := testHost(t)
 	writeRecord(t, h, Record{Name: "nightly", Repo: testRepo, Args: withRepo([]string{"--net", "llm", "claude"}, testRepo)})
 	var calls [][]string
-	h.RunCmd = func(argv []string, w io.Writer) (int, error) {
+	h.RunCmd = func(argv []string, w io.Writer, slot *slotfile.Held) (int, error) {
 		calls = append(calls, argv)
 		if argv[len(argv)-2] == "import" {
 			return *importRC, nil
@@ -621,7 +680,7 @@ func sessionTickHost(t *testing.T, run string) (Host, *bytes.Buffer) {
 	t.Helper()
 	h, _, out := testHost(t)
 	writeRecord(t, h, Record{Name: "nightly", Repo: testRepo, Args: withRepo([]string{"claude"}, testRepo)})
-	h.RunCmd = func(argv []string, w io.Writer) (int, error) {
+	h.RunCmd = func(argv []string, w io.Writer, slot *slotfile.Held) (int, error) {
 		if argv[len(argv)-2] != "import" {
 			_, _ = io.WriteString(w, run)
 		}
@@ -714,7 +773,7 @@ func TestTickForwardsTerm(t *testing.T) {
 	}
 	done := make(chan res)
 	go func() {
-		rc, err := runCmd([]string{"sh", "-c", "trap 'echo got-term; exit 7' TERM; echo ready; while :; do sleep 0.05; done"}, out)
+		rc, err := runCmd([]string{"sh", "-c", "trap 'echo got-term; exit 7' TERM; echo ready; while :; do sleep 0.05; done"}, out, nil)
 		done <- res{rc, err}
 	}()
 	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "ready"); time.Sleep(10 * time.Millisecond) {
@@ -755,7 +814,7 @@ func abnormalHost(t *testing.T, reason *string) (Host, *[]string, *int) {
 	writeRecord(t, h, Record{Name: "nightly", Repo: testRepo, Args: withRepo([]string{"claude"}, testRepo)})
 	runRC := 1
 	runs := 0
-	h.RunCmd = func(argv []string, w io.Writer) (int, error) {
+	h.RunCmd = func(argv []string, w io.Writer, slot *slotfile.Held) (int, error) {
 		if argv[len(argv)-2] == "import" {
 			return 0, nil
 		}
@@ -829,7 +888,7 @@ func TestAbnormalEndWithCleanExitCountsAndIsNotImported(t *testing.T) {
 	reason := "idle-timeout"
 	h, _, runs := abnormalHost(t, &reason)
 	imports := 0
-	h.RunCmd = func(argv []string, w io.Writer) (int, error) {
+	h.RunCmd = func(argv []string, w io.Writer, slot *slotfile.Held) (int, error) {
 		if argv[len(argv)-2] == "import" {
 			imports++
 		} else {
@@ -891,7 +950,7 @@ func TestAReaddedScheduleStartsFresh(t *testing.T) {
 	h.Load, h.Cores = func() (float64, error) { return 0, nil }, 8
 	h.Notify = func(string, string) error { return nil }
 	h.EndReason = func(string, time.Time) (string, error) { return "signal", nil }
-	h.RunCmd = func([]string, io.Writer) (int, error) { // removed while its session runs
+	h.RunCmd = func([]string, io.Writer, *slotfile.Held) (int, error) { // removed while its session runs
 		if err := Remove(h, "nightly", true); err != nil {
 			t.Error(err)
 		}
@@ -919,11 +978,11 @@ func TestAReplacedScheduleGetsNoOutcomeFromTheOldTick(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := h.RunCmd
-	h.RunCmd = func(argv []string, w io.Writer) (int, error) {
+	h.RunCmd = func(argv []string, w io.Writer, slot *slotfile.Held) (int, error) {
 		later := rec
 		later.Created = rec.Created.Add(time.Hour)
 		writeRecord(t, h, later)
-		return run(argv, w)
+		return run(argv, w, slot)
 	}
 	_ = Tick(h, "nightly")
 	if exists(h.outcomePath("nightly")) || !strings.Contains(h.Out.(*bytes.Buffer).String(), "removed and added again") {
@@ -942,7 +1001,7 @@ func TestAnUnreadableOutcomeIsClearedByResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Notify = func(string, string) error { return nil }
-	h.RunCmd = func([]string, io.Writer) (int, error) {
+	h.RunCmd = func([]string, io.Writer, *slotfile.Held) (int, error) {
 		t.Error("a tick with an unreadable outcome ran a command")
 		return 0, nil
 	}

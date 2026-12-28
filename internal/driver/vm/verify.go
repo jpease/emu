@@ -75,7 +75,7 @@ func (d *Driver) verifyLimitOr(job importer.VerifyJob) time.Duration {
 }
 
 // Verify runs job on the driver's VM route. It refuses (job.NotRun, with a command to try) when the route is not set
-// up, the base branch is missing, the registry proxy does not start, every VM slot of the route is taken, a Linux VM
+// up, the base branch is missing, the registry proxy does not start, every VM slot of the route is taken, the VM
 // would go over the memory cap or the host's memory pressure is critical (it never waits for one), an input cannot be
 // made, the proxy does not take the policy's verify_allow hosts, or the VM does not come up within verifyStartLimit.
 // Otherwise the result is driver.RunVerifyClient's over ssh, classed as on the container route, with
@@ -101,7 +101,7 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 		return job.NotRun(err.Error())
 	}
 	if busy != "" {
-		return job.NotRun(sys.Refuse("no VM slot: "+busy+"; a verify run does not wait for one", verifyTry(job)).Error())
+		return job.NotRun(sys.Refuse("no VM slot: "+busy+"; a verify run does not wait for one", driver.VerifyTry(job)).Error())
 	}
 	noteSlot(d.c, sl, verifyPurpose)
 	in, err := d.makeVerifyInputs(ctx, job)
@@ -121,12 +121,11 @@ func (d *Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ve
 
 // verifySlot takes a slot of the route's pool for job's run of size without waiting: busy says why none was taken.
 func (d *Driver) verifySlot(job importer.VerifyJob, size vmSize) (slot, string, error) {
-	purpose := d.holder(job.Slug.String()+" "+verifyPurpose, size)
 	mem, err := d.memCap(size, true)
 	if err != nil {
 		return slot{}, "", err
 	}
-	sl, why, _, err := d.plat.slots.tryAdmitted(d.c.HostStateDir, purpose, mem, d.fx.admit)
+	sl, why, _, err := d.plat.slots.tryAdmitted(d.c.HostStateDir, job.Slug.String()+" "+verifyPurpose, mem, d.fx.admit)
 	return sl, why, err
 }
 
@@ -200,18 +199,6 @@ func (d *Driver) verifyLinuxPlan(p *sessionPlan, job importer.VerifyJob) error {
 	}
 	p.planDocker(mem, true)
 	return nil
-}
-
-// verifyTry is the command that runs job again by hand: emu verify on the same branch of the same repo.
-func verifyTry(job importer.VerifyJob) string {
-	if own, err := repo.SlugOf(repo.Path{Root: job.Repo}); err != nil || own != job.Slug {
-		return "emu verify --help" // a task's workspace: its emu verify needs the task's name, which the job lacks
-	}
-	try := "emu verify"
-	if branch, ok := strings.CutPrefix(job.Ref, "refs/agent/"+job.Slug.String()+"/"); ok {
-		try += " --branch " + sys.ShellQuote(branch)
-	}
-	return try + " " + sys.ShellQuote(job.Repo)
 }
 
 // verifyInputs are the host files a verify run sends into its guest: the tars of the seed's history, of the include

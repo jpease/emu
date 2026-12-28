@@ -236,16 +236,31 @@ func (d Driver) Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, s
 	return sys.InterruptOr(ctx, syncVolume(d.Config, ctx, repo.String(), src, reset, idle))
 }
 
-// Run starts the session's container on its own network, stopping it at --timeout and killing it when Docker's
-// disk drops below --min-free. When the env file holds a key the forwarder takes, or the tool's shared login is one
-// the forwarder holds, the forwarder starts first and holds them outside the session; when emu run planned an MCP
-// gateway, the gateway starts first too. A session container that cannot be shown to be removed is left to the
-// watcher. ctx is the trace parent of its steps; it marks the session phases (driver.ToolSpawned, driver.ToolExited).
+// Run holds the session's memory (sessionMem) and starts its container on its own network, stopping it at --timeout and
+// killing it when Docker's disk drops below --min-free. When the env file holds a key the forwarder takes, or the
+// tool's shared login is one the forwarder holds, the forwarder starts first and holds them outside the session; when
+// emu run planned an MCP gateway, the gateway starts first too. A session container that cannot be shown to be removed
+// is left to the watcher. ctx is the trace parent of its steps; it marks the session phases (driver.ToolSpawned,
+// driver.ToolExited).
 func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (int, error) {
 	o := s.Opts
 	if o.Golden != "" {
 		return 0, sys.RefuseNoTry("--golden is for macOS VM sessions and this one runs in a container; drop it")
 	}
+	// Before the plan, whose deadline must not count a wait. Given up last, once the container is gone: one that is left
+	// keeps its memory for as long as the watcher, which has the slot's file open too.
+	gone := true
+	mem, err := d.sessionMem(ctx, s.Slug, o)
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if gone {
+			mem.Unlock()
+		} else {
+			mem.Release()
+		}
+	}()
 	sctx, span := sys.StartSpan(ctx, spanPlan)
 	p, h, release, err := d.planRun(sctx, s)
 	span.End(err)
@@ -255,7 +270,7 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 	}
 	// Ended last, after the defers below have removed the network and key forwarder: only a normal return reaches it,
 	// so a SIGKILLed emu run leaves the watcher to take over, as does one that cannot remove the session container.
-	endWatch, gone := startWatcher(ctx, p, o, os.Stderr), true
+	endWatch := startWatcher(ctx, p, o, mem, os.Stderr)
 	defer func() {
 		if gone {
 			endWatch()

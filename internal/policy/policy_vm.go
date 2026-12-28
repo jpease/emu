@@ -11,35 +11,34 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// vmDoc is the global-only keys of the VM images (#98, #99) and the Linux VMs (D-402). They are host-owned and never
+// vmDoc is the global-only keys of the VM images (#98, #99) and the VMs' memory (D-402). They are host-owned and never
 // read from a repo: a [repo] table that names one is refused as an unknown key.
 type vmDoc struct {
 	VMRuntimes []string    `toml:"vm_runtimes"`
 	VMTools    []vmToolDoc `toml:"vm_tools"`
-	LinuxVMMem *string     `toml:"linux_vm_mem"`
+	VMMem      *string     `toml:"vm_mem"`
 }
 
-// parseLinuxVM checks the global linux_vm_mem key (D-402).
-func (p *Policy) parseLinuxVM(name string, d vmDoc) []error {
+// parseVMMem checks the global vm_mem key (D-402).
+func (p *Policy) parseVMMem(name string, d vmDoc) []error {
 	var errs []error
-	if d.LinuxVMMem != nil {
-		m, err := sys.ParseMem(*d.LinuxVMMem)
+	if d.VMMem != nil {
+		m, err := sys.ParseMem(*d.VMMem)
 		if err != nil || m < sys.Mem(sys.GiB) {
-			errs = append(errs, fmt.Errorf("%s: linux_vm_mem: must be a size of at least 1g, such as \"24g\", got %q", name, *d.LinuxVMMem))
+			errs = append(errs, fmt.Errorf("%s: vm_mem: must be a size of at least 1g, such as \"24g\", got %q", name, *d.VMMem))
 		} else {
-			p.LinuxVMMem = m
+			p.VMMem = m
 		}
 	}
 	return errs
 }
 
-// LinuxSettings are linux_vm_mem as `emu policy show` prints it.
-func (p *Policy) LinuxSettings() []Effective {
-	mem := Effective{"linux_vm_mem", "(unset: half the host's memory)", FromDefault}
-	if p.LinuxVMMem > 0 {
-		mem = Effective{"linux_vm_mem", p.LinuxVMMem.String(), FromGlobal}
+// VMMemSetting is vm_mem as `emu policy show` prints it.
+func (p *Policy) VMMemSetting() Effective {
+	if p.VMMem > 0 {
+		return Effective{"vm_mem", p.VMMem.String(), FromGlobal}
 	}
-	return []Effective{mem}
+	return Effective{"vm_mem", "(unset: half the host's memory)", FromDefault}
 }
 
 // vmToolDoc is one [[vm_tools]] table as written.
@@ -137,7 +136,7 @@ func (p *Policy) parseVM(name string, d vmDoc) []error {
 		}
 		p.VMTools = append(p.VMTools, tool)
 	}
-	return append(errs, p.parseLinuxVM(name, d)...)
+	return append(errs, p.parseVMMem(name, d)...)
 }
 
 // parseVMRuntimes checks the simulator runtime entries: "[PLATFORM ]MAJOR.MINOR[.PATCH]" with PLATFORM iOS, watchOS,

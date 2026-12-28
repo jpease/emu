@@ -111,7 +111,7 @@ emu host serve ~/src/app
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `task_start` | `name`, `prompt`, optional `base`, `tool`, `model`, `issues`, `wait` | [Starts a task](delegated-tasks.md#starting-a-task). `tool` and `model` come from `task_tools`. `wait` `"true"` queues on a full cap; `"false"` or absent refuses; anything else refuses the call. `issues` is comma- or space-separated numbers under the [issue rules](delegated-tasks.md#issues); the start returns only the numbers, and the session record's `call task_start` line names them, never text. |
+| `task_start` | `name`, `prompt`, optional `base`, `tool`, `model`, `issues`, `wait` | [Starts a task](delegated-tasks.md#starting-a-task). `tool` and `model` come from `task_tools`. `wait` `"true"` queues when the host has no room; `"false"` or absent refuses; anything else refuses the call. `issues` is comma- or space-separated numbers under the [issue rules](delegated-tasks.md#issues); the start returns only the numbers, and the session record's `call task_start` line names them, never text. |
 | `task_status`, `task_result` | `name`, optional `wait_seconds` | The `--json` objects of [`task status` and `task result`](delegated-tasks.md#status-result-and-the-handoff-note); while running, `activity` holds the agent's latest messages and tool calls, untrusted. |
 | `task_list` | optional `state`, `names`, `wait_seconds` | `emu task ls` and a wait on several tasks; returns the `--json` object with `finished` added. |
 | `task_send` | `name`, `text`, optional `base` | [`emu task send`](delegated-tasks.md#answering-a-waiting-task); `base` is `--base` (imported tasks only). Refused for a task the owner cancelled at a terminal. |
@@ -127,14 +127,15 @@ The conflict check reaches the surface as `task_result`'s `conflicts` and `task_
 What the tools return:
 
 - `task_start`, `task_send` and `task_cancel` return `{"output": [emu's lines], "status": {...}, "untrusted": true}`.
-- `task_info` returns `{"tool", "task_tools", "machine_cap", "slots_in_use", "capacity", "task_net", "task_yolo", "caps",
-  "issues_repo_set", "verify_set", "commit_hooks_set", "note"}`, read from the policy at each call (the list in
-  `task_start`'s description only at `tools/list`).
+- `task_info` returns `{"tool", "task_tools", "machine_cap", "slots_in_use", "capacity", "task_net", "llm_registry",
+  "task_yolo", "caps", "issues_repo_set", "verify_set", "commit_hooks_set", "note"}`, read from the policy at each call
+  (the list in `task_start`'s description only at `tools/list`).
+  - `llm_registry` is true when the repo's `llm` tasks install packages through emu's registry proxy.
   - `tool` is the policy tool, else the lead's own; null under `emu host serve` with no policy tool. `task_tools` is each tool with its models, or null.
   - `slots_in_use` counts the cap's slots held by any repo's tasks and ticks (null when uncountable); counting probes
     each slot with a lock it drops at once.
   - `capacity` holds the totals of [`emu ls --json`](workspaces.md#capacity): `machine_cap`, `macos_vm_slots`,
-    `linux_vm_slots`, `linux_vm_mem` and `disks`, with the repo's own `min_free`. It leaves out who holds what.
+    `linux_vm_slots`, `vm_mem`, `container_mem` and `disks`, with the repo's own `min_free`. It leaves out who holds what.
   - `caps` holds `mem`, `cpus`, `timeout`, `idle_timeout` and `min_free` as `{"value", "source"}` (`repo`, `global` or
     the route's `default`).
   - The `_set` fields are booleans; tracker, verify command and hooks are not named.

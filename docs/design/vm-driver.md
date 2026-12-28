@@ -516,7 +516,8 @@ VM counts was not isolated [#62].
   `--wait` blocks on the slot locks in order and prints the same line once.
 - **Code=6 with a free emu slot** means a macOS VM outside emu holds the license slot. Refuse with that message;
   do not retry.
-- **Host memory.** With a 16 GB guest, each VM's process used 18.0-18.8 GiB during builds and 25-26 GiB during tests
+- **Host memory.** Every VM, macOS, Linux or proxy, takes its slot only while all of them fit under `vm_mem` (D-650).
+  With a 16 GB guest, each VM's process used 18.0-18.8 GiB during builds and 25-26 GiB during tests
   (spike). Two VMs plus Docker Desktop's 19.5 GiB cap can exceed the spike host's 64 GiB. VM sizing is owner
   decision 8.
 
@@ -1648,8 +1649,8 @@ reaper.
 
 ### 11.2 A session
 
-1. A slot of the Linux pool, held only while every running Linux VM's memory and this one's fit under
-   `linux_vm_mem` (default half the host's memory); refused naming the holders, or queued with `--wait`.
+1. A slot of the Linux pool, held only while every running VM's memory and this one's fit under `vm_mem` (default half
+   the host's memory, D-650); refused naming the holders, or queued with `--wait`.
 2. `emu-vm clone` of the newest Linux golden, then `emu-vm run` with the size, the deadline plus the export grace, the
    floor, the slot's descriptor, `--ssh-socket $EMU_TMP/vm-sock-*/ssh.sock` and `--console <clone>/console.log`. No
    balloon (D-381, D-402).
@@ -1710,7 +1711,7 @@ from that cache too. With no base at all, it makes the build bundle only (below)
 the seed's first boot (10.3), it clones the scratch bundle to the build bundle `linux-build-<digest>.bundle`, which
 build VMs clone; then `loadImages` boots the scratch bundle again:
 
-1. a Linux slot (`linuxSlots.sessionSlot` without waiting, under `linux_vm_mem`);
+1. a Linux slot (`linuxSlots.sessionSlot` without waiting, under `vm_mem`);
 2. `emu-vm run` at 2 vCPU and 2 GB with the floor, a 45-minute deadline, an ssh socket (5.9) and a console file in the
    work directory;
 3. `waitBooted` as `admin` with the scratch golden's pin and the guest filter's unit;
@@ -1808,7 +1809,7 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 1. The bundle (`proxyBundle`): kept when `<bundle>.json` names the newest Linux golden and the host's images now
    (`wantProxyImages`: Squid at `compose.yaml`'s digest, the three helper images of this binary); otherwise deleted and
    cloned again from the golden.
-2. A proxy VM slot, taken outside `linux_vm_mem` (the sessions reserved its 2 GB, D-464), and `emu-vm run` (2 vCPUs,
+2. A proxy VM slot, taken outside `vm_mem` (the sessions reserved its 2 GB, D-464), and `emu-vm run` (2 vCPUs,
    2 GB, the floor, a 24-hour deadline, the console in the bundle, `--ssh-socket $EMU_TMP/proxyvm/ssh.sock`, through
    which every emu process of the instance reaches the VM's admin).
 3. `waitBooted` as the admin, with the bundle's own pin after its first boot (the guest keeps its rotated key, D-405),

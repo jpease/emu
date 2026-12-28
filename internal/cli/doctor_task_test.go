@@ -43,7 +43,7 @@ func taskDoctorFor(t *testing.T, root, text string, langs ...repo.Lang) taskDoct
 	return taskDoctor{root: root, policy: p, settings: settings, hookPolicy: hookPolicyOf(&opts), langs: langs, proxy: proxyCurrent}
 }
 
-func TestDoctorTaskMemoryOverTheLinuxVMCap(t *testing.T) {
+func TestDoctorTaskMemoryOverTheVMCap(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app")
 	with := func(text string, gb uint64, fromPolicy bool) map[string]doctorCheck {
 		d := taskDoctorFor(t, root, text, repo.LangGo)
@@ -57,17 +57,16 @@ mem = "%s"
 `
 	over := with(fmt.Sprintf(table, root, "16g"), 24, false)["memory"]
 	if over.State != checkMissing || over.Required || !strings.Contains(over.Detail, "mem 16g") ||
-		!strings.Contains(over.Detail, "34 GiB") || !strings.Contains(over.Detail, "24 GiB Linux VM cap (half the host's memory)") ||
-		!strings.Contains(over.Fix, "linux_vm_mem") {
+		!strings.Contains(over.Detail, "34 GiB") || !strings.Contains(over.Detail, "24 GiB VM memory cap (half the host's memory)") ||
+		!strings.Contains(over.Fix, "vm_mem") {
 		t.Errorf("mem x machine_cap over the cap: %+v", over)
 	}
-	// A task session never waits for VM memory, so the line must not promise a queue.
-	if over.Brief != "memory: extra task sessions are refused" ||
-		!strings.Contains(over.Detail, "task sessions over the cap are refused; emu task start --wait does not wait for VM memory") {
+	if over.Brief != "memory: extra tasks are refused, or queued with --wait" ||
+		!strings.Contains(over.Detail, "a task over the cap is refused, or with emu task start --wait queued until there is room") {
 		t.Errorf("what happens over the cap: %+v", over)
 	}
-	if c := with(fmt.Sprintf(table, root, "16g"), 24, true)["memory"]; !strings.Contains(c.Detail, "(linux_vm_mem)") {
-		t.Errorf("a cap that linux_vm_mem set names it: %+v", c)
+	if c := with(fmt.Sprintf(table, root, "16g"), 24, true)["memory"]; !strings.Contains(c.Detail, "(vm_mem)") {
+		t.Errorf("a cap that vm_mem set names it: %+v", c)
 	}
 	// 2 x 11 GiB + the 2 GiB proxy VM is exactly 24 GiB: it fits.
 	if c, ok := with(fmt.Sprintf(table, root, "11g"), 24, false)["memory"]; ok {

@@ -24,6 +24,7 @@ import (
 	"github.com/jpease/emu/internal/machinecap"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testgit"
 	"github.com/jpease/emu/internal/testinstance"
@@ -66,6 +67,7 @@ func envHost() Host {
 	h.Out = os.Stdout
 	h.LogDir = d[3]
 	h.Spawn = sys.Detached.Start
+	h.Room = func(repo.Path, string) (driver.Room, error) { return lockRoom(c), nil }
 	h.Sleep = func(d time.Duration) {
 		if f, err := os.OpenFile(filepath.Join(c.StateDir, runnerSleeps), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
 			_, _ = f.Write([]byte{'.'})
@@ -73,7 +75,10 @@ func envHost() Host {
 		}
 		time.Sleep(min(d, 50*time.Millisecond))
 	}
-	h.Session = func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
+	h.Session = func(_ context.Context, _ workspace.Task, o *driver.RunOptions) (int, string, error) {
+		if o.Held.File() == nil {
+			return 0, "", errors.New("the session was handed no slot")
+		}
 		term := make(chan os.Signal, 1)
 		signal.Notify(term, syscall.SIGTERM)
 		_ = os.WriteFile(filepath.Join(c.StateDir, "session-started"), nil, 0o600)
@@ -91,6 +96,20 @@ func envHost() Host {
 	}
 	h.Import = func(workspace.Task) error { return os.WriteFile(filepath.Join(c.StateDir, "imported"), nil, 0o600) }
 	return h
+}
+
+// sessionSlot is the one slot of lockRoom's route.
+func sessionSlot(c *config.Config) string { return filepath.Join(c.StateDir, "session-slot") }
+
+// lockRoom is the room of a route that runs one session at a time.
+func lockRoom(c *config.Config) driver.Room {
+	return func() (*slotfile.Held, string, error) {
+		file, ok, err := slotfile.TryLock(sessionSlot(c))
+		if err != nil || !ok {
+			return nil, "the session slot is in use", err
+		}
+		return slotfile.Hold(file), "", nil
+	}
 }
 
 func fakeRunner(args []string) int {
@@ -270,6 +289,9 @@ func TestStartReturnsAtOnceAndTheTaskFinishesAfterTheCallerExits(t *testing.T) {
 	}
 	if _, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x"); !errors.As(err, &machinecap.Full{}) {
 		t.Fatalf("the runner does not hold the machine slot start took: %v", err)
+	}
+	if f.sessionSlotFree(t) {
+		t.Fatal("the runner does not hold the session slot start took")
 	}
 	waitFor(t, "the session to start", func() bool {
 		_, err := os.Stat(filepath.Join(f.c.StateDir, "session-started"))
