@@ -75,6 +75,7 @@ Contents:
 | Command | What it does | Section |
 | --- | --- | --- |
 | `build [--local] refresh \| all \| base [NAME ...] \| NAME ...` | Rebuilds what is out of date, or builds the agent image (`emu:latest`) and its image extensions. | [Building images](images.md#building-images-emu-build) |
+| `build --print NAME` | Prints an image extension's Dockerfile and builds nothing. | [Debian packages](images.md#debian-packages-apt) |
 | `pins reset [TOOL ...]` | Removes the agent CLI overrides a match on `emu run` wrote, of the tools named or every tool, and says what to rebuild. | [Undoing a match](cli-match.md#undoing-a-match-emu-pins-reset) |
 | `vm install` | Installs the macOS VMs' root-owned pf helper `vm-pf` and the sudoers rule that runs it (needs sudo; run once; the Linux route needs neither). | [Setup](../apple.md#setup) |
 | `vm uninstall` | Removes them; refused while `vm-pf`'s pf rules are loaded. | [Uninstalling](../install.md#uninstalling) |

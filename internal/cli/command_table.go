@@ -172,7 +172,8 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 	{
 		name: "build", summary: "build or refresh the agent image and its image extensions", usage: buildUsage, parse: parseBuildCommand,
 		operands: []valueHint{choice("target", imageext.TargetRefresh, imageext.TargetAll, imageext.TargetBase)},
-		flags:    []flagSpec{{"--local", valueHint{}, "build the base image here instead of pulling the published one"}},
+		flags: []flagSpec{{"--local", valueHint{}, "build the base image here instead of pulling the published one"},
+			{"--print", valueHint{}, "print an image extension's Dockerfile and build nothing"}},
 	},
 	{name: "pins", summary: "the agent CLI versions builds use on this host: undo a match emu run made", usage: pinsUsage, sub: []commandSpec{
 		{

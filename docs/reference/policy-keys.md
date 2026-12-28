@@ -100,6 +100,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | Key | Type | Default | Scope | What it does | Details |
 |---|---|---|---|---|---|
 | `cli_match` | string | `ask` | global | `keep` stops `emu run` from comparing the host's agent CLI version with the session's. | [What emu run asks](cli-match.md#what-emu-run-asks) |
+| `apt` | list of strings | none | repo | Debian packages for container sessions, in an image emu builds. Not with `image`. | [Debian packages](images.md#debian-packages-apt) |
 | `image` | string | none (the base image) | repo | Image extension (`emu build NAME`) for container sessions. | [Image extensions](images.md#image-extensions) |
 
 ## Tasks and lead agents

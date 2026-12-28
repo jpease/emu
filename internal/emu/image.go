@@ -22,7 +22,7 @@ func checkSessionImage(ctx context.Context, c *config.Config, kind workspace.Kin
 		return nil
 	}
 	if !kind.Linux() {
-		sys.Note("this %s session does not use %s: the image key is for containers only", kind, n.Tag())
+		sys.Note("this %s session does not use %s: the image and apt keys are for containers only", kind, n.Tag())
 		return nil
 	}
 	im := imageext.HostImages(c.HostStateDir)

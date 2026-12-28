@@ -135,10 +135,12 @@ func judge(n Name, def string, base, ext *imageInfo) State {
 
 // Err is the refusal a session gets for s; nil when the image can run (a stale or edited one runs, with Warning).
 func (s State) Err(n Name) error {
-	switch s {
-	case Missing:
+	switch {
+	case s == Missing && n.IsApt():
+		return sys.Refuse(fmt.Sprintf("image %s not found: it holds the packages this repo's policy lists in apt", n.Tag()), "emu build "+string(n))
+	case s == Missing:
 		return sys.Refuse(fmt.Sprintf("image %s not found: this repo's policy sets image = %q", n.Tag(), string(n)), "emu build "+string(n))
-	case Foreign:
+	case s == Foreign:
 		return sys.Refuse(fmt.Sprintf("image %s was not built by emu build %s (no %s=%s label)", n.Tag(), n, LabelImage, n), "emu build "+string(n))
 	}
 	return nil

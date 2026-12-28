@@ -70,7 +70,7 @@ func TestVerifyArgs(t *testing.T) {
 		"GOPROXY=" + p + ",direct", "npm_config_registry=" + p + "/npm/", "pnpm_config_registry=" + p + "/npm/", "npm_config_audit=false",
 		"YARN_NPM_REGISTRY_SERVER=" + p + "/npm", "YARN_UNSAFE_HTTP_WHITELIST=emu-goproxy", "BUN_CONFIG_REGISTRY=" + p + "/npm/",
 		"PIP_INDEX_URL=" + p + "/pypi/simple/", "PIP_TRUSTED_HOST=emu-goproxy:3150", "UV_DEFAULT_INDEX=" + p + "/pypi/simple/",
-		"HEX_MIRROR=" + p + "/hex", "RUSTUP_DIST_SERVER=" + p + "/rustup"}; !slices.Equal(env, want) {
+		"HEX_MIRROR=" + p + "/hex", "EMU_REGISTRY_URL=" + p, "MVNW_REPOURL=" + p + "/maven/central", "RUSTUP_DIST_SERVER=" + p + "/rustup"}; !slices.Equal(env, want) {
 		t.Errorf("verify environment = %q\nwant %q", env, want)
 	}
 	for _, kv := range env {

@@ -4,6 +4,7 @@
 package imageext
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -114,10 +115,11 @@ type Pin struct{ Name, Value string }
 
 // Extension is a checked extension definition.
 type Extension struct {
-	Name Name
-	Dir  string
-	Pins []Pin
-	Def  string // DefDigest of Dir
+	Name       Name
+	Dir        string // the build context; "" for an apt extension, which has none
+	Dockerfile string // the Dockerfile's text
+	Pins       []Pin
+	Def        string // DefDigest of Dir, or an apt extension's digest of Dockerfile
 }
 
 // Load reads and checks the extension n under configDir. templates is TemplatesDir, named in the error when n is not
@@ -150,7 +152,7 @@ func Load(configDir string, n Name, templates string) (Extension, error) {
 	if err != nil {
 		return Extension{}, err
 	}
-	return Extension{Name: n, Dir: dir, Pins: pins, Def: def}, nil
+	return Extension{Name: n, Dir: dir, Dockerfile: string(df), Pins: pins, Def: def}, nil
 }
 
 // DefDigest names an extension's definition by content: every file under dir (the Dockerfile, the pins and the rest of
@@ -211,11 +213,12 @@ func templateHint(templates, dir string) string {
 
 // BuildArgs is the `docker build` argument list for e on the base image base, whose image ID is baseID. Labels: emu=1
 // (kept by `docker image prune --filter label!=emu=1`), emu.image, emu.base, emu.def and one emu.pin.NAME per pin; the pins
-// are also passed as the build arguments the Dockerfile declares. The build context is the extension's directory.
+// are also passed as the build arguments the Dockerfile declares. The build context is the extension's directory; without
+// one Docker reads the Dockerfile from stdin.
 func (e Extension) BuildArgs(base, baseID string) []string {
 	a := append([]string{"build"}, e.LabelArgs(base, baseID)...)
 	a = append(a, docker.BuildLoadArgs()...)
-	return append(a, "-t", e.Name.StagingTag(), e.Dir)
+	return append(a, "-t", e.Name.StagingTag(), cmp.Or(e.Dir, "-"))
 }
 
 // LabelArgs are BuildArgs' labels and build arguments, which a build VM's build takes too (D-512).

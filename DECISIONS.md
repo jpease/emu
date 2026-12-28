@@ -33,16 +33,16 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-740
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
@@ -1478,6 +1478,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** One omnibus `--image test` variant: it grows to the union of every repo's tools.
 - **Amended by D-119:** Five more shared tools moved into the base, `go-dev` was dropped, and a plain `emu build`
   rebuilds every defined extension, so extensions are no longer rebuilt by hand.
+- **Amended (#475):** templates for Java, Ruby and .NET (D-741).
+- **Amended (#466):** the policy key `apt` makes emu write an extension from a list of Debian packages (D-740).
 - **Amended (#22):** The `web-test` template installs Firefox and WebKit on request: `PLAYWRIGHT_BROWSERS` in its
   `pins` (default `chromium`) is a comma-separated list, because pin values hold no spaces. The Dockerfile refuses any
   other name and passes the list to both `playwright install` and `install-deps`.
@@ -3601,6 +3603,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#474):** an `llm` session of a repo with `llm_registry = true` has the registries too (D-641).
 - **Amended (#442):** the same container serves GitHub read-only to dev sessions (D-710). Golden provisioning gets the
   port without it, and no GitHub from the web proxy either (D-711).
+- **Amended (#475):** the proxy also serves Maven Central, the Gradle plugin portal, RubyGems and NuGet (D-741).
 
 ### uv.lock goes through a git clean filter in dev sessions; proxy URLs stop the import (#243) {#D-118}
 
@@ -5872,6 +5875,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Consequence:** a policy file whose repo table lists one of them stops loading. The global `allow_dev` and
     `allow_llm` may still list them, and `allow-goproxy.txt` is unchanged.
   - **Rejected:** allowing them with a warning, or leaving them allowed and documenting that listing one enables push.
+- **Amended (#475):** the refused hosts include those of Maven Central, the Gradle plugin portal, RubyGems and NuGet
+  that take uploads (D-741).
 
 ### Container sessions are pinned to a CPU set the size of `--cpus` (#18) {#D-183}
 
@@ -10499,6 +10504,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the shipped `node` and need no egress.
 - **Consequence:** npm 11 warns about the variable on every command, and says that its next major version stops
   supporting it. `node-gyp` 12 still reads it, and prefers `npm_package_config_node_gyp_nodedir`.
+- **Amended (#484):** the variable is `NPM_PACKAGE_CONFIG_NODE_GYP_NODEDIR`, which npm does not warn about. `node-gyp`
+  11.4 and later read it in any case. In lower case, pnpm 10 to 12 drop it before a build and `node-gyp` downloads.
 - **Rejected:** nodejs.org on the dev list. The import gate, which has no web proxy, would still fail.
 
 ### One memory budget covers macOS, Linux and proxy VMs: `vm_mem` (#433; D-402 amended) {#D-650}
@@ -11050,3 +11057,56 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   opens.
 - **Rejected:** offering a free workspace with a name the owner chose, which may be kept for other work. Offering one
   with `--fresh --force`, which would then discard that workspace's work instead.
+
+### Debian packages a repo needs are a policy key, and emu writes the extension (#466) {#D-740}
+
+- **Decision (owner):** `apt = ["NAME", ...]` in a `[repo]` table. emu generates an image extension that installs the
+  packages on the base image. `apt` beside `image` is an error. An attended `emu run` offers the build when the image is
+  missing; an unattended one refuses with the command.
+- **Decision (implementer):**
+  - The extension is `apt-<12 hex digits>`, from the digest of its Dockerfile. So "the list and the image differ" is "no
+    image of that name", which every check of an extension already answers.
+  - It is generated in memory from the policy file and has no directory under `images/`. `emu build --print NAME` shows
+    it.
+  - `emu build` of one brings the base up to date on macOS and then makes the Linux golden. It also removes the images
+    of lists no `[repo]` table has.
+  - A name must match Debian's package name syntax and must not end in `-`, which apt-get reads as a removal. Names go
+    after `--`, with `APT::Cmd::Pattern-Only`, so apt-get reads none as a regular expression.
+- **Reason:** one system library took a Dockerfile, a pins file, two builds and a policy edit.
+- **Consequence:** the packages are unpinned, like the base image's apt line. A session's user, root filesystem and
+  capabilities do not change (D-046).
+- **Rejected:**
+  - Installing on top of the repo's own `image`: a second way to order layers, for packages its Dockerfile can install.
+  - One image per repo, named for it: a changed list would need its own state in every check, and two repos with one
+    list would build it twice.
+
+### Java, Ruby and .NET come as templates, and their registries through the registry proxy (#475; D-053, D-117 amended) {#D-741}
+
+- **Decision (owner):** `image/extensions/` gets the templates `java` (Temurin, Maven, Gradle), `ruby` and `dotnet`,
+  each download pinned by the vendor's own checksum. The registry proxy serves Maven Central, the Gradle plugin
+  portal, RubyGems and NuGet, GET and HEAD only, with the bounds and the cache of the other registries. No image is
+  published.
+- **Decision (implementer):**
+  - Every run with the registry proxy gets `EMU_REGISTRY_URL`. None of these clients takes a registry from a variable of
+    its own that fits, so a settings file in each template reads this one. `./mvnw` has `MVNW_REPOURL`.
+  - Maven gets a mirror of `central` alone and Bundler one of `https://rubygems.org` alone. Asking the proxy for a
+    package of a private source would look its name up in the public registry, where anyone can register it.
+  - NuGet has no mirror setting, and a repo's `nuget.config` often names nuget.org itself. `RestoreConfigFile` makes a
+    restore read the template's file alone, which also carries the permission for plain HTTP that NuGet wants.
+  - The proxy writes NuGet's service index itself. The real one names a publish address, and a repository signature
+    address that NuGet refuses over plain HTTP.
+  - A released Maven file is cached when its name starts with its artifact and version. Every other file but
+    `maven-metadata.xml` is 404, snapshots included.
+  - A repo table may not list `plugins.gradle.org`, `rubygems.org`, `www.nuget.org`, `central.sonatype.com` or
+    `ossrh-staging-api.central.sonatype.com`. `repo.maven.apache.org` and `api.nuget.org` take no uploads and stay
+    accepted.
+- **Reason:** an owner of such a repo wrote a Dockerfile and listed registry hosts by hand, and the import gate could
+  not install without `verify_allow`.
+- **Consequence:** `./gradlew` cannot fetch its Gradle, so a session runs the image's `gradle`. A second Maven
+  repository needs `allow_dev` and Java's own proxy properties. A restore of a repo with a private NuGet source asks
+  nuget.org for the private names, where Maven and Bundler do not. Every start of Bundler's resolver downloads the 26
+  MB version list whole, as the proxy forwards no range.
+- **Rejected:**
+  - `mirror.all` for Bundler and `RestoreSources` for NuGet: the first moves private sources too, the second loses the
+    permission for plain HTTP when a repo's `nuget.config` clears its sources.
+  - The settings files in the base image: it has none of these tools.

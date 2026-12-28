@@ -109,8 +109,8 @@ The self-check refuses the session when:
 - the proxy answers otherwise than the session's profile says.
 
 The tool runs in a container of the golden's copy of the session image (a repo's `image = "NAME"` runs
-`emu-NAME:latest`), so it has the container route's agent CLIs and toolset. `emu verify` runs its command in the same
-container. It gets:
+`emu-NAME:latest`, and its [`apt`](images.md#debian-packages-apt) list the image built from it), so it has the
+container route's agent CLIs and toolset. `emu verify` runs its command in the same container. It gets:
 
 - the container route's hardening (no capabilities, read-only root, user 1000);
 - the guest's network (its loopback carries the tunnel);
@@ -132,7 +132,7 @@ The agent has no Docker socket.
 - A session refuses a golden, naming `emu vm golden linux`, when its session image was built from other image sources
   than this emu's (`image.pin`) or records none, or when it lacks the repo's image extension or holds another build than
   the host's (or the host's cache lacks the extension). So make the golden again after `emu build refresh` or
-  `emu build NAME`.
+  `emu build NAME`. The build of an `apt` image makes the golden itself.
 - It also refuses a golden whose extension copy was built from other image sources than the golden's base, naming
   `emu build refresh, then emu vm golden linux`. When the golden holds no copy, it names
   `emu build refresh, then emu build NAME, then emu vm golden linux`.

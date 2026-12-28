@@ -7,6 +7,7 @@ Contents:
 
 - [Adding a toolchain](#adding-a-toolchain)
 - [Building images (`emu build`)](#building-images-emu-build)
+- [Debian packages (`apt`)](#debian-packages-apt)
 - [Image extensions](#image-extensions)
 - [Stale images](#stale-images)
 - [Reclaiming disk space](#reclaiming-disk-space)
@@ -14,8 +15,9 @@ Contents:
 ## Adding a toolchain
 
 The base image is `image/Dockerfile`, which every repo's sessions share. A tool that most repos need, or that more than
-one extension would carry, goes there. Tools only one repo needs go in an [image extension](#image-extensions). To add
-one to the base:
+one extension would carry, goes there. For a repo that needs Debian packages alone, list them in
+[`apt`](#debian-packages-apt). Other tools only one repo needs go in an [image extension](#image-extensions). To add one
+to the base:
 
 1. Add it in a stage, as an `apt-get install` line, or as a release binary checked by sha256 (like `just`,
    `cargo-nextest`, `cargo-deny`, `gitleaks`, `shellcheck`, `golangci-lint`, `cargo-audit` and `cargo-machete`). `semgrep`
@@ -31,16 +33,16 @@ one to the base:
 | Target | Builds |
 |---|---|
 | `refresh` | What emu built before and is out of date. |
-| `all` | The base and helper images, then every extension under `~/.config/emu/images/`, built before or not. |
+| `all` | The base and helper images, then every extension under `~/.config/emu/images/` and every [`apt`](#debian-packages-apt) image, built before or not. |
 | `base` | The base and helper images only. |
 | extension names | Those extensions; they may follow `base`. |
 
 `all` and `refresh` stand alone. Bare `emu build` is a usage error that lists the targets and extensions. `base`, `all`
-and `refresh` are reserved names.
+and `refresh` are reserved names. `emu build --print NAME` prints an extension's Dockerfile and builds nothing.
 
-After `emu build` on macOS, run `emu vm golden linux` so the golden holds the new images. In a checkout whose session
-image is not published yet, the first `emu vm golden linux` makes only the build bundle and names
-`emu build base && emu vm golden linux`.
+After `emu build` on macOS, run `emu vm golden linux` so the golden holds the new images. A run that builds an `apt`
+image makes the golden itself. In a checkout whose session image is not published yet, the first `emu vm golden linux`
+makes only the build bundle and names `emu build base && emu vm golden linux`.
 
 On a Linux host `emu build` pulls and builds in the host's Docker. On macOS it needs no Docker:
 
@@ -80,6 +82,35 @@ The base and the three helper images are pulled, with no build, when `image.pin`
 - Images are published only by `.github/workflows/release-image.yml`, which prints the `image.pin` lines to commit. A
   release runs it on `main` before tagging, and `release-binaries.yml` refuses a tag whose pins do not match its
   sources. An image whose sources are unchanged keeps its pinned image.
+
+## Debian packages (`apt`)
+
+A session has no root and no apt. List the Debian packages a repo needs in its `[repo]` table:
+
+```toml
+[repo."/abs/path/to/repo"]
+apt = ["libasound2-dev", "protobuf-compiler"]
+```
+
+At a terminal the next `emu run` offers to build an image with them. After that the repo's sessions and verify runs
+use it. Without a terminal, or after a no, `emu run` refuses and names the command:
+
+```sh
+emu build apt-<digest>
+```
+
+- **The name.** `apt-` and a digest of the list. `emu policy show` prints it. Another list gives another image, so a
+  session never runs with an earlier list. Two repos with the same list share one.
+- **What is built.** An [image extension](#image-extensions) emu writes: the base image and one `apt-get install`.
+  `emu build --print apt-<digest>` shows it. The user and the read-only root filesystem of a session stay as they are.
+- **macOS.** The same command brings the base image up to date and makes the Linux golden, so it takes many minutes. The
+  macOS VM route ignores the key, with a note.
+- **Versions.** The packages are unpinned, like the base image's own. `emu build refresh` rebuilds the image after a new
+  base.
+- **Old images.** Building one removes the images of lists no repo has any more.
+- **With `image`.** The two keys together are an error. Install the packages in that extension's `Dockerfile` instead.
+
+A package that needs another apt source or a file of yours needs an image extension.
 
 ## Image extensions
 
@@ -149,6 +180,9 @@ when no extension NAME is defined):
 - `web-test`: Chromium and Playwright's libraries, PostgreSQL with `emu-pg`, pnpm, dotenvx, goose, ast-grep, nc.
 - `audio-rust`: ALSA/JACK/GL/X11/XCB headers, python3-dev.
 - `shell-prompt`: fish 4.x, zsh, actionlint, prek, starship, the Windows GNU target and mingw-w64.
+- `java`: Eclipse Temurin JDK, Maven and Gradle. `ruby`: Ruby with Bundler, built from source. `dotnet`: the .NET SDK.
+  Each takes its packages from emu's registry proxy
+  ([Maven, RubyGems and NuGet](allowlist.md#maven-rubygems-and-nuget)).
 - `python-dev`, `neovim-lua` and `moon`.
 
 The README has per-template notes and sizes. To use one, copy it to `~/.config/emu/images/`, edit `pins` to the repo's

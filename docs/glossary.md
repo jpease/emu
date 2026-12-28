@@ -39,7 +39,8 @@ The terms the README and the other docs use, each linked to its full definition.
   [Session watchers](reference/environment.md#session-watchers).
 - **route**: How a session runs: Linux VM (macOS), Docker container (Linux host) or macOS VM (Apple repos). The `route`
   policy key or `--force-linux` overrides detection. See [Routes](reference/running.md#routes).
-- **session image**: The image sessions run in: `emu:latest`, or `emu-NAME:latest` for the repo's `image` extension.
+- **session image**: The image sessions run in: `emu:latest`, or `emu-NAME:latest` for the repo's `image` extension
+  or `apt` list.
   See [Images](install.md#images) and [Building images](reference/images.md#building-images-emu-build).
 - **slug**: The short name of a workspace, seen in `emu-home-<slug>` and `refs/agent/<slug>/*`. See
   [Running](reference/running.md).

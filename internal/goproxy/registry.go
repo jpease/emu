@@ -52,8 +52,8 @@ var (
 	hostHeader  = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
 )
 
-// registry serves a request under /npm/, /pypi/, /crates/, /hex/ or /rustup/ and reports whether the path was one of
-// them. A registry whose upstream Config leaves nil answers 404.
+// registry serves a request under /npm/, /pypi/, /crates/, /hex/, /rustup/, /maven/, /rubygems/ or /nuget/ and reports
+// whether the path was one of them. A registry whose upstream Config leaves nil answers 404.
 func (s *Server) registry(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.EscapedPath()
 	for _, reg := range []struct {
@@ -62,7 +62,8 @@ func (s *Server) registry(w http.ResponseWriter, r *http.Request) bool {
 		serve  func(http.ResponseWriter, *http.Request, string)
 	}{
 		{"/npm/", s.cfg.NPM, s.npm}, {"/pypi/", s.cfg.PyPI, s.pypi}, {"/crates/", s.cfg.CratesIndex, s.crates},
-		{"/hex/", s.cfg.Hex, s.hex}, {"/rustup/", s.cfg.Rustup, s.rustup},
+		{"/hex/", s.cfg.Hex, s.hex}, {"/rustup/", s.cfg.Rustup, s.rustup}, {"/maven/", s.cfg.Maven, s.maven},
+		{"/rubygems/", s.cfg.RubyGems, s.rubygems}, {"/nuget/", s.cfg.NuGet, s.nuget},
 	} {
 		rest, ok := strings.CutPrefix(p, reg.prefix)
 		if !ok {

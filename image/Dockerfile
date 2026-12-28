@@ -37,7 +37,7 @@ COPY --from=go   /usr/local/go /usr/local/go
 COPY --from=rust /usr/local/rustup /opt/rustup
 COPY --from=rust /usr/local/cargo  /opt/cargo
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
-# node's headers, for native npm addons (npm_config_nodedir below): a session cannot download them from nodejs.org.
+# node's headers, for native npm addons (NPM_PACKAGE_CONFIG_NODE_GYP_NODEDIR below): a session cannot download them from nodejs.org.
 COPY --from=node /usr/local/include/node /usr/local/include/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=uv   /uv /uvx /usr/local/bin/
@@ -169,6 +169,8 @@ RUN useradd -m -u 1000 -s /bin/bash agent \
 # restores the image toolchain's bin links at every start; a rust-toolchain.toml can still select another toolchain.
 # Dependency caches live in HOME and build output in /work (policy: docs/reference/build-output.md); uv's cache and
 # its .venv sit on different volumes, where hardlinks fail, so it copies instead.
+# node-gyp reads NPM_PACKAGE_CONFIG_NODE_GYP_NODEDIR in any case. Upper case takes it past pnpm, which drops npm_*
+# variables from a build's environment.
 ENV HOME=/home/agent \
     CARGO_HOME=/home/agent/.cargo \
     RUSTUP_HOME=/home/agent/.rustup \
@@ -178,7 +180,7 @@ ENV HOME=/home/agent \
     UV_CACHE_DIR=/home/agent/.cache/uv \
     UV_LINK_MODE=copy \
     NPM_CONFIG_PREFIX=/home/agent/.npm-global \
-    npm_config_nodedir=/usr/local \
+    NPM_PACKAGE_CONFIG_NODE_GYP_NODEDIR=/usr/local \
     PATH=/usr/local/bin:/opt/cargo/bin:/usr/local/go/bin:/usr/bin:/bin:/home/agent/.cargo/bin:/home/agent/go/bin:/home/agent/.npm-global/bin
 # Debian's /etc/profile resets PATH for login shells (`bash -l`, `su -`); profile.d runs after it and restores the
 # image's PATH, which the entrypoint saves as EMU_IMAGE_PATH so an image extension's additions survive too. Without

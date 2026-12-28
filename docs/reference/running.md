@@ -64,6 +64,9 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
 - **Stale image or golden:** an attended `emu run` of an agent tool whose image or Linux golden is not built from the
   pins in use offers to rebuild it. Declined, or without a terminal, the session refuses, naming the command. On the
   Linux VM route the rebuild takes many minutes. See [Stale images](images.md#stale-images).
+- **Debian packages:** an attended `emu run` offers to build the image for the repo's
+  [`apt`](images.md#debian-packages-apt) list when there is none. Declined, or without a terminal, the session
+  refuses, naming the command.
 - **Defaults from policy:** the [policy file](policy-file.md) can set per-user and per-repo defaults for every option
   except `--branch`, `--workspace`, `--include`, `--yolo`, `--fresh`, `--force`, `--force-linux`, `--wait`, `--golden`, `--issue`,
   `--pr`, `--issues` and `--publish`. A flag always wins. `--include` and `--publish` add to the policy `include` and

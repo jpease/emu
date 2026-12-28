@@ -16,7 +16,7 @@ func TestLLMRegistryEnv(t *testing.T) {
 	llm := &RunOptions{Net: proxy.NetLLM, LLMRegistry: true}
 	env := RegistryEnv(llm, url)
 	for _, want := range []string{"GOPROXY=" + url, "npm_config_registry=" + url + "/npm/", "UV_DEFAULT_INDEX=" + url + "/pypi/simple/",
-		"HEX_MIRROR=" + url + "/hex", "RUSTUP_DIST_SERVER=" + url + "/rustup"} {
+		"HEX_MIRROR=" + url + "/hex", "EMU_REGISTRY_URL=" + url, "RUSTUP_DIST_SERVER=" + url + "/rustup"} {
 		if !slices.Contains(env, want) {
 			t.Errorf("llm with the key lacks %q: %q", want, env)
 		}
