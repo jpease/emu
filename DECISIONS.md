@@ -1668,6 +1668,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   patch or commit headers gitleaks parses is set on its command line or in its environment. A file whose name ends in
   a backslash fails the scan, since gitleaks passes over it silently. Such a name anywhere in the range, a deleted
   file included, also keeps every finding a merge took from the host, because gitleaks can then name the wrong commit.
+- **Amended (#476):** on the container route HOME is an anonymous volume removed with the container, as `/work` is, and
+  no longer a 1 GiB tmpfs that spent the run's memory. No state is shared between runs. No free-space floor covers a
+  verify run (`min_free` is a session's), so its time limit is what bounds the two volumes.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 

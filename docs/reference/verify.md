@@ -23,7 +23,8 @@ verify = "just check-repo"
 - `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as for its sessions (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](environment.md#session-environment-and-resources)).
 - `--pids-limit 2048`, and a time limit of 30 minutes or the repo's `verify_timeout` (`5m` to `4h`).
 - The container carries the `emu.deadline` label, so `emu reap` stops it if `emu import` is gone.
-- There are no provider keys, no HOME volume (HOME is an empty 1 GiB tmpfs) and no workspace volume. `/work` is an anonymous volume removed with the container.
+- There are no provider keys, and none of a session's volumes. `/work` and HOME are new anonymous volumes, removed with the container.
+- Those volumes have no size limit, and emu does not check Docker's free space for the run: `min_free` applies to sessions only. The time limit is what ends a run that keeps writing.
 - emu starts the proxy first. When it can't (or refuses to restart it while sessions are live), there is no run and the report says why.
 - No host path is mounted except, read-only:
   - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history, made once per import;
@@ -44,8 +45,8 @@ An include path or sibling the host refuses (missing, or holding credentials) me
 
 - It is internal, takes a /28 from a slice of the `dev` pool that no session uses, and carries the run's `emu.deadline` label. emu removes it when the run ends, and `emu reap` removes one a killed import left.
 - The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio) and [Go modules](allowlist.md#go-modules)), plus `HEX_MIRROR=http://emu-goproxy:3150/hex` and `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. `[repo.env]` overrides any of them.
-- So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. HOME is empty, so each run downloads again, from the proxy's cache where it can.
-- Package caches and a pinned toolchain land in HOME, the 1 GiB tmpfs, which counts against the run's memory. Keep ones that outgrow it in an image extension.
+- So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. HOME has no caches, so each run downloads again, from the proxy's cache where it can.
+- Package caches and a pinned toolchain land in HOME. They take space on Docker's disk and do not count against the run's memory.
 - uv has no mirror setting: `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's throwaway checkout. Use `uv sync`, not `uv sync --locked` or `--frozen`.
 - Downloads share the proxy's 10 GiB cache and 8 concurrent downloads with the sessions.
 

@@ -25,9 +25,10 @@ import (
 // as its reap label and pinned to the cores in cpuset ("" for none). It is export's profile (HardenArgs) with a
 // session's caps and the inputs a session gets from host policy: its policy env, a dev session's registry settings
 // for the Go module proxy (driver.VerifyRegistryEnv), its /dev/shm, and mounts (verifyMounts), the include copy and
-// the siblings. Nothing else of the host: no HOME or workspace volume, no provider keys. A job with verify_allow hosts
+// the siblings. Nothing else of the host: no session's HOME or workspace volume, no provider keys. A job with verify_allow hosts
 // (D-191) also gets a dev session's web proxy settings, for the proxy on its network, which lets it reach those hosts
-// alone; one without gets no web proxy. /work is an anonymous volume, removed with the container; HOME is a tmpfs.
+// alone; one without gets no web proxy. /work and HOME are anonymous volumes, removed with the container: the image
+// gives each its owner, the agent user. Nothing stops the run when Docker's disk fills up; its deadline is the bound.
 func verifyArgs(job importer.VerifyJob, name, image, network string, deadline Deadline, cpuset string, mounts []string) []string {
 	mem := job.Mem.Docker()
 	a := []string{"run", "--rm", "-i", "--init", "--name", name, "--network", network,
@@ -35,7 +36,7 @@ func verifyArgs(job importer.VerifyJob, name, image, network string, deadline De
 	a = append(a, cpusetArgs(cpuset)...)
 	a = append(a, shmArgs(job.Shm)...)
 	a = append(a, HardenArgs()...)
-	a = append(a, "--mount", "type=volume,destination=/work", "--tmpfs", "/home/agent:size=1g,mode=1777,exec",
+	a = append(a, "--mount", "type=volume,destination=/work", "--mount", "type=volume,destination=/home/agent",
 		"--label", "emu=1", "--label", slugLabel(job.Slug), "--label", deadlineLabel+"="+deadline.String())
 	a = append(a, instanceLabelArgs()...)
 	a = append(a, "-w", "/work", "-e", "LANG=C.UTF-8", "-e", "EMU_VERIFY=1")

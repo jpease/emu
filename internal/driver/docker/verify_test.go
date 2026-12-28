@@ -22,7 +22,7 @@ func verifyJob() importer.VerifyJob {
 
 // The verify container is export's profile with a session's caps: its own network (whose only other member is the
 // registry proxy), every hardening flag, the repo's session image, and nothing of the host. The tree arrives as a
-// bundle on stdin; no bind mount, no HOME or workspace volume, no provider key and no web proxy reaches it. Its
+// bundle on stdin; no bind mount, no session's HOME or workspace volume, no provider key and no web proxy reaches it. Its
 // environment is LANG, EMU_VERIFY and a dev session's registry settings plus Hex's and rustup's mirrors (D-181).
 func TestVerifyArgs(t *testing.T) {
 	job := verifyJob()
@@ -40,7 +40,7 @@ func TestVerifyArgs(t *testing.T) {
 		{"--cpus", "2"}, {"--shm-size", "1024m"}, {"--memory", "4096m"}, {"--memory-swap", "4096m"}, {"--pids-limit", "2048"},
 		HardenArgs(),
 		{"--mount", "type=volume,destination=/work"},
-		{"--tmpfs", "/home/agent:size=1g,mode=1777,exec"},
+		{"--mount", "type=volume,destination=/home/agent"},
 		{"--label", deadlineLabel + "=1795000000"},
 		{"--label", slugLabel(job.Slug)},
 	} {
