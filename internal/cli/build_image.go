@@ -177,8 +177,8 @@ func outdatedDefined(c *config.Config, im imageext.Images, baseChanges bool) ([]
 	}), nil
 }
 
-// outdatedInGolden is behind and each other extension of this host that is built and that the Linux golden cannot run: it
-// holds an older copy, or none.
+// outdatedInGolden is behind and each other extension of this host that is built and that the Linux golden cannot run:
+// it holds an older copy, or none.
 func outdatedInGolden(c *config.Config, im imageext.Images, behind []string) ([]string, error) {
 	names, err := policy.DefinedExtensions(c)
 	if err != nil {

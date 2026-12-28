@@ -113,8 +113,8 @@ it.
   set and clear of the default instance's ports (3128-3248) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and pools
   in `172.31.0.0/16`.
-- The reaper's LaunchAgent serves the default instance only, and on macOS `emu install` refuses with `EMU_INSTANCE` set. A named
-  instance runs `emu reap` itself; `emu down` stops its proxy stack.
+- The reaper's LaunchAgent serves the default instance only, and on macOS `emu install` refuses with `EMU_INSTANCE` set.
+  A named instance runs `emu reap` itself; `emu down` stops its proxy stack.
 
 #### Deleting an instance (`emu down --purge`)
 

@@ -3,8 +3,9 @@
 #
 # - check names the build and, on a tag, fails before anything is built when the tag has no release notes or its pin
 #   files do not pin its own sources (`go run ./ci/image-assets -check-pins`, DECISIONS D-528). The images are published
-#   before the tag: release-image.yml and release-linux-image.yml run by hand on main, their lines committed to image.pin
-#   and linux-image.pin. A tarball without them would build those images itself, and could not make a Linux golden at all.
+#   before the tag: release-image.yml and release-linux-image.yml run by hand on main, their lines committed to
+#   image.pin and linux-image.pin. A tarball without them would build those images itself, and could not make a Linux
+#   golden at all.
 # - build makes the macOS tarball.
 # - build-linux makes the Linux tarballs, each on a runner of its own architecture, which runs the binary it packed.
 # - publish attests and attaches them, on a tag and only when every build passed (DECISIONS D-750). It alone may write.

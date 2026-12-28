@@ -70,13 +70,13 @@ It takes these steps in order:
 3. **Images.** Runs `emu vm golden linux` on macOS and `emu build refresh` on Linux. A build whose images are not
    published takes both on macOS ([Images](#images)).
 4. **Model key.** Asks for a Claude token or an Anthropic API key, without showing it, and adds it to
-   `~/.config/emu/env`. The file has mode 600 before the key is written to it. When `claude` is on the host, it offers to
-   run `claude setup-token`, which prints a token. A key already in the file or a shared login (`emu login add`) skips
-   this step, and Enter leaves it out. [Credentials](guides/credentials.md) covers the other agents.
+   `~/.config/emu/env`. The file has mode 600 before the key is written to it. When `claude` is on the host, it offers
+   to run `claude setup-token`, which prints a token. A key already in the file or a shared login (`emu login add`)
+   skips this step, and Enter leaves it out. [Credentials](guides/credentials.md) covers the other agents.
 5. **Check.** Runs `emu doctor`.
 
-A step that is done is skipped, so a second run changes nothing. After a failure, fix what it reports and run `emu setup`
-again. With `--no-input` or without a terminal it does the steps that need no answer and stops at the key.
+A step that is done is skipped, so a second run changes nothing. After a failure, fix what it reports and run `emu
+setup` again. With `--no-input` or without a terminal it does the steps that need no answer and stops at the key.
 
 It never uses sudo. The macOS VM route for Apple-platform repos needs sudo and has its own [setup](apple.md#setup).
 
@@ -187,13 +187,13 @@ From a clone:
 git pull && just build && bin/emu upgrade      # on Linux, just go-bins instead of just build
 ```
 
-`emu upgrade` first looks for live sessions and for VM sessions that ended before their work was exported. It stops there
-and names them, with nothing changed. Then it takes each step whose inputs changed, in this order:
+`emu upgrade` first looks for live sessions and for VM sessions that ended before their work was exported. It stops
+there and names them, with nothing changed. Then it takes each step whose inputs changed, in this order:
 
 1. copy the binaries into `~/.local/bin` and, on macOS, reload the reaper (`emu install`);
 2. replace the macOS VM route's pf helper (`emu vm install`), after asking, since it uses sudo;
-3. rebuild the session image, the helper images and the outdated image extensions (`emu build refresh`), and on macOS the
-   Linux golden (`emu vm golden linux`);
+3. rebuild the session image, the helper images and the outdated image extensions (`emu build refresh`), and on macOS
+   the Linux golden (`emu vm golden linux`);
 4. provision the macOS golden again (`emu vm golden provision`), which takes an hour or more;
 5. restart the proxy (`emu reload`) when it serves an older allowlist, and on macOS after any step above;
 6. check the host (`emu doctor`).
@@ -205,9 +205,9 @@ reports and run it again. With `--no-input` it stops at step 2 when that step is
 [reference/upgrading.md](reference/upgrading.md) lists what a release may need beyond this, and how to recover a VM
 session killed before it exported.
 
-`just install` replaces the binaries in `~/.local/bin` and reloads the reaper, which runs that installed copy and not the
-one in your clone. `emu doctor` reports `binary of com.emu.reap` as MISSING when the installed copy differs from the `emu`
-asking; `just install` fixes it.
+`just install` replaces the binaries in `~/.local/bin` and reloads the reaper, which runs that installed copy and not
+the one in your clone. `emu doctor` reports `binary of com.emu.reap` as MISSING when the installed copy differs from the
+`emu` asking; `just install` fixes it.
 
 ## Uninstalling
 

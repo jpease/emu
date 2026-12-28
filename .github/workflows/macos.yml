@@ -1,9 +1,9 @@
-# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Two jobs run the same steps
-# on GitHub-hosted arm64 runners: `macos` on macos-latest, whose SDK is older than macOS 27, and `macos-27` on xcode-27,
-# so both sides of emu-vm's SDK check (DECISIONS D-566) are compiled and tested. Branch protection on main requires the
-# check `macos`, so that job depends on no other and always runs. Tests that need Docker or Virtualization.framework are
-# tagged `integration`: linux.yml's integration job runs the container route's and the proxy's, and the VM routes' stay
-# local.
+# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Two jobs run the same
+# steps on GitHub-hosted arm64 runners: `macos` on macos-latest, whose SDK is older than macOS 27, and `macos-27` on
+# xcode-27, so both sides of emu-vm's SDK check (DECISIONS D-566) are compiled and tested. Branch protection on main
+# requires the check `macos`, so that job depends on no other and always runs. Tests that need Docker or
+# Virtualization.framework are tagged `integration`: linux.yml's integration job runs the container route's and the
+# proxy's, and the VM routes' stay local.
 name: macos
 on:
   push:
@@ -28,9 +28,10 @@ jobs:
       - run: go test -count=1 ./...
       - name: Swift tests
         run: swift test --package-path vm
-  # Whether `macos-27` has anything to test. On a pull request it is skipped unless a changed file can behave differently
-  # under the macOS 27 SDK: vm/**, internal/driver/vm/**, justfile and .github/workflows/**. A renamed or deleted file
-  # counts under each of its names. A push to main, a change that cannot be listed and a failure of this job run it.
+  # Whether `macos-27` has anything to test. On a pull request it is skipped unless a changed file can behave
+  # differently under the macOS 27 SDK: vm/**, internal/driver/vm/**, justfile and .github/workflows/**. A renamed or
+  # deleted file counts under each of its names. A push to main, a change that cannot be listed and a failure of this
+  # job run it.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5

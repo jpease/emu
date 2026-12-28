@@ -108,8 +108,8 @@ func hostInstaller(cmd string) (installer, error) {
 	return i, nil
 }
 
-// defaultInstanceOnly refuses cmd in a named instance on macOS (D-187): the reaper's LaunchAgent, which copies the EMU_*
-// settings it is installed with, serves the default instance only. A named instance runs `emu reap` itself.
+// defaultInstanceOnly refuses cmd in a named instance on macOS (D-187): the reaper's LaunchAgent, which copies the
+// EMU_* settings it is installed with, serves the default instance only. A named instance runs `emu reap` itself.
 func defaultInstanceOnly(cmd, name string) error {
 	if name == "" {
 		return nil

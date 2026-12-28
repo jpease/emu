@@ -72,9 +72,9 @@ func unexportedClones(ctx context.Context, c *config.Config, ds ...*Driver) ([]U
 	return out, nil
 }
 
-// MacGoldenStale reports whether emu vm golden provision would replace the host's newest macOS golden: one of its inputs
-// changed, such as emu's guest scripts, an agent CLI's pin or the host's Xcode. A host with no macOS golden has none to
-// replace. It boots nothing.
+// MacGoldenStale reports whether emu vm golden provision would replace the host's newest macOS golden: one of its
+// inputs changed, such as emu's guest scripts, an agent CLI's pin or the host's Xcode. A host with no macOS golden has
+// none to replace. It boots nothing.
 func MacGoldenStale(ctx context.Context, c *config.Config) (bool, error) {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
 	if err != nil {

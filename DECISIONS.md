@@ -11367,14 +11367,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   with `emu setup` and `emu doctor`. Fetching the new build stays manual.
 - **Decision (implementer):**
   - The check for work comes before the install, so the emu that made a clone is still the installed one and can export
-    it. A clone with no record of its session's start stops the upgrade as well: an emu from before that record made such
-    clones, and the new reaper deletes them.
-  - The macOS golden is out of date when `emu vm golden provision` would make another (`MacGoldenStale`). That includes a
-    change of the host's Xcode. A host that cannot answer keeps its golden, with a warning.
+    it. A clone with no record of its session's start stops the upgrade as well: an emu from before that record made
+    such clones, and the new reaper deletes them.
+  - The macOS golden is out of date when `emu vm golden provision` would make another (`MacGoldenStale`). That includes
+    a change of the host's Xcode. A host that cannot answer keeps its golden, with a warning.
   - A no to sudo leaves out the pf helper and the provisioning that needs it. The rest of the upgrade runs.
   - On macOS the proxy VM is stopped after any other step, because a running one keeps the images it booted with.
   - Profiles of lead agents are left alone: `emu lead` writes them again at each launch.
-- **Reason:** the owner had to match the release to a list of steps, or run two more checks per repo to learn which apply.
+- **Reason:** the owner had to match the release to a list of steps, or run two more checks per repo to learn which
+  apply.
 - **Rejected:**
   - Downloading the release: it needs a way to verify the download, and the clone and the tarball differ.
   - Asking before the provisioning: `emu upgrade` was the request, and the run says how long it takes.

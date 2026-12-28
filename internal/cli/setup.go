@@ -253,7 +253,8 @@ func (s hostSetup) closeEnvFile() error {
 	return nil
 }
 
-// offerSetupToken offers to run claude setup-token where the host has claude. A failure leaves the question for the key.
+// offerSetupToken offers to run claude setup-token where the host has claude. A failure leaves the question for the
+// key.
 func (s hostSetup) offerSetupToken() error {
 	if _, err := s.env.Look("claude"); err != nil {
 		return nil
