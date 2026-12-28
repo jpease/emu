@@ -97,7 +97,7 @@ func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopk
 
 // importVerification is verificationOf for emu import, run by d, the backend the import exported from, with the cpus
 // and mem the repo's sessions get there from the policy (no flags), and the include paths and siblings checked on the
-// host as emu run checks them. A policy input the host refuses (a missing include path, a sibling holding
+// host as emu run checks them, and with the repo's min_free. A policy input the host refuses (a missing include path, a sibling holding
 // credentials, verify_docker off the Linux VM route) is Unready: the run does not happen, and says why. d decides
 // whether and how it runs the command.
 func importVerification(c *config.Config, p *policy.Policy, root string, slug repopkg.Slug, d driver.Driver) (importer.Verification, error) {
@@ -107,7 +107,7 @@ func importVerification(c *config.Config, p *policy.Policy, root string, slug re
 		return v, err
 	}
 	p.Apply(&opts, root, d.Defaults())
-	v.CPUs, v.Mem, v.Verifier = opts.CPUs, opts.MemOr(d.Defaults().Mem), d
+	v.CPUs, v.Mem, v.MinFree, v.Verifier = opts.CPUs, opts.MemOr(d.Defaults().Mem), opts.MinFree, d
 	path := repopkg.Path{Root: root}
 	opts.Include = nil // the --include flag is a session's own
 	if err := policy.DockerRefusal("verify_docker", d.Kind()); v.Docker && err != nil {

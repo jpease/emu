@@ -37,7 +37,7 @@ func TestVerifyNotRunOnAnUnsetUpMacOSVM(t *testing.T) {
 func TestImportVerification(t *testing.T) {
 	t.Parallel()
 	cfg := t.TempDir()
-	text := "cpus = 5\n[repo.\"/\"]\nverify = \"just check-repo\"\nimage = \"web-test\"\nmem = \"3g\"\nbase = \"trunk\"\n"
+	text := "cpus = 5\n[repo.\"/\"]\nverify = \"just check-repo\"\nimage = \"web-test\"\nmem = \"3g\"\nbase = \"trunk\"\nmin_free = \"30g\"\n"
 	if err := os.WriteFile(filepath.Join(cfg, policy.PolicyFile), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestImportVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Command != "just check-repo" || v.Image != "web-test" || v.CPUs != "5" || v.Mem.String() != "3g" ||
+	if v.Command != "just check-repo" || v.Image != "web-test" || v.CPUs != "5" || v.Mem.String() != "3g" || v.MinFree.String() != "30g" ||
 		v.Store != "/state/verify/r-1.json" || v.BaseStore != "/state/verify/base/r-1.json" || v.Trunk != "trunk" || v.Verifier != driver.Driver(d) {
 		t.Errorf("verification = %+v", v)
 	}

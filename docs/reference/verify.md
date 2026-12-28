@@ -44,7 +44,7 @@ verify = "just check-repo"
 - `--pids-limit 2048`, and a time limit of 30 minutes or the repo's `verify_timeout` (`5m` to `4h`).
 - The container carries the `emu.deadline` label, so `emu reap` stops it if `emu import` is gone.
 - There are no provider keys, and none of a session's volumes. `/work` and HOME are new anonymous volumes, removed with the container.
-- Those volumes have no size limit, and emu does not check Docker's free space for the run: `min_free` applies to sessions only. The time limit is what ends a run that keeps writing.
+- Those volumes have no size limit. emu kills the run when free space on Docker's disk drops below the repo's `min_free` (10 GiB when unset), as it does a session, and reports it as not run. `emu reap` enforces the floor if `emu import` is gone.
 - emu starts the proxy first. When it can't (or refuses to restart it while sessions are live), there is no run and the report says why.
 - No host path is mounted except, read-only:
   - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history with its tags, made once per import;

@@ -1677,6 +1677,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#476):** on the container route HOME is an anonymous volume removed with the container, as `/work` is, and
   no longer a 1 GiB tmpfs that spent the run's memory. No state is shared between runs. No free-space floor covers a
   verify run (`min_free` is a session's), so its time limit is what bounds the two volumes.
+- **Amended (#483):** on the container route a verify run has the repo's `min_free` floor, as a session does. It is
+  labelled for `emu reap`, killed below the floor and reported as not run.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 

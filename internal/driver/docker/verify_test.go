@@ -3,6 +3,8 @@ package docker
 import (
 	"context"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -168,5 +170,33 @@ func TestVerifyMountsTheSeedReadOnly(t *testing.T) {
 	}
 	if want := []string{"-v", job.Seed.Dir + ":/seed:ro"}; !slices.Equal(mounts, want) {
 		t.Errorf("mounts = %q, want %q", mounts, want)
+	}
+}
+
+// A verify run is bounded by min_free as a session is: the container carries the floor for emu reap, and one that
+// takes Docker's disk below it is killed and reported as not run.
+func TestVerifyStopsAtTheFloor(t *testing.T) {
+	// The container runs until docker kill, and for 20 s at most.
+	dir, child := inFakeDocker(t, `case "$1" in
+run) i=0; while [ ! -e "$dir/killed" ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done; exit 137;;
+kill) : > "$dir/killed";;
+esac`)
+	if !child {
+		if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); !strings.Contains(string(calls), "kill emu-verify-x") {
+			t.Errorf("no docker kill of the run: %q", calls)
+		}
+		return
+	}
+	job := verifyJob()
+	job.MinFree = 10 * sys.GiB
+	job.Seed = importer.VerifySeed{Tips: []string{job.Commit}} // the seed holds the commit: no bundle
+	args := verifyArgs(job, "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{}, nil)
+	if !hasPair(args, "--label", minFreeLabel+"=10737418240") {
+		t.Errorf("no floor label for emu reap in %q", args)
+	}
+	disk := sys.DiskProbe{Where: "Docker's disk", Free: func() (sys.Size, error) { return sys.GiB, nil }}
+	r := runVerifyContainer(context.Background(), job, disk, "img", "emu-verify-x", args)
+	if r.Ran || !strings.Contains(r.Reason, "min_free") {
+		t.Errorf("result = %+v, want not run for min_free", r)
 	}
 }

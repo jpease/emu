@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jpease/emu/internal/config"
@@ -26,11 +27,11 @@ import (
 // verifyArgs is the `docker run` of one verify job in image, named name, on network (createVerifyNet), with deadline
 // as its reap label and with the CPUs of cpus (cpusetFor). It is export's profile (HardenArgs) with a
 // session's caps and the inputs a session gets from host policy: its policy env, a dev session's registry settings
-// for the Go module proxy (driver.VerifyRegistryEnv), its /dev/shm, and mounts (verifyMounts), the include copy and
+// for the Go module proxy (driver.VerifyRegistryEnv), its /dev/shm, its free-space floor's label, and mounts (verifyMounts), the include copy and
 // the siblings. Nothing else of the host: no session's HOME or workspace volume, no provider keys. A job with verify_allow hosts
 // (D-191) also gets a dev session's web proxy settings, for the proxy on its network, which lets it reach those hosts
 // alone; one without gets no web proxy. /work and HOME are anonymous volumes, removed with the container: the image
-// gives each its owner, the agent user. Nothing stops the run when Docker's disk fills up; its deadline is the bound.
+// gives each its owner, the agent user.
 func verifyArgs(job importer.VerifyJob, name, image, network string, deadline Deadline, cpus cpuPlan, mounts []string) []string {
 	mem := job.Mem.Docker()
 	a := []string{"run", "--rm", "-i", "--init", "--name", name, "--network", network,
@@ -40,6 +41,9 @@ func verifyArgs(job importer.VerifyJob, name, image, network string, deadline De
 	a = append(a, HardenArgs()...)
 	a = append(a, "--mount", "type=volume,destination=/work", "--mount", "type=volume,destination=/home/agent",
 		"--label", "emu=1", "--label", slugLabel(job.Slug), "--label", deadlineLabel+"="+deadline.String())
+	if job.MinFree > 0 {
+		a = append(a, "--label", minFreeLabel+"="+strconv.FormatInt(int64(job.MinFree), 10))
+	}
 	a = append(a, instanceLabelArgs()...)
 	a = append(a, "-w", "/work", "-e", "LANG=C.UTF-8", "-e", "EMU_VERIFY=1")
 	if len(job.Hosts) > 0 {
@@ -217,7 +221,8 @@ func (d Driver) verifyMem(ctx context.Context, job importer.VerifyJob) (*slotfil
 
 // Verify runs job in a verify container (verifyArgs) from the repo's session image, on a network of its own whose only
 // other member is emu's registry proxy (createVerifyNet), with a thin bundle of job.Ref from the host repo on its
-// stdin, and stops it at driver.VerifyLimit (the policy's verify_timeout, else driver.VerifyTimeout). The container and
+// stdin, and stops it at driver.VerifyLimit (the policy's verify_timeout, else driver.VerifyTimeout), or kills it when
+// Docker's disk drops below job.MinFree, which leaves it not run. The container and
 // the network carry that deadline (plus a grace minute) as their reap label, so emu reap stops and removes them if emu
 // import is gone. With verify_allow hosts (D-191) the proxy joins the network too, and the network's subnet gets those
 // hosts as a session's subnet gets its repo's (proxy.StartSessionHosts) until the run ends. The run holds its memory
@@ -273,22 +278,32 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	}
 	job.Starting("a container whose only network reaches " + driver.VerifyReach(job))
 	start := time.Now()
-	r := runVerifyContainer(ctx, job, image, name, verifyArgs(job, name, image, network, deadline, cpus, mounts))
+	r := runVerifyContainer(ctx, job, dockerDisk(d.Config.Image), image, name, verifyArgs(job, name, image, network, deadline, cpus, mounts))
 	if r.Executed() && (r.Exit != 0 || r.TimedOut) {
 		r.FetchErrors = fetchErrors(ctx, subnet, start)
 	}
 	return r
 }
 
-// runVerifyContainer runs job's verify container name to its end, stopping it at job's time limit. When ctx ends, the
-// docker client is told to stop, and the container, which can outlive it, is stopped as at the time limit: the run's
-// network can be removed only once the container is gone.
-func runVerifyContainer(ctx context.Context, job importer.VerifyJob, image, name string, args []string) importer.VerifyResult {
+// runVerifyContainer runs job's verify container name to its end, stopping it at job's time limit and killing it, as a
+// session is, when disk drops below job.MinFree. When ctx ends, the docker client is told to stop, and the container,
+// which can outlive it, is stopped as at the time limit: the run's network can be removed only once the container is
+// gone. A run the floor or an interrupt ended is not a result of the command.
+func runVerifyContainer(ctx context.Context, job importer.VerifyJob, disk sys.DiskProbe, image, name string, args []string) importer.VerifyResult {
 	stop := func() error { return dockercli.DockerQuiet(context.Background(), "stop", "-t", "5", name) }
+	guard := newFloorGuard(disk, job.MinFree, name, func() error { return killContainer(name) })
+	done := make(chan struct{})
+	var watcher sync.WaitGroup
+	watcher.Go(func() { enforceFloor(guard, time.Second, done) })
 	r := driver.RunVerify(job, image, "docker run", dockercli.DockerContext(ctx, args...), stop)
+	close(done)
+	watcher.Wait()
 	if ctx.Err() != nil {
 		_ = stop() // fails when the container never started or is already gone
 		return job.NotRun("emu was interrupted during the verify run")
+	}
+	if guard.breached {
+		return job.NotRun("Docker's disk went below the min_free floor during the verify run, so emu stopped it")
 	}
 	return r
 }

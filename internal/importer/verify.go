@@ -42,6 +42,7 @@ type VerifyJob struct {
 	Siblings siblings.Plan         // policy siblings, checked on the host; mounted read-only beside the repo's root
 	Base     string                // policy base: the host branch, present in the checkout as refs/remotes/origin/<base>; ""
 	Shm      sys.Mem               // /dev/shm size; 0 is the backend's session default
+	MinFree  sys.Size              // the repo's min_free, as its sessions get it; 0 for none
 	Report   ReportSpec            // policy verify_report: the test report to take out of the container; zero for none
 	Key      string                // Verification.Key: stored with the result, so a changed input runs again
 	// Timeout is policy verify_timeout, the command's time limit; 0 is the backend's default (driver.VerifyLimit).
@@ -296,6 +297,7 @@ type Verification struct {
 	Image       imageext.Name // policy image
 	CPUs        string        // import only: the caps the backend gives the run
 	Mem         sys.Mem
+	MinFree     sys.Size
 	Store       string                 // VerifyStore of the repo
 	BaseStore   string                 // VerifyBaseStore of the repo: the base commit's results
 	Combined    string                 // VerifyCombinedStore of the repo: the results of the trees emu land's series leave
@@ -424,7 +426,7 @@ func progressEvery(interval time.Duration, say func(elapsed time.Duration)) (sto
 // a job, for emu import and emu verify alike, so both give the backend the same run.
 func (v Verification) job(repo string, slug repopkg.Slug, ref, branch, commit string) VerifyJob {
 	return VerifyJob{Repo: repo, Slug: slug, Ref: ref, Branch: branch, Commit: commit, Tree: treeOf(repo, commit), Command: v.Command,
-		Image: v.Image, CPUs: v.CPUs, Mem: v.Mem, Include: v.Include, Env: v.Env, Siblings: v.Siblings, Base: v.Trunk, Shm: v.Shm,
+		Image: v.Image, CPUs: v.CPUs, Mem: v.Mem, MinFree: v.MinFree, Include: v.Include, Env: v.Env, Siblings: v.Siblings, Base: v.Trunk, Shm: v.Shm,
 		Report: v.Report, Key: v.Key(), Timeout: v.Timeout, Hosts: v.Hosts, Docker: v.Docker, DockerMem: v.DockerMem}
 }
 

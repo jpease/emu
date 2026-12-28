@@ -98,7 +98,8 @@ sessions.
 - The 4 GiB is checked at the start alone. It is no quota: a session may write more.
 - A verify run and a build VM need only the floor.
 
-Once a session runs, a 1-second poll kills it when free space drops below the floor, whatever filled the disk.
+Once a session or a verify run has started, a 1-second poll kills it when free space drops below the floor, whatever
+filled the disk. A verify run killed this way is reported as not run.
 
 A runaway write overshoots the floor until the kill lands. A 600 MB/s `dd` in a container went about 3 GB past it. A
 write can also finish first, because the kill stalls while the VM flushes a big write. The container session still ends
