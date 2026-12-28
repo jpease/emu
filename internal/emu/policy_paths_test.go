@@ -256,7 +256,8 @@ func seedClone(t *testing.T, host string, src repo.SeedSource) string {
 	work := filepath.Join(tmp, "work")
 	script := strings.NewReplacer("/work/", work+"/", "/in/seed.bundle", bundle).Replace(wsscript.SeedScript)
 	cmd := exec.Command("bash", "-c", script)
-	cmd.Env = append(os.Environ(), "BRANCH="+src.Branch(), "BASE="+src.Base(), "GIT_NAME=a", "GIT_EMAIL=a@a")
+	name, email := repo.CloneIdentity(context.Background(), host, false)
+	cmd.Env = append(os.Environ(), "BRANCH="+src.Branch(), "BASE="+src.Base(), "GIT_NAME="+name, "GIT_EMAIL="+email)
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -363,6 +364,30 @@ type seedSpecDriver struct {
 func (d *seedSpecDriver) Seed(_ context.Context, _ workspace.Idle, s driver.SeedSpec) (bool, error) {
 	d.spec = s
 	return true, nil
+}
+
+// A session's new clone is configured to commit as agent whatever the host repo's identity is, and policy
+// host_git_identity reaches the seed.
+func TestSeededCloneIdentity(t *testing.T) {
+	t.Parallel()
+	host, _ := agentClone(t)
+	gitT(t, host, "config", "user.name", "Owner")
+	gitT(t, host, "config", "user.email", "owner@example.com")
+	src, err := repo.ResolveSeedSource(context.Background(), host, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := seedClone(t, host, src)
+	if name, email := gitT(t, clone, "config", "user.name"), gitT(t, clone, "config", "user.email"); name != "agent" || email != "agent@localhost" {
+		t.Errorf("the clone commits as %s <%s>", name, email)
+	}
+	for _, want := range []bool{false, true} {
+		d := &seedSpecDriver{}
+		o := &driver.RunOptions{HostGitIdentity: want}
+		if _, _, err := seedSession(context.Background(), d, o, repo.Path{Root: host}, resolvedRun{}, workspace.Idle{}); err != nil || d.spec.HostIdentity != want {
+			t.Errorf("host_git_identity %v: the seed got %v, %v", want, d.spec.HostIdentity, err)
+		}
+	}
 }
 
 // A task's seed bundles its default trunk (D-330) when the policy sets no base, so a session seeded from a task branch

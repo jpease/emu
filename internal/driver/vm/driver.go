@@ -437,7 +437,7 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 		}
 	default:
 		if err := sys.InSpan(ctx, "queue.seed", func(ctx context.Context) error {
-			return d.queueSeed(ctx, w, s.Root.String(), s.Branch, s.Base, s.BaseFrom)
+			return d.queueSeed(ctx, w, s)
 		}); err != nil {
 			return false, sys.InterruptOr(ctx, err)
 		}
@@ -475,19 +475,20 @@ func (d *Driver) recordIdentity(ctx context.Context, w wsDir, m *meta, s driver.
 	return w.writeMeta(*m)
 }
 
-func (d *Driver) queueSeed(ctx context.Context, w wsDir, root string, branch, base *repo.BranchName, baseFrom string) error {
+func (d *Driver) queueSeed(ctx context.Context, w wsDir, s driver.SeedSpec) error {
+	root := s.Root.String()
 	if repo.HasUncommitted(ctx, root) {
 		sys.Note("%s has uncommitted changes; only commits are cloned", root)
 	}
-	src, err := repo.ResolveSeedSource(ctx, root, branch)
+	src, err := repo.ResolveSeedSource(ctx, root, s.Branch)
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBaseFrom(ctx, root, base, baseFrom); err != nil {
+	if src, err = src.WithBaseFrom(ctx, root, s.Base, s.BaseFrom); err != nil {
 		return err
 	}
-	info := seedInfo{Branch: src.Branch(), Name: repo.GitConfigOr(ctx, root, "user.name", "agent"),
-		Email: repo.GitConfigOr(ctx, root, "user.email", "agent@localhost"), Base: src.Base()}
+	info := seedInfo{Branch: src.Branch(), Base: src.Base()}
+	info.Name, info.Email = repo.CloneIdentity(ctx, root, s.HostIdentity)
 	b, err := jsonLine(info)
 	if err != nil {
 		return err

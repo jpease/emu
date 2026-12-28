@@ -96,10 +96,12 @@ type RunOptions struct {
 	Base        *repo.BranchName // the repo's policy base: trunk seeded as refs/remotes/origin/<base>
 	// Trunk is a task's default trunk (D-330): the branch origin/HEAD names (repo.DefaultTrunk), which its seed bundles
 	// when the repo's policy sets no Base. nil for any other session, and for a task with no such branch.
-	Trunk       *repo.BranchName
-	BuildOutput []string      // the repo's policy build_output patterns
-	Image       imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
-	IssuesRepo  ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
+	Trunk *repo.BranchName
+	// HostGitIdentity is the repo's policy host_git_identity: a new clone commits as the host repo does (D-631).
+	HostGitIdentity bool
+	BuildOutput     []string      // the repo's policy build_output patterns
+	Image           imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
+	IssuesRepo      ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
 	// AllowPublicTracker is the repo's policy allow_public_tracker; GHHost the global gh_host ("" is github.com).
 	AllowPublicTracker bool
 	GHHost             string

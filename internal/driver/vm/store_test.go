@@ -154,6 +154,24 @@ func TestSeedQueuesOnceAndBranchIsIgnoredAfter(t *testing.T) {
 	}
 }
 
+// The guest's clone commits as agent; with HostIdentity (policy host_git_identity) it commits as the host repo does.
+func TestSeedIdentity(t *testing.T) {
+	for host, want := range map[bool][2]string{false: {"agent", "agent@localhost"}, true: {"Owner", "owner@example.com"}} {
+		r := newRig(t)
+		for _, kv := range [][2]string{{"user.name", "Owner"}, {"user.email", "owner@example.com"}} {
+			if out, err := exec.Command("git", "-C", r.root, "config", kv[0], kv[1]).CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+		}
+		if _, err := r.d.Seed(context.Background(), r.idle(), driver.SeedSpec{Root: repo.Path{Root: r.root}, Slug: r.slug, HostIdentity: host}); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := r.d.ws(r.slug).readSeed(); err != nil || s.Name != want[0] || s.Email != want[1] {
+			t.Errorf("host identity %v: seed %+v, %v; want %v", host, s, err, want)
+		}
+	}
+}
+
 // Seed says whether it queued the clone's making: for an empty store, not for one a session has finished in.
 func TestSeedSaysWhetherItMadeTheClone(t *testing.T) {
 	r := newRig(t)

@@ -159,7 +159,7 @@ func InspectCommand(image string, slug repo.Slug) string {
 // Seed seeds the workspace volume, creates HOME, copies the include paths and refreshes the context paths and the
 // home_seed copies in HOME. seeded says this call made the clone. ctx is the trace parent of its steps.
 func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (seeded bool, err error) {
-	repo, ws, home := s.Root.String(), workspaceVolume(s.Slug), homeVolume(s.Slug)
+	ws, home := workspaceVolume(s.Slug), homeVolume(s.Slug)
 	// Cover only the steps that write temp files and workspace state. The session itself handles signals in passthrough.
 	ctx, release := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer release()
@@ -168,7 +168,7 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (
 	}
 	archiveTranscripts(ctx, d.Config, s.Slug) // a killed session's, before this one writes to its HOME
 	sctx, span := sys.StartSpan(ctx, spanVolumeEnsure)
-	seeded, err = ensureSeeded(d.Config, sctx, repo, s.Slug, ws, s.Branch, s.Base, s.BaseFrom)
+	seeded, err = ensureSeeded(d.Config, sctx, ws, s)
 	span.End(err)
 	if err != nil {
 		return seeded, err

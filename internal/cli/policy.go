@@ -93,6 +93,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   include = ["vendor"]                 # copied into the workspace at every emu run, like --include; a flag adds
   context = ["AGENTS.md", ".claude"]   # untracked context: refreshed every session, git-ignored, never exported
   base = "main"                        # seed trunk as refs/remotes/origin/main (first seed, --fresh, emu sync)
+  host_git_identity = true             # a new clone commits as you; default false: agent <agent@localhost>
   build_output = ["/output/", "/.venv/"]   # extra build output: --max-build, emu clean, never work or exported
   accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through
   block_paths = ["tools/agent-rules"]  # emu import blocks changes to these, like agent config
@@ -129,8 +130,8 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   [repo."/abs/path/to/repo".env]    # that repo's container sessions only; non-secret literals
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
-env, include, context, base, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image, publish, verify,
-verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
+env, include, context, base, host_git_identity, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
+publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
 provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:
 repo-only; must come before a [repo."PATH".env] table.

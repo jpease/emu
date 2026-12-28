@@ -38,6 +38,20 @@ Untracked files reach the clone only when you name them:
 Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.netrc`, `.ssh`, `.env*`,
 `~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)).
 
+### Commit author
+
+A session's clone commits as `agent <agent@localhost>`. Your `user.name` and `user.email` do not enter its configuration.
+
+- `emu import` keeps each commit as the session made it, so imported commits carry the author `agent`.
+- `emu land` keeps that author on the commits it brings into your branch. A merge commit it makes has your identity.
+- For commits under your own name, stage the changes with `emu land --apply` and commit them yourself, or rewrite or
+  squash the commits.
+- The repo policy key `host_git_identity = true` gives the clone your identity
+  ([Repo-only keys](policy-file.md#repo-only-keys)). Set it when a commit hook or your remote checks the author's address.
+- The commit emu makes of changes a session left uncommitted (`emu-wip-export`) is always by `agent`.
+- The clone gets its identity when it is made. A workspace that exists keeps the one it has until `emu run --fresh`.
+- The history in the clone still names the authors of the commits it holds.
+
 ### No credentials
 
 The session gets no `~/.ssh`, no agent socket, no Keychain and no host environment. The clone has no remote.

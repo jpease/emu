@@ -60,6 +60,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `context` | list of strings | none | repo | Untracked context, refreshed each session, git-ignored and never exported. | [`context`](build-output.md#agent-instructions-kept-out-of-git-context) |
 | `siblings` | list of strings | none | repo | Sibling directories, copied read-only to the same relative place. | [`siblings`](build-output.md#sibling-directories-siblings) |
 | `base` | string | none | repo | Trunk, seeded as `refs/remotes/origin/<base>`. | [Repo-only keys](policy-file.md#repo-only-keys) |
+| `host_git_identity` | bool | `false` | repo | A new clone commits with your `user.name` and `user.email` instead of `agent <agent@localhost>`. | [Commit author](session-contents.md#commit-author) |
 | `build_output` | list of strings | none | repo | Extra build-output directory patterns (ending in `/`). | [How the patterns match](build-output.md#how-the-patterns-match) |
 | `publish` | list of integers | none | repo | Published ports (1-65535, each once); `--publish` adds to it. | [Port preview](environment.md#previewing-a-sessions-port) |
 | `home_exclude` | list of strings | none | both | macOS VM route: directories left out of `home.tar`; `[repo]` replaces global. | [macOS VM keys](policy-file.md#macos-vm-keys) |
