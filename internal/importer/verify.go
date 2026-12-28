@@ -590,15 +590,16 @@ func verifyText(heads []head, rs []VerifyResult, notes []string, v Verification)
 }
 
 // resumeLine names the command that sends the first flagged result back to the agent; "" when nothing is flagged, a
-// flag is not the agent's to fix, or there is no conversation to resume. The agent runs emu-verify for the output, so
-// the command holds no session text but the branch's name.
+// flag is not the agent's to fix, or there is no conversation to resume. A snapshot (IsSnapshot) is passed over: the
+// export makes it again from what the session leaves. The agent runs emu-verify for the output, so the command holds
+// no session text but the branch's name.
 func resumeLine(heads []head, rs []VerifyResult, v Verification) string {
 	if v.Resume == nil {
 		return ""
 	}
 	text := ""
 	for i := range rs {
-		if !rs[i].Flags() {
+		if !rs[i].Flags() || IsSnapshot(heads[i].branch) {
 			continue
 		}
 		d := verifyDoc(&rs[i])

@@ -221,6 +221,34 @@ func TestImportNamesTheResumeCommand(t *testing.T) {
 	}
 }
 
+// A flagged snapshot of uncommitted or stashed changes names no resume command, and does not stand in for the flagged
+// branch beside it: the export makes the snapshot again from what the session leaves.
+func TestImportNamesNoResumeCommandForASnapshot(t *testing.T) {
+	for _, snapshot := range []string{"emu-stash/0", "emu-wip-export", "emu-wip-worktree/w"} {
+		for _, mainFails := range []bool{false, true} {
+			host, agent, bundle, sha := agentWork(t)
+			gitT(t, agent, "checkout", "-q", "-b", snapshot)
+			commitFile(t, agent, "src/draft.go", "package lib\n")
+			gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+			f := &fakeVerifier{exit: 2, exits: map[string]int{}}
+			if !mainFails {
+				f.exits[sha] = 0
+			}
+			v := verification(t, f)
+			v.Resume = func(text string) string { return "emu run claude -- " + text }
+			out := importWith(t, host, bundle, v)
+			if !strings.Contains(out, "VERIFY FAILED") {
+				t.Fatalf("%s is not flagged:\n%s", snapshot, out)
+			}
+			_, resume, _ := strings.Cut(out, "to send the failure back to the agent:\n")
+			resume, _, _ = strings.Cut(resume, "\n")
+			if strings.Contains(resume, snapshot) || strings.Contains(resume, "on your branch main: ") != mainFails {
+				t.Errorf("%s, main flagged %v: resume command %q", snapshot, mainFails, resume)
+			}
+		}
+	}
+}
+
 // emu import with no verify key says once that nothing was verified, and emu review says it per branch.
 func TestImportBundleVerifyNotConfigured(t *testing.T) {
 	host, _, bundle, _ := agentWork(t)

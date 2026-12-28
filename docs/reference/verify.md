@@ -158,6 +158,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - For a task, the policy key `task_verify_retries` has the runner resume the conversation by itself ([Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back)).
 - For your own sessions, `emu import` prints an `emu run` command under `to send the failure back to the agent:`. It resumes the latest conversation of the tool the repo ran last (claude, codex or omp), names the command and its exit status, and points the agent at `emu-verify` for the output. emu starts nothing itself.
 - Neither happens when the command could not start or a dependency fetch failed.
+- Neither happens for a snapshot of uncommitted or stashed changes: `emu-wip-export`, `emu-wip-worktree/*` and `emu-stash/*`.
 
 **A series' combined tree.** `emu land` with several `--branch` runs `verify` once more on the tree the whole series leaves ([Landing a commit](landing.md#landing-a-commit)).
 
