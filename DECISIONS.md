@@ -4595,6 +4595,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     file outside the repo.
   - `config.WriteAtomic` syncs the file before it renames it, so a power loss does not leave an empty journal. A
     plain rerun never drops a journal whose landing may have completed; only `--abort` does.
+- **Amended (#488):** abort and rerun read and write the landed paths alone, in the index and the work tree. An abort
+  no longer resets the whole index, so changes staged elsewhere stay staged. It refuses while another file is in the
+  way of a path it has to write back.
 - **Amended (#423, owner):** `config.WriteAtomic` also fsyncs the parent directory after the rename, on every call,
   so a power loss cannot drop the rename either (the sending mark of D-176 included).
   - **Cost.** Measured with `go test -bench`, 300 writes of one byte on the development Mac: 4.8-4.9 ms per call

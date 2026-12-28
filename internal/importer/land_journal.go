@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -449,33 +450,62 @@ func OnlyLandings(repo, held, head string, landed []string) bool {
 	return true
 }
 
-// landComplete reports whether j's landing is wholly in place: the branch at the merge with a clean tree, or (apply)
-// HEAD where it was, the index holding j.Tree and the work tree matching the index. Submodule checkouts, which no
-// landing writes, are not compared.
+// landComplete reports whether j's landing is wholly in place: the branch at the merge, or (apply) HEAD where it was
+// with the index holding j.Tree, and the work tree matching the index. Only j's paths are compared in the index and
+// the work tree, so the owner's other changes do not count. Submodule checkouts, which no landing writes, are not
+// compared.
 func landComplete(j LandJournal) bool {
 	ref, err := reviewOutput(j.Root, "symbolic-ref", "-q", "HEAD")
 	if err != nil || strings.TrimSpace(string(ref)) != j.Ref {
 		return false
 	}
-	cur := resolve(j.Root, "HEAD")
-	if _, err := reviewOutput(j.Root, "diff", "--quiet", "--no-ext-diff", "--no-textconv", ignoreSubmodules); err != nil {
+	cur, own := resolve(j.Root, "HEAD"), j.pathSet()
+	if dirty, err := changedAmong(j.Root, own, ignoreSubmodules); err != nil || len(dirty) > 0 {
 		return false
 	}
+	// against is the tree the index must hold on the landing's paths.
+	against := j.Tree
 	if j.Mode == workspace.LandApply {
-		if checkOwnOperation(j) != nil { // the staged tree is the owner's merge, cherry-pick or revert
+		// With an operation of the owner's in progress, the staged tree is that operation's.
+		if cur != j.Head || checkOwnOperation(j) != nil {
 			return false
 		}
-		idx, err := reviewOutput(j.Root, "write-tree")
-		return cur == j.Head && err == nil && strings.TrimSpace(string(idx)) == j.Tree && landedBytesHeld(j)
+	} else {
+		if p, err := gitPath(j.Root, "MERGE_HEAD"); err != nil || exists(p) {
+			return false
+		}
+		if cur == j.Head || !landedOn(j, cur) || treeOf(j.Root, cur) != j.Tree {
+			return false
+		}
+		against = "HEAD"
 	}
-	if p, err := gitPath(j.Root, "MERGE_HEAD"); err != nil || exists(p) {
-		return false
+	off, err := changedAmong(j.Root, own, "--cached", allSubmodules, against)
+	return err == nil && len(off) == 0 && landedBytesHeld(j)
+}
+
+// pathSet is j.Paths as a set.
+func (j LandJournal) pathSet() map[string]bool {
+	m := make(map[string]bool, len(j.Paths))
+	for _, p := range j.Paths {
+		m[p] = true
 	}
-	_, staged := reviewOutput(j.Root, "diff", "--quiet", "--cached", "--no-ext-diff", "--no-textconv", allSubmodules)
-	if cur == j.Head || !landedOn(j, cur) || treeOf(j.Root, cur) != j.Tree || staged != nil {
-		return false
+	return m
+}
+
+// changedAmong is those of paths that git diff with args names in repo. The paths are matched here, as a landing can
+// have more than a command line holds and a pathspec also matches what is below it.
+func changedAmong(repo string, paths map[string]bool, args ...string) ([]string, error) {
+	out, err := reviewOutput(repo, append([]string{"diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"}, args...)...)
+	if err != nil {
+		return nil, sys.Errorf("git diff %s: %v", repo, err)
 	}
-	return landedBytesHeld(j)
+	var changed []string
+	for _, p := range strings.Split(string(out), "\x00") {
+		if paths[p] {
+			changed = append(changed, p)
+		}
+	}
+	return changed, nil
 }
 
 // landedBytesHeld reports whether the work tree holds each landed file as its blob (checkLandedFiles), the check a
@@ -645,7 +675,7 @@ func resumeLanding(path, repo string, j *LandJournal, abort bool, record func(La
 	if err := removeJournal(path); err != nil {
 		return true, err
 	}
-	say("undone", j, fmt.Sprintf("Undid the interrupted landing of %s: %s is back at %s with a clean tree.\n%s", short12(j.Commit),
+	say("undone", j, fmt.Sprintf("Undid the interrupted landing of %s: %s is back at %s, and so are the paths it changed.\n%s", short12(j.Commit),
 		branch, short12(j.Head), seriesNote(*j, false)))
 	return abort, nil
 }
@@ -703,10 +733,11 @@ type branchMoved struct{ what string }
 func (e branchMoved) Error() string { return e.what + "; nothing undone" }
 
 // rollBack puts back what j's landing changed, however far it got: the branch moves back to j.Head when it is at the
-// landing's merge, a merge in progress is forgotten, the index is reset to j.Head and every path the landing changes
-// is written from j.Head, or removed when j.Head lacks it. Nothing else in the work tree is touched. It refuses with
-// a branchMoved when the branch has moved on from the landing, so a commit made since is never thrown away, and when
-// a merge, cherry-pick or revert that is not the landing's is in progress, so its state and staged work stay.
+// landing's merge, a merge in progress is forgotten, and every path the landing changes is reset to j.Head in the
+// index and written from it, or removed when j.Head lacks it. No other path is touched, in the index or the work tree.
+// It refuses with a branchMoved when the branch has moved on from the landing, so a commit made since is never thrown
+// away, and when a merge, cherry-pick or revert that is not the landing's is in progress, so its state and staged
+// work stay. It refuses, changing nothing, while another file is in the way of one it has to write (checkInTheWay).
 func rollBack(j LandJournal) error {
 	repo := j.Root
 	drivers, err := hostDrivers(repo)
@@ -715,6 +746,14 @@ func rollBack(j LandJournal) error {
 	}
 	cur, err := landingHead(j)
 	if err != nil {
+		return err
+	}
+	head, err := treeEntries(repo, j.Head)
+	if err != nil {
+		return err
+	}
+	own := j.pathSet()
+	if err := checkInTheWay(j, own, head); err != nil {
 		return err
 	}
 	if p, err := gitPath(repo, "MERGE_HEAD"); err == nil && exists(p) {
@@ -727,14 +766,140 @@ func rollBack(j LandJournal) error {
 			return sys.Errorf("cannot move %s back to %s: %v", j.Ref, short12(j.Head), err)
 		}
 	}
-	if err := gitRun(repo, nil, "read-tree", "--reset", j.Head); err != nil {
-		return sys.Errorf("cannot reset the index to %s: %v", short12(j.Head), err)
-	}
-	if err := restorePaths(j, drivers); err != nil {
+	if err := resetPaths(j, own, head); err != nil {
 		return err
 	}
-	if st, err := reviewOutput(repo, "status", "--porcelain=v1", "-z", "--untracked-files=no", ignoreSubmodules); err != nil || len(st) > 0 {
+	if err := restorePaths(j, head, drivers); err != nil {
+		return err
+	}
+	unstaged, err := changedAmong(repo, own, ignoreSubmodules)
+	if err != nil {
+		return err
+	}
+	staged, err := changedAmong(repo, own, "--cached", ignoreSubmodules)
+	if err != nil {
+		return err
+	}
+	if len(unstaged)+len(staged) > 0 {
 		return sys.Errorf("%s still differs from %s after the undo\n%s", repo, short12(j.Head), sys.TryLine("git -C "+sys.ShellQuote(repo)+" status"))
+	}
+	return nil
+}
+
+// treeEntries is each file of commit's tree in repo, as "mode id".
+func treeEntries(repo, commit string) (map[string]string, error) {
+	out, err := reviewOutput(repo, "ls-tree", "-r", "-z", "--full-tree", commit)
+	if err != nil {
+		return nil, sys.Errorf("git ls-tree %s: %v", short12(commit), err)
+	}
+	m := map[string]string{}
+	for _, e := range strings.Split(string(out), "\x00") {
+		meta, p, ok := strings.Cut(e, "\t")
+		if f := strings.Fields(meta); ok && len(f) == 3 {
+			m[p] = f[0] + " " + f[2]
+		}
+	}
+	return m, nil
+}
+
+// checkInTheWay refuses the undo of j while writing a landed path of head back would remove a file or a staged entry
+// outside the landing: one standing where the path needs a directory, or one below a directory standing at the path.
+func checkInTheWay(j LandJournal, own map[string]bool, head map[string]string) error {
+	dirs := map[string]bool{} // the directories the landed paths of head need
+	for p := range own {
+		entry, ok := head[p]
+		if !ok {
+			continue
+		}
+		for d := path.Dir(p); d != "."; d = path.Dir(d) {
+			dirs[d] = true
+		}
+		if strings.HasPrefix(entry, "160000 ") {
+			continue
+		}
+		q, err := fileBelow(j.Root, p, own)
+		if err != nil {
+			return err
+		}
+		if q != "" {
+			return inTheWay(j.Root, q)
+		}
+	}
+	for d := range dirs {
+		if st, err := os.Lstat(filepath.Join(j.Root, d)); err == nil && !st.IsDir() && !own[d] {
+			return inTheWay(j.Root, d)
+		}
+	}
+	return checkIndexInTheWay(j.Root, own, head, dirs)
+}
+
+// checkIndexInTheWay is checkInTheWay for the index of repo: an entry outside own at one of dirs, or below a path of
+// own that head has as a file.
+func checkIndexInTheWay(repo string, own map[string]bool, head map[string]string, dirs map[string]bool) error {
+	out, err := reviewOutput(repo, "ls-files", "-z")
+	if err != nil {
+		return sys.Errorf("git ls-files %s: %v", repo, err)
+	}
+	for _, q := range strings.Split(string(out), "\x00") {
+		if q == "" || own[q] {
+			continue
+		}
+		if dirs[q] {
+			return inTheWay(repo, q)
+		}
+		for d := path.Dir(q); d != "."; d = path.Dir(d) {
+			if _, ok := head[d]; ok && own[d] {
+				return inTheWay(repo, q)
+			}
+		}
+	}
+	return nil
+}
+
+// fileBelow is a file outside own in the directory standing at rel in the work tree at root, "" when there is none or
+// rel is no directory.
+func fileBelow(root, rel string, own map[string]bool) (found string, err error) {
+	full := filepath.Join(root, rel)
+	if st, err := os.Lstat(full); err != nil || !st.IsDir() {
+		return "", nil
+	}
+	err = filepath.WalkDir(full, func(f string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		q, err := filepath.Rel(root, f)
+		if q = filepath.ToSlash(q); err != nil || own[q] {
+			return err
+		}
+		found = q
+		return fs.SkipAll
+	})
+	return found, err
+}
+
+// inTheWay is the refusal of an undo in repo while p is in the way.
+func inTheWay(repo, p string) error {
+	return sys.Refuse(fmt.Sprintf("%s in %s is in the way of a file the undo writes back; nothing undone\n"+
+		"  move it away, then run emu land again", sys.SanitizeLine(p), repo), "git -C "+sys.ShellQuote(repo)+" status")
+}
+
+// resetPaths sets the index of each of j's paths that differs from head, j.Head's entries, to its entry there, and
+// drops those head lacks. No other entry is written.
+func resetPaths(j LandJournal, own map[string]bool, head map[string]string) error {
+	changed, err := changedAmong(j.Root, own, "--cached", allSubmodules, j.Head)
+	if err != nil {
+		return err
+	}
+	lines := make([]string, len(changed))
+	for i, p := range changed {
+		entry, ok := head[p]
+		if !ok {
+			entry = "0 " + strings.Repeat("0", len(j.Head))
+		}
+		lines[i] = entry + "\t" + p
+	}
+	if err := gitFeed(j.Root, nil, lines, "update-index", "-z", "--index-info"); err != nil {
+		return sys.Errorf("cannot reset the index to %s: %v", short12(j.Head), err)
 	}
 	return nil
 }
@@ -781,28 +946,20 @@ func checkOwnOperation(j LandJournal) error {
 	return nil
 }
 
-// restorePaths writes each of j's paths that j.Head has from the index (already reset to j.Head), with drivers
-// (hostDrivers) off, and removes the others from the work tree, with the directories only they needed. A path the
-// sparse checkout leaves out stays out of the work tree and is marked skip-worktree again (splitSkipped).
-func restorePaths(j LandJournal, drivers []string) error {
-	repo, head := j.Root, j.Head
-	out, err := reviewOutput(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head)
-	if err != nil {
-		return sys.Errorf("git ls-tree %s: %v", short12(head), err)
-	}
-	inHead, dirs := map[string]bool{}, map[string]bool{}
-	for _, p := range strings.Split(string(out), "\x00") {
-		if p == "" {
-			continue
-		}
-		inHead[p] = true
-		for d := filepath.Dir(p); d != "."; d = filepath.Dir(d) {
+// restorePaths writes each of j's paths that j.Head has (head, its entries) from the index, already reset, with
+// drivers (hostDrivers) off, and removes the others from the work tree, with the directories only they needed. A path
+// the sparse checkout leaves out stays out of the work tree and is marked skip-worktree again (splitSkipped).
+func restorePaths(j LandJournal, head map[string]string, drivers []string) error {
+	repo := j.Root
+	dirs := map[string]bool{}
+	for p := range head {
+		for d := path.Dir(p); d != "."; d = path.Dir(d) {
 			dirs[d] = true
 		}
 	}
 	var restore []string
 	for _, p := range j.Paths {
-		if inHead[p] {
+		if _, ok := head[p]; ok {
 			restore = append(restore, p)
 		} else if err := removeLanded(repo, p, dirs); err != nil {
 			return err
@@ -817,8 +974,8 @@ func restorePaths(j LandJournal, drivers []string) error {
 	if err := gitFeed(repo, nil, unmark, "update-index", "--no-skip-worktree", "-z", "--stdin"); err != nil {
 		return sys.Errorf("cannot unmark the skip-worktree paths: %v", err)
 	}
-	if err := gitFeed(repo, drivers, write, "checkout-index", "-f", "-z", "--stdin"); err != nil {
-		return sys.Errorf("cannot write the landed paths back from %s: %v", short12(head), err)
+	if err := gitFeed(repo, drivers, write, "checkout-index", "-f", "-u", "-z", "--stdin"); err != nil {
+		return sys.Errorf("cannot write the landed paths back from %s: %v", short12(j.Head), err)
 	}
 	if err := gitFeed(repo, nil, mark, "update-index", "--skip-worktree", "-z", "--stdin"); err != nil {
 		return sys.Errorf("cannot mark the skip-worktree paths again: %v", err)
@@ -847,8 +1004,8 @@ func splitSkipped(j LandJournal, restore []string, skip map[string]bool) (write,
 	return write, unmark, mark
 }
 
-// gitFeed runs a git command that writes repo, with drivers off and paths NUL-terminated on its stdin; with no path
-// it runs nothing.
+// gitFeed runs a git command that writes repo, with drivers off and paths (or index-info lines) NUL-terminated on its
+// stdin; with none it runs nothing.
 func gitFeed(repo string, drivers, paths []string, args ...string) error {
 	if len(paths) == 0 {
 		return nil

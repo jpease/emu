@@ -1404,3 +1404,117 @@ func TestLandShowsAnIgnoredSubmodule(t *testing.T) {
 		})
 	}
 }
+
+// otherChanges makes changes outside the landing: an edit of a tracked file, and a staged new file.
+func otherChanges(t *testing.T, f *landFixture) {
+	t.Helper()
+	writeContent(t, f.host, "host.txt", "mine\n")
+	writeContent(t, f.host, "staged.txt", "mine\n")
+	gitT(t, f.host, "add", "staged.txt")
+}
+
+// otherKept fails unless otherChanges is all the host still holds, the edit unstaged and the new file staged.
+func otherKept(t *testing.T, f *landFixture) {
+	t.Helper()
+	if st := gitT(t, f.host, "status", "--porcelain", "--untracked-files=all"); st != "M host.txt\nA  staged.txt" {
+		t.Errorf("status = %q, want the owner's edit and staged file", st)
+	}
+	if got := readFile(t, f.host, "host.txt"); got != "mine\n" {
+		t.Errorf("host.txt = %q", got)
+	}
+}
+
+// A rerun records a completed landing whatever the owner changed outside its paths since.
+func TestLandRerunIgnoresOtherChanges(t *testing.T) {
+	t.Parallel()
+	for _, point := range []string{"applied", landLanded} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newLandFixture(t)
+				killAt(t, f, point)
+				if err := f.land(f.plan(t, apply)); !errors.Is(err, errKilled) {
+					t.Fatalf("err = %v, want the kill", err)
+				}
+				writeContent(t, f.host, "host.txt", "mine\n")
+				writeContent(t, f.host, "other.txt", "mine\n")
+				gitT(t, f.host, "add", "other.txt")
+				var rec []LandJournal
+				done, err := ResumeLand(f.journal, f.host, false, func(j LandJournal) { rec = append(rec, j) })
+				if err != nil || !done || len(rec) != 1 || exists(f.journal) {
+					t.Fatalf("rerun: done %v, err %v, record %+v, journal left %v", done, err, rec, exists(f.journal))
+				}
+				if got := readFile(t, f.host, "host.txt") + readFile(t, f.host, "other.txt"); got != "mine\nmine\n" {
+					t.Errorf("the owner's changes = %q", got)
+				}
+				if st := gitT(t, f.host, "diff", "--cached", "--name-only"); !strings.Contains(st, "other.txt") {
+					t.Errorf("staged = %q, want other.txt still staged", st)
+				}
+			})
+		})
+	}
+}
+
+// An undo restores the landing's paths alone: other edits and staged changes stay.
+func TestLandUndoKeepsOtherChanges(t *testing.T) {
+	t.Parallel()
+	for _, point := range []string{landStarted, "half-written", "mid-merge", "applied", landLanded} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			landModes(t, func(t *testing.T, apply bool) {
+				if apply && point == "mid-merge" {
+					return
+				}
+				f := newLandFixture(t)
+				killAt(t, f, point)
+				if err := f.land(f.plan(t, apply)); !errors.Is(err, errKilled) {
+					t.Fatalf("err = %v, want the kill", err)
+				}
+				otherChanges(t, f)
+				done, err := ResumeLand(f.journal, f.host, true, func(LandJournal) { t.Error("an abort recorded a landing") })
+				if err != nil || !done || exists(f.journal) {
+					t.Fatalf("abort = %v, %v, journal left %v", done, err, exists(f.journal))
+				}
+				if h := gitT(t, f.host, "rev-parse", "HEAD"); h != f.head {
+					t.Errorf("HEAD = %s, want %s", h, f.head)
+				}
+				otherKept(t, f)
+			})
+		})
+	}
+}
+
+// An undo that would have to delete the owner's file to write a landed path back refuses and changes nothing.
+func TestLandUndoKeepsAFileInTheWay(t *testing.T) {
+	t.Parallel()
+	for name, staged := range map[string]bool{"untracked": false, "staged": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			landModes(t, func(t *testing.T, apply bool) {
+				f := newLandFixture(t)
+				killAt(t, f, "applied")
+				if err := f.land(f.plan(t, apply)); !errors.Is(err, errKilled) {
+					t.Fatalf("err = %v, want the kill", err)
+				}
+				head := gitT(t, f.host, "rev-parse", "HEAD")
+				if err := os.Remove(filepath.Join(f.host, "f.txt")); err != nil {
+					t.Fatal(err)
+				}
+				writeContent(t, f.host, "f.txt/mine", "mine\n")
+				if staged {
+					gitT(t, f.host, "add", "-A", "f.txt")
+				}
+				_, err := ResumeLand(f.journal, f.host, true, func(LandJournal) {})
+				if err == nil || !strings.Contains(err.Error(), "f.txt/mine") {
+					t.Fatalf("err = %v, want a refusal naming f.txt/mine", err)
+				}
+				if got := readFile(t, f.host, "f.txt/mine"); got != "mine\n" {
+					t.Errorf("f.txt/mine = %q", got)
+				}
+				if h := gitT(t, f.host, "rev-parse", "HEAD"); h != head || !exists(f.journal) {
+					t.Errorf("HEAD %s, want %s; journal kept %v", h, head, exists(f.journal))
+				}
+			})
+		})
+	}
+}
