@@ -459,11 +459,12 @@ func (c csiSeq) numbers() []int {
 	return ns
 }
 
-// answered reports whether c is a request that the filter passes. The replies are numbers in a fixed form, so they
-// carry no text of the session's choice (DECISIONS D-701).
+// answered reports whether c is a request that the filter passes. The replies are numbers in a fixed form, or the
+// terminal's own name, so they carry no text of the session's choice (DECISIONS D-701).
 func (c csiSeq) answered() bool {
 	switch c.private + c.inter + string(c.final) {
 	case "c", ">c", // device attributes
+		">q",        // the terminal's name and version
 		"$p", "?$p", // a mode's state
 		"?u": // the keyboard protocol's flags
 		return true
@@ -483,7 +484,6 @@ func (c csiSeq) dropped() bool {
 	}
 	switch c.private + c.inter + string(c.final) {
 	case "=c", // the terminal's unit number
-		">q",                    // its name and version
 		"?m",                    // the modified-keys setting
 		"?S",                    // graphics limits
 		"x",                     // terminal parameters

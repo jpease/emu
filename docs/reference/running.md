@@ -101,7 +101,7 @@ emu leaves these out:
 - iTerm2's own commands (OSC 1337) and kitty's file transfer (OSC 5113);
 - DCS, APC, PM and SOS strings, which carry images among other things;
 - requests that your terminal answers as if you had typed the answer, except those below:
-  - identity: `CSI = c`, `CSI > q`, `CSI x`, `ESC Z` and ENQ;
+  - identity: `CSI = c`, `CSI x`, `ESC Z` and ENQ;
   - status: `CSI n` and `CSI ? n`;
   - settings: `CSI ? m`, `CSI ? S`, `CSI $ w`, `CSI $ u`, `CSI & u`, `CSI " v`, `CSI * y`, `CSI ' |`, `CSI # |` and
     `CSI # R`;
@@ -109,10 +109,10 @@ emu leaves these out:
   - every OSC that asks for a value with `?`, such as the palette (OSC 4), and OSC 60;
 - the 8-bit forms of control codes, and the switch out of UTF-8 (`ESC %`).
 
-A tool may ask for these, because the answers are numbers in a fixed form:
+A tool may ask for these, because the answers are numbers in a fixed form or the terminal's own name:
 
 - the cursor position (`CSI 6 n`, `CSI ? 6 n`);
-- device attributes (`CSI c`, `CSI > c`);
+- device attributes, and the terminal's name and version (`CSI c`, `CSI > c`, `CSI > q`);
 - the state of a mode (`CSI $ p`, `CSI ? $ p`);
 - the keyboard flags (`CSI ? u`);
 - the text and background colours (OSC 10 and 11 with `?`).
@@ -121,8 +121,6 @@ What you may notice:
 
 - Copying inside a tool does not reach your clipboard. Select with the mouse instead (most terminals: hold Shift or
   Option).
-- claude asks whether your terminal can show a redraw in one step only when it knows the terminal's name, which it does
-  not get. Its redraws may flicker.
 - Images are not shown.
 
 To pass everything unchanged for one repo, set `raw_terminal = true` in its `[repo]` table. A session can then read and

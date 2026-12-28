@@ -10698,12 +10698,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   It passes colours, cursor control, the alternate screen, mouse, bracketed paste and OSC 8. The repo key `raw_terminal`
   turns the filter off.
 - **Decision (owner):** the test for a request is its reply. It passes when the reply is numbers in a fixed form, which
-  leave a session no text of its choice. It is dropped when the reply can echo text a session set, or reveals more about
+  leave a session no text of its choice, or the terminal's name and version. It is dropped when the reply can echo text a session set, or reveals more about
   the terminal than a tool needs to draw. A new sequence is judged by the same test.
-  - Passed: the cursor position (`CSI 6 n`, `CSI ? 6 n`), device attributes (`CSI c`, `CSI > c`), mode reports
-    (`CSI $ p`, `CSI ? $ p`), the keyboard flags (`CSI ? u`), and the text and background colours (OSC 10 and 11 with
+  - Passed: the cursor position (`CSI 6 n`, `CSI ? 6 n`), device attributes (`CSI c`, `CSI > c`), the name and version
+    (`CSI > q`), mode reports (`CSI $ p`, `CSI ? $ p`), the keyboard flags (`CSI ? u`), and the text and background colours (OSC 10 and 11 with
     `?`). A session can set these colours, so it can choose the hexadecimal digits of that reply and nothing else in it.
-  - Dropped: title and icon reports, DECRQSS, XTGETTCAP, XTVERSION, the answerback, window position and size reports,
+  - Dropped: title and icon reports, DECRQSS, XTGETTCAP, the answerback, window position and size reports,
     palette requests, and every request not listed as passed.
 - **Decision (implementer):**
   - `docs/reference/running.md` lists what is dropped. Beyond the owner's list these are OSC 5522 (kitty's clipboard),
@@ -10724,8 +10724,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - omp 19.4.1: keyboard flags, background colour, colour scheme, modes 1010, 1011, 2004, 2026, 2027, 2031 and 2048, name
     and version, cell size, graphics limits, notifications (OSC 99), its glyph and terminal protocols (APC), cursor
     position, device attributes. It waits 250 ms at the start and has a fallback for each.
-- **Consequence:** claude asks for the state of mode 2026 only after a reply with the terminal's name and version, which
-  is dropped. So it draws without synchronized updates, and may flicker, unless `TERM` names a terminal it knows.
+- **Consequence:** a session learns which terminal the owner uses. claude needs that to draw without flicker: it asks for
+  the state of mode 2026 only of a terminal it knows by name.
 - **Rejected:**
   - Answering the requests in emu: the answers differ per terminal, and a wrong one is worse than none.
   - A list of what passes: every new drawing sequence would need a release of emu.
