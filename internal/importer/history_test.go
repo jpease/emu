@@ -410,3 +410,27 @@ func TestImportChecksAnIgnoredSubmodule(t *testing.T) {
 		})
 	}
 }
+
+// A file with hidden characters that a merge takes from the host's branch is the owner's: neither the import report
+// nor the pre-check of the merge being concluded lists it, and the session's own stays listed.
+func TestMergeOfTheHostBranchListsNoHostHiddenCharacters(t *testing.T) {
+	useScanner(t, &fakeScanner{out: "[]"})
+	host, agent := agentClone(t)
+	gitT(t, agent, "checkout", "-qb", "feat")
+	commitFile(t, agent, "a.go", "package a // a\u200bb\n")
+	commitFile(t, host, "host.md", "a\u200bb\n")
+	gitT(t, agent, "fetch", "-q", "origin")
+	p := NewPrecheckPolicy(Acceptance{}, gitT(t, host, "rev-parse", "HEAD"))
+	gitT(t, agent, "merge", "-q", "--no-commit", "origin/main")
+
+	var out strings.Builder
+	if _, err := PrecheckStaged(&out, agent, p); err != nil || strings.Contains(out.String(), "host.md") {
+		t.Errorf("pre-check of the merge: err %v\n%s", err, out.String())
+	}
+
+	gitT(t, agent, "commit", "-qm", "merge")
+	_, r := agentBranchReport(t, host, agent)
+	if len(r.hidden) != 1 || r.hidden[0].path != "a.go" {
+		t.Errorf("hidden = %+v, want a.go alone", r.hidden)
+	}
+}

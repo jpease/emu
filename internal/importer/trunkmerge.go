@@ -134,7 +134,8 @@ func finalChanges(repo string, bases []string, sha string) ([]change, map[string
 }
 
 // withoutMergeHead drops from r, the report on the pending commit, what the merge being concluded takes unchanged from
-// the host's history: the flags and findings on paths in which pending equals MERGE_HEAD, when hostHead holds that.
+// the host's history: the flags, findings and hidden-character entries on paths in which pending equals MERGE_HEAD,
+// when hostHead holds that.
 func withoutMergeHead(repo, hostHead, pending string, r *branchReport) {
 	out, err := repopkg.Git(context.Background(), repo, "rev-parse", "-q", "--verify", "MERGE_HEAD^{commit}")
 	if err != nil {
@@ -151,4 +152,5 @@ func withoutMergeHead(repo, hostHead, pending string, r *branchReport) {
 	r.v = r.v.within(cs)
 	differs := changedSet(cs)
 	r.secrets.findings = slices.DeleteFunc(r.secrets.findings, func(f secretFinding) bool { return !differs[f.file] })
+	r.hidden = slices.DeleteFunc(r.hidden, func(f hiddenFile) bool { return !differs[f.path] })
 }

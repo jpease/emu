@@ -314,15 +314,15 @@ func readBranch(repo string, h head, cur string, a Acceptance) (branchReport, er
 }
 
 // scanAdditions sizes the new files of revs and scans their added lines for hidden characters, sizing first so that a
-// file too large to scan is refused by name.
-func scanAdditions(repo, revs, branch string, r *branchReport) (err error) {
+// file too large to scan is refused by name. The commit and path pairs of taken are not scanned.
+func scanAdditions(repo, revs, branch string, taken map[commitPath]bool, r *branchReport) (err error) {
 	if r.large, err = largeFiles(repo, revs); err != nil {
 		return sys.Errorf("cannot size the new files of %s: %v", sys.SanitizeLine(branch), err)
 	}
 	if err := refuseUnscannable(branch, r.large); err != nil {
 		return err
 	}
-	if r.hidden, err = scanHidden(repo, revs); err != nil {
+	if r.hidden, err = scanHidden(repo, revs, taken); err != nil {
 		return sys.Errorf("cannot scan the added lines of %s for hidden characters: %w", sys.SanitizeLine(branch), err)
 	}
 	return nil
@@ -357,7 +357,7 @@ func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branch
 	}
 	r := branchReport{branch: h.branch, cur: cur, verify: h.verify, status: h.status}
 	r.v, r.touched = assessHistory(assess(cs, a), final, hist, a)
-	if err := scanAdditions(repo, revs, h.branch, &r); err != nil {
+	if err := scanAdditions(repo, revs, h.branch, taken, &r); err != nil {
 		return branchReport{}, err
 	}
 	r.secrets = scanBranch(a.secrets(), repo, revs, hist, taken)
