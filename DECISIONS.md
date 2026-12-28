@@ -4596,6 +4596,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     file outside the repo.
   - `config.WriteAtomic` syncs the file before it renames it, so a power loss does not leave an empty journal. A
     plain rerun never drops a journal whose landing may have completed; only `--abort` does.
+- **Amended (#488):** abort and rerun read and write the landed paths alone, in the index and the work tree. An abort
+  no longer resets the whole index, so changes staged elsewhere stay staged. It refuses while another file is in the
+  way of a path it has to write back.
 - **Amended (#423, owner):** `config.WriteAtomic` also fsyncs the parent directory after the rename, on every call,
   so a power loss cannot drop the rename either (the sending mark of D-176 included).
   - **Cost.** Measured with `go test -bench`, 300 writes of one byte on the development Mac: 4.8-4.9 ms per call
@@ -5724,6 +5727,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     `fetch_errors`.
   - The flag stands. The result is not kept: the next import runs it again, and a base result with failed fetches is
     not cached.
+  - **Amended (#489):** an import that cannot run verify keeps that result, as it keeps a manual one.
   - A 404 is the registry's own answer, not a failed fetch.
   - **Reason:** the count comes from the proxy's log, which branch code does not write. The output can't be trusted to
     say which failure it was. Branch code can provoke 5xx answers, but that only costs it a rerun; it never lowers a
@@ -9268,6 +9272,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   runs none (D-194).
 - **Rejected:** pushing the branch or opening the pull request from emu (deferred, #275); a draft for a stopped
   series, whose `Closes` lines would name issues whose commits did not land.
+- **Amended (#491):** a task's issues are numbers in the repo's `issues_repo`. The title and the `Closes` lines write
+  them as `OWNER/NAME#N` unless the base's remote URL names that repository on `gh_host`. A bare `#N` would close an
+  unrelated issue of the base repository, and GitHub accepts the long form for the same repository too.
 
 ### The draft's push remote is the one `git push` would use, and its base the upstream of the branch the series started from (#219) {#D-541}
 
@@ -10348,6 +10355,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the conversation on a flagged branch, with the command, how it ended and the kept output, then imports and verifies
   again. For `emu run`, `emu import` only prints the command that resumes.
   - It stops at the limit, on a pass, when verify could not start and when a dependency fetch failed.
+  - **Amended (#520):** a flag on an export snapshot (`emu-wip-export`, `emu-wip-worktree/*`, `emu-stash/*`) is not
+    sent back.
 - **Decision (implementer):**
   - The limit is 5, and it counts per runner: each start and each send has its own. The key needs `verify`.
   - The runner keeps its machine slot between the sessions, and the task stays `running`. A reader never sees it

@@ -227,40 +227,61 @@ func (q *quarantine) activate() (restore func()) {
 }
 
 // promote moves the quarantined packs (index last, so a pack is never half visible) and any loose objects into the
-// repository.
+// repository. Directories are listed, never globbed: the repo's path may hold pattern characters.
 func (q *quarantine) promote() error {
-	packs, _ := filepath.Glob(filepath.Join(q.dir, "pack", "*"))
+	packs, err := os.ReadDir(filepath.Join(q.dir, "pack"))
+	if err != nil {
+		return sys.Errorf("cannot keep the fetched objects: %w", err)
+	}
 	sort.SliceStable(packs, func(i, j int) bool {
-		return strings.HasSuffix(packs[j], ".idx") && !strings.HasSuffix(packs[i], ".idx")
+		return strings.HasSuffix(packs[j].Name(), ".idx") && !strings.HasSuffix(packs[i].Name(), ".idx")
 	})
-	if err := os.MkdirAll(filepath.Join(q.real, "pack"), 0o755); err != nil {
+	if err := moveEntries(filepath.Join(q.dir, "pack"), filepath.Join(q.real, "pack"), packs); err != nil {
 		return err
 	}
-	for _, p := range packs {
-		if err := os.Rename(p, filepath.Join(q.real, "pack", filepath.Base(p))); err != nil {
-			return sys.Errorf("cannot keep the fetched objects: %v", err)
-		}
+	dirs, err := os.ReadDir(q.dir)
+	if err != nil {
+		return sys.Errorf("cannot keep the fetched objects: %w", err)
 	}
-	loose, _ := filepath.Glob(filepath.Join(q.dir, "[0-9a-f][0-9a-f]", "*"))
-	for _, p := range loose {
-		dst := filepath.Join(q.real, filepath.Base(filepath.Dir(p)))
-		if err := os.MkdirAll(dst, 0o755); err != nil {
+	for _, d := range dirs {
+		if loose, _ := filepath.Match("[0-9a-f][0-9a-f]", d.Name()); !loose {
+			continue
+		}
+		src := filepath.Join(q.dir, d.Name())
+		objs, err := os.ReadDir(src)
+		if err != nil {
+			return sys.Errorf("cannot keep the fetched objects: %w", err)
+		}
+		if err := moveEntries(src, filepath.Join(q.real, d.Name()), objs); err != nil {
 			return err
 		}
-		if err := os.Rename(p, filepath.Join(dst, filepath.Base(p))); err != nil {
-			return sys.Errorf("cannot keep the fetched objects: %v", err)
+	}
+	return nil
+}
+
+// moveEntries moves entries of the directory src into dst, in order, creating dst.
+func moveEntries(src, dst string, entries []os.DirEntry) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.Rename(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+			return sys.Errorf("cannot keep the fetched objects: %w", err)
 		}
 	}
 	return nil
 }
 
 // sweepQuarantines removes the quarantine directories of objects modified before cutoff: what blocked imports kept
-// and killed ones left.
+// and killed ones left. It is best effort: what cannot be read stays for a later import.
 func sweepQuarantines(objects string, cutoff time.Time) {
-	old, _ := filepath.Glob(filepath.Join(objects, "emu-quarantine-*"))
-	for _, p := range old {
-		if st, err := os.Lstat(p); err == nil && st.IsDir() && st.ModTime().Before(cutoff) {
-			_ = os.RemoveAll(p)
+	entries, _ := os.ReadDir(objects)
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "emu-quarantine-") {
+			continue
+		}
+		if st, err := e.Info(); err == nil && st.ModTime().Before(cutoff) {
+			_ = os.RemoveAll(filepath.Join(objects, e.Name()))
 		}
 	}
 }

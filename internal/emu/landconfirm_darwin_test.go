@@ -2,6 +2,7 @@ package emu
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,5 +46,29 @@ func TestHelperConfirmer(t *testing.T) {
 		if ok, err := h.ConfirmLanding(doc); err == nil {
 			t.Errorf("%s: confirmed %+v", name, ok)
 		}
+	}
+}
+
+// The answer names every commit of a series, so a long series has a long one.
+func TestHelperConfirmerReadsALongSeries(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doc := importer.Confirmation{Format: importer.ConfirmationFormat}
+	commits := make([]string, 200)
+	for i := range commits {
+		commits[i] = fmt.Sprintf("%064x", i)
+		doc.Landings = append(doc.Landings, importer.ConfirmLanding{Commit: commits[i]})
+	}
+	answer, err := json.Marshal(importer.Confirmed{Commits: commits, Method: workspace.ConfirmedPassword, Target: importer.TargetLocal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "emu-confirm")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\ncat >/dev/null\necho '"+string(answer)+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := helperConfirmer{path: p}.ConfirmLanding(doc)
+	if err != nil || !slices.Equal(ok.Commits, commits) {
+		t.Fatalf("confirmed %d commits, %v", len(ok.Commits), err)
 	}
 }

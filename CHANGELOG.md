@@ -103,6 +103,15 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu import` works for a repo whose path contains `[` (#485).
+- An import that cannot run verify keeps an earlier flagged result (#489).
+- Merging the host's branch no longer lists the host's own files under hidden characters (#490).
+- `task_verify_retries` no longer resumes the agent for a flag on a snapshot of uncommitted or stashed work (#520).
+- Rerunning or aborting a killed `emu land` no longer fails over, or unstages, your changes to files the landing did not
+  touch (#488).
+- `emu land` accepts the confirmation of a series of about 95 commits or more (#492).
+- `emu land`'s suggested commands keep `--apply`, and `--new-branch` suggests no branch that does not exist yet (#493).
+- The pull request draft of a series names the issues of `issues_repo` in full when it is another repository (#491).
 - The logs Docker keeps of the key forwarder, the MCP gateway, the proxy and the registry proxy have a size limit, and a
   logged request's method and path are cut to a fixed length.
 - Large or crafted model requests no longer end a session's key forwarder by using up its memory. Requests it has no room

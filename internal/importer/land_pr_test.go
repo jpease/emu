@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jpease/emu/internal/ghctx"
 )
 
 // outsideCode is md with every code span removed as CommonMark reads them: a backtick run opens a span that the next
@@ -355,7 +357,7 @@ func TestDraftPRFromALandedSeries(t *testing.T) {
 	}
 	state := t.TempDir()
 	var out bytes.Buffer
-	d, err := DraftPR(&out, state, p, "main")
+	d, err := DraftPR(&out, state, p, "main", ghctx.Repo{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,6 +433,32 @@ func TestPRCreateNamesAFork(t *testing.T) {
 		}
 		if tc.wantNote && !strings.Contains(prDraftText(d), "note: emu cannot tell whether remote "+tc.pushRemote) {
 			t.Errorf("%s: the note is not printed:\n%s", tc.name, prDraftText(d))
+		}
+	}
+}
+
+// The Closes lines and the title name the tracker's issues unless the base repository is known to be the tracker.
+func TestPRDraftNamesTheTracker(t *testing.T) {
+	t.Parallel()
+	p, sets := prPlan("land/5", []prStep{{task: "a", issues: []int{5}}, {task: "b"}})
+	tracker := ghctx.Repo{Owner: "owner", Name: "app"}
+	for _, tc := range []struct {
+		name, base, url string
+		tracker         ghctx.Repo
+		want            string
+	}{
+		{"another tracker", "main", "git@github.com:owner/app.git", ghctx.Repo{Owner: "owner", Name: "tracker"}, "owner/tracker#5"},
+		{"the base repository", "main", "https://github.com/Owner/App", tracker, "#5"},
+		{"a URL emu cannot read", "main", "/srv/app.git", tracker, "owner/app#5"},
+		{"the same name on another host", "main", "git@ghe.example.com:owner/app.git", tracker, "owner/app#5"},
+		{"no base", "", "git@github.com:owner/app.git", tracker, "owner/app#5"},
+		{"no issues_repo", "main", "git@github.com:owner/app.git", ghctx.Repo{}, "#5"},
+	} {
+		tg := prTarget{remote: "origin", base: tc.base, baseRemote: "origin"}.withTracker(tc.tracker, "github.com",
+			func(string, bool) string { return tc.url })
+		d := buildPRDraft(p, sets, prTree{}, tg, "/d.md")
+		if md := prMarkdown(d); !strings.Contains(md, "\nCloses "+tc.want+"\n\n") || d.Title != "Land "+tc.want+", b" {
+			t.Errorf("%s: title %q, body:\n%s\nwant %s", tc.name, d.Title, md, tc.want)
 		}
 	}
 }

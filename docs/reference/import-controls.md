@@ -80,9 +80,8 @@ rebase, bisect or cherry-pick. So it blocks, or is listed with `; only in commit
 it), and `emu review --branch` names such paths.
 
 Merge commits are read against each parent. A path a merge takes unchanged (content and mode, or absence) from a parent
-the host's own history holds is left out, with its secret findings, so merging the host's branch does not flag your
-changes. The branch's final state is compared with every
-merge base it has with `HEAD`.
+the host's own history holds is left out, with its secret findings and hidden characters, so merging the host's branch
+does not flag your changes. The branch's final state is compared with every merge base it has with `HEAD`.
 
 The lists are not exhaustive. Any file can run on the host through a tool that reads it.
 

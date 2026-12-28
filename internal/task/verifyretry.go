@@ -50,7 +50,10 @@ func (h Host) planVerifyRetry(t workspace.Task, root repo.Path) (*resumption, er
 	if err != nil {
 		return nil, err
 	}
-	failed, err := flaggedWork(t, rep.Branches)
+	failed, snapshots, err := flaggedWork(t, rep.Branches)
+	for _, b := range snapshots {
+		h.log(t, "branch "+b.Branch+": its failed verify is not sent back, as it is a snapshot of uncommitted or stashed changes")
+	}
 	if err != nil || len(failed) == 0 {
 		return nil, err
 	}
@@ -85,18 +88,26 @@ func (h Host) planVerifyRetry(t workspace.Task, root repo.Path) (*resumption, er
 }
 
 // flaggedWork is the branches of bs, the import report of task t, that verify flagged and that hold work of the task
-// still to land. The error says why the agent cannot fix a flag among them.
-func flaggedWork(t workspace.Task, bs []importer.BranchDoc) ([]importer.BranchDoc, error) {
+// still to land. Flagged snapshots of uncommitted or stashed changes are returned apart: the export makes them again,
+// so the agent cannot fix them on their branch. The error says why the agent cannot fix a flag among the others.
+func flaggedWork(t workspace.Task, bs []importer.BranchDoc) (failed, snapshots []importer.BranchDoc, err error) {
 	work, _ := splitSeeded(t, bs, docBranch)
-	failed := slices.DeleteFunc(work, func(b importer.BranchDoc) bool {
-		return b.VerifyResult != importer.VerifyFlagged || b.State == importer.StateLanded || b.State == importer.StatePushed
+	failed = slices.DeleteFunc(work, func(b importer.BranchDoc) bool {
+		if b.VerifyResult != importer.VerifyFlagged || b.State == importer.StateLanded || b.State == importer.StatePushed {
+			return true
+		}
+		if importer.IsSnapshot(b.Ref) {
+			snapshots = append(snapshots, b)
+			return true
+		}
+		return false
 	})
 	for _, b := range failed {
 		if why := b.Verify.NotTheAgents(); why != "" {
-			return nil, fmt.Errorf("branch %s: %s", b.Branch, why)
+			return nil, snapshots, fmt.Errorf("branch %s: %s", b.Branch, why)
 		}
 	}
-	return failed, nil
+	return failed, snapshots, nil
 }
 
 // The limits that keep verifyRetryText within emu.MaxPromptBytes.

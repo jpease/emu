@@ -114,7 +114,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 
 - A non-zero exit, a timeout or a run that could not start flags the branch (`VERIFY FAILED`, `VERIFY TIMED OUT`, `VERIFY COULD NOT START`).
 - A flag never blocks the import and never changes which refs are written.
-- A failed or timed-out run during which the registry proxy answered a request with a 5xx (upstream failed, or the proxy was too busy) adds `dependency fetch failed (N upstream errors)` under the flag, and JSON carries `fetch_errors`. emu counts these from the proxy's own log, by the run's network address, never from the output. The flag stands, but the result is not kept: the next import runs it again. A registry's 404 is not counted.
+- A failed or timed-out run during which the registry proxy answered a request with a 5xx (upstream failed, or the proxy was too busy) adds `dependency fetch failed (N upstream errors)` under the flag, and JSON carries `fetch_errors`. emu counts these from the proxy's own log, by the run's network address, never from the output. The flag stands, and the next import runs it again instead of reusing the result. A registry's 404 is not counted.
 
 **Classes.** A result is `passed`, `failed`, `timed_out` or `could_not_start`.
 
@@ -130,6 +130,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - A tip that already has a result for the same run key reuses it ("kept from an earlier import"), unless its dependency fetches failed.
 - So does a tip with the tree of a commit that has one, such as the same change signed again or committed after `emu land --apply`. The report says "kept from an earlier import of a commit with the same tree". `emu review` shows it as run `on <commit12> (same tree)`, and JSON names that commit in the verify object's `from`.
 - A moved branch, an earlier "not run" or "could not start", or a changed run key runs again.
+- An import that cannot run verify keeps the earlier result that ran for the same commit and run key, with its flag. The report shows that result and why this import could not run verify.
 - The run key is the `verify` value, the `image` key, the policy inputs above (`include`, `[repo.env]`, `siblings`, `base`, `shm`, `verify_timeout`, `verify_allow`) as the policy states them, and the run's network. The contents of an included path or sibling are not part of it. Rebuilding the image does not change it. Raising the time limit runs a timed-out commit again. A result stored by an emu whose verify had no network runs again once. A repo that sets neither `verify_timeout` nor `verify_allow` keeps its stored results. A branch or base result whose report was refused for a test name over 512 bytes runs again once.
 - Each import rewrites the file to hold only the current branch tips. `emu review` shows a result only for the branch's current commit, or one with its tree, under the current run key. Otherwise it says there is none.
 - The base commit's results are kept under the same key.
@@ -139,7 +140,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - It runs against the commit HEAD points at, or with `--branch` the imported branch `refs/agent/<slug>/NAME`. Uncommitted changes are not in it.
 - `--task NAME` (which needs `--branch`) runs against `refs/agent/<task slug>/NAME`. The result is stored under the task's slug, so `emu task result` and `emu review --task` show it.
 - It prints the result with all kept output. It exits 1 when the result flags the commit, whatever the command's own status was (`exit N` in the output and JSON). With `--json` it prints one document instead (see [Exit codes](running.md#exit-codes)).
-- The result goes to the same file, marked `"manual": true` (`emu review` says `manual run`). It replaces the earlier result for that commit only. An import never reuses it.
+- The result goes to the same file, marked `"manual": true` (`emu review` says `manual run`). It replaces the earlier result for that commit only. An import never reuses it in place of a run.
 - With no `verify` key, or the image extension not built, it stops with `error:` and `try:` lines. On a Linux host, so does Docker not running. On the VM routes, so does a route not set up, slots in use or a VM that does not come up: `verify not run: ...` and a `try:` line.
 
 **The base commit.** Next to each result that ran, emu shows the same command's result on the branch's base, so an existing failure is not mistaken for a regression: `base 3a06cefbe3dc: exit 1 too (3.2s; information only, the branch stays flagged)`.
@@ -162,7 +163,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 
 **When it does not run**, the report says so and why, and import never says it is running it: no `verify` key; image not built (`emu build refresh`, `emu build NAME`); on a Linux host, Docker not running; on the VM routes, route not set up, VM slots in use or VM not coming up. The import asks the backend it exported from.
 
-A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch and every one still to run are `not run` because the import was interrupted, the import exits 0, and the next import runs them.
+A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch and every one still to run are `not run` because the import was interrupted, the import exits 0, and the next import runs them. One with an earlier result that ran keeps that result.
 
 **Comparing with the base's failures**: see [Comparing with the base's report](#comparing-with-the-bases-report), the only way a verify flag goes away.
 

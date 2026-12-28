@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
@@ -108,11 +109,14 @@ func Land(c *config.Config, o importer.LandOptions, tasks TaskLandables) (err er
 // under the git directory's lock: with --new-branch into the branch planLand named, made once the owner confirmed (git
 // update-ref refuses it again there if it appeared meanwhile) and removed again when nothing landed (D-539). A series
 // of two or more that landed whole gets its pull request draft (importer.DraftPR, D-540); a draft that cannot be
-// written is a warning on stderr and in the document's pr_draft_error, and the landing still succeeds. The document is
+// written is a warning on stderr and in the document's pr_draft_error, and the landing still succeeds. A conflict's fix
+// names the branch landed into, so with --new-branch it is printed only once something landed there. The document is
 // nil when nothing was attempted.
 func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importer.LandOptions, plan importer.LandPlan, left []importer.LeftOutDoc,
 	journal string) (*importer.LandDoc, error) {
-	importer.ConflictFixes(left, plan.Confirmation.Into, root.String())
+	if !o.NewBranch {
+		importer.ConflictFixes(left, plan.Confirmation.Into, root.String())
+	}
 	_, _ = fmt.Fprint(out, importer.LeftOutText(left))
 	ok, err := landConfirmer(c).ConfirmLanding(plan.Confirmation)
 	if err != nil {
@@ -138,13 +142,27 @@ func landConfirmed(out io.Writer, c *config.Config, root repopkg.Path, o importe
 	}
 	if err == nil && len(plan.Steps) > 1 {
 		var derr error
-		if landed.PRDraft, derr = importer.DraftPR(out, c.StateDir, plan, from); derr != nil {
+		if landed.PRDraft, derr = draftPR(out, c, root, plan, from); derr != nil {
 			landed.PRDraftError = fmt.Sprintf("the series landed, but its pull request draft %s was not written: %s",
 				importer.PRDraftPath(c.StateDir, strings.TrimPrefix(plan.Ref, "refs/heads/")), sys.SanitizeLine(derr.Error()))
 			sys.Warn("%s", landed.PRDraftError)
 		}
 	}
+	if o.NewBranch && len(landed.Landed) > 0 {
+		importer.ConflictFixes(left, plan.Confirmation.Into, root.String()) // left is landed.LeftOut too
+		fixable := slices.DeleteFunc(slices.Clone(left), func(l importer.LeftOutDoc) bool { return l.Fix == nil })
+		_, _ = fmt.Fprint(out, importer.LeftOutText(fixable))
+	}
 	return &landed, err
+}
+
+// draftPR is importer.DraftPR for a series landed into root, told where the repo's policy tracks its issues.
+func draftPR(out io.Writer, c *config.Config, root repopkg.Path, plan importer.LandPlan, from string) (*importer.PRDraftDoc, error) {
+	p, err := policy.Load(c)
+	if err != nil {
+		return nil, err
+	}
+	return importer.DraftPR(out, c.StateDir, plan, from, p.Repo(root.String()).IssuesRepo, p.GHHost)
 }
 
 // landPush is emu land --push (D-194): the single branch o names, pushed to the remote the repo's policy names after

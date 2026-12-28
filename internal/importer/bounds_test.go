@@ -174,7 +174,7 @@ func TestHungGitTimesOut(t *testing.T) {
 		t.Run(limit.String(), func(t *testing.T) {
 			repo.GitTimeout = limit
 			start := time.Now()
-			_, hiddenErr := scanHidden(host, "HEAD")
+			_, hiddenErr := scanHidden(host, "HEAD", nil)
 			_, sizeErr := sizeObjects(host, "HEAD")
 			_, outErr := reviewOutput(host, "log")
 			for name, err := range map[string]error{"scanHidden": hiddenErr, "sizeObjects": sizeErr, "reviewOutput": outErr,
