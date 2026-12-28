@@ -209,15 +209,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.logged(w,
 // failed fetches from another's: emu counts a verify run's 5xx answers by it (D-181).
 func (s *Server) logged(w http.ResponseWriter, r *http.Request, serve func(http.ResponseWriter, *http.Request)) {
 	sw := &statusWriter{ResponseWriter: w}
+	// Deferred: an aborted response (http.ErrAbortHandler) is logged too.
+	defer func() {
+		if sw.status == 0 {
+			sw.status = http.StatusOK
+		}
+		client, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			client = "-"
+		}
+		s.log.Printf("%s %s %s %d", client, cut(r.Method, 32), cut(r.URL.EscapedPath(), 512), sw.status)
+	}()
 	serve(sw, r)
-	if sw.status == 0 {
-		sw.status = http.StatusOK
-	}
-	client, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		client = "-"
-	}
-	s.log.Printf("%s %s %s %d", client, cut(r.Method, 32), cut(r.URL.EscapedPath(), 512), sw.status)
 }
 
 // cut is s, or its first n bytes and "..." when it is longer.
@@ -350,7 +353,8 @@ func (s *Server) acquire(ctx context.Context) (release func(), refused *failure)
 	return nil, &failure{http.StatusServiceUnavailable, "proxy busy"}
 }
 
-// pass streams u's answer, at most limit bytes, without caching it.
+// pass streams u's answer, at most limit bytes, without caching it. An upstream that fails after the headers went out,
+// or an answer over limit, aborts the connection, as rewritten does.
 func (s *Server) pass(w http.ResponseWriter, r *http.Request, u *url.URL, limit int64) {
 	resp, err := s.fetch(r.Context(), r.Method, u, "")
 	if err == nil {
@@ -367,7 +371,16 @@ func (s *Server) pass(w http.ResponseWriter, r *http.Request, u *url.URL, limit 
 		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, limit))
+	switch _, err := io.CopyN(w, resp.Body, limit); err {
+	case io.EOF:
+		return
+	case nil: // limit bytes are out: the answer is complete only if it ends here
+		var next [1]byte
+		if n, err := io.ReadFull(resp.Body, next[:]); n == 0 && err == io.EOF {
+			return
+		}
+	}
+	panic(http.ErrAbortHandler)
 }
 
 // contentType is the type of a cached kind, as proxy.golang.org sends it.

@@ -139,14 +139,21 @@ func replaceStream(dst io.Writer, src io.Reader, from, to []byte, limit int64) (
 	buf := make([]byte, 64<<10)
 	carry := 0
 	var read int64
+	src = io.LimitReader(src, limit)
 	for {
-		n, rerr := io.ReadFull(io.LimitReader(src, limit-read), buf[carry:])
-		read += int64(n)
-		data := buf[:carry+n]
-		eof := rerr != nil // a short read: the source or the limit ended
-		if eof && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
+		// Not io.ReadFull: it reports a source that was cut off the same way as one that ended.
+		n := carry
+		var rerr error
+		for n < len(buf) && rerr == nil {
+			var m int
+			m, rerr = src.Read(buf[n:])
+			n += m
+			read += int64(m)
+		}
+		if rerr != nil && rerr != io.EOF {
 			return read, rerr
 		}
+		data, eof := buf[:n], rerr == io.EOF
 		i := 0
 		for {
 			j := bytes.Index(data[i:], from)
