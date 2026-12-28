@@ -108,8 +108,8 @@ const (
 	ScopeHome               // HOME only (clean --home); the clone stays
 )
 
-// ErrNoClone is Export's answer when its backend holds no clone of the slug; Import then exports from the next
-// backend in Registry.exportOrder.
+// ErrNoClone is Export's and Sync's answer when their backend holds no clone of the slug; emu import and emu sync then
+// pass that backend over (Registry.OwnFirst).
 var ErrNoClone = errors.New("no clone")
 
 // Room takes what one session needs of the host, all of it or nothing: the slot to hand the session (RunOptions.Held),
@@ -146,7 +146,7 @@ type Driver interface {
 	Seed(ctx context.Context, idle workspace.Idle, s SeedSpec) (seeded bool, err error)
 	// Sync fetches src into the workspace's clone under refs/host/ (emu sync), or queues it for the next session.
 	// With reset, a commit src holds ("" for none), the clone's checked-out branch is then reset to it (emu task send
-	// --base, D-300).
+	// --base, D-300). ErrNoClone when this backend holds no clone of idle's slug.
 	Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, src repo.SeedSource, reset string) error
 
 	// Run runs one session to its end and returns the tool's exit status. err is set only when the tool never
@@ -246,16 +246,18 @@ func (r Registry) Of(k workspace.Kind) Driver {
 	panic("no backend of kind " + string(k))
 }
 
-// ExportOrder is the backends emu import tries for p: its own, then the Linux route's, which holds its workspace when
-// an earlier session took --force-linux.
-func (r Registry) ExportOrder(p repo.Path) ([]Driver, error) {
-	d, err := r.For(context.Background(), p, false)
+// OwnFirst is every backend the host has, the one of p's own route first: emu import and emu sync act on each that
+// holds a workspace of p, as an earlier session may have taken --force-linux or another route key.
+func (r Registry) OwnFirst(p repo.Path) ([]Driver, error) {
+	own, err := r.For(context.Background(), p, false)
 	if err != nil {
 		return nil, err
 	}
-	out := []Driver{d}
-	if l := r.linux(); l != nil && l != d {
-		out = append(out, l)
+	out := []Driver{own}
+	for _, d := range r.All() {
+		if d != own {
+			out = append(out, d)
+		}
 	}
 	return out, nil
 }

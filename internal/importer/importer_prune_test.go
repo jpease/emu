@@ -66,7 +66,7 @@ func TestWriteRefsFailureKeepsImportedRefs(t *testing.T) {
 	// A leftover lock makes the update of refs/agent/s/new fail.
 	writeFile(t, host, ".git/refs/agent/s/new.lock")
 
-	err := writeRefs(host, "refs/agent/s", []head{{branch: "keep", sha: sha}, {branch: "new", sha: sha}})
+	err := writeRefs(host, "refs/agent/s", []head{{branch: "keep", sha: sha}, {branch: "new", sha: sha}}, Source{})
 	if err == nil {
 		t.Fatal("writeRefs succeeded despite a locked ref")
 	}
@@ -144,7 +144,7 @@ func TestWriteRefsRenamesByCase(t *testing.T) {
 		}
 		sha := gitT(t, host, "rev-parse", "HEAD")
 		for _, name := range []string{tc.old, tc.renamed} {
-			if err := writeRefs(host, "refs/agent/s", []head{{branch: name, sha: sha}, {branch: "keep", sha: sha}}); err != nil {
+			if err := writeRefs(host, "refs/agent/s", []head{{branch: name, sha: sha}, {branch: "keep", sha: sha}}, Source{}); err != nil {
 				t.Errorf("%s -> %s: writing %s: %v", tc.old, tc.renamed, name, err)
 			}
 		}
@@ -192,7 +192,7 @@ func TestWriteRefsRestoresRefRenamedByCase(t *testing.T) {
 	gitT(t, host, "update-ref", "refs/agent/s/Fix", sha)
 	writeFile(t, host, ".git/refs/agent/s/zzz.lock")
 
-	err := writeRefs(host, "refs/agent/s", []head{{branch: "fix", sha: sha}, {branch: "zzz", sha: sha}})
+	err := writeRefs(host, "refs/agent/s", []head{{branch: "fix", sha: sha}, {branch: "zzz", sha: sha}}, Source{})
 	if err == nil {
 		t.Fatal("writeRefs succeeded despite a locked ref")
 	}
@@ -213,7 +213,7 @@ func TestWriteRefsFailureRestoresDirectoryFileRefs(t *testing.T) {
 	gitT(t, host, "update-ref", "refs/agent/s/feat", sha)
 	writeFile(t, host, ".git/refs/agent/s/zzz.lock")
 
-	err := writeRefs(host, "refs/agent/s", []head{{branch: "feat/a", sha: sha}, {branch: "zzz", sha: sha}})
+	err := writeRefs(host, "refs/agent/s", []head{{branch: "feat/a", sha: sha}, {branch: "zzz", sha: sha}}, Source{})
 	if err == nil {
 		t.Fatal("writeRefs succeeded despite a locked ref")
 	}

@@ -10,7 +10,8 @@ package wsscript
 // (point_to_guide, image/emu-entrypoint.sh), which every HOME has after its first container session. Any other regular
 // file or directory the record does not name (one the tool wrote itself) is left as it is and named on stderr, and not
 // printed, so the host refuses the session start. A recorded path below a symlink or a non-directory is not deleted.
-// Directories it creates stay.
+// The directories above a recorded path that its deletion leaves empty go too, so that a path that was a directory can
+// be placed as a file.
 const HomeSeedScript = `
 set -e
 cd -- "$1"
@@ -52,6 +53,18 @@ guide_only() {
 for p in "${prev[@]}"; do
   if blocked "$p"; then continue; fi
   emu_rm "$p"
+done
+# The empty directories above each deleted path, deepest first.
+for p in "${prev[@]}"; do
+  if blocked "$p"; then continue; fi
+  d=$(dirname -- "$p")
+  while [ "$d" != . ]; do
+    if [ -d "$d" ]; then
+      if [ -n "$(ls -A -- "$d" 2>/dev/null || echo unreadable)" ]; then break; fi
+      emu_rm "$d"
+    fi
+    d=$(dirname -- "$d")
+  done
 done
 if [ ${#new[@]} -eq 0 ]; then exit 0; fi
 stage=$(mktemp -d ./.emu-seed.XXXXXX)

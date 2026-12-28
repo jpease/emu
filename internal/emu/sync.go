@@ -2,16 +2,18 @@ package emu
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/policy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// Sync fetches the host repo's current branch (or --branch) into refs/host/ in an existing workspace. Nothing in
-// the workspace is checked out or merged, and no session may be running.
+// Sync fetches the host repo's current branch (or --branch) into refs/host/ in the repo's existing workspace on every
+// route that holds one. Nothing in a workspace is checked out or merged, and no session may be running.
 func Sync(c *config.Config, o repopkg.SyncOptions) error {
 	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
 	if err != nil {
@@ -42,27 +44,24 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 		return err
 	}
 	ctx := context.Background()
-	d, err := Drivers(c).For(context.Background(), root, false)
-	if err != nil {
-		return err
-	}
-	live, err := d.Live(ctx, slug)
-	if err != nil {
-		return err
-	}
-	idle, err := workspace.ProveIdle(lock, live)
-	if err != nil {
-		return err
-	}
-	if err := d.Sync(ctx, idle, root, src, ""); err != nil {
-		return err
-	}
-	if o.Branch == nil {
-		if out, err := repopkg.Git(ctx, repo, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
-			recordHostHead(c, slug, trimNL(out))
+	err = onRoutes(ctx, c, root, slug, lock, "synced", func(d driver.Driver, idle workspace.Idle, _ bool) error {
+		if err := d.Sync(ctx, idle, root, src, ""); err != nil {
+			return err
 		}
+		if head := hostHead(ctx, root); o.Branch == nil && head != "" {
+			recordHostHead(c, slug, d.Kind(), head)
+		}
+		return nil
+	})
+	return syncRefusal(err, repo)
+}
+
+// syncRefusal is err, the refusal of a repo with no workspace when a sync found none.
+func syncRefusal(err error, repo string) error {
+	if errors.Is(err, driver.ErrNoClone) {
+		return sys.Refuse("no workspace for "+repo, "emu run")
 	}
-	return nil
+	return err
 }
 
 // ResetTask resets the checked-out branch of task t's workspace clone to the commit host branch base names now, before
@@ -114,7 +113,7 @@ func ResetTask(c *config.Config, t workspace.Task, base repopkg.BranchName) (str
 		return "", err
 	}
 	if err := d.Sync(ctx, idle, root, src, commit); err != nil {
-		return "", err
+		return "", syncRefusal(err, repo)
 	}
 	return commit, nil
 }

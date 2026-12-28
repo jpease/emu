@@ -39,10 +39,10 @@ func TestNoteHostHead(t *testing.T) {
 	ctx := context.Background()
 	o := &driver.RunOptions{}
 	note := func(prev string, seeded bool) string {
-		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, hostHead(ctx, root), prev, seeded) })
+		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, workspace.KindMacOS, hostHead(ctx, root), prev, seeded) })
 	}
 	recorded := func() string {
-		head, _ := workspace.HostHead(c, slug)
+		head := workspace.HostHead(c, slug, workspace.KindMacOS)
 		return head
 	}
 
@@ -92,6 +92,8 @@ type failingSeed struct {
 	seeded bool
 }
 
+func (failingSeed) Kind() workspace.Kind { return workspace.KindMacOS }
+
 func (d failingSeed) Seed(context.Context, workspace.Idle, driver.SeedSpec) (bool, error) {
 	return d.seeded, errors.New("seed failed")
 }
@@ -100,7 +102,7 @@ func (d failingSeed) Seed(context.Context, workspace.Idle, driver.SeedSpec) (boo
 func TestRunSessionRecordsTheHeadOnceTheCloneIsMade(t *testing.T) {
 	for _, seeded := range []bool{false, true} {
 		c, root, slug, first, commit := headFixture(t)
-		if err := workspace.SetHostHead(c, slug, first); err != nil {
+		if err := workspace.SetHostHead(c, slug, workspace.KindMacOS, first); err != nil {
 			t.Fatal(err)
 		}
 		heads := hostHeads{now: commit("two"), prev: first}
@@ -116,7 +118,7 @@ func TestRunSessionRecordsTheHeadOnceTheCloneIsMade(t *testing.T) {
 		if seeded {
 			want = heads.now
 		}
-		if head, _ := workspace.HostHead(c, slug); head != want || strings.Contains(got, "has moved on") {
+		if head := workspace.HostHead(c, slug, workspace.KindMacOS); head != want || strings.Contains(got, "has moved on") {
 			t.Errorf("seeded %v: recorded %q, want %q; printed %q", seeded, head, want, got)
 		}
 	}
@@ -128,7 +130,7 @@ func (r *landRepo) resumeNote(t *testing.T, prev string) string {
 	ctx := context.Background()
 	root := repopkg.Path{Root: r.host}
 	return captureStderr(t, func() {
-		noteHostHead(ctx, r.c, &driver.RunOptions{}, root, repopkg.SlugFor(r.host), hostHead(ctx, root), prev, false)
+		noteHostHead(ctx, r.c, &driver.RunOptions{}, root, repopkg.SlugFor(r.host), workspace.KindMacOS, hostHead(ctx, root), prev, false)
 	})
 }
 
@@ -201,7 +203,7 @@ func TestNoteHostHeadUncommitted(t *testing.T) {
 		}
 	}
 	note := func(o *driver.RunOptions, seeded bool) string {
-		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, hostHead(ctx, root), first, seeded) })
+		return captureStderr(t, func() { noteHostHead(ctx, c, o, root, slug, workspace.KindMacOS, hostHead(ctx, root), first, seeded) })
 	}
 	const dirty = "uncommitted changes are not in this session"
 	write("a")

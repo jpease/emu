@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -516,8 +517,8 @@ func writeJSONFile(path string, v any) error {
 // on a commit with the same tree (resultFor); its base result is run if it has none. Anything else (a moved branch
 // with a new tree, a changed command, an earlier "not run") runs again. A run that does not happen replaces no result
 // that ran for the same commit and key: that one stays, with its base. The store is then rewritten to hold exactly
-// these results, so results for commits no branch points at any more are dropped. Once ctx ends, the runs still to do
-// are not run.
+// these results and those of the other branches under ns, so results for commits no branch points at any more are
+// dropped. Once ctx ends, the runs still to do are not run.
 func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns string, heads []head, v Verification) ([]VerifyResult, []string) {
 	if v.Command == "" {
 		return nil, nil
@@ -537,10 +538,31 @@ func verifyBranches(ctx context.Context, repo string, slug repopkg.Slug, ns stri
 			prev[h.sha] = out[i]
 		}
 	}
-	if err := saveVerifyResults(v.Store, out); err != nil {
+	if err := saveVerifyResults(v.Store, append(slices.Clone(out), otherResults(repo, ns, heads, prev)...)); err != nil {
 		sys.Warn("verify results not saved; emu review will not show them: %v", err)
 	}
 	return out, notes
+}
+
+// otherResults is the results in prev of the commits the refs under ns name besides heads: another route's branches.
+func otherResults(repo, ns string, heads []head, prev map[string]VerifyResult) []VerifyResult {
+	all, err := importedHeads(repo, ns)
+	if err != nil {
+		sys.Warn("%v; the verify results of its other branches are dropped", err)
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, h := range heads {
+		seen[h.sha] = true
+	}
+	var out []VerifyResult
+	for _, h := range all {
+		if r, ok := prev[h.sha]; ok && !seen[h.sha] {
+			seen[h.sha] = true
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // headResult is the result an import reports for job, with its base, and the note verifyBranches returns for it, from
@@ -590,15 +612,16 @@ func verifyText(heads []head, rs []VerifyResult, notes []string, v Verification)
 }
 
 // resumeLine names the command that sends the first flagged result back to the agent; "" when nothing is flagged, a
-// flag is not the agent's to fix, or there is no conversation to resume. The agent runs emu-verify for the output, so
-// the command holds no session text but the branch's name.
+// flag is not the agent's to fix, or there is no conversation to resume. A snapshot (IsSnapshot) is passed over: the
+// export makes it again from what the session leaves. The agent runs emu-verify for the output, so the command holds
+// no session text but the branch's name.
 func resumeLine(heads []head, rs []VerifyResult, v Verification) string {
 	if v.Resume == nil {
 		return ""
 	}
 	text := ""
 	for i := range rs {
-		if !rs[i].Flags() {
+		if !rs[i].Flags() || IsSnapshot(heads[i].branch) {
 			continue
 		}
 		d := verifyDoc(&rs[i])
@@ -606,8 +629,9 @@ func resumeLine(heads []head, rs []VerifyResult, v Verification) string {
 			return ""
 		}
 		if text == "" {
+			_, branch := SplitRoute(heads[i].branch)
 			text = fmt.Sprintf("The import gate failed on your branch %s: `%s` %s. Run $EMU_CONTEXT/emu-verify to see the failure, fix it and commit.",
-				sys.SanitizeLine(heads[i].branch), sys.SanitizeLine(v.Command), d.Outcome())
+				sys.SanitizeLine(branch), sys.SanitizeLine(v.Command), d.Outcome())
 		}
 	}
 	if text == "" {

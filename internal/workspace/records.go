@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -457,20 +458,26 @@ func CheckRecorded(c *config.Config, slug repo.Slug, root repo.Path) error {
 	return err
 }
 
-// HostHead is the host commit slug's clone was last seeded or synced at, as emu run (when it makes the clone) and
-// emu sync recorded it, and whether the workspace has a record. "" when none was recorded (an older record, or a seed
-// from --branch).
-func HostHead(c *config.Config, slug repo.Slug) (head string, have bool) {
-	r, have := LoadRecords(c)[slug]
-	return r.HostHead, have
+// HostHead is the host commit slug's clone on route k was last seeded or synced at, as emu run (when it makes the
+// clone) and emu sync recorded it. "" when none was recorded (no record, an older one, or a seed from --branch).
+func HostHead(c *config.Config, slug repo.Slug, k Kind) string {
+	r, _ := loadRecord(c, slug)
+	return r.HostHeads[k]
 }
 
-// SetHostHead records head as the host commit slug's clone holds. Without a record (Admit could not write one) it
-// records nothing.
-func SetHostHead(c *config.Config, slug repo.Slug, head string) error {
+// SetHostHead records head as the host commit slug's clone on route k holds, "" for unknown. Without a record (Admit
+// could not write one) it records nothing.
+func SetHostHead(c *config.Config, slug repo.Slug, k Kind, head string) error {
 	return updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
-		write := have && r.HostHead != head
-		r.HostHead = head
-		return r, write, nil
+		if !have || r.HostHeads[k] == head {
+			return r, false, nil
+		}
+		heads := maps.Clone(r.HostHeads)
+		if heads == nil {
+			heads = map[Kind]string{}
+		}
+		heads[k] = head
+		r.HostHeads = heads
+		return r, true, nil
 	})
 }

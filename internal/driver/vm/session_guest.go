@@ -655,8 +655,8 @@ func (l layout) rootInstall(path string) string {
 // theirs), with the host commit the session's clone was seeded or synced at (the workspace's record, "" when none): a
 // host far ahead of it still sends a have the clone holds, so the probe lists only what the session could lack. None
 // when the repo cannot be read, so the probe lists every commit of the workspace and the bundle holds them all.
-func hostHaves(ctx context.Context, c *config.Config, root string, slug repo.Slug) []string {
-	hostHead, _ := workspace.HostHead(c, slug)
+func hostHaves(ctx context.Context, c *config.Config, root string, slug repo.Slug, k workspace.Kind) []string {
+	hostHead := workspace.HostHead(c, slug, k)
 	_, hv, err := workspace.ReadHostView(ctx, workspace.GitOn(root), slug, nil, hostHead)
 	if err != nil {
 		return nil

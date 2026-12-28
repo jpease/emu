@@ -387,8 +387,10 @@ type session struct {
 	g       guest
 	// push is g as workspaceIn's steps reach it: the same guest with the calls of each login on one shared ssh
 	// connection (sshMux). Only workspaceIn sets it, and only its steps use it, so the concurrent xcrun warm-up keeps g.
-	push   guest
-	tunnel proc
+	push guest
+	// refreshed is the refreshRecords of the clone: what this start's context and home_seed refreshes put into it.
+	refreshed map[string][]string
+	tunnel    proc
 	// tunnelStderr is a window's tunnel ssh stderr (openTunnel): it holds back the closing line a guest shut down
 	// from inside leaves, and watchEgress releases that line when the tunnel is lost while the VM runs.
 	tunnelStderr *closingLine
@@ -623,7 +625,7 @@ func (s *session) start(ctx context.Context) error {
 	if err := sys.InSpan(ctx, "workspace.in", s.workspaceIn); err != nil {
 		return err
 	}
-	if err := s.w.started(filepath.Base(s.clone)); err != nil {
+	if err := s.w.started(filepath.Base(s.clone), s.refreshed); err != nil {
 		return fmt.Errorf("record the started clone: %w", err)
 	}
 	return nil
@@ -1257,7 +1259,7 @@ func (f *firstError) set(err error, cancel context.CancelFunc) {
 
 // refreshContext applies the queued context refresh (#94, wsscript.ContextScript): the host's copies replace the
 // clone's, copies of paths dropped since the last refresh are deleted, and the clone's exclude block names exactly
-// the current ones. The host's record of what the clone holds is written once the guest has applied it.
+// the current ones. They are the host's record of what the clone holds once the guest has applied it.
 func (s *session) refreshContext(ctx context.Context) error {
 	w := s.w
 	if !w.has(w.pending(contextList)) {
@@ -1279,7 +1281,17 @@ func (s *session) refreshContext(ctx context.Context) error {
 	if err := s.push.ssh(ctx, s.p.admin, s.lay().contextCommand(paths, prev), cmdIO{}); err != nil {
 		return sys.Errorf("the context refresh failed in the guest: %v", err)
 	}
-	return driver.WritePathRecord(w.path(contextDone), paths)
+	s.noteRefreshed(contextDone, paths)
+	return nil
+}
+
+// noteRefreshed keeps paths as the clone's refresh record name, for the store once the clone is started: a start that
+// fails deletes the clone, and the store's records still describe what the next one starts from.
+func (s *session) noteRefreshed(name string, paths []string) {
+	if s.refreshed == nil {
+		s.refreshed = map[string][]string{}
+	}
+	s.refreshed[name] = paths
 }
 
 // ensureClone leaves a finished clone in the guest, with the queued syncs fetched into it: a guest without one is
@@ -1624,7 +1636,7 @@ func (s *session) export(ctx context.Context) error {
 	defer mux.close(ctx, g) // on every exit: a connection left behind lives until its persist time ends
 	s.warnBuildSize(ctx, g) // while the build output exists: the export removes it
 	e := &exporter{s: s, g: g, dir: staging, limit: limit, left: limit}
-	haves := strings.Join(hostHaves(ctx, d.c, s.p.repo, s.p.slug), "\n") + "\n"
+	haves := strings.Join(hostHaves(ctx, d.c, s.p.repo, s.p.slug, d.plat.kind), "\n") + "\n"
 	if err := e.status(ctx, haves); err != nil {
 		return err
 	}

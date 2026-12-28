@@ -418,8 +418,7 @@ func TestImportScansOnlyMovedBranches(t *testing.T) {
 	commit("two", "two.txt")
 	run := func() {
 		t.Helper()
-		var doc bytes.Buffer
-		if err := ImportBundle(host, repopkg.Slug{S: "s"}, bundle(), Acceptance{Doc: &doc}, Verification{Analyses: f.cache}); err != nil {
+		if err := ImportBundle(host, repopkg.Slug{S: "s"}, bundle(), Acceptance{Doc: func(ImportDoc) {}}, Verification{Analyses: f.cache}); err != nil {
 			t.Fatal(err)
 		}
 	}

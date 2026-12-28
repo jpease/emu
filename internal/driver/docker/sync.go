@@ -2,7 +2,6 @@ package docker
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -16,7 +15,7 @@ import (
 )
 
 // syncVolume fetches src into the workspace's clone and, with reset (a commit src holds; "" for none), resets the
-// clone's checked-out branch to it (wsscript.SyncScript).
+// clone's checked-out branch to it (wsscript.SyncScript); driver.ErrNoClone when there is no seeded clone.
 func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.SeedSource, reset string, idle workspace.Idle) error {
 	ws := workspaceVolume(idle.Slug)
 	exists, err := dockercli.VolumeExists(context.Background(), ws)
@@ -24,7 +23,7 @@ func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.
 		return err
 	}
 	if !exists {
-		return sys.Refuse(fmt.Sprintf("no workspace for %s", repo), "emu run")
+		return driver.ErrNoClone
 	}
 	if err := ensureImage(ctx, c); err != nil {
 		return err
@@ -34,7 +33,7 @@ func syncVolume(c *config.Config, ctx context.Context, repo string, src repopkg.
 		return err
 	}
 	if !seeded {
-		return sys.Refuse(fmt.Sprintf("workspace %s is not seeded", ws), "emu run")
+		return driver.ErrNoClone
 	}
 	dir, err := c.MkTemp(config.TempSync, 0o755)
 	if err != nil {

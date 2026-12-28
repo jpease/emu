@@ -13,13 +13,13 @@ import (
 	"github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/goproxy"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/transcripts"
 	"github.com/jpease/emu/internal/workspace"
-	"github.com/jpease/emu/internal/wsscript"
 )
 
 // inventory lists every backend's workspaces with what the host recorded about each. Sizes are measured only with
@@ -68,8 +68,7 @@ func sourceOf(w workspace.Info, given *repopkg.Path) (repopkg.Path, string) {
 // HostView and the haves for a status probe (see workspace.ReadHostView). hostHead is the host commit the workspace was
 // last seeded or synced at, "" when not recorded.
 func readHost(ctx context.Context, repo repopkg.Path, slug repopkg.Slug, hostHead string) (workspace.HostView, []string, error) {
-	ns := "refs/agent/" + slug.String() + "/"
-	return workspace.ReadHostView(ctx, workspace.GitOn(repo.String()), slug, []string{ns + workspace.WipBranch, ns + wsscript.WorktreeBranchPrefix}, hostHead)
+	return workspace.ReadHostView(ctx, workspace.GitOn(repo.String()), slug, importer.WipRefs("refs/agent/"+slug.String()+"/"), hostHead)
 }
 
 // hostProbe is the host's side of one workspace's status probe.
@@ -145,6 +144,10 @@ func workStatesOn(ctx context.Context, c *config.Config, backends []driver.Drive
 		for k, i := range at {
 			if err != nil {
 				states[i] = workspace.WorkState{Unknown: err.Error()}
+				continue
+			}
+			if runs[k].Why != "" {
+				states[i] = workspace.WorkState{Unknown: runs[k].Why}
 				continue
 			}
 			states[i] = workspace.ProbeOutcome(runs[k].Out, runs[k].RC, hosts[i].host)

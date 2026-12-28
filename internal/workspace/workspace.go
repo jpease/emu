@@ -37,12 +37,12 @@ const WipBranch = "emu-wip-export"
 // they were seeded from (the slug only hashes its path), when a session or import last used them and how sessions
 // used the HOME, and emu quarantine's mark.
 type wsRecord struct {
-	Repo       string      `json:"repo"`
-	Roots      string      `json:"roots,omitempty"` // repo.RootCommits at seed time; "" for a record that predates identities
-	LastUsed   time.Time   `json:"lastUsed"`
-	Home       HomeUse     `json:"home"`
-	HostHead   string      `json:"hostHead,omitempty"` // the host HEAD the clone was last seeded or synced at; "" when not recorded
-	Quarantine *Quarantine `json:"quarantine,omitempty"`
+	Repo       string          `json:"repo"`
+	Roots      string          `json:"roots,omitempty"` // repo.RootCommits at seed time; "" for a record that predates identities
+	LastUsed   time.Time       `json:"lastUsed"`
+	Home       HomeUse         `json:"home"`
+	HostHeads  map[Kind]string `json:"hostHeads,omitempty"` // the host HEAD each route's clone was last seeded or synced at, where recorded
+	Quarantine *Quarantine     `json:"quarantine,omitempty"`
 }
 
 func parseRecord(b []byte) (wsRecord, error) {
@@ -85,7 +85,7 @@ func (w Info) withRecord(r wsRecord, ok bool) Info {
 	if !ok {
 		return w
 	}
-	w.Repo, w.Quarantined, w.HostHead = r.Repo, r.Quarantine != nil, r.HostHead
+	w.Repo, w.Quarantined, w.HostHead = r.Repo, r.Quarantine != nil, r.HostHeads[w.Kind]
 	if r.LastUsed.After(w.LastUsed) {
 		w.LastUsed = r.LastUsed
 	}

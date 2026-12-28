@@ -21,7 +21,7 @@ import (
 // The store's home_seed files.
 const (
 	homeSeedDir  = "home-seed"         // pending: the staged refresh (homeseed.Stage); due when it holds the prev list
-	homeSeedDone = "home-seed.applied" // the paths the last refresh placed in the guest's HOME (the host's record)
+	homeSeedDone = "home-seed.applied" // the paths home_seed placed in the stored HOME (the host's record, see refreshRecords)
 )
 
 // watchHome names the watched files in the store's home.tar (the HOME the last session left when it stopped) that
@@ -49,13 +49,14 @@ func (l layout) homeSeedCommand() string {
 }
 
 // queueHomeSeed stages the home_seed refresh for the session's start, replacing any staged before: s's files and the
-// host's record of what the last refresh placed. With nothing to seed and no record it stages nothing.
+// host's record of what home_seed placed in the HOME that session gets. With nothing to seed and no record it stages
+// nothing.
 func queueHomeSeed(w wsDir, s homeseed.Seed) error {
 	dir := w.pending(homeSeedDir)
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	prev, err := homeseed.ReadRecord(w.path(homeSeedDone))
+	prev, err := homeseed.ReadRecord(w.record(homeSeedDone))
 	if err != nil {
 		return err
 	}
@@ -73,18 +74,14 @@ func queueHomeSeed(w wsDir, s homeseed.Seed) error {
 }
 
 // refreshHomeSeed applies the staged home_seed refresh in the guest: the copies the last refresh placed are deleted
-// and the host's replace them. The host's record of what the guest's HOME holds is written from what the guest
-// reports placing, limited to the staged paths.
+// and the host's replace them. The host's record of what the clone's HOME holds is what the guest reports placing,
+// limited to the staged paths.
 func (s *session) refreshHomeSeed(ctx context.Context) error {
 	dir := s.w.pending(homeSeedDir)
 	if !s.w.has(filepath.Join(dir, homeseed.PrevName)) {
 		return nil
 	}
 	files, err := homeseed.ReadRecord(filepath.Join(dir, homeseed.NewName))
-	if err != nil {
-		return err
-	}
-	prev, err := homeseed.ReadRecord(filepath.Join(dir, homeseed.PrevName))
 	if err != nil {
 		return err
 	}
@@ -100,16 +97,13 @@ func (s *session) refreshHomeSeed(ctx context.Context) error {
 		return fmt.Errorf("copy the home_seed files into the guest: %w", err)
 	}
 	var out strings.Builder
-	runErr := s.push.ssh(ctx, s.p.admin, s.lay().homeSeedCommand(), cmdIO{stdout: &out})
-	if err := homeseed.WriteRecord(s.w.path(homeSeedDone), homeseed.Record(files, out.String(), prev, runErr == nil)); err != nil {
-		return err
-	}
-	if runErr != nil {
-		return sys.Errorf("the home_seed refresh failed in the guest: %v", runErr)
+	if err := s.push.ssh(ctx, s.p.admin, s.lay().homeSeedCommand(), cmdIO{stdout: &out}); err != nil {
+		return sys.Errorf("the home_seed refresh failed in the guest: %v", err)
 	}
 	if miss := homeseed.Unplaced(files, out.String()); len(miss) > 0 {
 		return sys.Errorf("home_seed: could not place ~/%s in the guest's HOME; remove it there or from home_seed", strings.Join(miss, ", ~/"))
 	}
+	s.noteRefreshed(homeSeedDone, files)
 	if len(files) > 0 {
 		sys.Info("queued %d home_seed path(s) for the session's HOME", len(files))
 	}

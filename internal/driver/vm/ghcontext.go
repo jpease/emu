@@ -144,6 +144,9 @@ func (d *Driver) storedHome(slug repo.Slug, what, these string) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if err := sc.refuseAway(slug); err != nil {
+		return "", err
+	}
 	if len(sc.leftover) > 0 {
 		return "", sys.Refuse(fmt.Sprintf("the %[2]s of %[1]s is still in clone %[3]s: its session was not exported",
 			slug, what, filepath.Base(sc.leftover[0])), "emu import")
