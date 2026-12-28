@@ -141,7 +141,7 @@ func (d *Driver) verifyScratch() string {
 const linuxVerifyPurpose = "linux-verify"
 
 // verifyPlan is the boot of job's run: the newest golden (with the identity daemon, as a session's fresh clone needs),
-// the repo's VM size from policy, the free-space floor's default, emu-vm's deadline past both limits, and the policy's
+// the repo's VM size from policy, its min_free as the free-space floor, emu-vm's deadline past both limits, and the policy's
 // verify_allow hosts with the published ports their slot's verify listener is among; on the Linux VM route the
 // golden's copy of the job's image, which the command runs in (D-413).
 func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
@@ -164,14 +164,14 @@ func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
 			return sessionPlan{}, err
 		}
 	}
-	if err := d.checkFree(vmDir, sys.DefaultMinFree); err != nil {
+	if err := d.checkFree(vmDir, job.MinFree); err != nil {
 		return sessionPlan{}, err
 	}
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
 	p.hosts = driver.VerifyHosts(job)
-	p.registryOnly, p.floor = true, sys.DefaultMinFree
+	p.registryOnly, p.floor = true, job.MinFree
 	p.deadline = d.fx.clk.now().Add(verifyStartLimit + d.verifyLimitOr(job))
 	return p, nil
 }

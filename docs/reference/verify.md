@@ -88,7 +88,8 @@ verify_allow = ["cdn.example.com"]
 
 - The clone is `vm_dir/verify-PID.bundle`, named after the `emu import` or `emu verify` process. emu stops and deletes it however the run ends. `emu reap` deletes one a killed process left (see [Leftover scratch bundles](../apple.md#leftover-scratch-bundles)).
 - It takes one of the two VM slots. With both in use it is not run: `verify not run: no VM slot: both macOS VM slots are in use (...)`, naming the holders and the `emu verify` command that runs it again. It is not run either while the host's [memory pressure](linux-vm-route.md#memory-pressure) is critical. `emu import` never waits for a slot.
-- The VM gets the repo's `mem` and `cpus`, and emu-vm's 10 GiB free-space floor on `vm_dir`'s volume.
+- The VM gets the repo's `mem` and `cpus`.
+- The repo's `min_free` (10 GiB when unset) is the run's free-space floor. Below it on `vm_dir`'s or the state directory's volume, the run is not started. emu-vm stops a VM that takes `vm_dir`'s volume below it, and the run is reported as not run.
 - The command runs as `agent` in a fresh repository at `~/work/repo` in the guest, with the same script, seed, bundle, Git LFS objects and policy inputs (`siblings` at a session's guest paths, `~/work/NAME` beside the repo included). There is no `/dev/shm` to size. HOME is the golden's: nothing of a session's `home.tar` goes in, and the workspace store is neither read nor written.
 - Its only network is the tunnel's forward of the guest's `127.0.0.1:3131` to emu's registry proxy, with the same registry settings. Nothing listens at the guest's proxy port, and there is no key forwarder and no MCP gateway.
 - Before anything is sent in, a self-check over the guest admin's login confirms that the guest's pf filter is loaded, direct internet, the host's ssh and DNS and the proxy port fail, and the registry proxy answers. `emu run`'s watch of `vm-pf` and of the tunnel runs too. A run whose confinement is lost is not run.
