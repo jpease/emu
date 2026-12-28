@@ -20,10 +20,10 @@ import (
 )
 
 // dindImage is a Docker Engine of the version emu's Linux image pins (vm/host/guest/linux/image.env), and ghcrImage a
-// small public image of ghcr.io.
+// small public image of ghcr.io with an attestation manifest, whose referrers the engine asks for.
 const (
 	dindImage = "docker:29.10.1-dind"
-	ghcrImage = "ghcr.io/containerd/busybox:1.36"
+	ghcrImage = "ghcr.io/astral-sh/uv:0.9.0"
 )
 
 // lockedBuffer is a buffer the image route's requests log to while the test reads it.
@@ -97,8 +97,10 @@ func TestImageRouteServesGHCRToAnEngine(t *testing.T) {
 	if out, err := engine("pull", "-q", ghcrImage); err != nil {
 		t.Fatalf("pull through the image route: %v\n%s\nthe route's log:\n%s", err, out, log)
 	}
-	if !strings.Contains(log.String(), "GET /v2/containerd/busybox/") {
-		t.Errorf("the pull did not use the image route:\n%s", log)
+	for _, path := range []string{"manifests", "blobs", "referrers"} {
+		if !strings.Contains(log.String(), "GET /v2/astral-sh/uv/"+path+"/") {
+			t.Errorf("the pull did not ask the image route for %s:\n%s", path, log)
+		}
 	}
 	if out, err := engine("push", ghcrImage); err == nil {
 		t.Errorf("a push to ghcr.io succeeded:\n%s", out)

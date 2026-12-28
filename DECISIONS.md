@@ -7928,7 +7928,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   mirror (D-471). It reaches the proxy VM's route through the relay's socket for port 3248 (D-463), so the port stays
   unpublished on the host.
 - **Amended (#442):** a third port serves GitHub in the proxy VM (D-711).
-- **Amended (#473):** the route also serves public images of `ghcr.io`, which a client names in the `ns` query (D-746).
+- **Amended (#473):** the route also serves public images of `ghcr.io`, which a client names in the `ns` query, and
+  `/v2/NAME/referrers/DIGEST` (D-746).
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 
@@ -11301,7 +11302,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     is Docker Hub; an unknown name, or two names, is 404.
   - Kept tokens are filed by registry and repository, so one registry never gets the other's token.
   - dockerd's `registry-mirrors` covers Docker Hub alone. For `ghcr.io` the session's engine gets
-    `certs.d/ghcr.io/hosts.toml`, with the capabilities `pull` and `resolve`. dockerd 29 reads it with the containerd
+    `certs.d/ghcr.io/hosts.toml`, with the capabilities `pull`, `resolve` and `referrers`. dockerd 29 reads it with the containerd
     image store, its default for a new data directory. BuildKit in the engine reads it too.
   - A rootless engine looks for `certs.d` below its `XDG_CONFIG_HOME`. That directory is now `/etc/emu-docker/config`,
     root's, so nothing of the agent's chooses where the engine pulls from.
@@ -11312,6 +11313,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - A listener for each registry: another port through the proxy VM and the session's tunnel for each one.
   - A path prefix for each registry (`override_path`): the `ns` query comes with every request already.
+- **Amended (#473):** `hosts.toml` names the route as the registry's `server`, so an engine asks no other host. The
+  route also answers `GET /v2/NAME/referrers/DIGEST`, which an engine asks for each attestation manifest. A 404 of the
+  registry becomes an empty index.
 
 ### A repo declares services, which emu starts in the session's own Docker engine (#473; D-046 amended) {#D-747}
 

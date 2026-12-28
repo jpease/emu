@@ -443,7 +443,8 @@ session or verify run with Docker on `dev` uses it as its engine's registry mirr
 
 - Two registries: Docker Hub and `ghcr.io`. A client names the registry in the `ns` query, as containerd does for a
   mirror. Without one it is Docker Hub, and any other name is 404. The session's engine is set up for both.
-- GET and HEAD only, for `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and `/v2/NAME/blobs/DIGEST`.
+- GET and HEAD only, for `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST`, `/v2/NAME/blobs/DIGEST` and
+  `/v2/NAME/referrers/DIGEST`.
   NAME, TAG and DIGEST (`sha256` or `sha512`) follow the distribution specification's grammar. Any other method is 405
   and any other path 404, so push, the catalog, tag lists and logins fail.
 - Public images only, anonymously. The proxy itself gets a pull-only token per repository, from `auth.docker.io` or
@@ -453,6 +454,8 @@ session or verify run with Docker on `dev` uses it as its engine's registry mirr
   digest, and stored only once their bytes match it. A tag passes through uncached: a GET is served only when its bytes
   match the digest the registry names, and a HEAD is the registry's HEAD. A HEAD of an uncached blob is the registry's
   HEAD too, so it downloads nothing.
+- Referrers are the signatures and attestations a registry lists for an image. The list passes through uncached. Where
+  the registry answers 404, as `ghcr.io` does for every image, the route answers with an empty list.
 - A manifest is at most 4 MiB and a blob at most 2 GiB. An answer over its bound, a manifest that is not an OCI or
   Docker schema 2 index or manifest, or content that does not match its digest is 502 and never cached.
 - Downloads share the 8 slots above. Each request is logged as for the other routes.

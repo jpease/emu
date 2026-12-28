@@ -25,12 +25,12 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// dockerITImage and dockerITGHCR are small public images of the two registries the image route serves, dockerITRyuk the
-// Testcontainers reaper, and dockerITOther an image of another registry, which the route does not serve.
+// dockerITImage and dockerITGHCR are small public images of the two registries the image route serves (the second has an
+// attestation manifest, whose referrers the engine asks for), dockerITRyuk the Testcontainers reaper, and dockerITOther an image of another registry, which the route does not serve.
 const (
 	dockerITImage = "busybox:1.37"
 	dockerITRyuk  = "testcontainers/ryuk:0.14.0"
-	dockerITGHCR  = "ghcr.io/containerd/busybox:1.36"
+	dockerITGHCR  = "ghcr.io/astral-sh/uv:0.9.0"
 	dockerITOther = "quay.io/prometheus/busybox:latest"
 )
 
@@ -195,7 +195,7 @@ func TestLinuxVMDocker(t *testing.T) {
 	} else {
 		t.Logf("the proxy VM's image route:\n%s", log)
 	}
-	if log := x.imageRouteLog("/v2/containerd/busybox/"); log == "" {
+	if log := x.imageRouteLog("/v2/astral-sh/uv/"); log == "" {
 		t.Errorf("the proxy VM's image route logged no pull of %s", dockerITGHCR)
 	}
 	if log := x.imageRouteLog("/v2/prometheus/busybox/"); log != "" {
