@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -506,6 +507,24 @@ func TestToolBashBuildsPatchedSource(t *testing.T) {
 	}
 	if got, err := exec.Command(filepath.Join(dest, "bin", "bash")).Output(); err != nil || string(got) != "fake bash 1.0.1\n" {
 		t.Errorf("the installed bash printed %q, %v; want the patched version", got, err)
+	}
+}
+
+// The policy load and provision.sh's safe give the same answer for an archive's bin path, so a path the guest would
+// refuse is named before provisioning starts (#499).
+func TestArchiveBinPathsMatchTheGuest(t *testing.T) {
+	script := "set -euo pipefail\n" + guestFuncs(t, provisionScript, "fail", "safe") + "\nsafe \"$1\"\n"
+	for bin, want := range map[string]bool{
+		"bin/jq": true, "node-v1.2.3-darwin-arm64/bin/npm": true, "@x/y+z/tool_1": true, ".hidden/tool": true,
+		"Some Tool.app/Contents/MacOS/sometool": false, "Tool(x)/tool": false, "a..b/tool": false, "-x/tool": false,
+		"d\u00e9/tool": false, "it's/tool": false, "/abs/tool": false, "../tool": false,
+	} {
+		_, err := policy.ParsePolicy("p.toml", "[[vm_tools]]\nname = \"x\"\nversion = \"1.0.0\"\nurl = \"https://x/a.tar.gz\"\n"+
+			"sha256 = \""+strings.Repeat("a", 64)+"\"\nbin = ["+strconv.Quote(bin)+"]\n")
+		out, gerr := exec.Command("/bin/bash", "-c", script, "provision.sh", bin).CombinedOutput()
+		if (err == nil) != want || (gerr == nil) != want {
+			t.Errorf("%q: the policy says %v, safe says %v %s; want accepted = %v", bin, err, gerr, out, want)
+		}
 	}
 }
 

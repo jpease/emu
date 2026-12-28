@@ -164,7 +164,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `vm_tools.kind` | string | `archive` | global | How the tool is fetched: `archive`, `npm`, `pip` or `go`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.url` | string | none (archive: required) | global | An archive's https download URL; only for an archive. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.sha256` | string | none (archive: required) | global | An archive's digest, 64 lower-case hex digits; only for an archive. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.bin` | list of strings | none (required) | global | The commands the tool puts on the agent's PATH: paths inside an archive, command names for `npm` or `pip`, the one command for `go`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.bin` | list of strings | none (required) | global | The commands the tool puts on the agent's PATH: paths inside an archive, command names for `npm` or `pip`, the one command for `go`. Letters, digits and `@ . _ + - /` only; no `..` and no leading `-` or `/`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.check` | list of strings | `["--version"]`; none for `go` | global | The version probe's arguments; its output must contain the version. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.install_scripts` | bool | `false` | global | `npm` or `pip` only: lets the package's own install or build script run at provisioning; no dependency's script runs. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 
