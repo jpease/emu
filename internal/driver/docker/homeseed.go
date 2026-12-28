@@ -46,7 +46,7 @@ func refreshHomeSeed(c *config.Config, ctx context.Context, slug repo.Slug, s ho
 	if err := s.Stage(dir, prev); err != nil {
 		return err
 	}
-	h := newHelper(ctx, homeSeedArgs(c.Image, dir, slug))
+	h := newHelper(ctx, c, homeSeedArgs(c.Image, dir, slug))
 	out, runErr := h.Output(homeSeedLimit)
 	if err := homeseed.WriteRecord(file, homeseed.Record(s.Files(), string(out), prev, runErr == nil)); err != nil {
 		return err

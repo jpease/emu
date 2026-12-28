@@ -26,6 +26,9 @@ A commit you make yourself gives the note. That includes the commit after `emu l
 
 `--branch NAME` applies only to the first run or to `--fresh`. On an existing workspace emu ignores it and says so.
 
+While a session runs, `emu diff` in another terminal shows what it has changed so far
+([A running session](../reference/review.md#a-running-session)).
+
 A typical loop: `emu run`, a yes to `Review and land now?` at its end, then `emu sync` (or `emu run --fresh`) before the
 next run. After a no, `emu land --import` does the same later. `emu import`, `emu review` and `emu land --branch NAME`
 are its separate steps.

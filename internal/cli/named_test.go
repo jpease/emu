@@ -10,7 +10,7 @@ import (
 
 // Every command that acts on one workspace takes --workspace, and none takes it with --task.
 func TestCommandsTakeAWorkspace(t *testing.T) {
-	for _, line := range []string{"run", "import", "review", "land --import", "land --branch x", "sync", "verify --branch x", "outbox", "rm", "clean",
+	for _, line := range []string{"run", "import", "review", "diff", "land --import", "land --branch x", "sync", "verify --branch x", "outbox", "rm", "clean",
 		"mcp log", "mcp queue", "mcp show 1", "mcp file", "mcp drop 1"} {
 		args := append(strings.Fields(line), "--workspace", "two")
 		if _, err := ParseCommand(args); err != nil {

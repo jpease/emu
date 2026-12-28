@@ -94,7 +94,7 @@ func volumeIdentityError(slug repopkg.Slug, labels map[string]string, current st
 func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, error) {
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", ws+":/work:ro", c.Image, "bash", "-c", wsscript.SeededProbe)
-	return seededFromStatus(sys.StatusOf(newHelper(ctx, dargs).Run()))
+	return seededFromStatus(sys.StatusOf(newHelper(ctx, c, dargs).Run()))
 }
 
 // seedVolume clones s.Root's commits into ws; with create it makes the volume first. A volume this call made is
@@ -144,5 +144,5 @@ func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedS
 		"-e", "GIT_NAME="+name, "-e", "GIT_EMAIL="+email, "-e", "BRANCH="+src.Branch(), "-e", "BASE="+src.Base())
 	dargs = append(dargs, lfsTarArgs(lfs)...)
 	dargs = append(dargs, c.Image, "bash", "-c", wsscript.SeedScript)
-	return runHelper(ctx, "seeding", dargs)
+	return runHelper(ctx, c, "seeding", dargs)
 }

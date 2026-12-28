@@ -144,10 +144,10 @@ func (sc slugClones) refuseAway(slug repo.Slug) error {
 func (sc slugClones) unexported() bool { return len(sc.leftover) > 0 || sc.away != "" }
 
 // refuseHome refuses the deletion of the stored HOME while an unexported clone holds a newer one, and unimported work:
-// the next import or run of the workspace, named name, recovers both into the store.
-func (sc slugClones) refuseHome(slug repo.Slug, name repo.WorkspaceName) error {
+// importing the workspace (the command imp) or its next session recovers both into the store.
+func (sc slugClones) refuseHome(slug repo.Slug, imp string) error {
 	if len(sc.leftover) > 0 {
-		return sys.Refuse(slug.String()+" has a stopped clone not yet recovered into the store ("+strings.Join(sc.leftover, ", ")+")", "emu import"+name.Flag())
+		return sys.Refuse(slug.String()+" has a stopped clone not yet recovered into the store ("+strings.Join(sc.leftover, ", ")+")", imp)
 	}
 	return sc.refuseAway(slug)
 }
@@ -198,7 +198,7 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 // blocked boot's error that names --min-free; a session cancelled by lost egress keeps its error.
 func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) error {
 	if d.plat.linux {
-		if err := checkVsockClone(clone); err != nil {
+		if err := checkVsockClone(clone, d.importCommand(p.slug)); err != nil {
 			return err
 		}
 	}
@@ -232,10 +232,30 @@ func interrupted(err error) bool {
 	return errors.As(err, &exit) && exit.Code == 130
 }
 
-// discardAdvice is what a failed recovery of a leftover clone tells the user besides retrying: the one way short of
-// deleting the whole workspace to get rid of a clone that keeps failing.
-func discardAdvice(name repo.WorkspaceName) string {
-	return "emu run --fresh --force" + name.Flag() + " discards the clone and its unexported work\n  home.tar and the logins stay"
+// discardAdvice is what a failed recovery of a leftover clone tells the user besides retrying: how to get rid of a
+// clone that keeps failing. emu run takes no task, so a task's workspace goes as a whole.
+func (d *Driver) discardAdvice(slug repo.Slug) string {
+	if _, ok := workspace.TaskOf(d.c, slug); ok {
+		return "emu rm --force " + slug.String() + " deletes the task's workspace, its HOME and the clone's unexported work"
+	}
+	return "emu run --fresh --force" + workspace.NameOf(d.c, slug).Flag() + " discards the clone and its unexported work\n  home.tar and the logins stay"
+}
+
+// importCommand is the emu import of slug's workspace, which recovers its leftover clone.
+func (d *Driver) importCommand(slug repo.Slug) string {
+	if t, ok := workspace.TaskOf(d.c, slug); ok {
+		return "emu import --task " + t.Name.String()
+	}
+	return "emu import" + workspace.NameOf(d.c, slug).Flag()
+}
+
+// dropCommand gets slug's workspace out of the way of a new clone. emu run takes no task, so a task's workspace is
+// removed.
+func (d *Driver) dropCommand(slug repo.Slug) string {
+	if _, ok := workspace.TaskOf(d.c, slug); ok {
+		return "emu rm " + slug.String()
+	}
+	return "emu run --fresh" + workspace.NameOf(d.c, slug).Flag()
 }
 
 // blockedError marks a boot that could not start for a reason outside the clone: a busy slot, the host's VM limit, a
@@ -254,17 +274,17 @@ func blocked(err error) error {
 }
 
 // leftoverFailure is the refusal for a leftover clone whose recovery failed with err. what says what failed ("its
-// export failed"), name the workspace it is of, note what that means now, try the command that follows up once the cause is out of the way ("" when
-// note says it); the discard advice follows only when the clone itself is the likely cause, not when the boot was
-// blocked (see blockedError).
-func leftoverFailure(clone string, name repo.WorkspaceName, what string, err error, note, try string) error {
+// export failed"), slug the workspace it is of, note what that means now, try the command that follows up once the
+// cause is out of the way ("" when note says it). The discard advice follows only when the clone itself is the likely
+// cause, not when the boot was blocked (see blockedError).
+func (d *Driver) leftoverFailure(clone string, slug repo.Slug, what string, err error, note, try string) error {
 	if try != "" {
 		try = "\n" + sys.TryLine(try)
 	}
 	if errors.As(err, &blockedError{}) {
 		return sys.Errorf("%s was left unexported by an earlier session and cannot boot right now\n  %v\n  %s%s", clone, err, note, try)
 	}
-	return sys.Errorf("%s was left unexported by an earlier session: %s\n  %v\n  %s\n  %s%s", clone, what, err, note, discardAdvice(name), try)
+	return sys.Errorf("%s was left unexported by an earlier session: %s\n  %v\n  %s\n  %s%s", clone, what, err, note, d.discardAdvice(slug), try)
 }
 
 // recoverLeftovers exports, oldest first, the clones of p's workspace an earlier session left unexported, before emu
@@ -298,8 +318,7 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
-			name := workspace.NameOf(d.c, p.slug)
-			return leftoverFailure(clone, name, "its export failed", err, "nothing ran; bring its work back, then run again", "emu import"+name.Flag())
+			return d.leftoverFailure(clone, p.slug, "its export failed", err, "nothing ran; bring its work back, then run again", d.importCommand(p.slug))
 		}
 	}
 	return nil

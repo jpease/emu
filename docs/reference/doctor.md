@@ -6,7 +6,7 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
 
 | Host | Checks |
 |---|---|
-| Linux (container route) | The `docker` CLI, the daemon, `docker buildx`, `docker compose` (starts the proxy) and the image built from this binary's assets (`emu build refresh`). The fix names Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin` packages. |
+| Linux (container route) | The `docker` CLI, the daemon, `docker buildx`, `docker compose` (starts the proxy), the image built from this binary's assets (`emu build refresh`), and the [container runtime](resource-limits.md#container-runtime) sessions use. The fix names Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin` packages. |
 | macOS (Linux VM route, no Docker) | `emu-vm`, the Linux golden (`emu vm golden linux`) and the proxy VM's helper images (`emu-goproxy`, `emu-keyproxy`, `emu-mcpgw`), all required. The proxy VM's state is reported only. `VM memory cap` gives [`vm_mem`](linux-vm-route.md#slots-and-the-memory-cap) and how many sessions fit under it; it is missing, but not required, when none does. |
 
 - A helper image is missing when `image.pin` pins none for this binary's sources and `emu build` has not built one. The

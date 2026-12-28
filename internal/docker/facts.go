@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,6 +122,25 @@ func askEngine(ctx context.Context) (engineInfo, error) {
 		f.engine = e
 	}
 	return e, nil
+}
+
+// EngineRuntimes are the names of the container runtimes the daemon has: `docker info`'s Runtimes, in order.
+func EngineRuntimes(ctx context.Context) ([]string, error) {
+	out, err := ask(ctx, "info", "--format", "{{json .Runtimes}}")
+	if err != nil {
+		return nil, err
+	}
+	var rts map[string]json.RawMessage
+	if err := json.Unmarshal(out, &rts); err != nil {
+		return nil, fmt.Errorf("docker info: %w", err)
+	}
+	return slices.Sorted(maps.Keys(rts)), nil
+}
+
+// EngineDefaultRuntime is the runtime of a container that names none.
+func EngineDefaultRuntime(ctx context.Context) (string, error) {
+	out, err := ask(ctx, "info", "--format", "{{.DefaultRuntime}}")
+	return strings.TrimSpace(string(out)), err
 }
 
 // ImageInfo is what the session start reads of a local image.

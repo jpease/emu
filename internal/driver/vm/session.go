@@ -633,6 +633,9 @@ func (s *session) start(ctx context.Context) error {
 	if err := s.w.started(filepath.Base(s.clone), s.refreshed); err != nil {
 		return fmt.Errorf("record the started clone: %w", err)
 	}
+	if err := writeReach(s.clone, reach{Host: s.g.host, Socket: s.sock}); err != nil {
+		sys.Warn("emu diff cannot read this session: %v", err)
+	}
 	return nil
 }
 
@@ -657,6 +660,7 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	var id sessionID
 	if leftover != "" {
 		s.clone = leftover
+		dropReach(leftover) // a killed session's
 	} else {
 		if id, err = s.freshClone(ctx); err != nil {
 			return err
@@ -1364,7 +1368,7 @@ func (s *session) seeded(ctx context.Context) (bool, error) {
 func (s *session) seed(ctx context.Context) error {
 	w := s.w
 	if !w.has(w.pending(seedBundle)) {
-		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), "emu run --fresh"+workspace.NameOf(s.d.c, s.p.slug).Flag())
+		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), s.d.dropCommand(s.p.slug))
 	}
 	info, err := w.readSeed()
 	if err != nil {
@@ -1584,6 +1588,7 @@ func (s *session) endTool(t proc) {
 // finish closes the tunnel, stops the key forwarder and exports, unless the floor was breached or the VM is gone; it
 // reports whether the export is in the store.
 func (s *session) finish(ctx context.Context) bool {
+	dropReach(s.clone)
 	s.closeTunnel()
 	s.stopProxyWatch()
 	s.stopKeys()
@@ -1648,7 +1653,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 	switch {
 	case s.clone == "":
 	case keep:
-		sys.Info("kept %s: emu import or the next emu run exports its workspace", s.clone)
+		sys.Info("kept %s: %s or the workspace's next session exports it", s.clone, s.d.importCommand(s.p.slug))
 	default:
 		if err := s.d.fx.removeAll(s.clone); err != nil {
 			sys.Warn("cannot delete %s: %v", s.clone, err)
@@ -1801,7 +1806,7 @@ type exporter struct {
 
 // importTry is the line naming the command that recovers the session's clone.
 func (e *exporter) importTry() string {
-	return sys.TryLine("emu import" + workspace.NameOf(e.s.d.c, e.s.p.slug).Flag())
+	return sys.TryLine(e.s.d.importCommand(e.s.p.slug))
 }
 
 func (e *exporter) over() error {

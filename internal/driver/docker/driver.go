@@ -74,9 +74,12 @@ const (
 	spanTranscripts     sys.SpanName = "transcripts" // a step of session.end
 )
 
-// Doctor refuses a session when the image, proxy or Docker's free space (startRoom) is not ready. ctx is the trace
+// Doctor refuses a session when the policy's container runtime, the image, proxy or Docker's free space (startRoom) is not ready. ctx is the trace
 // parent of its steps.
 func (d Driver) Doctor(ctx context.Context, _ repo.Path, minFree sys.Size) error {
+	if err := checkRuntime(ctx, d.Config); err != nil {
+		return err
+	}
 	sctx, span := sys.StartSpan(ctx, spanImageEnsure)
 	err := ensureImage(sctx, d.Config)
 	span.End(err)
@@ -153,16 +156,20 @@ func StopSessions(slug repo.Slug) ([]string, error) {
 }
 
 // InspectCommand is a shell for reading slug's workspace and HOME volumes: read-only mounts, no network, the
-// hardening of every emu container, and nothing of the workspace run (bash without startup files, in /).
-func InspectCommand(image string, slug repo.Slug) string {
-	args := append([]string{"docker", "run", "--rm", "-it", "--network", "none"}, HardenArgs()...)
-	args = append(args, "-v", workspaceVolume(slug)+":/inspect/work:ro", "-v", homeVolume(slug)+":/inspect/home:ro",
-		"-w", "/", "--entrypoint", "bash", image, "--norc", "--noprofile")
-	quoted := make([]string, len(args))
-	for i, a := range args {
-		quoted[i] = sys.ShellQuote(a)
+// hardening and runtime of every helper, and nothing of the workspace run (bash without startup files, in /).
+func InspectCommand(c *config.Config, slug repo.Slug) (string, error) {
+	rt, err := containerRuntime(c)
+	if err != nil {
+		return "", err
 	}
-	return strings.Join(quoted, " ")
+	args := append([]string{"run", "--rm", "-it", "--network", "none"}, HardenArgs()...)
+	args = append(args, "-v", workspaceVolume(slug)+":/inspect/work:ro", "-v", homeVolume(slug)+":/inspect/home:ro",
+		"-w", "/", "--entrypoint", "bash", c.Image, "--norc", "--noprofile")
+	quoted := []string{"docker"}
+	for _, a := range inRuntime(rt, args) {
+		quoted = append(quoted, sys.ShellQuote(a))
+	}
+	return strings.Join(quoted, " "), nil
 }
 
 // Seed seeds the workspace volume, creates HOME, copies the include paths and refreshes the context paths and the
@@ -331,7 +338,7 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 		defer func() { stop(driver.ToolExited(ctx)) }()
 	}
 	if err := sys.InSpan(ctx, spanNetCheck, func(ctx context.Context) error {
-		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, o.HasRegistry(), p.class, o.AllowedHosts())
+		return checkSessionNetwork(ctx, h.runtime, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, o.HasRegistry(), p.class, o.AllowedHosts())
 	}); err != nil {
 		return 0, true, err
 	}
@@ -411,7 +418,11 @@ func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, 
 	if err != nil {
 		return containerHost{}, err
 	}
-	h := containerHost{env: env, term: config.EnvOr("TERM", "xterm-256color"), tty: sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout), pid: os.Getpid()}
+	rt, err := containerRuntime(d.Config)
+	if err != nil {
+		return containerHost{}, err
+	}
+	h := containerHost{env: env, runtime: rt, term: config.EnvOr("TERM", "xterm-256color"), tty: sys.IsTTY(os.Stdin) && sys.IsTTY(os.Stdout), pid: os.Getpid()}
 	h.ghContext, h.login, h.loginKey = s.GitHubContext, s.Login, s.LoginKey
 	if h.ghContext != "" { // emu run has written everything it puts there
 		if err := shareTree(h.ghContext); err != nil {
@@ -539,7 +550,7 @@ func (d Driver) Status(ctx context.Context, jobs []driver.StatusJob) ([]workspac
 		}
 		probes, at = append(probes, ProbeJob{volume: v, Patterns: j.Patterns, Haves: j.Haves}), append(at, i)
 	}
-	for k, r := range runProbes(ctx, d.Config.Image, probes) {
+	for k, r := range runProbes(ctx, d.Config, probes) {
 		runs[at[k]] = r
 	}
 	return runs, nil

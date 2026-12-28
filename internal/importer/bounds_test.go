@@ -194,11 +194,11 @@ func TestStreamDiffSanitizesAcrossChunks(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
 	in := strings.Repeat("é", 70000) + "\x1b[31m\u202e" // chunks of 64 KiB cut a two-byte rune
-	if err := sanitizeStream(&b, sys.Fence{}, strings.NewReader(in)); err != nil {
+	if err := SanitizeStream(&b, sys.Fence{}, strings.NewReader(in)); err != nil {
 		t.Fatal(err)
 	}
 	if want := strings.Repeat("é", 70000) + "[31m<U+202E>"; b.String() != want {
-		t.Errorf("sanitizeStream differs from Sanitize (len %d vs %d)", b.Len(), len(want))
+		t.Errorf("SanitizeStream differs from Sanitize (len %d vs %d)", b.Len(), len(want))
 	}
 }
 

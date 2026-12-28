@@ -77,6 +77,12 @@ host.
 config, or a secret finding, blocks the import unless you pass `--accept-risky`.
 [What import blocks and lists](reference/import-controls.md#getting-work-out).
 
+`emu diff` shows a running session's work before any import. git runs inside the session's container or VM, as the
+session's user, because the clone's git configuration is the agent's. The host runs nothing from the clone, writes no
+ref or file, and escapes control characters in what comes back. A hostile session can forge that text, so it proves
+nothing about what an import will hold.
+[What it shows](reference/review.md#a-running-session).
+
 ### Risky-path acceptance
 
 A repo's `accept_risky_paths` key, in your host policy file, names paths whose changes an import lets through.
@@ -276,6 +282,12 @@ if the owner turns one on.
 On a Linux host the container route's sessions share the host's kernel with everything else on it: other containers,
 Squid, the host's own processes. A kernel escape from a session (no added capabilities, default seccomp, uid 1000) would
 reach all of it.
+
+By default these containers run in Docker's default runtime, `runc`. With the global policy key `container_runtime` the
+sessions, verify runs and helpers run in a runtime you installed, such as gVisor's `runsc`. An escape then has to get
+through that runtime's own kernel first. Squid, the registry proxy, the key forwarder and the MCP gateway stay in
+Docker's default. emu's tests do not cover a sandboxed runtime
+([Container runtime](reference/resource-limits.md#container-runtime)).
 
 The session network's bridge has no address in the host's root namespace (`gateway_mode_ipv4=isolated`). That keeps
 sessions off services listening there, but does not stop a kernel escape. That is why a Linux host's route refuses

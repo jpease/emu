@@ -50,7 +50,7 @@ func ReadOutbox(ctx context.Context, c *config.Config, slug repo.Slug) ([]byte, 
 	if !exists {
 		return nil, 0, sys.Errorf("no container HOME %s: no container session has run for this workspace", home)
 	}
-	h := newHelper(ctx, outboxArgs(home, c.Image))
+	h := newHelper(ctx, c, outboxArgs(home, c.Image))
 	var stderr bytes.Buffer
 	h.Cmd.Stderr = &stderr
 	out, err := h.Output(outboxLimit)
@@ -85,7 +85,7 @@ func ReadHandoff(ctx context.Context, c *config.Config, slug repo.Slug) ([]byte,
 	if !exists {
 		return nil, sys.Errorf("no container HOME %s: no container session has run for this workspace", home)
 	}
-	h := newHelper(ctx, handoffArgs(home, c.Image))
+	h := newHelper(ctx, c, handoffArgs(home, c.Image))
 	var stderr bytes.Buffer
 	h.Cmd.Stderr = &stderr
 	out, err := h.Output(handoffLimit)
@@ -115,7 +115,7 @@ func HomeHolds(ctx context.Context, c *config.Config, slug repo.Slug, rel string
 	if err != nil || !exists {
 		return false, err
 	}
-	h := newHelper(ctx, homeHoldsArgs(home, c.Image, rel))
+	h := newHelper(ctx, c, homeHoldsArgs(home, c.Image, rel))
 	out, err := h.Output(1 << 10)
 	if err != nil {
 		return false, h.Fail("looking for ~/" + rel + " in " + home)
