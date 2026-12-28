@@ -11,8 +11,9 @@ package wsscript
 // parent, and a worktree whose directory is gone counts no uncommitted work, as export can take none from it. A line
 // "nested <count>" follows when the work trees hold git repositories of their own, which export does not take (see
 // emu_tree); only the count is printed, as a path with a newline could forge a line. The rest are the commits on the
-// workspace's branches, tags, stash entries, HEAD (none when HEAD is unborn) and the linked worktrees' HEADs that none
-// of the haves it holds reach; export bundles the stash entries and the tags no branch holds, so an import clears them.
+// workspace's branches, the agent's tags (emu_own_tags), stash entries, HEAD (none when HEAD is unborn) and the linked
+// worktrees' HEADs that none of the haves it holds reach; export bundles the stash entries and the agent's tags no
+// branch holds, so an import clears them.
 // It exits 3 when the workspace holds no finished clone.
 const StatusScript = `
 set -e
@@ -25,7 +26,7 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
        GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=core.excludesFile GIT_CONFIG_VALUE_2="$tmp/excludes" \
        GIT_OPTIONAL_LOCKS=0
-` + worktreeFuncs + `
+` + worktreeFuncs + ownTagsFunc + `
 emu_worktrees "$root" "${root%/*}" > "$tmp/worktrees"
 heads=()
 while IFS=$'\t' read -r id wt; do
@@ -35,7 +36,8 @@ git cat-file --batch-check='%(objecttype) %(objectname)' | awk '$1=="commit"||$1
 git reflog show --format=%H refs/stash > "$tmp/stashes" 2>/dev/null || :
 at=HEAD
 git rev-parse -q --verify HEAD >/dev/null || at=
-git rev-list --branches --tags $at "${heads[@]}" $(cat "$tmp/stashes") --stdin < "$tmp/known" > "$tmp/new"
+emu_own_tags "$root/.git" >> "$tmp/known"
+git rev-list --branches $at "${heads[@]}" $(cat "$tmp/stashes") --stdin < "$tmp/known" > "$tmp/new"
 mkdir "$tmp/objects"
 export GIT_OBJECT_DIRECTORY="$tmp/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$root/.git/objects"
 { cat "$tmp/excludes"; emu_nested "$root" "$tmp/worktrees"; } > "$tmp/main.excludes"

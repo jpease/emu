@@ -6,21 +6,23 @@ package wsscript
 // only in a fully seeded workspace. An interrupted run leaves at most /work/.seed, which the next run discards.
 // With $BASE (the policy's base key) the bundle also holds refs/heads/$BASE, written as refs/remotes/origin/$BASE
 // once the remote is gone. A detached seed stays detached: clone checks out the base as a local branch when it
-// points at the bundle's HEAD, so that branch is dropped again. With $LFS_TAR the host's Git LFS objects of the
+// points at the bundle's HEAD, so that branch is dropped again. The clone takes every tag of the bundle, and
+// .git/emu-host-tags records them (hosttags.go). With $LFS_TAR the host's Git LFS objects of the
 // seeded trees go into the clone (LFSApply) and git lfs checkout gives the files their content.
 const SeedScript = `
 set -e
 rm -rf /work/.seed /work/repo
 git clone -q ${BRANCH:+-b "$BRANCH"} /in/seed.bundle /work/.seed
 cd /work/.seed
-if [ -n "$BASE" ] && [ -z "$BRANCH" ] && guessed=$(git symbolic-ref -q --short HEAD); then
+if [ -n "$BASE" ] && [ -z "$BRANCH" ] && guessed=$(git symbolic-ref -q HEAD); then
   git checkout -q --detach
-  git branch -q -D "$guessed"
+  git branch -q -D "${guessed#refs/heads/}"
 fi
 git remote remove origin
 if [ -n "$BASE" ]; then
   git fetch -q --no-tags --no-write-fetch-head /in/seed.bundle "+refs/heads/$BASE:refs/remotes/origin/$BASE"
 fi
+` + hostTagsList + ` > .git/emu-host-tags
 git config user.name "$GIT_NAME"; git config user.email "$GIT_EMAIL"
 git config commit.gpgsign false
 ` + LFSApply + `

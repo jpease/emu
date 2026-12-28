@@ -27,7 +27,7 @@ verify = "just check-repo"
 - Those volumes have no size limit, and emu does not check Docker's free space for the run: `min_free` applies to sessions only. The time limit is what ends a run that keeps writing.
 - emu starts the proxy first. When it can't (or refuses to restart it while sessions are live), there is no run and the report says why.
 - No host path is mounted except, read-only:
-  - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history, made once per import;
+  - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history with its tags, made once per import;
   - `/in`: a temporary directory with the include tar and the host's Git LFS objects of the commit's tree, copied and checked as a seed copies them ([Git LFS in a session](workspaces.md#git-lfs-in-a-session)) and installed before the checkout;
   - each sibling's staged copy.
 
@@ -87,7 +87,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - Once per import (or `emu verify`), if a run is needed, the host packs the history of its HEAD and of the policy `base` branch into a temporary directory (hooks off).
 - For each run, the host runs `git bundle create - refs/agent/<slug>/<branch> ^<HEAD> ^<base>` (hooks and `fsmonitor` off) into the container's stdin: a thin bundle of the branch's own commits.
 - The container makes a fresh repository at `/work/repo` with `/seed/objects` as an alternate object store, fetches the bundle, checks out exactly the imported commit under the branch's name and runs the command there with `bash -c`.
-- `git log` works through the seed's history. There is no remote. The command can read the history of the host's HEAD and base branch and its own branch's commits, and no other imported branch.
+- `git log` works through the seed's history, and `git describe` finds the host's tags on it. There is no remote. A new tag on the host does not make a kept result run again. The command can read the history of the host's HEAD and base branch and its own branch's commits, and no other imported branch.
 - Nothing from the repo runs on the host.
 
 **What it reports.** The import summary, `emu review` and `emu review --json` show the exit status, the duration, whether it timed out, and the last 8 KiB of output (text reports show its last 20 lines), sanitized.

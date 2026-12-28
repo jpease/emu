@@ -20,11 +20,11 @@ const (
 // It verifies the repo of the working directory: it fetches that repo's HEAD into a new repository beside it
 // (.emu-verify-repo in the repo's parent, the work volume, not /tmp, and at the repo's depth, so relative sibling
 // paths resolve as they do from the repo), checks it out under the current branch's name, adds the policy base as
-// refs/remotes/origin/<base> and copies the include paths from the working copy over it, as VerifyScript does at
-// import. When the repo has the Git LFS filter, the clone reads LFS objects from the repo's own store (lfs.storage,
-// D-185), as emu import's run gets the host's. It runs the command there with bash -c, stdin closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1,
-// under the session's own caps, and removes both directories when it ends. A symlink lock (.emu-verify.lock, naming
-// the holder's pid) allows one run at a time. The command runs in a process group of its own (job control), so that at
+// refs/remotes/origin/<base> and the host's tags (hosttags.go), and copies the include paths from the working copy over
+// it, as VerifyScript does at import. When the repo has the Git LFS filter, the clone reads LFS objects from the repo's
+// own store (lfs.storage, D-185), as emu import's run gets the host's. It runs the command there with bash -c, stdin
+// closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1, under the session's own caps, and removes both directories
+// when it ends. A symlink lock (.emu-verify.lock, naming the holder's pid) allows one run at a time. The command runs in a process group of its own (job control), so that at
 // the time limit beside the script (VerifyTimeoutFile, D-191) the script stops all of it, with SIGTERM and SIGKILL ten
 // seconds later, as emu import's run is stopped at that limit. A watcher in a group of its own sleeps the limit, then
 // creates .emu-verify.stopped beside the lock just before the SIGTERM; that marker, not the time taken, is what reports
@@ -81,6 +81,14 @@ if [ -f "$dir/verify-base" ]; then
     git fetch -q --no-tags "$top" "+refs/remotes/origin/$base:refs/remotes/origin/$base" || nostart "cannot fetch origin/$base from $top"
   else
     say "note: $top has no origin/$base, which emu import's run has from the host"
+  fi
+fi
+sent=$(cd "$top" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/emu-host-tags || nostart "cannot find the git directory of $top"
+if [ -s "$sent" ]; then
+  git -C "$top" for-each-ref --format='%(objectname) %(refname)' refs/tags |
+    awk 'NR == FNR { sent[$0]; next } $0 in sent { print "+" $2 ":" $2 }' "$sent" - >.git/emu-tags || nostart "cannot list the tags of $top"
+  if [ -s .git/emu-tags ]; then
+    git fetch -q --no-tags --stdin "$top" <.git/emu-tags || say "warning: some of the host's tags are missing from the clone"
   fi
 fi
 if command -v git-lfs >/dev/null 2>&1 && git -C "$top" config --get filter.lfs.process >/dev/null 2>&1; then

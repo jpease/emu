@@ -165,18 +165,23 @@ func TestRunVerifyThinBundleSeesOnlyHeadAndBase(t *testing.T) {
 	commitBlob(t, host, "base", 1<<10)
 	gitIn(t, host, "checkout", "-q", "-b", "other")
 	commitBlob(t, host, "other", 1<<10)
+	gitIn(t, host, "tag", "other-1")
 	otherSHA := gitIn(t, host, "rev-parse", "HEAD")
 	gitIn(t, host, "update-ref", "refs/agent/s/other", "HEAD")
 	gitIn(t, host, "checkout", "-q", "main")
+	gitIn(t, host, "tag", "-a", "-m", "first", "v1")
 	commitBlob(t, host, "head", 1<<10)
+	gitIn(t, host, "tag", "feat") // the branch's own name
 	gitIn(t, host, "checkout", "-q", "-b", "feat")
 	commitBlob(t, host, "work", 1<<10)
 	gitIn(t, host, "update-ref", "refs/agent/s/feat", "HEAD")
 	gitIn(t, host, "checkout", "-q", "main")
 	job := localVerifyJob(t, `test -f work && test -f head && test -f base && git rev-parse --verify -q origin/main^{commit}`+
-		` && ! git cat-file -e `+otherSHA+` && test "$(git rev-list --count --all)" = 3`)
+		` && ! git cat-file -e `+otherSHA+` && test "$(git rev-list --count --all)" = 3`+
+		` && test "$(git tag | tr "\n" " ")" = "feat v1 " && test "$(git symbolic-ref HEAD)" = refs/heads/feat && git describe`)
 	job.Repo, job.Commit, job.Base = host, gitIn(t, host, "rev-parse", "refs/agent/s/feat"), "main"
-	if r := localVerify(t, job); !r.Executed() || r.Exit != 0 {
-		t.Errorf("result = %+v", r)
+	want := gitIn(t, host, "describe", "refs/agent/s/feat")
+	if r := localVerify(t, job); !r.Executed() || r.Exit != 0 || !strings.HasSuffix(r.Output, want+"\n") {
+		t.Errorf("result = %+v, want exit 0 and git describe's %s", r, want)
 	}
 }

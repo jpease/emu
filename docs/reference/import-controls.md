@@ -20,7 +20,7 @@ Work that is not on a normal branch is kept too:
 | --- | --- |
 | Uncommitted work | `emu-wip-export` |
 | Commits on a detached HEAD or in an unfinished rebase | `emu-detached-head` / `emu-rebasing-head` (the import says so) |
-| Stash entries, and commits only a tag holds | `emu-stash/<n>`, `emu-tag/<name>` |
+| Stash entries, and commits only a tag of the agent's holds | `emu-stash/<n>`, `emu-tag/<name>` |
 | Uncommitted work of a `git worktree` inside the clone | `emu-wip-worktree/<name>` (see [Workspaces](workspaces.md#worktrees-in-a-session)) |
 
 The head branch names are emu's own: commits that only a branch already so named holds move to

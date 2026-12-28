@@ -16,11 +16,16 @@ import (
 // the policy names one.
 const VerifySeedBaseFile = "base"
 
+// VerifySeedTagsFile is the file in a VerifySeed's directory that lists the tags on the history of its Tips, as
+// "<object> <refname>" lines; absent when there are none. A run gets them as a session's clone does (#470).
+const VerifySeedTagsFile = "tags"
+
 // VerifySeed is the object store the verify runs of one import (or one emu verify) start from, so a run is sent only
 // the commits of its own branch rather than the repo's history. Dir is a host directory with objects/pack, one pack of
-// the history of Tips, and VerifySeedBaseFile; a backend mounts it read-only in the run, which names its objects/ as an
-// alternate object store of the checkout. Tips are the commits whose history Dir holds: the host repo's HEAD and the
-// policy base branch. A run sees exactly those histories, and its own branch's commits that are not in them.
+// the history of Tips and their tags, VerifySeedBaseFile and VerifySeedTagsFile; a backend mounts it read-only in the
+// run, which names its objects/ as an alternate object store of the checkout. Tips are the commits whose history Dir
+// holds: the host repo's HEAD and the policy base branch. A run sees exactly those histories, and its own branch's
+// commits that are not in them.
 type VerifySeed struct {
 	Dir  string
 	Tips []string
@@ -57,8 +62,8 @@ func (s *verifySeed) remove() {
 }
 
 // BuildVerifySeed packs the history of the host repo's HEAD (an unborn HEAD has none) and of the policy base branch
-// base ("" for none; a base branch the repo lacks has none, and the backend refuses the run for it) into a new
-// directory from mkdir. It runs git pack-objects on the host, which executes nothing
+// base ("" for none; a base branch the repo lacks has none, and the backend refuses the run for it), with the tags on
+// that history, into a new directory from mkdir. It runs git pack-objects on the host, which executes nothing
 // from the repo, bounded like the other host-side git commands. On an error nothing is left behind.
 func BuildVerifySeed(repo, base string, mkdir func() (string, error)) (seed VerifySeed, err error) {
 	ctx := context.Background()
@@ -100,13 +105,33 @@ func BuildVerifySeed(repo, base string, mkdir func() (string, error)) (seed Veri
 	if len(seed.Tips) == 0 {
 		return seed, nil
 	}
-	return seed, packSeed(repo, filepath.Join(seed.Dir, "objects"), seed.Tips)
+	tags, err := writeSeedTags(ctx, repo, seed)
+	if err != nil {
+		return seed, err
+	}
+	return seed, packSeed(repo, filepath.Join(seed.Dir, "objects"), slices.Concat(seed.Tips, tags))
 }
 
-// packSeed writes one pack of the history of tips, and its index, into the object directory objects. pack-objects given
-// a destination writes a temporary pack in the repo's object directory and links it into place, which fails when the
-// seed is on another volume than the repo (an external repo volume, with EMU_TMP in the home directory) and leaves the
-// temporary files in the repo. Streaming the pack through index-pack, with the seed as its object directory, keeps
+// writeSeedTags writes seed's VerifySeedTagsFile, when repo has tags on the history of its Tips, and returns the objects
+// they name.
+func writeSeedTags(ctx context.Context, repo string, seed VerifySeed) ([]string, error) {
+	tags, err := repopkg.TagsMergedInto(ctx, repo, seed.Tips)
+	if err != nil || len(tags) == 0 {
+		return nil, err
+	}
+	objects := make([]string, len(tags))
+	var list strings.Builder
+	for i, t := range tags {
+		objects[i] = t.Object
+		list.WriteString(t.Object + " " + t.Ref + "\n")
+	}
+	return objects, os.WriteFile(filepath.Join(seed.Dir, VerifySeedTagsFile), []byte(list.String()), 0o644)
+}
+
+// packSeed writes one pack of the history of tips (commits, or tag objects), and its index, into the object directory
+// objects. pack-objects given a destination writes a temporary pack in the repo's object directory and links it into
+// place, which fails when the seed is on another volume than the repo (an external repo volume, with EMU_TMP in the
+// home directory) and leaves the temporary files in the repo. Streaming the pack through index-pack, with the seed as its object directory, keeps
 // every temporary file in the seed.
 func packSeed(repo, objects string, tips []string) error {
 	packer, pctx, pcancel := repopkg.GitBounded(repo, "pack-objects", "--revs", "--quiet", "--stdout")
