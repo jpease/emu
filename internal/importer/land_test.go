@@ -901,6 +901,27 @@ func TestLandGitRefusalTouchesNothing(t *testing.T) {
 			f.kept(t, f.land(p), "nothing landed", "dir/sub/new.txt")
 		})
 	})
+	t.Run("a late file beside an unrelated edit", func(t *testing.T) {
+		landModes(t, func(t *testing.T, apply bool) {
+			f := newLandFixture(t)
+			p := f.plan(t, apply)
+			atStart(t, f, func() {
+				writeContent(t, f.host, "dir/sub/new.txt", "mine\n")
+				writeContent(t, f.host, "host.txt", "edited\n")
+			})
+			if err := f.land(p); err == nil || !strings.Contains(err.Error(), "nothing landed") {
+				t.Fatalf("err = %v", err)
+			}
+			for name, want := range map[string]string{"dir/sub/new.txt": "mine\n", "host.txt": "edited\n"} {
+				if b, err := os.ReadFile(filepath.Join(f.host, name)); err != nil || string(b) != want {
+					t.Errorf("%s = %q, %v", name, b, err)
+				}
+			}
+			if exists(f.journal) {
+				t.Error("the journal is left")
+			}
+		})
+	})
 	// Only for --apply: git merge itself resets the files it changes when it gives up on a true merge.
 	t.Run("a late hidden edit", func(t *testing.T) {
 		f := newLandFixture(t)
