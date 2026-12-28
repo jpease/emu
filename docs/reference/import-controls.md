@@ -164,6 +164,9 @@ click it). With `--apply` it stages the changes for you to commit and sign inste
 It refuses a moved branch or tip, an unclean host tree, a conflict and a quarantined repo. A killed landing is undone by
 `emu land --abort` or finished by a rerun ([Landing a commit](landing.md#landing-a-commit)).
 
+On a Linux host there is no such window, so `emu land` lands nothing. It refuses with the hooks-off merge command to run
+yourself ([Merging safely](#merging-safely)).
+
 ### Checks on imported commits
 
 emu runs some checks on imported commits, in three places. Some checks it does not run at all.

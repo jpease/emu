@@ -3,6 +3,7 @@
 package importer
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -531,6 +532,24 @@ func mergeCommand(repo, sha string, drivers []string) string {
 		b.WriteString(" -c " + sys.ShellQuote(d))
 	}
 	return b.String() + " merge " + sha
+}
+
+// MergeByHand is the command line that merges what c, a TargetLocal confirmation, lists, for an owner whose host cannot
+// confirm it: the merge command emu review --branch prints for each commit, in c's order. When c.Into is not the
+// checked-out branch, it is the one emu land --new-branch would make, and the command makes it first.
+func MergeByHand(c Confirmation) (string, error) {
+	drivers, err := hostDrivers(c.Repo)
+	if err != nil {
+		return "", err
+	}
+	var steps []string
+	if repo.CurrentBranch(context.Background(), c.Repo) != c.Into {
+		steps = append(steps, "git -C "+sys.ShellQuote(c.Repo)+" -c core.hooksPath=/dev/null switch -c "+sys.ShellQuote(c.Into))
+	}
+	for _, l := range c.Landings {
+		steps = append(steps, mergeCommand(c.Repo, l.Commit, drivers))
+	}
+	return strings.Join(steps, " && "), nil
 }
 
 // ExportJob is one export of a workspace into out/export.bundle, capped at limit bytes. Haves are the host's commit ids

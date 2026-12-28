@@ -5082,6 +5082,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   tags); an interface for the pf helper (one implementation ever, already faked through `runner`); a terminal
   confirmation for `emu land` on Linux (D-149); `//go:build` lines or `_other.go` stubs (the repo names files by
   OS, and native Windows is a non-goal).
+- **Amended (#446, owner):** the Linux refusal of `emu land` has a `try:` line, the hooks-off merge command `emu review
+  --branch` prints (`importer.MergeByHand`). It still lands nothing itself. A confirmer behind the desktop's polkit
+  agent waits for a spike: nobody has shown that its prompt resists synthetic input as D-149 requires.
 
 ### The session image is published to GHCR by the release workflow only, and the binary pulls it by a digest pinned per image/ asset digest (#320, #321) {#D-162}
 
