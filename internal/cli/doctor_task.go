@@ -140,8 +140,8 @@ func langChecks(t taskDoctor, net proxy.NetProfile, table string) []doctorCheck 
 }
 
 // memoryCheck warns when the VMs of machine_cap sessions (vm.SessionMemGB), with the proxy VM every Linux session also
-// holds, exceed the Linux VM route's memory cap: the sessions cannot all run at once. A task session does not wait for VM memory, so
-// the extra ones are refused. No line when it fits, when mem or machine_cap is unset or the cap is unknown.
+// holds, exceed the Linux VM route's memory cap: the sessions cannot all run at once. A task session does not wait for
+// VM memory, so the extra ones are refused. No line when it fits, when mem or machine_cap is unset or the cap is unknown.
 func memoryCheck(t taskDoctor) []doctorCheck {
 	mem, ok := effectiveOf(t.settings, "mem")
 	capSetting, ok2 := effectiveOf(t.policy.TaskSettings(t.root), "machine_cap")
