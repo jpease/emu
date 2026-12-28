@@ -26,10 +26,12 @@ import (
 
 // The read-only image route (DECISIONS D-430 to D-432; docs/design/docker-tests.md section 6): a listener of its own,
 // on ImagePort, whose root is the registry API's /v2/, so a Docker daemon can name it as its registry mirror (a
-// mirror is a scheme, host and port; it takes no path). It serves GET and HEAD of /v2/, /v2/NAME/manifests/REF and
-// /v2/NAME/blobs/DIGEST from the public registries of Config.Images, anonymously, and nothing else: no push, no
-// catalog, no tag list, no login. A client names the registry in the ns query, as containerd does for a mirror (D-746). Manifests and blobs named by digest are cached once their bytes match the digest; a tag passes
-// through uncached, its manifest checked against its digest before it is served.
+// mirror is a scheme, host and port; it takes no path). It serves GET and HEAD of /v2/, /v2/NAME/manifests/REF,
+// /v2/NAME/blobs/DIGEST and /v2/NAME/referrers/DIGEST from the public registries of Config.Images, anonymously, and
+// nothing else: no push, no catalog, no tag list, no login. A client names the registry in the ns query, as containerd
+// does for a mirror (D-746). Manifests and blobs named by digest are cached once their bytes match the digest; a tag
+// passes through uncached, its manifest checked against its digest before it is served. A list of referrers passes
+// through uncached too.
 
 // ImagePort is the image route's TCP port in the proxy's container: the port after the last listener that emu publishes
 // on the host (D-400), so a host port derived from the port base, as for Port, would not collide with them.
@@ -73,11 +75,13 @@ func defaultImageRegistries() []ImageRegistry {
 
 // MirrorHosts are the hosts.toml files, by registry name, that send an engine's pulls to the image route at the URL
 // mirror: one for each registry but Docker Hub, the only one registry-mirrors covers. containerd names the registry in
-// the ns query. A push has no entry, so it goes to the registry's own host, which no session's list allows.
+// the ns query. The route is the registry's server, so the engine asks no other host and an error is the route's own.
+// An engine asks for the referrers of an image's attestation, so the route takes those requests too. A push finds no
+// host that takes one.
 func MirrorHosts(mirror string) map[string]string {
 	files := map[string]string{}
 	for _, reg := range defaultImageRegistries()[1:] {
-		files[reg.Name] = fmt.Sprintf("[host.%q]\n  capabilities = [\"pull\", \"resolve\"]\n", mirror)
+		files[reg.Name] = fmt.Sprintf("server = %q\ncapabilities = [\"pull\", \"resolve\", \"referrers\"]\n", mirror)
 	}
 	return files
 }
@@ -178,10 +182,14 @@ const (
 	imageRoot imageKind = iota
 	imageManifest
 	imageBlob
+	imageReferrers
 )
 
+// imageKinds are the kinds a digest names, by their path element.
+var imageKinds = map[string]imageKind{"manifests": imageManifest, "blobs": imageBlob, "referrers": imageReferrers}
+
 // imageRequest is a validated image route request: the API root, or a repository's manifest (by tag or by digest)
-// or blob (by digest).
+// or blob, or the list of what refers to a manifest (by digest).
 type imageRequest struct {
 	reg    *ImageRegistry // set by serveImage, not by parseImagePath
 	kind   imageKind
@@ -191,8 +199,9 @@ type imageRequest struct {
 }
 
 // parseImagePath accepts the paths the image route serves, escaped as the client sent them: /v2/,
-// /v2/NAME/manifests/TAG, /v2/NAME/manifests/DIGEST and /v2/NAME/blobs/DIGEST. NAME, TAG and DIGEST follow the
-// distribution specification's grammar, so none holds an escape, a dot-only element or an empty one.
+// /v2/NAME/manifests/TAG, /v2/NAME/manifests/DIGEST, /v2/NAME/blobs/DIGEST and /v2/NAME/referrers/DIGEST. NAME, TAG
+// and DIGEST follow the distribution specification's grammar, so none holds an escape, a dot-only element or an empty
+// one.
 func parseImagePath(p string) (imageRequest, bool) {
 	if len(p) > maxImagePath {
 		return imageRequest{}, false
@@ -215,11 +224,10 @@ func parseImagePath(p string) (imageRequest, bool) {
 		return imageRequest{}, false
 	}
 	d, isDigest := parseDigest(ref)
+	byDigest, known := imageKinds[kind]
 	switch {
-	case kind == "blobs" && isDigest:
-		q.kind, q.digest = imageBlob, d
-	case kind == "manifests" && isDigest:
-		q.kind, q.digest = imageManifest, d
+	case known && isDigest:
+		q.kind, q.digest = byDigest, d
 	case kind == "manifests" && imageTag.MatchString(ref):
 		q.kind, q.tag = imageManifest, ref
 	default:
@@ -233,6 +241,8 @@ func (q imageRequest) path() string {
 	switch q.kind {
 	case imageBlob:
 		return "/v2/" + q.name + "/blobs/" + q.digest.String()
+	case imageReferrers:
+		return "/v2/" + q.name + "/referrers/" + q.digest.String()
 	case imageManifest:
 		return "/v2/" + q.name + "/manifests/" + cmp.Or(q.tag, q.digest.String())
 	}
@@ -253,7 +263,7 @@ func (s *Server) Images() http.Handler {
 	})
 }
 
-// serveImage refuses every method but GET and HEAD (405) and every path but the three of parseImagePath (404), and
+// serveImage refuses every method but GET and HEAD (405) and every path but those of parseImagePath (404), and
 // answers the API root itself: a client pings it to learn the registry speaks the API, and needs no token for it.
 func (s *Server) serveImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
@@ -273,6 +283,8 @@ func (s *Server) serveImage(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "{}\n")
 	case q.kind == imageBlob:
 		s.imageBlob(w, r, q)
+	case q.kind == imageReferrers:
+		s.imageReferrers(w, r, q)
 	case q.tag != "":
 		s.imageTag(w, r, q)
 	default:
@@ -441,6 +453,33 @@ func (s *Server) imageTag(w http.ResponseWriter, r *http.Request, q imageRequest
 	serveManifest(w, r, d, mt, b)
 }
 
+// emptyIndex is the list of referrers of a manifest that has none.
+const emptyIndex = `{"schemaVersion":2,"mediaType":"` + ociIndex + `","manifests":[]}` + "\n"
+
+// imageReferrers serves the registry's list of the manifests that refer to q's, an image index, uncached since it
+// grows. A 404 becomes an empty index: ghcr.io has no referrers API and answers so for every digest.
+func (s *Server) imageReferrers(w http.ResponseWriter, r *http.Request, q imageRequest) {
+	release, refused := s.acquire(r.Context())
+	if refused != nil {
+		refused.write(w)
+		return
+	}
+	defer release()
+	b, mt, _, fail := s.manifestBody(r.Context(), q)
+	switch {
+	case fail != nil && fail.status == http.StatusNotFound:
+		b = []byte(emptyIndex)
+	case fail != nil:
+		fail.write(w)
+		return
+	case mt != ociIndex:
+		http.Error(w, "upstream answer is not an image index", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", ociIndex)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
+}
+
 // serveManifest serves manifest b, of media type mt and digest d.
 func serveManifest(w http.ResponseWriter, r *http.Request, d digest, mt string, b []byte) {
 	w.Header().Set("Content-Type", mt)
@@ -548,7 +587,7 @@ func (s *Server) imageFetch(ctx context.Context, method string, q imageRequest) 
 			return nil, err
 		}
 		req.Header.Set("User-Agent", "emu-goproxy")
-		if q.kind == imageManifest {
+		if q.kind != imageBlob {
 			req.Header.Set("Accept", manifestAccept)
 		}
 		if tok != "" {

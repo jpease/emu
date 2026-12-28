@@ -51,6 +51,7 @@ const (
 	spanHomeSeed     sys.SpanName = "home-seed"
 	spanChanges      sys.SpanName = "changes"
 	spanSiblings     sys.SpanName = "siblings"
+	spanWatched      sys.SpanName = "watched"
 	spanPlan         sys.SpanName = "plan"
 	// The steps of plan (planRun).
 	spanPlanEnv         sys.SpanName = "plan.env"
@@ -195,6 +196,9 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (
 	if err != nil {
 		return seeded, err
 	}
+	sctx, span = sys.StartSpan(ctx, spanChanges)
+	noteChanges(d.Config, sctx, s.Slug, seeded)
+	span.End(nil)
 	if len(s.Include) > 0 {
 		sctx, span = sys.StartSpan(ctx, spanInclude)
 		err = includeVolume(d.Config, sctx, s.Root, ws, s.Include)
@@ -215,9 +219,6 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (
 	if err != nil {
 		return seeded, sys.InterruptOr(ctx, err)
 	}
-	sctx, span = sys.StartSpan(ctx, spanChanges)
-	noteChanges(d.Config, sctx, s.Slug, seeded)
-	span.End(nil)
 	sctx, span = sys.StartSpan(ctx, spanSiblings)
 	err = refreshSiblings(d.Config, sctx, s.Slug, s.Siblings)
 	span.End(err)
@@ -275,6 +276,9 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 	if err != nil {
 		return 0, err
 	}
+	sctx, span = sys.StartSpan(ctx, spanWatched)
+	recordWatched(sctx, d.Config, s.Slug, sessionImage(d.Config.Image, o.Image), h.ghContext)
+	span.End(nil)
 	// Ended last, after the defers below have removed the network and key forwarder: only a normal return reaches it,
 	// so a SIGKILLed emu run leaves the watcher to take over, as does one that cannot remove the session container.
 	endWatch := startWatcher(ctx, p, o, mem, os.Stderr)

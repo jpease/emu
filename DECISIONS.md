@@ -32,7 +32,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758
@@ -46,7 +46,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
-- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752
+- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752, D-761
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
@@ -2714,6 +2714,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     shallow one failed in the guest, after its VM had booted (seen on the Linux VM route; the others not run). Every
     command that reads the identity refuses, `emu run` at `Admit`: before the record is written, with or without
     `--fresh`, and before any VM boots.
+    - **Amended (D-760):** a shallow clone is accepted, with the commits its history is cut at as its identity.
 - **Reason:** The slug is a basename plus 24 bits of a path hash. A new clone at an old path, or a deliberate
   collision, therefore started on another repository's clone, HOME and `refs/agent/<slug>` namespace. A HOME kept
   across `--fresh` carried the old repository's logins, caches and tool config into the new one.
@@ -2998,6 +2999,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   runs are not listed; the first start after the depth change only counts the files below 3 levels.
 - **Amended (D-722):** the clone's use is recorded and warned of too, and its git config and hooks are listed. The HOME's
   use is noted once the workspace is seeded, so that one warning covers both.
+- **Amended (D-759):** the manifest is taken twice at a start: to compare, and again just before the tool runs.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -7931,7 +7933,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   mirror (D-471). It reaches the proxy VM's route through the relay's socket for port 3248 (D-463), so the port stays
   unpublished on the host.
 - **Amended (#442):** a third port serves GitHub in the proxy VM (D-711).
-- **Amended (#473):** the route also serves public images of `ghcr.io`, which a client names in the `ns` query (D-746).
+- **Amended (#473):** the route also serves public images of `ghcr.io`, which a client names in the `ns` query, and
+  `/v2/NAME/referrers/DIGEST` (D-746).
 - **Amended (#435):** the port follows the last published listener. Further Linux slots have ports after it (D-755).
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
@@ -11041,13 +11044,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   session ran in the next `dev` session without a word.
 - **Consequence:**
   - The container route starts a second listing helper, beside the first.
-  - A new clone on a VM route is recorded as empty, since the guest makes it later. So its second session names
-    `.git/config` once.
   - Submodules' config and hooks, `.git/info/attributes` and build output are covered by the warning alone.
 - **Rejected:**
   - One record for all routes: `--fresh` drops the clone of one route, and the other's would lose its warning.
   - Naming `emu clean --home` when only the clone was used: it would delete logins for nothing.
   - Listing build output: every session changes it.
+- **Amended (D-759):** a new clone on a VM route is listed in the guest, so its second session no longer names
+  `.git/config`.
+- **Amended:** `.git/info/attributes` and `.git/info/exclude` are listed too, since attributes can name a filter that
+  runs a command. A manifest from before that knows of neither, so the first start after it does not name the excludes, which
+  every clone has.
 
 ### A repo can have named workspaces beside its own, each with a slug of its own (#454) {#D-725}
 
@@ -11190,6 +11196,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   history, since it shares one object store between branches.
 - **Rejected:** a default depth: `git blame`, `git bisect` and merge bases would fail in repos that never asked for one.
   A depth for submodules: the host's own copy says how much of their history there is.
+- **Amended (D-760):** the same path seeds from a host repo that is itself shallow, with or without a depth.
 
 ### The diff of a running session is made inside it, and another emu process reaches its VM by a file in the clone's bundle (#453) {#D-735}
 
@@ -11314,7 +11321,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     is Docker Hub; an unknown name, or two names, is 404.
   - Kept tokens are filed by registry and repository, so one registry never gets the other's token.
   - dockerd's `registry-mirrors` covers Docker Hub alone. For `ghcr.io` the session's engine gets
-    `certs.d/ghcr.io/hosts.toml`, with the capabilities `pull` and `resolve`. dockerd 29 reads it with the containerd
+    `certs.d/ghcr.io/hosts.toml`, with the capabilities `pull`, `resolve` and `referrers`. dockerd 29 reads it with the containerd
     image store, its default for a new data directory. BuildKit in the engine reads it too.
   - A rootless engine looks for `certs.d` below its `XDG_CONFIG_HOME`. That directory is now `/etc/emu-docker/config`,
     root's, so nothing of the agent's chooses where the engine pulls from.
@@ -11325,6 +11332,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - A listener for each registry: another port through the proxy VM and the session's tunnel for each one.
   - A path prefix for each registry (`override_path`): the `ns` query comes with every request already.
+- **Amended (#473):** `hosts.toml` names the route as the registry's `server`, so an engine asks no other host. The
+  route also answers `GET /v2/NAME/referrers/DIGEST`, which an engine asks for each attestation manifest. A 404 of the
+  registry becomes an empty index.
 
 ### A repo declares services, which emu starts in the session's own Docker engine (#473; D-046 amended) {#D-747}
 
@@ -11441,6 +11451,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Downloading the release: it needs a way to verify the download, and the clone and the tarball differ.
   - Asking before the provisioning: `emu upgrade` was the request, and the run says how long it takes.
+- **Amended (D-761):** it asks before the provisioning after all, and restarts the proxy ahead of it.
 
 ### Eight Linux VM slots, with a second Squid in the proxy VM for the last four (#435; D-400, D-402 amended) {#D-755}
 
@@ -11500,3 +11511,52 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   descriptor for each connection of every session. macOS starts processes with a soft limit of 256. Go raises the limit
   of its own process and gives a child the original one.
 - **Rejected:** a second relay ssh for the second Squid: each would still have the limit of 256.
+
+### The manifest of HOME and the clone is taken after emu's own writes, just before the tool runs {#D-759}
+
+- **Decision (implementer; D-101 and D-722 amended):** each start compares HOME and the clone with the manifest before it
+  writes to them. Once emu, the image and the seed have written, it takes the manifest again, and the next start
+  compares with that one.
+  - The container route lists HOME with a helper that runs the image's entrypoint first, since the entrypoint writes a
+    block into each tool's context file.
+  - A VM route reads a tar of the watched paths from the guest over the admin's login (`wsscript.WatchTarScript`). A
+    Linux guest runs one empty container of the session's image before that, for its entrypoint.
+  - The VM routes compare once a killed session's clone has been exported. Before that, the store still holds the HOME
+    that session began with, and its changes would become part of the new manifest unseen.
+  - A manifest that could not be compared stays until a comparison succeeds.
+  - `emu sync` on the container route lists the clone before and after, and adopts what the sync changed.
+- **Reason:** the manifest held neither the image's files nor emu's own, so the second session named seven files or more
+  that nobody had changed, and the owner learned to skip the list.
+- **Consequence:** a start runs one or two more short containers, or two more calls to the guest. If the second listing
+  fails, emu warns, and the next start may name files emu wrote.
+- **Rejected:**
+  - Leaving emu's files out by name: a session's change to `~/.bashrc` or `CLAUDE.md` would go unseen.
+  - Taking it at the session's end: the tool's changes would be part of it.
+
+### A host repo that is a shallow clone is seeded with the history it has (D-094 amended) {#D-760}
+
+- **Decision (owner):** a shallow host repo works: seed, sync, import and verify.
+- **Decision (implementer):**
+  - The seed is cut where the host is, by the path of `seed_depth` (D-733). A cut on a branch the seed does not hold
+    stays out. A throwaway repository that borrows the host's objects takes over its cuts (`InitBorrowing`).
+  - The identity of a shallow clone is `shallow:` and the commits its history is cut at. They change when it is deepened
+    or cut anew. So when either side is shallow, the repo is the recorded one if it holds each recorded commit. Two full
+    repositories still compare their root commits.
+  - When it lacks them, the refusal names `git fetch --unshallow`, which brings them back in the same repository.
+  - A verify run's checkout is cut too (`importer.VerifySeedCutsFile`).
+- **Reason:** hosts clone large repos with a depth, and emu refused those (#168).
+- **Consequence:** a workspace of a shallow clone is tied to the repository less firmly: any repository that holds the
+  recorded commits passes. A fork passed before.
+- **Rejected:** no identity for a shallow clone: another repository at the path would get the old clone and HOME.
+
+### `emu upgrade` asks before it provisions the macOS golden (D-752 amended) {#D-761}
+
+- **Decision (owner):** at a terminal `emu upgrade` asks before `emu vm golden provision`. Without one, or with
+  `--no-input`, it stops there and prints the command.
+- **Decision (implementer):** the proxy step runs ahead of the provisioning. An upgrade that stops there would otherwise
+  leave the proxy VM on the images it booted with, and the next run would find those images up to date and not restart
+  it. A no leaves the older golden in use, and the last line says that a step was left out.
+- **Reason:** the step holds the terminal for an hour or more, and the owner may want to choose when. The older golden
+  stays until a new one is made.
+- **Rejected:** asking at the start for all steps: whether the golden is out of date is known once the new build is
+  installed.

@@ -77,17 +77,17 @@ func checkVolumeRepo(ctx context.Context, repo string, slug repopkg.Slug, ws str
 	if err != nil {
 		return err
 	}
-	return volumeIdentityError(slug, labels, current)
+	return volumeIdentityError(ctx, slug, labels, repo, current)
 }
 
-// volumeIdentityError is the refusal when the volume's labels name another repository than the one with root
+// volumeIdentityError is the refusal when the volume's labels name another repository than the one at repo, with root
 // commits current; nil when they agree or the volume carries no identity.
-func volumeIdentityError(slug repopkg.Slug, labels map[string]string, current string) error {
+func volumeIdentityError(ctx context.Context, slug repopkg.Slug, labels map[string]string, repo, current string) error {
 	recordedRepo := labels["emu.repo"]
 	if recordedRepo == "" {
 		recordedRepo = "another path"
 	}
-	_, err := repopkg.CheckIdentity(slug, recordedRepo, labels[rootsLabel], current)
+	_, err := repopkg.CheckIdentity(ctx, slug, recordedRepo, labels[rootsLabel], repo, current)
 	return err
 }
 

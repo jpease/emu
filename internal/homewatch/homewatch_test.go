@@ -117,8 +117,26 @@ func writeTree(t *testing.T, dir string, f fixture) {
 	}
 }
 
-// routes are the two ways a manifest is taken from a HOME: from home.tar, and by the container's script where this
-// host has the tools it needs.
+// guestManifest is tree's manifest of dir as a VM route takes it from its guest: by the tar of the watched paths.
+func guestManifest(t *testing.T, tree *Tree, dir string) Manifest {
+	t.Helper()
+	out, err := exec.Command("/bin/bash", append([]string{"-c", wsscript.WatchTarScript, "emu", dir}, tree.Watched...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "watched.tar")
+	if err := os.WriteFile(file, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := tree.FromTar(file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// routes are the ways a manifest is taken from a HOME: from home.tar, from a guest's tar of the watched paths, and by
+// the container's script where this host has the tools it needs.
 func routes() map[string]func(*testing.T, fixture) Manifest {
 	r := map[string]func(*testing.T, fixture) Manifest{"tar": func(t *testing.T, f fixture) Manifest {
 		t.Helper()
@@ -129,6 +147,11 @@ func routes() map[string]func(*testing.T, fixture) Manifest {
 			t.Fatal(err)
 		}
 		return m
+	}, "guest": func(t *testing.T, f fixture) Manifest {
+		t.Helper()
+		dir := t.TempDir()
+		writeTree(t, dir, f)
+		return guestManifest(t, Home, dir)
 	}}
 	if exec.Command("stat", "-c", "%s", "/").Run() == nil {
 		if _, err := exec.LookPath("sha256sum"); err == nil {
@@ -188,6 +211,94 @@ func TestScriptMatchesTar(t *testing.T) {
 				t.Errorf("script %v\ntar    %v", got, want)
 			}
 		})
+	}
+}
+
+// The guest's tar of the watched paths alone describes a HOME and a clone as home.tar and repo.tar do, a linked
+// directory above watched paths included, and holds nothing else.
+func TestGuestTarMatchesTar(t *testing.T) {
+	for name, f := range map[string]fixture{"watched files": homeFixture, "more entries than the cap": flooded("top"), "nothing watched": {}} {
+		r := routes()
+		if got, want := r["guest"](t, f), r["tar"](t, f); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: guest %v\ntar %v", name, got, want)
+		}
+	}
+	dir := t.TempDir()
+	writeTree(t, dir, fixture{files: map[string]string{".git/config": "x", ".git/hooks/pre-commit": "x", ".git/HEAD": "x", "a.go": "x"}})
+	if got := slices.Sorted(maps.Keys(guestManifest(t, Clone, dir))); !slices.Equal(got, []string{".git/config", ".git/hooks/pre-commit"}) {
+		t.Errorf("clone %q", got)
+	}
+}
+
+// What emu, the image or the seed wrote before the tool started is recorded as the manifest, so the next start names
+// what the tool changed alone, in the first session too.
+func TestRecordTakesEmusOwnWrites(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "m.json")
+	start := func(m Manifest) string {
+		var out bytes.Buffer
+		if err := Home.Report(&out, file, "c", m, nil); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	start(Manifest{})
+	if err := Record(file, "c", Manifest{".bashrc": "f image 1", ".claude/CLAUDE.md": "f guide 1"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "note: HOME: ~/.bashrc changed since the last session start; this session loads it\n"
+	if got := start(Manifest{".bashrc": "f tool 1", ".claude/CLAUDE.md": "f guide 1"}); got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// Attributes can name a filter that runs a command, and excludes hide files, so both are watched. A manifest from before
+// they were knows of neither: the excludes git gives every clone are not called changed then, and attributes, which no
+// clone starts with, are.
+func TestCloneInfoFilesAreWatched(t *testing.T) {
+	const note = "note: workspace: .git/info/%s changed since the last session start; this session's git loads it\n"
+	dir, file := t.TempDir(), filepath.Join(t.TempDir(), "m.json")
+	put := func(name, text string) {
+		writeTree(t, dir, fixture{files: map[string]string{".git/config": "c", ".git/info/" + name: text}})
+	}
+	start := func() string {
+		var out bytes.Buffer
+		if err := Clone.Report(&out, file, "c", guestManifest(t, Clone, dir), nil); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	put("exclude", "git's own")
+	start()
+	put("exclude", "x")
+	put("attributes", "* filter=x")
+	if got, want := start(), strings.ReplaceAll(note, "%s", "attributes")+strings.ReplaceAll(note, "%s", "exclude"); got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	old := `{"c":{"!depth":"8",".git/config":"` + guestManifest(t, Clone, dir)[".git/config"] + `"}}`
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := start(), strings.ReplaceAll(note, "%s", "attributes"); got != want {
+		t.Errorf("after an upgrade: %q, want %q", got, want)
+	}
+}
+
+// A sync between two sessions changes files itself. The next start does not name those, and still names what the last
+// session's tool changed, in a file the sync changed too.
+func TestAdoptTakesASyncsWritesOnly(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "m.json")
+	if err := Record(file, "c", Manifest{".git/config": "f seed 1", ".git/hooks/a": "f seed 1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Adopt(file, "c", Manifest{".git/config": "f seed 1", ".git/hooks/a": "f tool 1"}, Manifest{".git/config": "f sync 1", ".git/hooks/a": "f sync 1"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Clone.Report(&out, file, "c", Manifest{".git/config": "f sync 1", ".git/hooks/a": "f sync 1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "note: workspace: .git/hooks/a changed since the last session start; this session's git loads it\n"; out.String() != want {
+		t.Errorf("%q, want %q", out.String(), want)
 	}
 }
 

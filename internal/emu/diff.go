@@ -20,6 +20,7 @@ import (
 type DiffOptions struct {
 	RepoArg   string
 	Workspace repopkg.WorkspaceName // --workspace: the session of this named workspace
+	Task      *repopkg.TaskName     // --task: the session of this task; nil for the repo's own
 }
 
 // ShowDiff prints the commits and uncommitted changes of the workspace's running session against its seed, sanitized
@@ -32,6 +33,12 @@ func ShowDiff(c *config.Config, o DiffOptions) error {
 		return err
 	}
 	slug, err := workspace.SlugOf(c, root, o.Workspace)
+	flag := o.Workspace.Flag()
+	if o.Task != nil {
+		var t workspace.Task
+		t, root, err = FindTask(c, root, *o.Task)
+		slug, flag = t.Slug, " --task "+o.Task.String()
+	}
 	if err != nil {
 		return err
 	}
@@ -58,7 +65,7 @@ func ShowDiff(c *config.Config, o DiffOptions) error {
 		return errors.Join(errs...)
 	}
 	return sys.Refuse(fmt.Sprintf("no session is running in workspace %s\n  the work of an ended one is read after its import", slug),
-		"emu review"+o.Workspace.Flag()+" "+sys.ShellQuote(root.String()))
+		"emu review"+flag+" "+sys.ShellQuote(root.String()))
 }
 
 // printDiff writes d, of the session in workspace slug on route k, through the pager at a terminal, then what d lacks.

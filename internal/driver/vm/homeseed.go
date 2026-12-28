@@ -4,12 +4,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/homewatch"
 	"github.com/jpease/emu/internal/repo"
@@ -24,29 +26,106 @@ const (
 	homeSeedDone = "home-seed.applied" // the paths home_seed placed in the stored HOME (the host's record, see refreshRecords)
 )
 
-// noteChanges names the watched files in the store's home.tar and repo.tar (the HOME and clone the last session left when it
-// stopped) that changed since the last session start, other than those home_seed placed, and records what both hold now.
-// A clone the guest has yet to make has no repo.tar and is recorded as empty. It only informs: a failure is a warning.
+// noteChanges names the watched files in the store's home.tar and repo.tar (the HOME and clone the last session left
+// when it stopped) that differ from what they held when that session's tool started, other than those home_seed placed,
+// and records what both hold now, until recordWatched replaces it. It runs once a killed session's clone has been
+// exported. A clone the guest has yet to make has no repo.tar and is recorded as empty. It only informs: a failure is a
+// warning.
 func (d *Driver) noteChanges(w wsDir, slug repo.Slug) {
 	seeded, err := homeseed.ReadRecord(w.path(homeSeedDone))
-	name := workspace.NameOf(d.c, slug)
-	d.noteTree(name, homewatch.Home, w.path(homeTar), workspace.HomeManifestPath(d.c, slug), seeded, err)
-	d.noteTree(name, homewatch.Clone, w.path(repoTar), workspace.CloneManifestPath(d.c, slug), nil, nil)
+	d.noteTree(homewatch.Home, workspace.DropHomeCommand(d.c, slug), w.path(homeTar), workspace.HomeManifestPath(d.c, slug), seeded, err)
+	d.noteTree(homewatch.Clone, workspace.DropCloneCommand(d.c, slug), w.path(repoTar), workspace.CloneManifestPath(d.c, slug), nil, nil)
 }
 
-// noteTree reports tree of the workspace name, archived in the tar archive, against the manifest in file, without the paths own. err is why
-// that cannot be done; nil when it can.
-func (d *Driver) noteTree(name repo.WorkspaceName, tree *homewatch.Tree, archive, file string, own []string, err error) {
+// noteTree reports tree, archived in the tar archive, against the manifest in file, without the paths own. reset is the
+// command that makes a new tree. err is why that cannot be done; nil when it can.
+func (d *Driver) noteTree(tree *homewatch.Tree, reset, archive, file string, own []string, err error) {
 	var m homewatch.Manifest
 	if err == nil {
 		m, err = tree.FromTar(archive, !d.plat.linux)
 	}
 	if err != nil {
-		tree.Unchecked(os.Stderr, name, err)
-		return
+		err = tree.Unchecked(os.Stderr, file, string(d.plat.kind), reset, err)
+	} else {
+		err = tree.Report(os.Stderr, file, string(d.plat.kind), m, own)
 	}
-	if err := tree.Report(os.Stderr, file, string(d.plat.kind), m, own); err != nil {
+	if err != nil {
 		sys.Warn("cannot record what changed since the last session start: %v", err)
+	}
+}
+
+// watchedTree is what a guest's tree holds of its watched files, and the host's file for it.
+type watchedTree struct {
+	file     string
+	manifest homewatch.Manifest
+}
+
+// watchedLimit bounds the tar of one tree's watched files. A session may have filled a watched directory.
+const watchedLimit = 256 * sys.MiB
+
+// watchedCommand writes a tar of tree's watched files (wsscript.WatchTarScript). A refreshScript, for the admin's login:
+// the agent's startup files cannot change what it lists.
+func (l layout) watchedCommand(tree *homewatch.Tree) string {
+	dir := l.home
+	if tree == homewatch.Clone {
+		dir = l.repo
+	}
+	return l.refreshScript(wsscript.WatchTarScript, append([]string{dir}, tree.Watched...)...)
+}
+
+// listWatched reads what the guest's HOME and clone hold of their watched files, after every write of emu's, the
+// image's and the seed's and before the tool runs. A Linux guest's image writes when its container starts (the
+// entrypoint's block in each tool's context file), so a container that does nothing else runs first. It only informs: a
+// failure is a warning, and the next start then also names what emu wrote.
+func (s *session) listWatched(ctx context.Context) error {
+	if err := s.takeWatched(ctx); err != nil && ctx.Err() == nil {
+		s.configs = nil
+		sys.Warn("cannot list the config files in HOME and the clone: %v\n  the next session start may name files emu wrote", err)
+	}
+	return nil
+}
+
+func (s *session) takeWatched(ctx context.Context) error {
+	if c := s.p.container(); c.image != "" && c.context {
+		c.tty, c.docker = false, false
+		if err := s.push.ssh(ctx, s.p.admin, s.lay().containerCommand(c, []string{"/bin/true"}), cmdIO{stdout: io.Discard}); err != nil {
+			return err
+		}
+	}
+	dir, err := s.d.c.MkTemp(config.TempWatched, 0o700)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	for _, t := range []struct {
+		tree *homewatch.Tree
+		file string
+	}{{homewatch.Home, workspace.HomeManifestPath(s.d.c, s.p.slug)}, {homewatch.Clone, workspace.CloneManifestPath(s.d.c, s.p.slug)}} {
+		archive := filepath.Join(dir, "watched.tar")
+		f, err := os.Create(archive)
+		if err != nil {
+			return err
+		}
+		err = s.push.ssh(ctx, s.p.admin, s.lay().watchedCommand(t.tree), cmdIO{stdout: &sys.CappedWriter{W: f, Left: watchedLimit}})
+		if err := errors.Join(err, f.Close()); err != nil {
+			return err
+		}
+		m, err := t.tree.FromTar(archive, !s.d.plat.linux)
+		if err != nil {
+			return err
+		}
+		s.configs = append(s.configs, watchedTree{t.file, m})
+	}
+	return nil
+}
+
+// recordWatched makes what listWatched read the manifests the next start compares with. It runs once the store counts
+// the clone as started: until then the next session starts from the stored HOME and clone, which noteChanges recorded.
+func (s *session) recordWatched() {
+	for _, t := range s.configs {
+		if err := homewatch.Record(t.file, string(s.d.plat.kind), t.manifest); err != nil {
+			sys.Warn("cannot record the config files in HOME and the clone: %v", err)
+		}
 	}
 }
 

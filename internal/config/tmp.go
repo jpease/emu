@@ -34,6 +34,7 @@ const (
 	TempVerifySeed TempKind = "verify-seed" // the history an import's verify runs start from, mounted read-only
 	TempVerifyRepo TempKind = "verify-repo" // the throwaway repo a combined verify run bundles its stand-in from (#234)
 	TempSecretScan TempKind = "secret-scan" // copies of the host files a session is to get, for gitleaks to read
+	TempWatched    TempKind = "watched"     // a VM guest's watched config files (homewatch), read once and deleted
 	TempCLIs       TempKind = "clis"        // the base image's build context with an agent CLI override's image/clis (D-556)
 )
 

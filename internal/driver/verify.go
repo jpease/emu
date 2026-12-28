@@ -65,7 +65,7 @@ const verifyOutputCap = 8 << 10
 // VerifyScript runs as the agent user in the container a backend runs a verify job in, or on the macOS VM route in a
 // throwaway clone of the golden with /work, /in and /seed moved to the guest's paths (DECISIONS D-186): it
 // makes /work/repo with the history of the job's importer.VerifySeed, mounted read-only at /seed, as an alternate
-// object store, fetches the one-ref thin bundle of the host repo that arrives on stdin (the ref's commits that are not
+// object store, cut where a shallow host repo's is (importer.VerifySeedCutsFile), fetches the one-ref thin bundle of the host repo that arrives on stdin (the ref's commits that are not
 // in the seed; empty when there are none), checks out the imported commit in /work/repo under the branch's
 // name, and runs the command there. $5, the ref the policy base branch is given (repo.BaseRefOf), is set to the commit
 // the seed's base file names when set, and the host's tags on the seed's history are created from its tags file
@@ -95,6 +95,7 @@ cat > /work/emu-verify.bundle
 git init -q /work/repo
 cd /work/repo
 echo /seed/objects > .git/objects/info/alternates
+if [ -f /seed/cuts ]; then cat /seed/cuts > .git/shallow; fi
 if [ -s /work/emu-verify.bundle ]; then git fetch -q --no-tags /work/emu-verify.bundle "$ref"; fi
 rm -f /work/emu-verify.bundle
 if [ -n "${5:-}" ]; then git update-ref "$5" "$(cat /seed/base)"; fi

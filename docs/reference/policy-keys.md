@@ -172,8 +172,8 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `vm_dir` | string (absolute path) | `~/.local/share/emu/vm` (`emu-NAME` for an instance NAME) | global | APFS directory for the VM images. emu makes the default itself, mode 700. | [Settings](../apple.md#required-settings-and-pre-run-checks) |
 | `vm_runtimes` | list of strings | the host's newest ready iOS runtime | global | Golden simulator runtimes, `"VERSION"` (iOS) or `"PLATFORM VERSION"`. | [Simulator runtimes](../apple.md#simulator-runtimes) |
 | `vm_tools` | list of tables (`[[vm_tools]]`) | none | global | Tools installed root-owned into the macOS VM golden. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.name` | string | none (required) | global | The tool's name: lower-case for an archive, a package name for `npm` or `pip`, a package path for `go`; listed once. | [macOS VM keys](policy-file.md#macos-vm-keys) |
-| `vm_tools.version` | string | none (required) | global | The exact version; a range or `latest` is refused. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.name` | string | none (required) | global | The tool's name: lower-case for an archive, a package name for `npm` or `pip`, a package path for `go`; no `..`; listed once. | [macOS VM keys](policy-file.md#macos-vm-keys) |
+| `vm_tools.version` | string | none (required) | global | The exact version; a range, `latest` or `..` is refused. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.kind` | string | `archive` | global | How the tool is fetched: `archive`, `npm`, `pip` or `go`. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.url` | string | none (archive: required) | global | An archive's https download URL; only for an archive. | [macOS VM keys](policy-file.md#macos-vm-keys) |
 | `vm_tools.sha256` | string | none (archive: required) | global | An archive's digest, 64 lower-case hex digits; only for an archive. | [macOS VM keys](policy-file.md#macos-vm-keys) |

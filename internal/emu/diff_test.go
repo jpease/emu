@@ -285,6 +285,39 @@ func TestDiffOfARunningSession(t *testing.T) {
 	}
 }
 
+// With --task it shows that task's session, and without a running one it names emu review of the task.
+func TestDiffOfATask(t *testing.T) {
+	host, clone := sessionClone(t)
+	root, err := repo.ResolveRepo(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &live{fakeBackend: &fakeBackend{kind: workspace.KindContainer}, t: t}
+	c := useLive(t, b)
+	name, err := repo.ParseTaskName("fix-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref sys.Refusal
+	if err := ShowDiff(c, DiffOptions{RepoArg: host, Task: &name}); err == nil || errors.As(err, &ref) || !strings.Contains(err.Error(), "no task fix-login") {
+		t.Errorf("no such task: %v", err)
+	}
+	task, _, err := workspace.OpenTask(c, root, name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ShowDiff(c, DiffOptions{RepoArg: host, Task: &name}); !errors.As(err, &ref) || !strings.HasPrefix(ref.Try, "emu review --task fix-login ") {
+		t.Errorf("no session: %v", err)
+	}
+	b.clones = map[repo.Slug]string{task.Slug: clone}
+	put(t, clone, "a.txt", "task line\n")
+	out := stdoutOf(t, func() { err = ShowDiff(c, DiffOptions{RepoArg: host, Task: &name}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAll(t, out, task.Slug.String(), "+task line\n")
+}
+
 // Without a running session emu diff refuses and names emu review of the same workspace.
 func TestDiffWithoutASession(t *testing.T) {
 	host, _ := agentClone(t)

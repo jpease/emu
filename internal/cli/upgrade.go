@@ -25,12 +25,12 @@ Then it takes each step whose inputs changed:
   1. copy the binaries into ~/.local/bin and, on macOS, load the reaper (emu install)
   2. replace the macOS VM route's pf helper, after asking, since it uses sudo (emu vm install)
   3. rebuild the images and the Linux golden (emu build refresh, emu vm golden linux)
-  4. provision the macOS golden again, which takes an hour or more (emu vm golden provision)
-  5. restart a proxy with an older allowlist (emu reload)
+  4. restart a proxy with an older allowlist (emu reload)
+  5. provision the macOS golden again, after asking, since it takes an hour or more (emu vm golden provision)
   6. check the host (emu doctor)
 
-Steps 2 and 4 are for hosts that set up the macOS VM route. With nothing out of date it changes nothing. After a
-failure, run it again.
+Steps 2 and 5 are for hosts that set up the macOS VM route. Without a terminal, or with --no-input, it stops at the one
+that has to ask and prints its command. With nothing out of date it changes nothing. After a failure, run it again.
 
 Docs: {docs}/install.md#upgrading
 `
@@ -102,25 +102,35 @@ func (u hostUpgrade) run(ctx context.Context) error {
 		return err
 	}
 	changed = changed || did
-	if u.env.GOOS == "darwin" {
-		if did, err = u.macGolden(ctx, pf); err != nil {
-			return err
-		}
-		changed = changed || did
-	}
+	// Before the macOS golden, where an upgrade that cannot ask stops: run again, it would not know of the steps above.
 	if did, err = u.proxy(ctx, changed); err != nil {
 		return err
 	}
 	changed = changed || did
+	all := pf
+	if u.env.GOOS == "darwin" {
+		var ok bool
+		if did, ok, err = u.macGolden(ctx, pf); err != nil {
+			return err
+		}
+		changed, all = changed || did, all && ok
+	}
 	if err := u.step("doctor"); err != nil {
 		return err
 	}
-	if changed {
-		sys.Section(u.w, "this host is up to date with this emu")
-	} else {
-		sys.Section(u.w, "nothing to do: this host was up to date with this emu")
-	}
+	sys.Section(u.w, "%s", upgradeResult(all, changed))
 	return nil
+}
+
+// upgradeResult is the last line of an upgrade that ran to its end: all says that no step was left to the owner.
+func upgradeResult(all, changed bool) string {
+	switch {
+	case !all:
+		return "this host is up to date with this emu, apart from what you left out above"
+	case changed:
+		return "this host is up to date with this emu"
+	}
+	return "nothing to do: this host was up to date with this emu"
 }
 
 // checkWork refuses the upgrade while a session is live, or while a stopped VM session's clone may hold work the store
@@ -202,23 +212,31 @@ func (u hostUpgrade) pfHelper(ctx context.Context) (did, ok bool, err error) {
 	return true, true, u.step("vm", "install")
 }
 
-// macGolden provisions the macOS golden again when one of its inputs changed. A host that cannot answer, for example
-// without the Xcode it had, keeps its golden.
-func (u hostUpgrade) macGolden(ctx context.Context, pf bool) (bool, error) {
+// macGolden provisions the macOS golden again, after a yes, when one of its inputs changed. ok is false when it is left
+// to the owner. A host that cannot answer, for example without the Xcode it had, keeps its golden.
+func (u hostUpgrade) macGolden(ctx context.Context, pf bool) (did, ok bool, err error) {
 	stale, err := u.staleMacGolden(ctx)
 	if err != nil {
 		sys.Say(u.w, sys.WarnLine, "cannot tell whether the macOS golden is out of date: %v", err)
-		return false, nil
+		return false, true, nil
 	}
 	if !stale {
-		return false, nil
+		return false, true, nil
 	}
 	if !pf {
 		sys.Say(u.w, sys.NoteLine, "the macOS golden is out of date; after emu vm install, provision it again\n%s", sys.TryLine("emu vm golden provision"))
-		return false, nil
+		return false, false, nil
 	}
 	sys.Say(u.w, sys.NoteLine, "the macOS golden is out of date; provisioning it again takes an hour or more")
-	return true, u.step("vm", "golden", "provision")
+	yes, err := u.con.Confirm(false, "Run emu vm golden provision now?", "emu vm golden provision", "emu vm golden provision")
+	if err != nil {
+		return false, false, err
+	}
+	if !yes {
+		sys.Say(u.w, sys.NoteLine, "macOS VM sessions keep the older golden until you run it\n%s", sys.TryLine("emu vm golden provision"))
+		return false, false, nil
+	}
+	return true, true, u.step("vm", "golden", "provision")
 }
 
 // proxy restarts a proxy that serves an older allowlist. On macOS it also stops the proxy VM after any other step: a

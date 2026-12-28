@@ -478,7 +478,6 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 	if err := sys.InSpan(ctx, "queue.home-seed", func(context.Context) error { return queueHomeSeed(w, s.HomeSeed) }); err != nil {
 		return seeded, err
 	}
-	_ = sys.InSpan(ctx, "changes", func(context.Context) error { d.noteChanges(w, s.Slug); return nil })
 	return seeded, sys.InSpan(ctx, "queue.siblings", func(context.Context) error { return d.plat.lay.queueSiblings(w, s.Siblings) })
 }
 
@@ -490,7 +489,7 @@ func (d *Driver) recordIdentity(ctx context.Context, w wsDir, m *meta, s driver.
 		return err
 	}
 	if w.seeded() || leftover {
-		if _, err := repo.CheckIdentity(s.Slug, m.Repo, m.Roots, roots); err != nil {
+		if _, err := repo.CheckIdentity(ctx, s.Slug, m.Repo, m.Roots, s.Root.String(), roots); err != nil {
 			return err
 		}
 	}

@@ -17,7 +17,7 @@ import (
 
 // pushed is the events of a session that reach the guest or open a way into it once the identity is checked.
 var pushed = []string{"start ssh tunnel", "ssh self-check dev", "ssh seeded?", "ssh receive seed", "ssh seed",
-	"ssh extract repo.tar", "ssh extract home.tar", "ssh receive env", "start ssh tool"}
+	"ssh extract repo.tar", "ssh extract home.tar", "ssh receive env", "ssh list home", "ssh list clone", "start ssh tool"}
 
 // checkNothingPushed fails when a session refused at its identity sent the guest anything after reading it.
 func checkNothingPushed(t *testing.T, events []string) {
@@ -217,9 +217,9 @@ func TestSessionPinsItsHostKeyOnEveryConnection(t *testing.T) {
 		t.Errorf("the clone's known_hosts held %q while the tool ran; want the key the guest made, %q", pinned, r.rotated)
 	}
 	checkPinnedAfterID(t, r, want, "ssh ready", "session id", "tunnel", "self-check dev", "seeded?", "receive seed",
-		"seed", "receive env", "tool", "status", "export", "cat bundle", "tar repo", "tar home")
-	if r.sockets["status"] == "" || r.sockets["tar home"] != r.sockets["status"] || len(r.muxExits) != 2 {
-		t.Errorf("the export's calls rode no one shared connection (sockets %q, exits %q); want the push's one and the export's one", r.sockets, r.muxExits)
+		"seed", "receive env", "list home", "list clone", "tool", "status", "export", "cat bundle", "tar repo", "tar home")
+	if r.sockets["status"] == "" || r.sockets["tar home"] != r.sockets["status"] || len(r.muxExits) != 3 {
+		t.Errorf("the export's calls rode no one shared connection (sockets %q, exits %q); want the push's one per login and the export's one", r.sockets, r.muxExits)
 	}
 	if len(r.muxExits) == 0 || r.sockets["receive seed"] == "" || r.sockets["receive env"] == "" {
 		t.Errorf("the push's calls rode no shared connection (sockets %q, exits %q)", r.sockets, r.muxExits)

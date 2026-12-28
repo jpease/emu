@@ -28,7 +28,7 @@ type VerifyOptions struct {
 func ParseVerify(args []string) (VerifyOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
 	args, suggest := sys.TakeFlag(args, "--suggest")
-	args, task, err := takeTask(args)
+	args, task, err := repopkg.TakeTask(args)
 	if err != nil {
 		return VerifyOptions{}, err
 	}

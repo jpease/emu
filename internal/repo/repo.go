@@ -100,7 +100,8 @@ func GitBounded(repo string, args ...string) (cmd *exec.Cmd, ctx context.Context
 }
 
 // InitBorrowing makes dir a bare repository in host's object format that borrows host's objects through an
-// alternate. The format is always named, so git's default (GIT_DEFAULT_HASH) does not decide it.
+// alternate. The format is always named, so git's default (GIT_DEFAULT_HASH) does not decide it. Where host's history
+// is cut, so is dir's.
 func InitBorrowing(ctx context.Context, host, dir string) error {
 	format, err := Git(ctx, host, "rev-parse", "--show-object-format")
 	if err != nil {
@@ -114,7 +115,14 @@ func InitBorrowing(ctx context.Context, host, dir string) error {
 	if _, err := Git(ctx, dir, "init", "-q", "--bare", "--object-format="+strings.TrimSpace(format)); err != nil {
 		return fmt.Errorf("git init %s: %w", dir, err)
 	}
-	return os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(strings.TrimSuffix(objects, "\n")+"\n"), 0o600)
+	if err := os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(strings.TrimSuffix(objects, "\n")+"\n"), 0o600); err != nil {
+		return err
+	}
+	cuts, err := shallowCommits(ctx, host)
+	if err != nil || len(cuts) == 0 {
+		return err
+	}
+	return appendFile(filepath.Join(dir, "shallow"), strings.Join(append(cuts, ""), "\n"))
 }
 
 // Path is the top-level directory of a git work tree: absolute, as git reports it. A linked worktree or
@@ -579,14 +587,17 @@ func ParseSlug(s string) (Slug, error) {
 	return Slug{S: s}, nil
 }
 
+// shallowRoots starts the identity of a shallow clone, whose ids are the commits its history is cut at.
+const shallowRoots = "shallow:"
+
 // RootCommits is the identity of the repository at root, as opposed to the path it sits at: the ids of its root
 // commits (git rev-list --max-parents=0 HEAD), sorted and comma-joined. A repo with no commit has none, and an
-// empty identity is refused. So is a shallow clone: git lists the commits its history is cut at as roots, so its
-// identity would change when it is deepened, and a session's fetch of its bundle fails for want of their parents.
+// empty identity is refused. In a shallow clone git lists the commits its history is cut at as roots. They change when
+// it is deepened or cut anew, so that identity says so (shallowRoots) and CheckIdentity compares it otherwise (D-760).
 func RootCommits(ctx context.Context, root string) (string, error) {
+	kind := ""
 	if out, err := Git(ctx, root, "rev-parse", "--is-shallow-repository"); err == nil && strings.TrimSpace(out) == "true" {
-		return "", sys.Refuse(fmt.Sprintf("%s is a shallow clone; emu needs its full history", root),
-			"git -C "+sys.ShellQuote(root)+" fetch --unshallow")
+		kind = shallowRoots
 	}
 	out, err := Git(ctx, root, "rev-list", "--max-parents=0", "HEAD")
 	if err != nil {
@@ -597,18 +608,44 @@ func RootCommits(ctx context.Context, root string) (string, error) {
 		return "", sys.Errorf("%s has no root commit", root)
 	}
 	sort.Strings(ids)
-	return strings.Join(ids, ","), nil
+	return kind + strings.Join(ids, ","), nil
+}
+
+// sameHistory reports whether the repo at root, whose RootCommits are current, is the one recorded names: the same root
+// commits, or, when either comes from a shallow clone, a repo that holds each recorded commit.
+func sameHistory(ctx context.Context, root, recorded, current string) bool {
+	if recorded == current {
+		return true
+	}
+	ids, was := strings.CutPrefix(recorded, shallowRoots)
+	if !was && !strings.HasPrefix(current, shallowRoots) {
+		return false
+	}
+	for id := range strings.SplitSeq(ids, ",") {
+		if !ObjectID.MatchString(id) {
+			return false
+		}
+		if _, err := Git(ctx, root, "cat-file", "-e", id+"^{commit}"); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // CheckIdentity compares what a workspace of slug recorded (the path it was seeded from and its RootCommits) with
-// the repo now resolved. adopt reports a workspace seeded before identities were recorded (recorded is ""): it
-// takes the current repo's identity. A different identity is refused.
-func CheckIdentity(slug Slug, recordedRepo, recorded, current string) (adopt bool, err error) {
+// the repo now at root, whose RootCommits are current. adopt reports a workspace seeded before identities were recorded
+// (recorded is ""): it takes the current repo's identity. A different identity is refused.
+func CheckIdentity(ctx context.Context, slug Slug, recordedRepo, recorded, root, current string) (adopt bool, err error) {
 	if recorded == "" {
 		return true, nil
 	}
-	if recorded == current {
+	if sameHistory(ctx, root, recorded, current) {
 		return false, nil
+	}
+	if strings.HasPrefix(current, shallowRoots) {
+		return false, sys.Refuse(fmt.Sprintf("workspace %s was seeded from %s, whose history this shallow clone does not hold\n"+
+			"  a different repository needs emu rm %s or emu run --fresh; the same one needs its history", slug, recordedRepo, slug),
+			"git -C "+sys.ShellQuote(root)+" fetch --unshallow")
 	}
 	return false, sys.Refuse(fmt.Sprintf("workspace %s was seeded from %s, a different repository\n  emu rm %s deletes the old workspace; emu run --fresh re-clones", slug, recordedRepo, slug),
 		"emu rm "+slug.String())

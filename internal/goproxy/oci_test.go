@@ -34,6 +34,7 @@ type imageRegistry struct {
 	manifests      map[string][]byte // by tag or digest
 	claims         map[string]string // the Docker-Content-Digest the registry claims, by tag
 	blobs          map[string][]byte // by digest; served by the CDN after a redirect
+	referrers      map[string][]byte // by digest; nil answers 404, as a registry without the API does
 	deny           bool              // answer 401 even with a token: a repository that is missing or private
 	apiFail        int               // when set, the registry answers every request with this status
 	authFail       int               // when set, the token service does
@@ -131,6 +132,13 @@ func (g *imageRegistry) serve(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(b)
 		}
+	case "referrers":
+		b, ok := g.referrers[ref]
+		if !ok {
+			http.Error(w, `{"errors":[{"code":"MANIFEST_UNKNOWN"}]}`, http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(b)
 	case "blobs":
 		if _, ok := g.blobs[ref]; !ok {
 			http.Error(w, `{"errors":[{"code":"BLOB_UNKNOWN"}]}`, http.StatusNotFound)
@@ -195,7 +203,7 @@ func TestImageRoot(t *testing.T) {
 	}
 }
 
-// Every method but GET and HEAD is 405, so nothing can be pushed; every path but the three the route serves is 404,
+// Every method but GET and HEAD is 405, so nothing can be pushed; every path but those the route serves is 404,
 // the push and listing paths among them; neither reaches the registry.
 func TestImageRefusals(t *testing.T) {
 	g := newImageRegistry(t)
@@ -211,7 +219,7 @@ func TestImageRefusals(t *testing.T) {
 	}
 	for _, p := range []string{
 		"/", "/v2", "/v2/_catalog", "/v2/library/a/tags/list", "/v2/library/a/blobs/uploads/",
-		"/v2/library/a/blobs/uploads/123", "/v2/library/a/referrers/" + d, "/v2/library/a/blobs/latest",
+		"/v2/library/a/blobs/uploads/123", "/v2/library/a/referrers/latest", "/v2/library/a/referrers/" + d[:20], "/v2/library/a/blobs/latest",
 		"/v2/library/A/manifests/latest", "/v2/library/../a/manifests/latest", "/v2/library/%2e%2e/manifests/latest",
 		"/v2/library//a/manifests/latest", "/v2/manifests/latest", "/v2/library/a/manifests/" + d[:20],
 		"/v2/library/a/manifests/sha256:" + strings.Repeat("A", 64), "/v2/library/a/manifests/.hidden",
@@ -410,6 +418,39 @@ func TestImageBounds(t *testing.T) {
 	}
 }
 
+// An engine asks for the referrers of an image's attestation manifest. The registry's index passes through uncached.
+// Where the registry has none, or has no referrers API, the answer is an empty index, which ends the engine's search.
+// Anything else than an index is refused.
+func TestImageReferrers(t *testing.T) {
+	g := newImageRegistry(t)
+	h, dir := imageProxy(t, g)
+	p := "/v2/library/alpine/referrers/" + sha(testManifest)
+	for _, m := range []string{http.MethodGet, http.MethodHead} {
+		w := get(t, h, m, p+"?artifactType=a%2Fb")
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != ociIndex {
+			t.Errorf("%s without a referrers API = %d %v", m, w.Code, w.Header())
+		}
+		if mt, ok := manifestType(w.Body.Bytes()); m == http.MethodGet && (!ok || mt != ociIndex || !strings.Contains(w.Body.String(), `"manifests":[]`)) {
+			t.Errorf("without a referrers API the answer is %q, want an empty index", w.Body)
+		}
+	}
+	g.set(func() { g.referrers = map[string][]byte{sha(testManifest): testIndex} })
+	if w := get(t, h, http.MethodGet, p); w.Code != http.StatusOK || w.Body.String() != string(testIndex) || w.Header().Get("Content-Type") != ociIndex {
+		t.Errorf("referrers = %d %v %q", w.Code, w.Header(), w.Body)
+	}
+	g.set(func() { g.referrers[sha(testManifest)] = testManifest })
+	if w := get(t, h, http.MethodGet, p); w.Code != http.StatusBadGateway {
+		t.Errorf("an answer that is no index = %d, want 502", w.Code)
+	}
+	g.set(func() { g.apiFail = http.StatusInternalServerError })
+	if w := get(t, h, http.MethodGet, p); w.Code != http.StatusBadGateway {
+		t.Errorf("registry failure = %d, want 502", w.Code)
+	}
+	if got := cachedFiles(t, dir); len(got) != 0 {
+		t.Errorf("cached: %v", got)
+	}
+}
+
 // Without a registry configured the route serves nothing.
 func TestImageOff(t *testing.T) {
 	h := New(Config{Modules: mustURL(t, "http://modules.invalid"), CacheDir: t.TempDir(), Log: io.Discard}).Images()
@@ -493,20 +534,22 @@ func TestDefaultImageRegistries(t *testing.T) {
 }
 
 // An engine takes registry-mirrors for Docker Hub alone, so every other registry of the route has a hosts.toml that
-// sends its pulls to the route, and nothing else: no push, and no server line, which would name another host.
+// names the route as the registry's server. With no server line, or without one of the three capabilities, containerd
+// asks the registry's own host.
 func TestMirrorHosts(t *testing.T) {
 	files := MirrorHosts("http://127.0.0.1:3132")
 	if names := slices.Sorted(maps.Keys(files)); !slices.Equal(names, []string{"ghcr.io"}) {
 		t.Fatalf("registries %v", names)
 	}
 	var c struct {
-		Server string
-		Host   map[string]struct{ Capabilities []string }
+		Server       string
+		Capabilities []string
+		Host         map[string]any
 	}
 	if _, err := toml.Decode(files["ghcr.io"], &c); err != nil {
 		t.Fatal(err)
 	}
-	if h, ok := c.Host["http://127.0.0.1:3132"]; !ok || len(c.Host) != 1 || c.Server != "" || !slices.Equal(h.Capabilities, []string{"pull", "resolve"}) {
+	if c.Server != "http://127.0.0.1:3132" || len(c.Host) != 0 || !slices.Equal(c.Capabilities, []string{"pull", "resolve", "referrers"}) {
 		t.Errorf("hosts.toml gives %+v", c)
 	}
 }
@@ -528,6 +571,8 @@ func TestParseImagePath(t *testing.T) {
 		{"/v2/library/alpine/blobs/" + d512, true, imageBlob, "library/alpine", ""},
 		{"/v2/a/blobs/manifests/latest", true, imageManifest, "a/blobs", "latest"},
 		{"/v2/a/manifests/blobs/" + d, true, imageBlob, "a/manifests", ""},
+		{"/v2/library/alpine/referrers/" + d, true, imageReferrers, "library/alpine", ""},
+		{"/v2/a/referrers/latest", false, 0, "", ""},
 		{"/v2/a/blobs/uploads/", false, 0, "", ""},
 		{"/v2/a/blobs/" + strings.ToUpper(d), false, 0, "", ""},
 		{"/v2/a/manifests/-x", false, 0, "", ""},

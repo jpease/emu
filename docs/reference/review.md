@@ -34,7 +34,7 @@ Paths shortened: `/path/to/repo` stands for the repo's real path. The command ex
 
 ## A running session
 
-`emu diff [--workspace NAME] [repo]` shows the work of a session that is still running, against its seed. The session
+`emu diff [--workspace NAME | --task NAME] [repo]` shows the work of a session that is still running, against its seed. The session
 goes on. Nothing is imported, checked or recorded, so read the work again with `emu review` after the import.
 
 - It shows the commits on the checked-out branch, then one diff from the seed to the files on disk. Untracked files are
@@ -46,7 +46,7 @@ goes on. Nothing is imported, checked or recorded, so read the work again with `
   a work tree.
 - A binary file is named without its content. So is a text file that the session marked binary in `.gitattributes`.
 - The first line names the route and the workspace. `--workspace NAME` picks a
-  [named workspace](workspaces.md#named-workspaces). A task's workspace cannot be picked.
+  [named workspace](workspaces.md#named-workspaces), and `--task NAME` a [task](delegated-tasks.md).
 - Control characters are escaped as in `emu review`, and a terminal gets git's pager.
 - The diff ends at 8 MiB, or at what one minute could read. A warning says so.
 - Without a running session it refuses and names `emu review`. While a session starts or ends, it refuses too.

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // initRepo makes dir a git repo whose single root commit carries msg, so different msgs are different repos.
@@ -139,43 +141,65 @@ func TestReplaceStartsTheRecordOverForAnotherRepo(t *testing.T) {
 	}
 }
 
-// A shallow clone's cut-off commits pass for root commits. Admitting one would record them as the repository's
-// identity, and the deepened clone would then be refused as a different repository.
-func TestAdmitRefusesAShallowCloneAndRecordsNothing(t *testing.T) {
+// A shallow clone is known by the commits its history is cut at. It stays the same repository when it is deepened or gets
+// its whole history, and when it is cut anew at later commits. Another repository at the path is still refused, and so
+// is a shallow clone without the commits the workspace came from, with the command that brings them.
+func TestAdmitKnowsAShallowClone(t *testing.T) {
 	c := &config.Config{StateDir: t.TempDir()}
-	full := t.TempDir() + "/full"
-	initRepo(t, full, "repo A")
-	dir := t.TempDir() + "/app"
-	for _, args := range [][]string{
-		{"-C", full, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "second"},
-		{"clone", "-q", "--depth", "1", "file://" + full, dir},
-	} {
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@x"}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	shallow, slug := repo.Path{Root: dir}, repo.SlugFor(dir)
-	for name, fresh := range map[string]bool{"emu run": false, "emu run --fresh": true} {
-		err := Admit(context.Background(), c, slug, shallow, fresh, true)
-		if err == nil || !strings.Contains(err.Error(), "is a shallow clone") || !strings.Contains(err.Error(), "fetch --unshallow") {
-			t.Fatalf("%s of a shallow clone: %v", name, err)
+	full := t.TempDir() + "/full"
+	initRepo(t, full, "repo A")
+	for _, m := range []string{"2", "3", "4"} {
+		run("-C", full, "commit", "-q", "--allow-empty", "-m", m)
+	}
+	dir := t.TempDir() + "/app"
+	run("clone", "-q", "--depth", "1", "file://"+full, dir)
+	root, slug := repo.Path{Root: dir}, repo.SlugFor(dir)
+	admit := func(what string) {
+		t.Helper()
+		if err := Admit(context.Background(), c, slug, root, false, true); err != nil {
+			t.Fatalf("%s: %v", what, err)
 		}
 	}
-	if r, have := LoadRecords(c)[slug]; have {
-		t.Fatalf("a refused shallow clone left a record: %+v", r)
-	}
-	if out, err := exec.Command("git", "-C", dir, "fetch", "-q", "--unshallow").CombinedOutput(); err != nil {
-		t.Fatalf("git fetch --unshallow: %v\n%s", err, out)
-	}
-	if err := Admit(context.Background(), c, slug, shallow, false, true); err != nil {
-		t.Fatalf("the deepened clone is refused: %v", err)
-	}
+	admit("a shallow clone")
+	run("-C", full, "commit", "-q", "--allow-empty", "-m", "5")
+	run("-C", dir, "fetch", "-q", "--depth", "1")
+	run("-C", dir, "reset", "-q", "--hard", "origin/main")
+	admit("cut anew")
+	run("-C", dir, "fetch", "-q", "--depth", "3")
+	admit("deepened")
+	run("-C", dir, "fetch", "-q", "--unshallow")
+	admit("with its whole history")
 	want, err := repo.RootCommits(context.Background(), full)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := LoadRecords(c)[slug].Roots; got != want {
-		t.Errorf("the deepened clone's recorded roots = %q, want the full repo's %q", got, want)
+		t.Errorf("recorded roots %q, want the full repo's %q", got, want)
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	run("clone", "-q", "--depth", "1", "file://"+full, dir)
+	err = Admit(context.Background(), c, slug, root, false, true)
+	var ref sys.Refusal
+	if !errors.As(err, &ref) || !strings.Contains(err.Error(), "shallow clone") || !strings.HasSuffix(ref.Try, "fetch --unshallow") {
+		t.Errorf("a shallow clone without the recorded commits: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(c, slug, wsRecord{Repo: dir, Roots: "shallow:" + want, LastUsed: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Admit(context.Background(), c, slug, initRepo(t, dir, "repo B"), false, true); err == nil || !strings.Contains(err.Error(), "a different repository") {
+		t.Errorf("another repository: %v", err)
 	}
 }
 

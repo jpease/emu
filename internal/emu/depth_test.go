@@ -320,3 +320,97 @@ func TestSyncPassesTheDepth(t *testing.T) {
 		t.Errorf("synced %+v, want a depth of 2 since %s", b.synced, seeded)
 	}
 }
+
+// shallowOf is a shallow clone of host with its last three commits, and the branch main checked out.
+func shallowOf(t *testing.T, host string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "app")
+	gitT(t, t.TempDir(), "clone", "-q", "--depth", "3", "file://"+host, dir)
+	return dir
+}
+
+// A host repo that is itself shallow is seeded with the history it has, in full, cut further and with its uncommitted
+// changes. The session's work imports into it and is verified, and a sync brings what the host got since: commits made
+// on it, and history a deepening added.
+func TestShallowHostRepo(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
+	upstream := deepHost(t)
+	host := shallowOf(t, upstream)
+	// A cut on a branch that is not seeded says nothing about this seed.
+	gitT(t, upstream, "branch", "side", "HEAD~6")
+	gitT(t, host, "fetch", "-q", "--depth", "1", "file://"+upstream, "side:refs/heads/other")
+	if n := gitT(t, seedClone(t, host, cutSource(t, host, 2, "")), "rev-list", "--count", "HEAD"); n != "2" {
+		t.Errorf("a depth of 2 gave %s commits", n)
+	}
+	src := cutSource(t, host, 0, "")
+	clone := seedClone(t, host, src)
+	gitT(t, clone, "fsck")
+	if n, tags := gitT(t, clone, "rev-list", "--count", "HEAD"), gitT(t, clone, "tag"); n != "3" || tags != gitT(t, host, "tag", "--merged") {
+		t.Errorf("%s commits and tags %q, want the host's 3 and its own", n, tags)
+	}
+	if err := os.WriteFile(filepath.Join(host, "f.txt"), []byte("owner\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirty, _, err := src.WithUncommitted(context.Background(), host, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, filepath.Join(seedClone(t, host, dirty), "f.txt")); got != "owner\n" {
+		t.Errorf("the uncommitted file is %q", got)
+	}
+	gitT(t, host, "checkout", "-q", "f.txt")
+
+	slug := repo.Slug{S: "s"}
+	if st := statusOfClone(t, host, clone, slug); st != (workspace.WorkState{}) {
+		t.Errorf("a new clone holds %+v", st)
+	}
+	work := commitBody(t, clone, "work.txt", "work\n")
+	_, haves, err := workspace.ReadHostView(context.Background(), workspace.GitOn(host), slug, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := exportWith(t, clone, haves)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := importer.ImportBundle(host, slug, bundle, importer.Acceptance{}, importer.Verification{}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if got := gitT(t, host, "rev-parse", "refs/agent/s/main"); got != work || gitT(t, host, "rev-list", "--count", got) != "4" {
+		t.Errorf("imported %s, want %s on the host's three commits", got, work)
+	}
+
+	head := commitBody(t, host, "host.txt", "host\n")
+	if out, err := runSync(t, host, clone, src); err != nil {
+		t.Fatalf("sync: %v\n%s", err, out)
+	}
+	if got := gitT(t, clone, "rev-parse", "refs/host/main"); got != head {
+		t.Errorf("refs/host/main = %s, want %s", got, head)
+	}
+	gitT(t, clone, "merge", "-q", "--no-edit", "refs/host/main")
+	gitT(t, host, "fetch", "-q", "--unshallow", "file://"+upstream)
+	commitBody(t, host, "host.txt", "more\n")
+	if out, err := runSync(t, host, clone, src); err != nil {
+		t.Fatalf("sync after the host got its whole history: %v\n%s", err, out)
+	}
+	gitT(t, clone, "merge", "-q", "--no-edit", "refs/host/main")
+	gitT(t, clone, "fsck")
+}
+
+// A depth's sync from a shallow host stops where the host's history does.
+func TestSyncOfADepthFromAShallowHost(t *testing.T) {
+	t.Parallel()
+	host := shallowOf(t, deepHost(t))
+	seeded := gitT(t, host, "rev-parse", "HEAD")
+	clone := seedClone(t, host, cutSource(t, host, 2, ""))
+	head := commitBody(t, host, "host.txt", "host\n")
+	for _, since := range []string{seeded, ""} {
+		if out, err := runSync(t, host, clone, cutSource(t, host, 5, since)); err != nil {
+			t.Fatalf("since %q: %v\n%s", since, err, out)
+		}
+		if got := gitT(t, clone, "rev-parse", "refs/host/main"); got != head {
+			t.Errorf("since %q: refs/host/main = %s, want %s", since, got, head)
+		}
+		gitT(t, clone, "fsck")
+	}
+}

@@ -32,7 +32,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
                       sync, verify, outbox, mcp, rm and clean take the flag too
   import [--json] [--accept-risky] [--task NAME] [repo]   bring the agent's work back, or task NAME's (see emu import --help)
   review [--json] [--task NAME] [--branch NAME] [repo]   list imported branches (a task's with --task), or show one's commits and diff without running repo code
-  diff [--workspace NAME] [repo]   show what the running session of the repo has changed since its seed, committed or not; the session keeps running
+  diff [--workspace NAME | --task NAME] [repo]   show what the running session of the repo has changed since its seed, committed or not; the session keeps running
   land [--json] --branch NAME [--task NAME] [--apply] [repo]   merge (or with --apply stage) one imported commit into the checked-out branch after
                    your confirmation in emu's own window (Touch ID or login password); land --abort [repo] undoes an interrupted one
   land --import [--new-branch] [repo]   import, print each ready branch's diff, then land them behind one confirmation

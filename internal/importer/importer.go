@@ -44,7 +44,7 @@ type ImportOptions struct {
 // ParseImport parses [--json] [--accept-risky] [--workspace NAME | --task NAME] [repo], flags in any position.
 func ParseImport(args []string) (ImportOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
-	args, task, err := takeTask(args)
+	args, task, err := repo.TakeTask(args)
 	if err != nil {
 		return ImportOptions{}, err
 	}

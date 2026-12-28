@@ -20,6 +20,9 @@ func TestCommandsTakeAWorkspace(t *testing.T) {
 			t.Errorf("emu %q --task fix is accepted", args)
 		}
 	}
+	if _, err := ParseCommand([]string{"diff", "--task", "fix", "."}); err != nil {
+		t.Errorf("emu diff --task: %v", err)
+	}
 	var ue sys.UsageError
 	if _, err := ParseCommand([]string{"verify", "--workspace", "two"}); !errors.As(err, &ue) || !strings.Contains(ue.Msg, "--branch") {
 		t.Errorf("emu verify --workspace without --branch: %v", err)
