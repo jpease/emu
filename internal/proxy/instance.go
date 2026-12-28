@@ -5,7 +5,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -133,9 +132,9 @@ func instanceProblems(getenv func(string) string) (problems []string, envs map[s
 	return problems, envs
 }
 
-// portSpan is how far above the port base the highest published port lies: the last slot's verify listener (D-191),
-// above every VM slot's listeners and the Go module proxy's port.
-var portSpan = max(goproxy.Port, vmSlotLast(VMSlots-1), vmLinuxLast()) - SquidPortLLM
+// portSpan is how far above the port base the highest published port lies: the first Squid's last listener, above the
+// Go module proxy's port.
+var portSpan = vmLinuxLast() - SquidPortLLM
 
 // portBaseClash is why port base v cannot serve a named instance: not a valid base, or its published ports overlap the
 // default instance's; "" when it can.

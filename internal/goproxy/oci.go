@@ -31,8 +31,8 @@ import (
 // catalog, no tag list, no login. A client names the registry in the ns query, as containerd does for a mirror (D-746). Manifests and blobs named by digest are cached once their bytes match the digest; a tag passes
 // through uncached, its manifest checked against its digest before it is served.
 
-// ImagePort is the image route's TCP port in the proxy's container: the port after the last Linux VM slot's
-// listeners (D-400), so a host port derived from the port base, as for Port, would not collide with them.
+// ImagePort is the image route's TCP port in the proxy's container: the port after the last listener that emu publishes
+// on the host (D-400), so a host port derived from the port base, as for Port, would not collide with them.
 const ImagePort = 3248
 
 // Docker Hub's hosts (D-430): its API, its token service, and where its API redirects blob downloads. Squid's

@@ -272,7 +272,7 @@ func (b *proxyBoot) stopVM(ctx context.Context, why string) {
 
 // setUp copies the proxy's configuration into the guest over the admin's ssh, as one tar on the command's stdin
 // (proxyConfigTar), and runs proxySetupScript as root: the guest's proxy filter, the files under proxyGuestDir (the
-// Docker stack's, with squid.conf sending everything through the host's egress forward, proxy.VMSquidConf) and the
+// Docker stack's, with each Squid sending everything through the host's egress forward, proxy.VMSquidConf) and the
 // compose project up and healthy. The per-session files are read and copied under the sessions lock, so no session
 // start or end changes them between the copy and Squid's start (D-465); announce sends what changes after that.
 func (p proxyVM) setUp(ctx context.Context, b *proxyBoot, want proxyImages) error {
@@ -284,7 +284,9 @@ func (p proxyVM) setUp(ctx context.Context, b *proxyBoot, want proxyImages) erro
 	// Of the files as the policy renders them, which is what a start and the CLI compare with; VMSquidConf only
 	// appends constant text.
 	b.digest = proxy.FilesDigest(files)
-	files["squid.conf"] = proxy.VMSquidConf(files["squid.conf"])
+	for _, name := range proxy.SquidConfFiles {
+		files[name] = proxy.VMSquidConf(files[name])
+	}
 	compose, err := os.ReadFile(proxy.ComposeFile(c))
 	if err != nil {
 		return err
@@ -344,7 +346,7 @@ const relayWait = 30 * time.Second
 const proxyDNSGuest = "127.0.0.1:3129"
 
 // proxyEgressGuest is the guest's end of the relay's forward to the host's egress forward (proxyvm_egress.go): Squid's
-// one parent (proxy.VMSquidConf), on the egress network's gateway, where the Squid container reaches it.
+// one parent (proxy.VMSquidConf), on the egress network's gateway, where the Squid containers reach it.
 var proxyEgressGuest = proxy.VMEgressGateway.String() + ":" + strconv.Itoa(proxy.VMEgressPort)
 
 // startRelay starts the relay, the admin's ssh that forwards every listener's socket of the sockets directory
@@ -426,8 +428,8 @@ func (b *proxyBoot) announce(ctx context.Context, n int) error {
 	})
 }
 
-// reconfigure applies a change to the per-session files to the proxy VM's Squid (D-465, sendSessions). With no proxy VM
-// ready nothing is done: a boot under way sends the files before it is ready (announce), a later one copies them in.
+// reconfigure applies a change to the per-session files to the proxy VM's Squids (D-465, sendSessions). With no proxy
+// VM ready nothing is done: a boot under way sends the files before it is ready (announce), a later one copies them in.
 func (p proxyVM) reconfigure(ctx context.Context, files map[string]string) error {
 	st, up, err := p.status()
 	if err != nil || !up || !st.Ready {
@@ -441,7 +443,7 @@ func (p proxyVM) reconfigure(ctx context.Context, files map[string]string) error
 }
 
 // sendSessions copies files, the sessions directory's rendered files, into g over the admin's ssh, replacing the
-// guest's copies and removing the lists no longer named, and has Squid parse and reread its configuration.
+// guest's copies and removing the lists no longer named, and has the Squids parse and reread their configuration.
 func (p proxyVM) sendSessions(ctx context.Context, g guest, admin login, files map[string]string) error {
 	tarball, err := sessionsTar(files)
 	if err != nil {

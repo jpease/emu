@@ -15,9 +15,9 @@ import (
 // as one tar on the admin's ssh (never a share or an argument), the DNS relay, and a filter that replaces the image's
 // (D-392) for the boot. The VM has no network device (D-565), and the image's filter, loaded again at every boot, would
 // let nothing over one, nor does this one: the guest has no way out but the relay's ssh (D-466). It lets exactly the
-// Squid container reach the relay's forward to the host's egress forward (proxyvm_egress.go), and sends that
-// container's DNS to the DNS relay, which asks the host's DNS answers (proxyvm_dns.go) over the same ssh. Everything
-// else stays as the image has it.
+// Squid containers reach the relay's forward to the host's egress forward (proxyvm_egress.go), and sends their DNS to
+// the DNS relay, which asks the host's DNS answers (proxyvm_dns.go) over the same ssh. Everything else stays as the
+// image has it.
 
 // proxyGuestDir is the proxy VM's compose project: compose.yaml, the override, the variables, the rendered files and
 // the Go module cache.
@@ -29,7 +29,7 @@ const proxyGuestRun = "/run/emu-proxy"
 // proxyConfig is what one boot copies into the guest.
 type proxyConfig struct {
 	compose  string            // emu's compose.yaml
-	files    map[string]string // the rendered squid.conf and allowlists (policy.ProxyFiles)
+	files    map[string]string // the rendered Squid configurations and allowlists (policy.ProxyFiles)
 	sessions map[string]string // the per-session files (proxy.SessionsFiles)
 	pools    proxy.Pools
 	digest   string // proxy.FilesDigest of files
@@ -96,20 +96,24 @@ func nextSlash(name string, i int) int {
 }
 
 // proxyFilter is the boot's guest filter: the image's table inet emu_guest (D-392), which lets nothing over a network
-// device, with the relay's egress forward (proxy.VMEgressPort) open to the Squid container
-// (proxy.VMSquidAddress) alone, ahead of every other input rule: not to another container, nor to a process of the
+// device, with the relay's egress forward (proxy.VMEgressPort) open to the Squid containers
+// (proxy.VMSquidAddresses) alone, ahead of every other input rule: not to another container, nor to a process of the
 // guest's own (the key forwarders and MCP gateways run in its network namespace, D-463), which reach it over the
-// loopback. A NAT table sends Squid's DNS (to the egress network's gateway, port 53, as the override's dns names it)
-// to the DNS relay on proxyDNSRelayPort. Both tables are replaced whole, in one transaction.
+// loopback. A NAT table sends the Squids' DNS (to the egress network's gateway, port 53, as the override's dns names
+// it) to the DNS relay on proxyDNSRelayPort. Both tables are replaced whole, in one transaction.
 func proxyFilter() string {
-	squid, gw := proxy.VMSquidAddress.String(), proxy.VMEgressGateway.String()
-	return `# written by emu for its proxy VM (DECISIONS D-462, D-466): the image's guest filter, and only Squid reaches the way out.
+	addresses := make([]string, len(proxy.VMSquidAddresses))
+	for i, a := range proxy.VMSquidAddresses {
+		addresses[i] = a.String()
+	}
+	squids, gw := "{ "+strings.Join(addresses, ", ")+" }", proxy.VMEgressGateway.String()
+	return `# written by emu for its proxy VM (DECISIONS D-462, D-466): the image's guest filter, and only the Squids reach the way out.
 destroy table inet emu_guest
 destroy table ip emu_proxy_nat
 table inet emu_guest {
 	chain input {
 		type filter hook input priority filter - 10; policy drop;
-		tcp dport ` + strconv.Itoa(proxy.VMEgressPort) + ` ip saddr != ` + squid + ` drop
+		tcp dport ` + strconv.Itoa(proxy.VMEgressPort) + ` ip saddr != ` + squids + ` drop
 		tcp dport ` + strconv.Itoa(proxy.VMEgressPort) + ` meta nfproto ipv6 drop
 		iifname "lo" accept
 		iifname != "en*" accept
@@ -128,7 +132,7 @@ table inet emu_guest {
 table ip emu_proxy_nat {
 	chain prerouting {
 		type nat hook prerouting priority dstnat; policy accept;
-		iifname != "en*" ip saddr ` + squid + ` ip daddr ` + gw + ` meta l4proto { tcp, udp } th dport 53 redirect to :` + strconv.Itoa(proxyDNSRelayPort) + `
+		iifname != "en*" ip saddr ` + squids + ` ip daddr ` + gw + ` meta l4proto { tcp, udp } th dport 53 redirect to :` + strconv.Itoa(proxyDNSRelayPort) + `
 	}
 }
 `
@@ -137,7 +141,7 @@ table ip emu_proxy_nat {
 // proxySSHD is the proxy VM's sshd drop-in: the admin's local forwards may reach the sidecars' Unix sockets (D-463),
 // and its remote forwards may listen on exactly the DNS forward's loopback port (proxyDNSGuest) and the egress
 // forward's address on the egress network (proxyEgressGuest, D-466), which GatewayPorts no would move to the loopback,
-// out of the Squid container's reach. Only emu's keys log in (D-391), and the admin has root in the guest anyway; the
+// out of the Squid containers' reach. Only emu's keys log in (D-391), and the admin has root in the guest anyway; the
 // session VMs keep the image's settings.
 var proxySSHD = `# written by emu for its proxy VM (DECISIONS D-463, D-466): local forwards may reach the sidecars' sockets, and
 # remote forwards listen on the DNS relay's port and on Squid's way out.
@@ -152,7 +156,7 @@ const proxyDNSRelayPort = 5300
 // proxyDNSRelay is the guest's DNS relay (D-462), run by the image's Python 3 (cloud-init's) as a transient unit with a
 // dynamic user: each UDP question on proxyDNSRelayPort is asked over TCP of proxyDNSGuest, the relay ssh's forward to
 // the host's DNS answers, and the answer goes back as one datagram. At most 64 questions are open at once.
-var proxyDNSRelay = `# written by emu for its proxy VM (DECISIONS D-462): the Squid container's DNS, asked of emu on the host.
+var proxyDNSRelay = `# written by emu for its proxy VM (DECISIONS D-462): the Squid containers' DNS, asked of emu on the host.
 import socket, struct, threading
 
 UPSTREAM = ("127.0.0.1", ` + strings.TrimPrefix(proxyDNSGuest, "127.0.0.1:") + `)
@@ -240,7 +244,7 @@ compose() {
 # What Docker restarted at its start (restart: unless-stopped) after a stop it did not see, with its networks' leftover
 # addresses, goes first: the boot starts the project afresh.
 compose down --remove-orphans --timeout 5 >/dev/null 2>&1 || true
-compose up -d --wait --wait-timeout 120 proxy goproxy
+compose up -d --wait --wait-timeout 120
 `
 
 func proxySetupCommand() string {
@@ -248,7 +252,8 @@ func proxySetupCommand() string {
 }
 
 // proxyReconfigureScript runs as root with a tar of the per-session files on stdin (sessionsTar): each replaces the
-// guest's copy by rename, a list the tar no longer holds is removed, and Squid parses and rereads its configuration.
+// guest's copy by rename, a list the tar no longer holds is removed, and proxyReconfigureCommand has the Squids parse
+// and reread their configuration after it.
 const proxyReconfigureScript = `set -euo pipefail
 umask 022
 S=` + proxyGuestDir + `/proxy/` + proxy.SessionsMountDir + `
@@ -266,13 +271,12 @@ for f in "$S"/*.txt; do
 done
 `
 
-// proxyContainer is the Squid container in the proxy VM: the default instance's name, as the guest holds one stack
-// (proxy.VMComposeEnv).
-const proxyContainer = "emu-proxy"
-
 func proxyReconfigureCommand() string {
-	return remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c",
-		proxyReconfigureScript+remoteCommand(proxy.ReconfigureCommand(proxyContainer)...), "emu")
+	script := proxyReconfigureScript
+	for _, args := range proxy.VMReconfigureArgs(proxy.VMSquidContainers) {
+		script += remoteCommand(append([]string{"/usr/bin/docker"}, args...)...) + "\n"
+	}
+	return remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", script, "emu")
 }
 
 // sessionsTar is a tar of the per-session files, flat.

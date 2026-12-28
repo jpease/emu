@@ -1651,9 +1651,9 @@ changes:
 | logins | `agent`, the base image's admin (`admin-user`) | `agent`, `admin`, keys in `~/.config/emu/vm/linux/` |
 | clones | `vm_dir/sessions/` | `vm_dir/linux-sessions/` |
 | store | `<StateDir>/vm/ws/` | `<StateDir>/vm/linux-ws/` |
-| slots | `$EMU_HOST_STATE/vm/slots/{0,1}`, MACs `02:65:6d:75:00:0N` | `$EMU_HOST_STATE/vm/linux-slots/{0..3}`, memory cap |
+| slots | `$EMU_HOST_STATE/vm/slots/{0,1}`, MACs `02:65:6d:75:00:0N` | `$EMU_HOST_STATE/vm/linux-slots/{0..7}`, memory cap |
 | network | a NIC on vmnet: vm-pf, the lease, the neighbour check (5.1 to 5.7) | none: ssh over vsock (5.9) |
-| proxy slots | 0, 1 | 2 to 5 |
+| proxy slots | 0, 1 | 2 to 9 |
 | identity | `emu-id` share read by root (#187) | `guest.sh session-id` on the admin's stdin (D-393) |
 | guest filter wait | the LaunchDaemon's record | `emu-guest-filter.service` active |
 | layout | `/Users/agent`, root installs in `/private/var`, bsdtar | `/home/agent`, root installs in `/var/lib`, GNU tar |
@@ -1813,9 +1813,12 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   cannot make fail the start.
 - The egress forward (`proxyvm_egress.go`, D-466) is the proxy VM's only way out: Squid's squid.conf gains
   `cache_peer 172.29.254.1 parent 3127` and `never_direct allow all` (`proxy.VMSquidConf`), the guest's filter lets
-  only Squid's address reach that port, the VM has no network device, and the supervisor dials, as the owner, only
+  only the Squids' addresses reach that port, the VM has no network device, and the supervisor dials, as the owner, only
   port 443 of a host name's public IPv4 addresses for each CONNECT, trying a failed lookup or dial again each second
   for up to 20 s (#139). Stopping a boot closes every connection it carries.
+- Two Squids share the listeners (D-755): `emu-proxy` has those of the proxy slots 0 to 5, `emu-proxy-2` those of 6 to 9
+  at 3250-3325. Only the `http_port` lines of their configurations differ. Each has a log volume and an address of its
+  own (172.29.254.2 and 172.29.254.3), and both leave through the same parent.
 - In the proxy VM: the compose project from `compose.yaml` plus `compose.vm.yaml` (`proxy.VMComposeOverride`) and
   the variables of `proxy.VMComposeEnv`, all under `/var/lib/emu-proxy`; the key forwarders and MCP gateways as
   `docker run` containers of the session's ssh (`sidecarScript`); the DNS relay as the transient unit
@@ -1835,10 +1838,9 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 4. Docker started; the service images loaded when the bundle is new or the guest's IDs are not the record's
    (`loadServices`, layers checked).
 5. The configuration tar on the admin's stdin and `proxySetupScript`, which refuses a guest with an interface that leads
-   out: the boot's nftables (nothing over a network device; the egress forward's port for Squid alone; its DNS to the
-   relay), the sshd drop-in, the files (squid.conf with its
-   parent), the DNS relay, `docker compose down` and `up --wait`. The per-session files are copied under the sessions
-   lock.
+   out: the boot's nftables (nothing over a network device; the egress forward's port for the Squids alone; their DNS to
+   the relay), the sshd drop-in, the files (each Squid's configuration with its parent), the DNS relay, `docker compose
+   down` and `up --wait`. The per-session files are copied under the sessions lock.
 6. The relay, the DNS answers and the egress forward. Then, under the sessions lock, the per-session files that changed
    since step 5's copy are sent (`sendSessions`) and the state becomes ready (`announce`). A boot that cannot send them
    fails.
@@ -1850,8 +1852,8 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   idle (no process has held the use lock shared for 10 minutes), three boots in a row fail while it is used, or a
   third ready boot within 30 minutes ends by itself; the last two leave the reason in its state.
 - `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock;
-  every 10 s `proxyHealth` sends Squid a CONNECT through the relay (`squidAnswers`), and three unanswered in a row
-  stop the VM as a crash. The guest runs with `kernel.panic_on_oops=1`.
+  every 10 s `proxyHealth` sends each Squid a CONNECT through the relay (`squidsAnswer`), and three rounds in a row that
+  either left unanswered stop the VM as a crash. The guest runs with `kernel.panic_on_oops=1`.
 - A Linux VM session's `watchProxyVM` starts a supervisor when none runs (`proxyState.respawnable`: not after `emu
   down`, not within 10 minutes of one giving up) and restarts the session's sidecars in a later boot; its tunnel does
   not change.

@@ -525,7 +525,7 @@ func TestLinuxVMSlotsFull(t *testing.T) {
 	}()
 	root, _ := x.linuxRepo("slots-full")
 	_, err := x.run(root, shell(proxy.NetLLM, "true"))
-	if err == nil || !strings.Contains(err.Error(), "all 4 Linux VM slots are in use") || !strings.Contains(err.Error(), "holder-3") {
+	if err == nil || !strings.Contains(err.Error(), "all 8 Linux VM slots are in use") || !strings.Contains(err.Error(), "holder-7") {
 		t.Errorf("a session with every Linux slot held: %v", err)
 	}
 	if h, err := macSlots.held(x.c.HostStateDir); err != nil || len(h) != 0 {

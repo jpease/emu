@@ -25,6 +25,9 @@ const (
 	mcpFile      = "allow-mcp.txt"
 )
 
+// SquidConfFiles are the configurations of the first Squid and of the second, which only the proxy VM runs (D-755).
+var SquidConfFiles = []string{"squid.conf", "squid-2.conf"}
+
 // ProxyInputs is everything the rendered proxy configuration depends on.
 type ProxyInputs struct {
 	SquidTemplate string
@@ -71,18 +74,20 @@ func ShippedInputs(root string) (ProxyInputs, error) {
 func RenderProxy(in ProxyInputs) (map[string]string, error) {
 	extra, n := hostList("# The owner's allow_llm hosts (policy.toml), served to every session; emu writes this file.\n", in.ExtraLLM)
 	mcp, m := hostList("# The hosts of the [mcp_server] urls (policy.toml), served to the MCP gateways only; emu writes this file.\n", in.MCP)
-	conf, err := RenderSquidConf(in.SquidTemplate, in.Pools, n > 0, m > 0)
-	if err != nil {
-		return nil, err
-	}
 	files := map[string]string{
-		"squid.conf":      conf,
 		extraLLMFile:      extra,
 		keysFile:          keysList(in.Credential),
 		goproxyFile:       goproxyList(),
 		mcpFile:           mcp,
 		"allow-dev.txt":   mergeAllowlist(in.AllowDev, in.ExtraDev),
 		"allow-swift.txt": in.AllowSwift,
+	}
+	for i, ls := range [][]Listener{squidListeners(), secondSquidListeners()} {
+		conf, err := RenderSquidConf(in.SquidTemplate, in.Pools, ls, n > 0, m > 0)
+		if err != nil {
+			return nil, err
+		}
+		files[SquidConfFiles[i]] = conf
 	}
 	for _, t := range vendorTools {
 		files[ClassOf(t, false).ListFile()] = in.Vendors[t]

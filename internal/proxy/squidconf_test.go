@@ -19,7 +19,7 @@ func renderTest(t *testing.T, extra bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf, err := RenderSquidConf(testTemplate, ps, extra, extra)
+	conf, err := RenderSquidConf(testTemplate, ps, squidListeners(), extra, extra)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		"acl chatgpt_api dstdomain -n chatgpt.com",
 		"http_access deny on_llm !net_llm", "http_access deny on_dev !net_dev !net_verify",
 		"http_access deny net_verify !on_dev", "http_access deny on_vm_verify net_pools",
-		"acl net_verify src " + dev(verifySlice), "acl on_vm_verify myportname vm0-verify vm1-verify vm2-verify vm3-verify vm4-verify vm5-verify",
+		"acl net_verify src " + dev(verifySlice), "acl on_vm_verify myportname " + vmSlots("vm-verify"),
 		"acl on_vm_swift myportname vm0-dev-claude vm0-dev-claude-held vm0-dev-codex vm0-dev-codex-held vm0-dev-gemini vm0-dev-gemini-held vm0-dev-omp-codex vm0-dev-omp-claude-codex vm0-dev-shell vm1-dev-claude vm1-dev-claude-held vm1-dev-codex vm1-dev-codex-held vm1-dev-gemini vm1-dev-gemini-held vm1-dev-omp-codex vm1-dev-omp-claude-codex vm1-dev-shell",
 		"http_access deny on_keys net_llm", "http_access deny on_keys net_dev",
 		"http_access deny on_vm_llm net_pools", "http_access deny on_vm_dev net_pools",
@@ -129,6 +129,59 @@ func TestRenderSquidConfExtraLLM(t *testing.T) {
 	}
 }
 
+// Squid opens at most 128 listeners (MAXTCPLISTENPORTS, compiled in) and skips the rest with a warning, so each Squid's
+// file stays well below that. Together the two have every VM slot's listeners, each once, and their files differ in the
+// http_port lines alone. The second's ports are its own.
+func TestTwoSquidsShareTheListeners(t *testing.T) {
+	const most = 120
+	in, err := ShippedInputs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Pools = defaultTestPools(t)
+	files, err := RenderProxy(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	var rest []string
+	for _, name := range SquidConfFiles {
+		n := 0
+		var other []string
+		for line := range strings.Lines(files[name]) {
+			port, ok := strings.CutPrefix(line, "http_port ")
+			if !ok {
+				other = append(other, line)
+				continue
+			}
+			n++
+			if seen[port] {
+				t.Errorf("%s opens %q again", name, line)
+			}
+			seen[port] = true
+		}
+		if n == 0 || n > most {
+			t.Errorf("%s has %d listeners, want 1 to %d: Squid skips those above 128", name, n, most)
+		}
+		rest = append(rest, strings.Join(other, ""))
+	}
+	if len(rest) != 2 || rest[0] != rest[1] {
+		t.Error("the Squids' files differ in more than their http_port lines")
+	}
+	for s := range VMSlots {
+		for _, l := range slotListeners(s, s+1) {
+			if !seen[fmt.Sprintf("%d name=%s\n", l.Port, l.Name)] {
+				t.Errorf("no Squid opens %s", l)
+			}
+		}
+	}
+	for _, line := range []string{"3250 name=vm6-llm-claude\n", "3268 name=vm6-verify\n", "3325 name=vm9-verify\n"} {
+		if !strings.Contains(files[SquidConfFiles[1]], "http_port "+line) {
+			t.Errorf("the second Squid lacks %q", line)
+		}
+	}
+}
+
 // The mcp listener serves the MCP gateways' pool and the host only: no session slice and no key forwarder slice may
 // use it, a gateway's network may use no other listener, and the MCP hosts are reachable on it alone. Without MCP
 // servers the list is not served at all.
@@ -155,13 +208,13 @@ func TestRenderSquidConfMCP(t *testing.T) {
 
 func TestRenderSquidConfPlaceholders(t *testing.T) {
 	ps, _ := ParsePools("", "", "")
-	for _, ph := range []string{squidListeners, squidSources, squidBind, squidEgress} {
-		if _, err := RenderSquidConf(strings.Replace(testTemplate, ph, "", 1), ps, false, false); err == nil || !strings.Contains(err.Error(), ph) {
+	for _, ph := range []string{squidListenersMark, squidSources, squidBind, squidEgress} {
+		if _, err := RenderSquidConf(strings.Replace(testTemplate, ph, "", 1), ps, squidListeners(), false, false); err == nil || !strings.Contains(err.Error(), ph) {
 			t.Errorf("a template without %s: %v", ph, err)
 		}
 		// A placeholder named in a comment would be replaced there too, splicing directives into the comment
 		// and Squid would refuse to start.
-		if _, err := RenderSquidConf("# fills "+ph+"\n"+testTemplate, ps, false, false); err == nil || !strings.Contains(err.Error(), ph) {
+		if _, err := RenderSquidConf("# fills "+ph+"\n"+testTemplate, ps, squidListeners(), false, false); err == nil || !strings.Contains(err.Error(), ph) {
 			t.Errorf("a template naming %s in a comment: %v", ph, err)
 		}
 	}
@@ -169,10 +222,11 @@ func TestRenderSquidConfPlaceholders(t *testing.T) {
 
 // Every VM slot has its own VM listener for each profile and class (D-188): each slot's ports are consecutive from
 // its first, VMSlotOf gives the slot back from each, and none is another listener's, a fixed listener's, the MCP
-// gateway's 3131 or the Go module proxy's own port, which is published beside them.
+// gateway's 3131 or one of the Go module proxy's three ports, which are published beside them.
 func TestVMListeners(t *testing.T) {
 	seen := map[int]string{SquidPortLLM: "llm", SquidPortDev: "dev", SquidPortKeys: "keys", SquidPortMCP: "mcp",
-		SquidPortGoProxy: "goproxy", goproxy.Port: "the Go module proxy"}
+		SquidPortGoProxy: "goproxy", goproxy.Port: "the Go module proxy", goproxy.ImagePort: "the image route",
+		goproxy.GitHubPort: "the Go module proxy with GitHub"}
 	fixed := len(seen)
 	for s := range VMSlots {
 		for _, p := range vmProfiles {
@@ -197,7 +251,8 @@ func TestVMListeners(t *testing.T) {
 	if got := len(seen) - fixed; got != VMSlots*vmSlotListeners {
 		t.Errorf("%d VM listeners, want %d", got, VMSlots*vmSlotListeners)
 	}
-	for _, port := range []int{SquidPortKeys, SquidPortMCP, goproxy.Port, SquidPortGoProxy, VMVerifyListener(VMSlots-1).Port + 1} {
+	for _, port := range []int{SquidPortKeys, SquidPortMCP, goproxy.Port, goproxy.ImagePort, goproxy.GitHubPort, SquidPortGoProxy,
+		VMVerifyListener(VMSlots-1).Port + 1} {
 		if s, ok := VMSlotOf(port); ok {
 			t.Errorf("VMSlotOf(%d) = slot %d; it is no VM listener's", port, s)
 		}
@@ -236,7 +291,7 @@ func TestSquidConfDstOnlyAfterAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mcp := range []bool{false, true} {
-		conf, err := RenderSquidConf(string(tmpl), ps, mcp, mcp)
+		conf, err := RenderSquidConf(string(tmpl), ps, squidListeners(), mcp, mcp)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -284,7 +339,7 @@ func TestSquidConfRotatesToOneLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf, err := RenderSquidConf(string(tmpl), ps, false, false)
+	conf, err := RenderSquidConf(string(tmpl), ps, squidListeners(), false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

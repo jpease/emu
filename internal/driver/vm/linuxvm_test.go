@@ -302,12 +302,10 @@ func TestLinuxDefaultMemFollowsTheCap(t *testing.T) {
 		{"16 GB host", "", 16, 6, 1, false},
 		{"32 GB host", "", 32, 6, 2, false},
 		{"64 GB host", "", 64, 6, 5, false},
+		{"128 GB host: every slot", "", 128, 6, 8, false},
 		{"vm_mem on a large host", "vm_mem = \"5g\"\n", 64, 3, 1, true},
 		{"mem set", "mem = \"1g\"\n", 8, 1, 2, true},
 	} {
-		if tc.sessions > proxy.LinuxVMSlots {
-			tc.sessions = proxy.LinuxVMSlots
-		}
 		c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir(), HostStateDir: t.TempDir()}
 		writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), tc.policy)
 		d := NewLinux(c)
