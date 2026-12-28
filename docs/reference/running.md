@@ -75,9 +75,15 @@ An Apple-platform repo (see [apple.md](../apple.md)) runs in a per-session macOS
 other repo takes the Linux route: on macOS a [Linux VM](linux-vm-route.md#linux-vm-route) of its own, on a Linux host a
 Docker container.
 
-- `--force-linux` sends an Apple repo to the Linux route for one run.
-- The policy key `route = "container" | "macos"` replaces detection for every command that picks a route (`run`, `sync`,
-  `import`, `outbox`, `ls`, `rm`, `gc`). Precedence: `--force-linux`, the key, detection.
+- `--force-linux` sends an Apple repo to the Linux route for one run. The repo then has a workspace on each route it
+  ran on, each with its own clone and HOME.
+- `emu import` and `emu sync` act on every route that holds a workspace for the repo.
+  - The branches of the repo's own route import as `refs/agent/<slug>/<branch>`. Those of another route import as
+    `refs/agent/<slug>/emu-<route>/<branch>`, for example `emu-linux-vm/main`. That is the name `--branch` takes.
+  - `emu sync` records the host commit of each workspace it synced, so a later run says when its own clone is old.
+  - When one route fails, the other is still done. A note says which was done, and the command fails.
+- The policy key `route = "container" | "macos"` replaces detection and decides which route is the repo's own.
+  Precedence: `--force-linux`, the key, detection.
 - The global `mem` and `cpus` keys (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
 - At most two macOS VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
   unless `--wait` queues it, saying so once. `--wait` also covers exporting an earlier session's unexported clone, which
@@ -219,6 +225,8 @@ The shapes:
     `--accept-risky`) writes nothing, prints `"imported": false`, exits 1 with the refusal on stderr. Branches show why
     in `blocking` and `secrets`, with `state` `unimported`, `verify.state` `not_run` and `allowed_actions` `[]`.
   - A failure before the branches are known (a bad bundle, no workspace) prints no document.
+  - An import from two [routes](#routes) prints one document with the branches of both. `imported` is `false` when
+    either failed, and each branch's `state` says whether it was written.
 - **`emu verify --json`:** `{"repo", "branch", "imported", "commit", "flagged", "verify", "allowed_actions", "untrusted"}`.
   - `verify` is the object `emu review --json` prints as a branch's `verify`, with `"manual": true`. It holds
     `state` (`passed`, `failed`, `timed_out` or `could_not_start`), `exit`, `duration_ms`, `timed_out`, `reason`,

@@ -593,7 +593,7 @@ func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, 
 		return err
 	}
 	if !w.seeded() && len(sc.leftover) == 0 {
-		return sys.Refuse(fmt.Sprintf("no workspace for %s", root), "emu run")
+		return driver.ErrNoClone
 	}
 	if err := w.ensure(); err != nil {
 		return err

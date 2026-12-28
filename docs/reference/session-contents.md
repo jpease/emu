@@ -22,7 +22,8 @@ branch](import-controls.md#work-outside-a-branch)).
 
 To bring newer host commits into an existing workspace without losing its work, run `emu sync [--branch NAME] [repo]`
 while no session is live. It fetches the same ref into `refs/host/<branch>` (`refs/host/HEAD` when detached) and
-refreshes the base when policy sets one. It checks out and merges nothing; the agent does the merge.
+refreshes the base when policy sets one. It checks out and merges nothing; the agent does the merge. A repo with a
+workspace on two [routes](running.md#routes) gets both synced.
 
 `emu sync` also adds your new tags and moves the ones you moved. It keeps a tag the agent made or moved and says so. It
 deletes no tag.

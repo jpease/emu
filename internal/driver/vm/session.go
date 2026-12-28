@@ -1624,7 +1624,7 @@ func (s *session) export(ctx context.Context) error {
 	defer mux.close(ctx, g) // on every exit: a connection left behind lives until its persist time ends
 	s.warnBuildSize(ctx, g) // while the build output exists: the export removes it
 	e := &exporter{s: s, g: g, dir: staging, limit: limit, left: limit}
-	haves := strings.Join(hostHaves(ctx, d.c, s.p.repo, s.p.slug), "\n") + "\n"
+	haves := strings.Join(hostHaves(ctx, d.c, s.p.repo, s.p.slug, d.plat.kind), "\n") + "\n"
 	if err := e.status(ctx, haves); err != nil {
 		return err
 	}

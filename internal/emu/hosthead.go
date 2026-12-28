@@ -24,16 +24,17 @@ func hostHead(ctx context.Context, root repopkg.Path) string {
 	return trimNL(out)
 }
 
-// noteHostHead keeps the record of the host commit slug's clone holds, after the backend's Seed. seeded says the run
-// made the clone: head is then recorded, or nothing for a seed from --branch, which is not HEAD's, and nothing is
-// printed, as the seed says what it left out. A run that resumes a clone leaves the record alone and notes what the
+// noteHostHead keeps the record of the host commit slug's clone on route k holds, after the backend's Seed. seeded says
+// the run made the clone: head is then recorded, or nothing for a seed from --branch, which is not HEAD's, and nothing
+// is printed, as the seed says what it left out. A run that resumes a clone leaves the record alone and notes what the
 // clone lacks. It reads the host's own repo and the session record, no session or workspace.
-func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, head, prev string, seeded bool) {
+func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, slug repopkg.Slug, k workspace.Kind,
+	head, prev string, seeded bool) {
 	if seeded {
 		if o.Branch != nil {
 			head = ""
 		}
-		recordHostHead(c, slug, head)
+		recordHostHead(c, slug, k, head)
 		return
 	}
 	noteMovedHead(c, o, root, slug, head, prev)
@@ -75,9 +76,9 @@ func landedFrom(c *config.Config, slug repopkg.Slug) []string {
 	return commits
 }
 
-// recordHostHead records head as the commit slug's clone holds, with a warning when it cannot.
-func recordHostHead(c *config.Config, slug repopkg.Slug, head string) {
-	if err := workspace.SetHostHead(c, slug, head); err != nil {
+// recordHostHead records head as the commit slug's clone on route k holds, with a warning when it cannot.
+func recordHostHead(c *config.Config, slug repopkg.Slug, k workspace.Kind, head string) {
+	if err := workspace.SetHostHead(c, slug, k, head); err != nil {
 		sys.Warn("cannot record the host HEAD of workspace %s: %v", slug, err)
 	}
 }

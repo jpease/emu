@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/importer"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -20,21 +21,29 @@ var latestConversation = map[tool.Tool][]string{
 }
 
 // resumeCommand is the emu run that resumes, on text, the latest conversation in the workspace slug of the repo at
-// root: that of the tool its session record names last. "" when that tool has none, or the record cannot be read.
-func resumeCommand(c *config.Config, root repopkg.Path, slug repopkg.Slug, text string) string {
+// root on src's route: that of the tool the session record names last there. "" when that tool has none, the record
+// cannot be read, or no emu run takes that route.
+func resumeCommand(c *config.Config, root repopkg.Path, slug repopkg.Slug, src importer.Source, text string) string {
+	flag := ""
+	if src.Other {
+		if src.Route == workspace.KindMacOS { // --force-linux is the only way off the repo's own route
+			return ""
+		}
+		flag = "--force-linux "
+	}
 	es, err := workspace.ReadSessions(c, slug)
 	if err != nil {
 		return ""
 	}
 	for _, e := range slices.Backward(es) {
-		if e.Event != workspace.EventStart || e.Tool == string(tool.ToolShell) {
+		if e.Event != workspace.EventStart || e.Tool == string(tool.ToolShell) || e.Route != string(src.Route) {
 			continue
 		}
 		args, ok := latestConversation[tool.Tool(e.Tool)]
 		if !ok {
 			return ""
 		}
-		return "emu run " + e.Tool + " " + sys.ShellQuote(root.String()) + " -- " + strings.Join(args, " ") + " " + sys.ShellQuote(text)
+		return "emu run " + flag + e.Tool + " " + sys.ShellQuote(root.String()) + " -- " + strings.Join(args, " ") + " " + sys.ShellQuote(text)
 	}
 	return ""
 }

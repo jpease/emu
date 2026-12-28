@@ -8,7 +8,9 @@ This page details how work leaves a session and what emu checks on the way. The 
 ### Getting work out
 
 `emu import` exports a bundle from a network-less container. It fetches the bundle's objects on the host with hooks
-disabled and fsck on, and stores the branches as `refs/agent/<slug>/*`. Nothing is checked out or merged.
+disabled and fsck on, and stores the branches as `refs/agent/<slug>/*`. Nothing is checked out or merged. The branches
+of a workspace off the repo's own route go under `emu-<route>/` there ([Routes](running.md#routes)). A session's branch
+with such a name refuses the import.
 
 **Every imported commit is untrusted code.**
 

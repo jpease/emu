@@ -268,7 +268,7 @@ func TestRecordWritesKeepEachOther(t *testing.T) {
 			}
 		})
 		wg.Go(func() {
-			if err := SetHostHead(c, slug, "abc"); err != nil {
+			if err := SetHostHead(c, slug, KindMacOS, "abc"); err != nil {
 				t.Error(err)
 			}
 		})
@@ -279,7 +279,7 @@ func TestRecordWritesKeepEachOther(t *testing.T) {
 		})
 		wg.Wait()
 		r := LoadRecords(c)[slug]
-		if r.Quarantine == nil || r.HostHead != "abc" || r.Home != (HomeUse{Narrowest: proxy.NetLLM, GitHub: true, Yolo: true}) {
+		if r.Quarantine == nil || r.HostHeads[KindMacOS] != "abc" || r.Home != (HomeUse{Narrowest: proxy.NetLLM, GitHub: true, Yolo: true}) {
 			t.Fatalf("round %d lost a write: %+v", round, r)
 		}
 	}

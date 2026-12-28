@@ -83,8 +83,9 @@ func (l *Landables) Leave(task string, s BranchStatus, reason, detail string) {
 }
 
 // IsSnapshot reports whether branch (its raw name) is one the export makes from uncommitted or stashed changes rather
-// than from commits of the session.
+// than from commits of the session, on any route.
 func IsSnapshot(branch string) bool {
+	_, branch = SplitRoute(branch)
 	return branch == workspace.WipBranch || strings.HasPrefix(branch, wsscript.WorktreeBranchPrefix) ||
 		strings.HasPrefix(branch, wsscript.StashBranchPrefix)
 }

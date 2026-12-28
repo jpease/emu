@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestRecordUseRoundTrip(t *testing.T) {
 	}
 	recs := LoadRecords(c)
 	want := wsRecord{Repo: "/a/repo", LastUsed: now.Truncate(time.Second)}
-	if len(recs) != 1 || recs[slug] != want {
+	if len(recs) != 1 || !reflect.DeepEqual(recs[slug], want) {
 		t.Errorf("loadRecords = %+v, want only %s: %+v", recs, slug, want)
 	}
 	DropRecords(c, slug)

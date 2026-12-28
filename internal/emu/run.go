@@ -483,7 +483,7 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 		return 0, "", err
 	}
 	defer lock.Release()
-	prevHead, _ := workspace.HostHead(c, slug)
+	prevHead := workspace.HostHead(c, slug, d.Kind())
 	sctx, span := sys.StartSpan(ctx, spanAdmit)
 	err = workspace.Admit(sctx, c, slug, root, o.Fresh, true)
 	span.End(err)
@@ -594,7 +594,7 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 	noteNoCredential(c, o, staged)
 	buildSize, seeded, err := seedSession(ctx, d, o, root, rp, idle)
 	if err == nil || seeded {
-		noteHostHead(ctx, c, o, root, rp.slug, heads.now, heads.prev, seeded)
+		noteHostHead(ctx, c, o, root, rp.slug, d.Kind(), heads.now, heads.prev, seeded)
 	}
 	if err != nil {
 		return 0, "", err

@@ -1969,17 +1969,17 @@ func TestExportHavesNameTheRecordedHostHead(t *testing.T) {
 	if err := workspace.Admit(context.Background(), r.c, r.slug, repo.Path{Root: r.root}, false, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := workspace.SetHostHead(r.c, r.slug, seed); err != nil {
+	if err := workspace.SetHostHead(r.c, r.slug, workspace.KindMacOS, seed); err != nil {
 		t.Fatal(err)
 	}
 	movedOn(t, r.root, 20_000)
-	if hv := hostHaves(context.Background(), r.c, r.root, r.slug); !slices.Contains(hv, seed) || len(hv) > 40 {
+	if hv := hostHaves(context.Background(), r.c, r.root, r.slug, workspace.KindMacOS); !slices.Contains(hv, seed) || len(hv) > 40 {
 		t.Errorf("%d haves, the recorded host head %s among them: %v", len(hv), seed, slices.Contains(hv, seed))
 	}
-	if err := workspace.SetHostHead(r.c, r.slug, ""); err != nil {
+	if err := workspace.SetHostHead(r.c, r.slug, workspace.KindMacOS, ""); err != nil {
 		t.Fatal(err)
 	}
-	if hv := hostHaves(context.Background(), r.c, r.root, r.slug); slices.Contains(hv, seed) {
+	if hv := hostHaves(context.Background(), r.c, r.root, r.slug, workspace.KindMacOS); slices.Contains(hv, seed) {
 		t.Errorf("haves hold the seed %s without a record", seed)
 	}
 }

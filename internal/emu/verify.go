@@ -120,7 +120,7 @@ func importVerification(c *config.Config, p *policy.Policy, root string, slug re
 	return v, nil
 }
 
-// Verify runs the repo's policy verify command on the host's backend for the repo, as emu import does, against the
+// Verify runs the repo's policy verify command on the backend emu import does (verifyBackend), against the
 // repo's HEAD or an imported branch (importer.VerifyManual), which with --task is one imported from that task's
 // workspace (refs/agent/<task slug>/*, results kept under the task's slug). It reads no workspace and runs nothing from
 // the repo on the host. With --suggest it only proposes a command.
@@ -150,7 +150,7 @@ func Verify(c *config.Config, o importer.VerifyOptions) error {
 	if err != nil {
 		return err
 	}
-	d, err := Drivers(c).For(context.Background(), root, false)
+	d, err := verifyBackend(Drivers(c), root, o.Branch)
 	if err != nil {
 		return err
 	}
@@ -159,6 +159,20 @@ func Verify(c *config.Config, o importer.VerifyOptions) error {
 		return err
 	}
 	return importer.VerifyManualTo(os.Stdout, o.JSON, root.String(), slug, o.Task, o.Branch, o.RepoArg, v)
+}
+
+// verifyBackend is the backend that verifies branch, nil for HEAD, of the repo at root: the one of the route the branch
+// was imported from where the host has it, else the repo's own.
+func verifyBackend(reg driver.Registry, root repopkg.Path, branch *repopkg.BranchName) (driver.Driver, error) {
+	if branch != nil {
+		k, _ := importer.SplitRoute(branch.Name)
+		for _, d := range reg.All() {
+			if d.Kind() == k {
+				return d, nil
+			}
+		}
+	}
+	return reg.For(context.Background(), root, false)
 }
 
 // suggestVerify writes to out the [repo] lines that set the verify command importer.SuggestVerify proposes for the repo

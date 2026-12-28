@@ -131,20 +131,36 @@ func TestVerifyDocSanitizesReason(t *testing.T) {
 	}
 }
 
+// importDocOf is the one document f's import gives, as emu import --json prints it.
+func importDocOf(t *testing.T, f func(doc func(ImportDoc))) ImportDoc {
+	t.Helper()
+	var docs []ImportDoc
+	f(func(d ImportDoc) { docs = append(docs, d) })
+	if len(docs) != 1 {
+		t.Fatalf("%d documents, want 1", len(docs))
+	}
+	var out bytes.Buffer
+	if err := sys.WriteJSON(&out, docs[0]); err != nil {
+		t.Fatal(err)
+	}
+	var doc ImportDoc
+	decode(t, &out, &doc)
+	return doc
+}
+
 // emu import --json writes the branches as emu review --json shows them, with their verify result, and nothing else on
 // stdout.
 func TestImportJSON(t *testing.T) {
 	host, _, bundle, sha := agentWork(t)
 	v := verification(t, &fakeVerifier{exit: 2})
-	var out bytes.Buffer
-	var err error
-	if stdout := captureStdout(t, func() {
-		err = ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{Doc: &out}, v)
-	}); err != nil || stdout != "" {
-		t.Fatalf("err = %v, stdout %q", err, stdout)
-	}
-	var doc ImportDoc
-	decode(t, &out, &doc)
+	doc := importDocOf(t, func(doc func(ImportDoc)) {
+		var err error
+		if stdout := captureStdout(t, func() {
+			err = ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{Doc: doc}, v)
+		}); err != nil || stdout != "" {
+			t.Fatalf("err = %v, stdout %q", err, stdout)
+		}
+	})
 	if !doc.Imported || doc.Repo != host || doc.Current != "main" || len(doc.Branches) != 1 {
 		t.Fatalf("doc = %+v", doc)
 	}
@@ -170,19 +186,18 @@ func TestImportJSONBlocked(t *testing.T) {
 	bundle := filepath.Join(t.TempDir(), "export.bundle")
 	gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
 	f := &fakeVerifier{}
-	var out bytes.Buffer
-	var err error
-	if stdout := captureStdout(t, func() {
-		err = ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{Doc: &out}, verification(t, f))
-	}); stdout != "" {
-		t.Errorf("stdout = %q", stdout)
-	}
-	var r sys.Refusal
-	if !errors.As(err, &r) {
-		t.Fatalf("err = %v, want a refusal", err)
-	}
-	var doc ImportDoc
-	decode(t, &out, &doc)
+	doc := importDocOf(t, func(doc func(ImportDoc)) {
+		var err error
+		if stdout := captureStdout(t, func() {
+			err = ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{Doc: doc}, verification(t, f))
+		}); stdout != "" {
+			t.Errorf("stdout = %q", stdout)
+		}
+		var r sys.Refusal
+		if !errors.As(err, &r) {
+			t.Fatalf("err = %v, want a refusal", err)
+		}
+	})
 	if doc.Imported || len(doc.Branches) != 1 {
 		t.Fatalf("doc = %+v", doc)
 	}

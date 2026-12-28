@@ -897,8 +897,9 @@ sections 2 to 5.
    *As implemented*, the interface differs from 2.2:
    - `Inventory` also returns the backend's storage that belongs to no workspace (the container's stray volumes for
      `ls`).
-   - `Import` does not pick the backend through `Inventory`. It tries `Registry.ExportOrder` (the repo's backend,
-     then the container backend), and a backend's `Export` returns `driver.ErrNoClone` when it has no clone.
+   - `Import` and `Sync` do not pick the backend through `Inventory`. They run on each of `Registry.OwnFirst` (the
+     repo's backend, then the others), and a backend's `Export` or `Sync` returns `driver.ErrNoClone` when it has no
+     clone (D-680).
    - `workspace.Info` carries a `workspace.Kind`, and `Registry.Of(kind)` dispatches `rm`, `gc`, `clean` and the
      status probes.
    - `import` holds the per-repo lock, so a running container session refuses it with the `LiveError` text.
