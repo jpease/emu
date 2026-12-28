@@ -157,6 +157,25 @@ func TestVerifyBundleNotNeededForSeededCommit(t *testing.T) {
 	}
 }
 
+// A host repo that is itself shallow gives a run the history it has.
+func TestRunVerifyOfAShallowRepo(t *testing.T) {
+	full, host := t.TempDir(), filepath.Join(t.TempDir(), "app")
+	gitIn(t, full, "init", "-q", "-b", "main")
+	for _, n := range []string{"one", "two", "three"} {
+		commitBlob(t, full, n, 1<<10)
+	}
+	gitIn(t, full, "clone", "-q", "--depth", "2", "file://"+full, host)
+	gitIn(t, host, "checkout", "-q", "-b", "feat")
+	commitBlob(t, host, "work", 1<<10)
+	gitIn(t, host, "update-ref", "refs/agent/s/feat", "HEAD")
+	gitIn(t, host, "checkout", "-q", "main")
+	job := localVerifyJob(t, `test -f work && test "$(git rev-list --count HEAD)" = 3 && git fsck`)
+	job.Repo, job.Commit = host, gitIn(t, host, "rev-parse", "refs/agent/s/feat")
+	if r := localVerify(t, job); !r.Executed() || r.Exit != 0 {
+		t.Errorf("result = %+v", r)
+	}
+}
+
 // The run is VerifyScript itself over a thin bundle: the branch's commit past HEAD arrives in the bundle, the history
 // behind it from the seed, the base branch is set from the seed, and no other commit of the host is in the checkout.
 func TestRunVerifyThinBundleSeesOnlyHeadAndBase(t *testing.T) {

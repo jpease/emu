@@ -100,7 +100,7 @@ func Admit(ctx context.Context, c *config.Config, slug repo.Slug, root repo.Path
 	admit := func(r wsRecord, have bool) (wsRecord, bool, error) {
 		checked = true
 		var write bool
-		r, write, refused = r.admitted(slug, have, root, roots, fresh, note)
+		r, write, refused = r.admitted(ctx, slug, have, root, roots, fresh, note)
 		return r, write, refused
 	}
 	err = updateRecord(c, slug, admit)
@@ -118,12 +118,12 @@ func Admit(ctx context.Context, c *config.Config, slug repo.Slug, root repo.Path
 
 // admitted is Admit's check of r, slug's record as it is now, for the repository at root with the root commits roots:
 // the refusal, or the record to keep and whether it needs writing.
-func (r wsRecord) admitted(slug repo.Slug, have bool, root repo.Path, roots string, fresh, note bool) (wsRecord, bool, error) {
+func (r wsRecord) admitted(ctx context.Context, slug repo.Slug, have bool, root repo.Path, roots string, fresh, note bool) (wsRecord, bool, error) {
 	if err := r.refuseQuarantined(slug); err != nil {
 		return r, false, err
 	}
 	if have {
-		adopt, err := repo.CheckIdentity(slug, r.Repo, r.Roots, roots)
+		adopt, err := repo.CheckIdentity(ctx, slug, r.Repo, r.Roots, root.String(), roots)
 		switch {
 		case err != nil && fresh:
 			return r, false, nil
@@ -154,7 +154,7 @@ func OtherRepo(c *config.Config, slug repo.Slug, root repo.Path) (string, error)
 	if err != nil {
 		return "", err
 	}
-	if _, err := repo.CheckIdentity(slug, prev.Repo, prev.Roots, roots); err != nil {
+	if _, err := repo.CheckIdentity(context.Background(), slug, prev.Repo, prev.Roots, root.String(), roots); err != nil {
 		return prev.Repo, nil
 	}
 	return "", nil
@@ -226,7 +226,7 @@ func SetQuarantine(c *config.Config, slug repo.Slug, root repo.Path) (Quarantine
 	var q Quarantine
 	err = updateRecord(c, slug, func(r wsRecord, have bool) (wsRecord, bool, error) {
 		if have {
-			if _, err := repo.CheckIdentity(slug, r.Repo, r.Roots, roots); err != nil {
+			if _, err := repo.CheckIdentity(context.Background(), slug, r.Repo, r.Roots, root.String(), roots); err != nil {
 				return r, false, err
 			}
 		} else {
@@ -523,7 +523,7 @@ func CheckRecorded(c *config.Config, slug repo.Slug, root repo.Path) error {
 	if err != nil {
 		return err
 	}
-	_, err = repo.CheckIdentity(slug, prev.Repo, prev.Roots, roots)
+	_, err = repo.CheckIdentity(context.Background(), slug, prev.Repo, prev.Roots, root.String(), roots)
 	return err
 }
 

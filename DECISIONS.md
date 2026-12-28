@@ -32,7 +32,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
@@ -2714,6 +2714,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     shallow one failed in the guest, after its VM had booted (seen on the Linux VM route; the others not run). Every
     command that reads the identity refuses, `emu run` at `Admit`: before the record is written, with or without
     `--fresh`, and before any VM boots.
+    - **Amended (D-760):** a shallow clone is accepted, with the commits its history is cut at as its identity.
 - **Reason:** The slug is a basename plus 24 bits of a path hash. A new clone at an old path, or a deliberate
   collision, therefore started on another repository's clone, HOME and `refs/agent/<slug>` namespace. A HOME kept
   across `--fresh` carried the old repository's logins, caches and tool config into the new one.
@@ -11179,6 +11180,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   history, since it shares one object store between branches.
 - **Rejected:** a default depth: `git blame`, `git bisect` and merge bases would fail in repos that never asked for one.
   A depth for submodules: the host's own copy says how much of their history there is.
+- **Amended (D-760):** the same path seeds from a host repo that is itself shallow, with or without a depth.
 
 ### The diff of a running session is made inside it, and another emu process reaches its VM by a file in the clone's bundle (#453) {#D-735}
 
@@ -11454,3 +11456,19 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Leaving emu's files out by name: a session's change to `~/.bashrc` or `CLAUDE.md` would go unseen.
   - Taking it at the session's end: the tool's changes would be part of it.
+
+### A host repo that is a shallow clone is seeded with the history it has (D-094 amended) {#D-760}
+
+- **Decision (owner):** a shallow host repo works: seed, sync, import and verify.
+- **Decision (implementer):**
+  - The seed is cut where the host is, by the path of `seed_depth` (D-733). A cut on a branch the seed does not hold
+    stays out. A throwaway repository that borrows the host's objects takes over its cuts (`InitBorrowing`).
+  - The identity of a shallow clone is `shallow:` and the commits its history is cut at. They change when it is deepened
+    or cut anew. So when either side is shallow, the repo is the recorded one if it holds each recorded commit. Two full
+    repositories still compare their root commits.
+  - When it lacks them, the refusal names `git fetch --unshallow`, which brings them back in the same repository.
+  - A verify run's checkout is cut too (`importer.VerifySeedCutsFile`).
+- **Reason:** hosts clone large repos with a depth, and emu refused those (#168).
+- **Consequence:** a workspace of a shallow clone is tied to the repository less firmly: any repository that holds the
+  recorded commits passes. A fork passed before.
+- **Rejected:** no identity for a shallow clone: another repository at the path would get the old clone and HOME.

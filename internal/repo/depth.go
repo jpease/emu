@@ -4,14 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jpease/emu/internal/sys"
 )
 
-// CutRefs name, in a seed's bundle, the commits its history is cut at: their parents are left out (#448, DECISIONS
-// D-733). git clone does not take such a bundle. wsscript's seed and sync list the commits in the clone's .git/shallow
+// CutRefs name, in a seed's bundle, the commits its history is cut at: their parents are left out, because of a depth
+// (#448, DECISIONS D-733) or since the host's repo lacks them (D-760). git clone does not take such a bundle. wsscript's seed and sync list the commits in the clone's .git/shallow
 // before they fetch.
 const CutRefs = "refs/emu/cut/" // <commit>
 
@@ -23,15 +24,43 @@ func (s SeedSource) WithDepth(depth int, since string) SeedSource {
 	return s
 }
 
-// cutHistory cuts the history of the bare repository store, which borrows the objects of from, at what a bundle of tips
-// holds, and returns the cuts as CutRefs.
-func (s SeedSource) cutHistory(ctx context.Context, from, store string, tips []Tag) ([]Tag, error) {
-	cuts, ok, err := s.cutsSince(ctx, from, tips)
-	if err == nil && !ok {
-		cuts, err = s.cutsAtDepth(ctx, from, tips)
-	}
-	if err != nil {
+// CutsOf is the commits of revs' history at which the repository git finds in gitDir is itself cut; none for a full one.
+func CutsOf(ctx context.Context, gitDir string, revs []string) ([]string, error) {
+	cuts, err := shallowCommits(ctx, gitDir)
+	if err != nil || len(cuts) == 0 {
 		return nil, err
+	}
+	held, err := historyOf(ctx, gitDir, revs)
+	return slices.DeleteFunc(cuts, func(c string) bool { return !held[c] }), err
+}
+
+// historyOf is the commits that revs reach in gitDir.
+func historyOf(ctx context.Context, gitDir string, revs []string) (map[string]bool, error) {
+	out, err := Git(ctx, gitDir, append([]string{"rev-list"}, revs...)...)
+	if err != nil {
+		return nil, sys.Errorf("cannot list the history of the seed")
+	}
+	held := map[string]bool{}
+	for _, c := range strings.Fields(out) {
+		held[c] = true
+	}
+	return held, nil
+}
+
+// cutHistory cuts the history of the bare repository store, which borrows the objects of from, at what a bundle of tips
+// holds, and returns the cuts as CutRefs: s's depth and, always, own, the commits from is cut at itself.
+func (s SeedSource) cutHistory(ctx context.Context, from, store string, tips []Tag, own []string) ([]Tag, error) {
+	cuts := own
+	if s.depth > 0 {
+		var ok bool
+		var err error
+		cuts, ok, err = s.cutsSince(ctx, from, tips, own)
+		if err == nil && !ok {
+			cuts, err = s.cutsAtDepth(ctx, from, tips)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	refs := make([]Tag, len(cuts))
 	for i, c := range cuts {
@@ -68,21 +97,17 @@ func (s SeedSource) shallowHistory(ctx context.Context, from string, tip Tag) (c
 		"--depth", strconv.Itoa(s.depth), from, "+"+tip.Ref+":refs/emu/tip"); err != nil {
 		return nil, nil, sys.Errorf("cannot cut the history of the seed: %v", err)
 	}
-	out, err := Git(ctx, dir, "rev-list", "refs/emu/tip")
-	if err != nil {
-		return nil, nil, sys.Errorf("cannot list the history of the seed")
-	}
-	held = map[string]bool{}
-	for _, c := range strings.Fields(out) {
-		held[c] = true
+	if held, err = historyOf(ctx, dir, []string{"refs/emu/tip"}); err != nil {
+		return nil, nil, err
 	}
 	cuts, err = shallowCommits(ctx, dir)
-	return cuts, held, err
+	return slices.DeleteFunc(cuts, func(c string) bool { return !held[c] }), held, err
 }
 
 // cutsSince is the cuts of a bundle that holds tips and every commit of theirs that s.since does not reach: those of
-// them with a parent outside it. ok is false when s.since says nothing about the clone.
-func (s SeedSource) cutsSince(ctx context.Context, from string, tips []Tag) (cuts []string, ok bool, err error) {
+// them with a parent outside it, one of own among them, whose parents git does not show. ok is false when s.since says
+// nothing about the clone.
+func (s SeedSource) cutsSince(ctx context.Context, from string, tips []Tag, own []string) (cuts []string, ok bool, err error) {
 	if !ObjectID.MatchString(s.since) {
 		return nil, false, nil
 	}
@@ -109,6 +134,11 @@ func (s SeedSource) cutsSince(ctx context.Context, from string, tips []Tag) (cut
 				return nil, false, sys.Errorf("cannot read commit %s", t.Object)
 			}
 			parents[t.Object] = strings.Fields(p)[1:]
+		}
+	}
+	for _, c := range own {
+		if _, in := parents[c]; in {
+			cuts = append(cuts, c)
 		}
 	}
 	for c, ps := range parents {

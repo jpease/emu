@@ -490,7 +490,7 @@ func OpenTaskWithIssues(c *config.Config, root repo.Path, name repo.TaskName, ba
 		return Task{}, false, err
 	}
 	if have {
-		if err := prev.refuseOtherRepo(parent, name, roots); err != nil {
+		if err := prev.refuseOtherRepo(parent, name, root, roots); err != nil {
 			return Task{}, false, err
 		}
 	}
@@ -520,14 +520,14 @@ func OpenTaskWithIssues(c *config.Config, root repo.Path, name repo.TaskName, ba
 }
 
 // refuseOtherRepo refuses to open task name when r, the record of the repo's own workspace parent, names another
-// repository than the one whose root commits are roots: a new clone at the path, or the same repo with its history
+// repository than the one at root, whose root commits are roots: a new clone at the path, or the same repo with its history
 // rewritten since that workspace was seeded. The task would get a workspace of its own, but the repo's tasks are
 // keyed under parent, and emu rm and emu quarantine of parent cover them, so the old repository's record goes first.
 // The refusal says so and names emu rm of that workspace, the step that unblocks the start, and emu rm --archive,
 // which saves the old workspaces' commits first (D-320); emu run --fresh, which Admit's refusal names, starts a
 // session in the repo's own workspace that a task start does not ask for (D-250).
-func (r wsRecord) refuseOtherRepo(parent repo.Slug, name repo.TaskName, roots string) error {
-	if _, err := repo.CheckIdentity(parent, r.Repo, r.Roots, roots); err == nil {
+func (r wsRecord) refuseOtherRepo(parent repo.Slug, name repo.TaskName, root repo.Path, roots string) error {
+	if _, err := repo.CheckIdentity(context.Background(), parent, r.Repo, r.Roots, root.String(), roots); err == nil {
 		return nil
 	}
 	return sys.Refuse(fmt.Sprintf("task %s was not started: the repo's workspace %s is for a different repository\n"+

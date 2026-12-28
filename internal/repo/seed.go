@@ -255,14 +255,19 @@ func TagsMergedInto(ctx context.Context, repo string, tips []string) ([]Tag, err
 }
 
 // MakeBundle writes src's history from repo to path: its Tips, the tags merged into them, and the submodules the host
-// has at the commit those tips record (SubmoduleRefs). With a depth the history is cut (cutHistory).
+// has at the commit those tips record (SubmoduleRefs). With a depth, or when repo is a shallow clone, the history is cut
+// (cutHistory).
 func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) error {
 	from, tips := src.gitDir(repo), src.Tips()
 	subs, err := readSubmodules(ctx, repo, from, tips)
 	if err != nil {
 		return err
 	}
-	if src.depth == 0 && len(subs.held) == 0 {
+	own, err := CutsOf(ctx, from, tips)
+	if err != nil {
+		return err
+	}
+	if src.depth == 0 && len(own) == 0 && len(subs.held) == 0 {
 		refs, err := TagsMergedInto(ctx, from, tips)
 		if err != nil {
 			return err
@@ -277,7 +282,7 @@ func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) e
 		return err
 	}
 	defer func() { _ = os.RemoveAll(store) }()
-	refs, err := src.storeRefs(ctx, from, store)
+	refs, err := src.storeRefs(ctx, from, store, own)
 	if err != nil {
 		return err
 	}
@@ -299,9 +304,9 @@ func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) e
 }
 
 // storeRefs gives the bare repository store, which borrows the objects of from, s's Tips and the tags merged into them,
-// and returns them. With a depth it cuts store's history first and adds the cuts (CutRefs), and a tag outside what is
-// left stays out.
-func (s SeedSource) storeRefs(ctx context.Context, from, store string) ([]Tag, error) {
+// and returns them. With a depth, or cuts of from's own, it cuts store's history first and adds the cuts (CutRefs), and a
+// tag outside what is left stays out.
+func (s SeedSource) storeRefs(ctx context.Context, from, store string, own []string) ([]Tag, error) {
 	var tips []Tag
 	for _, t := range s.Tips() {
 		c, err := commitOf(ctx, from, t)
@@ -314,8 +319,8 @@ func (s SeedSource) storeRefs(ctx context.Context, from, store string) ([]Tag, e
 	if err != nil {
 		return nil, err
 	}
-	if s.depth > 0 {
-		cuts, err := s.cutHistory(ctx, from, store, tips)
+	if s.depth > 0 || len(own) > 0 {
+		cuts, err := s.cutHistory(ctx, from, store, tips, own)
 		if err != nil {
 			return nil, err
 		}

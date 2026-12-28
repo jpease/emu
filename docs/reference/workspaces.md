@@ -245,7 +245,11 @@ Forks share root commits, so a fork at the same path passes the check and gets t
 
 A workspace with no recorded identity adopts the current repo's on first use, with one note.
 
-A shallow clone has no identity to record: git reports its cut commits as roots, and a session seeded from it fails at the seed. `emu run`, `emu import`, `emu sync`, `emu task start` and `emu quarantine` refuse one before anything starts, naming `git -C <repo> fetch --unshallow`. So does `emu rm <path>` when the path has a workspace (`emu rm <slug>` still works).
+A repo that is itself a shallow clone works too. The session gets the history the repo has. Its identity is the commits its history is cut at, and it stays the same repository while it holds them, so you can deepen it or run `git fetch --unshallow`.
+
+- When git has dropped those commits, for example after a new shallow clone at the same path, emu refuses and names `git -C <repo> fetch --unshallow`.
+- `git fetch --depth 1` cuts the history anew. `emu sync` then brings commits that share no history with the session's, and git refuses to merge them.
+- On the container route, a bundle from `emu rm --archive` names commits a shallow repo lacks. Run `git fetch --unshallow` first for one that git can read elsewhere.
 
 ## Moved repos and leftover volumes
 

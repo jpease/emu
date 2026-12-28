@@ -489,7 +489,7 @@ func (d *Driver) recordIdentity(ctx context.Context, w wsDir, m *meta, s driver.
 		return err
 	}
 	if w.seeded() || leftover {
-		if _, err := repo.CheckIdentity(s.Slug, m.Repo, m.Roots, roots); err != nil {
+		if _, err := repo.CheckIdentity(ctx, s.Slug, m.Repo, m.Roots, s.Root.String(), roots); err != nil {
 			return err
 		}
 	}
