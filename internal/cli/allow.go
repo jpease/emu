@@ -26,7 +26,8 @@ policy.toml entry that decides it. Runs no session; exits 0 for a denied host to
   HOST         an exact hostname, as the allowlists list them
   --net NET    check only this profile (default: both)
   --tool TOOL  check only this tool's sessions: claude, codex, gemini, omp or shell (default: every tool)
-  --repo PATH  check the sessions of the repo at PATH: its [repo] table's allow_llm and allow_dev count too
+  --repo PATH  check the sessions of the repo at PATH: its [repo] table's allow_llm, allow_dev and
+               allow_presets count too
   --json       print one JSON object instead of the lines
 
 Docs: {docs}/reference/allowlist.md#checking-a-host
@@ -158,10 +159,9 @@ func resolveRepoFlag(arg string) (string, error) {
 // lists (the repo's table for its own, the table path as the policy resolves it), else the list file as given.
 func repoSource(c *config.Config, p *policy.Policy, root, source string) string {
 	file := filepath.Join(c.ConfigDir, policy.PolicyFile)
-	switch source {
-	case proxy.SourceRepoLLM, proxy.SourceRepoDev:
+	if key, ok := strings.CutPrefix(source, proxy.SourceRepo); ok {
 		table, _ := p.RepoTable(root)
-		return fmt.Sprintf("%s [repo.%q] %s", file, table, strings.TrimPrefix(source, "[repo] "))
+		return fmt.Sprintf("%s [repo.%q] %s", file, table, key)
 	}
 	if strings.HasPrefix(source, "allow_") {
 		return file + " " + source
@@ -175,6 +175,7 @@ func extrasFor(p *policy.Policy, root string) proxy.Extras {
 	x := proxy.Extras{LLM: p.AllowLLM, Dev: p.AllowDev}
 	if root != "" {
 		x.RepoLLM, x.RepoDev = p.RepoAllow(root)
+		x.RepoPresets = p.RepoPresets(root)
 	}
 	return x
 }

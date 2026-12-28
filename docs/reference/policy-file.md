@@ -56,6 +56,7 @@ provider_tools = ["web_search"]          # provider-side tools the key forwarder
 allow_betas = ["name-2026-01-01"]        # extra anthropic-beta values the key forwarder lets through; repo only, both routes
 base = "main"                            # trunk as refs/remotes/origin/main; repo only, container route
 host_git_identity = true                 # a new clone commits with your git identity; default false; repo only
+allow_presets = ["docs"]                 # documentation hosts emu ships, for this repo's dev sessions; default none; repo only
 llm_registry = true                      # llm sessions reach the registry proxy, a slow channel out; default false; repo only
 raw_terminal = true                      # the tool's terminal output unfiltered, clipboard copy included; default false; repo only
 build_output = ["/output/", "/.venv/"]   # more build output; repo only
@@ -136,6 +137,7 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `host_git_identity` (default `false`) gives the clone your `user.name` and `user.email`, as git reads them in the host repo.
   - Without it a session commits as `agent <agent@localhost>`, and imported commits carry that author ([Commit author](session-contents.md#commit-author)).
   - It applies at the first seed and with `--fresh`. An existing workspace keeps its identity.
+- `allow_presets` lists the host lists emu ships that the repo's `dev` sessions reach. The one preset is `docs`: see [Documentation hosts](allowlist.md#documentation-hosts-allow_presets).
 - `llm_registry` (default `false`) gives the repo's `llm` sessions and tasks the read-only registry proxy and nothing else. It opens a channel out: see [Registries for llm sessions](allowlist.md#registries-for-llm-sessions).
 - `raw_terminal` (default `false`) turns off the filter on what a tool sends to your terminal, for a tool that needs clipboard copy: see [What the tool cannot send to your terminal](running.md#what-the-tool-cannot-send-to-your-terminal).
 - `accept_risky_paths` names paths whose changes `emu import` accepts although they would block it: git hooks, git checkout config (`.gitattributes`, `.lfsconfig`, `.gitmodules`), agent config, `.env` files and editor config (see [Reviewing imported work](review.md)).
@@ -231,7 +233,7 @@ Each is an error inside a `[repo]` table.
 - `accept_risky_paths` and `verify`, when set;
 - `push_remote` and `push_repo` (with a note when only one is set), `push_allow_ci_changes` when true and `ci_paths`;
 - the route (`route container # policy [repo]`, `# flag` under `--force-linux`, `# default` when detected);
-- the repo's `allow_llm` and `allow_dev` (`allow_dev repo.spring.io # policy [repo]`), then the global extra hosts.
+- the repo's `allow_llm`, `allow_dev` (`allow_dev repo.spring.io # policy [repo]`) and `allow_presets` with its hosts (`allow_presets docs (doc.rust-lang.org docs.python.org) # policy [repo]`), then the global extra hosts.
 
 `--json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 

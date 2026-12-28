@@ -154,6 +154,8 @@ type RunOptions struct {
 	// repo's sessions alone (D-182, D-188; RepoHosts).
 	RepoAllowLLM []proxy.Host
 	RepoAllowDev []proxy.Host
+	// RepoPresets are the repo's policy allow_presets, whose hosts its dev sessions reach (D-745; RepoHosts).
+	RepoPresets []proxy.Preset
 	// AllowLLM and AllowDev are the global policy's allow_llm and allow_dev, which the proxy allows to every session of
 	// the profile (AllowedHosts).
 	AllowLLM []proxy.Host
@@ -168,12 +170,16 @@ type RunOptions struct {
 }
 
 // RepoHosts are the repo's own hosts this session reaches (D-182): its allow_llm on either profile, and its allow_dev
-// on dev.
+// and allow_presets on dev.
 func (o *RunOptions) RepoHosts() []proxy.Host {
 	if o.Net != proxy.NetDev {
 		return o.RepoAllowLLM
 	}
-	return slices.Concat(o.RepoAllowLLM, o.RepoAllowDev)
+	hosts := slices.Concat(o.RepoAllowLLM, o.RepoAllowDev)
+	for _, p := range o.RepoPresets {
+		hosts = append(hosts, p.Hosts()...)
+	}
+	return hosts
 }
 
 // AllowedHosts are the hosts the owner's policy allows this session beyond the shipped lists: the global ones of its

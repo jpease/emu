@@ -54,7 +54,7 @@ What a worker gets per ecosystem (the session HOME starts empty, so nothing is c
 | Java, Ruby, .NET (with that image extension) | no registry | Maven Central, the Gradle plugin portal, RubyGems and NuGet through emu's registry proxy; no `./gradlew` ([Maven, RubyGems and NuGet](allowlist.md#maven-rubygems-and-nuget)) |
 | Swift (macOS VM route) | no registry | git from GitHub for SwiftPM, read-only through emu's registry proxy, and the CocoaPods CDN; no binary target from a GitHub release |
 | git | no GitHub | public GitHub repositories, read-only through emu's registry proxy ([GitHub](allowlist.md#github)) |
-| other hosts | `allow_llm`, global and the repo's | `allow_llm` and `allow_dev`, global and the repo's |
+| other hosts | `allow_llm`, global and the repo's | `allow_llm` and `allow_dev`, global and the repo's, and the repo's `allow_presets` |
 
 With `llm_registry = true` in the repo's table, an `llm` worker gets the registries of the first six rows through emu's
 registry proxy, and no git dependency. This opens a slow channel out

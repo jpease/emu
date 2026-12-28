@@ -134,6 +134,36 @@ func TestParsePolicyCheckErrors(t *testing.T) {
 	}
 }
 
+// policy check --repo names the preset that allows a host, on dev alone. A host the table also lists itself keeps its
+// allow_dev line.
+func TestPolicyCheckPreset(t *testing.T) {
+	c := allowConfig(t)
+	root := resolvedTempDir(t)
+	pol := "[repo.\"" + root + "\"]\nallow_dev = [\"docs.python.org\"]\nallow_presets = [\"docs\"]\n"
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), []byte(pol), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := fmt.Sprintf("%s [repo.%q]", filepath.Join(c.ConfigDir, policy.PolicyFile), root)
+	for _, tc := range []struct{ host, root, want string }{
+		{"doc.rust-lang.org", root, "dev  shell  allowed  " + table + ` allow_presets "docs": doc.rust-lang.org`},
+		{"docs.python.org", root, "dev  shell  allowed  " + table + " allow_dev: docs.python.org"},
+		{"doc.rust-lang.org", "", "dev  shell  denied"},
+	} {
+		var out bytes.Buffer
+		if err := (policyCheckCommand{host: tc.host, tool: "shell", root: tc.root}).report(&out, c, p); err != nil {
+			t.Fatal(err)
+		}
+		llm, dev, _ := strings.Cut(out.String(), "\n")
+		if !strings.HasPrefix(llm, "llm  shell  denied") || !strings.HasPrefix(dev, tc.want) {
+			t.Errorf("%s for %q: %q, want llm denied and prefix %q", tc.host, tc.root, out.String(), tc.want)
+		}
+	}
+}
+
 // policy check --repo: a host only the repo's table lists is allowed to that repo's sessions, allow_dev on dev only,
 // with the table as its source; without --repo, and for another repo, it stays denied.
 func TestPolicyCheckRepo(t *testing.T) {

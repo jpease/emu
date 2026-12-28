@@ -25,7 +25,7 @@ On top of its vendor hosts:
 | every | `allow_llm` |
 | `dev` | `proxy/allow-dev.txt` and `allow_dev` |
 | macOS VM `dev` | `proxy/allow-swift.txt` |
-| container | its repo's `[repo]` table `allow_llm`, and on `dev` that table's `allow_dev` ([Hosts for one repo](#hosts-for-one-repo)) |
+| container | its repo's `[repo]` table `allow_llm`, and on `dev` that table's `allow_dev` ([Hosts for one repo](#hosts-for-one-repo)) and `allow_presets` ([Documentation hosts](#documentation-hosts-allow_presets)) |
 
 `www.googleapis.com` fronts many Google APIs, so a gemini session without a held key can reach those too, uploads
 included (see
@@ -108,6 +108,35 @@ allow_llm = ["huggingface.co"]
 - A verify run does not get them. The table's `verify_allow` is its own list
   ([Verifying imported branches](verify.md#verifying-imported-branches)).
 
+## Documentation hosts (`allow_presets`)
+
+`allow_presets = ["docs"]` in a `[repo."PATH"]` table lets that repo's `dev` sessions read the documentation hosts below.
+It is off by default and has no global form. No reload is needed, as for [`allow_dev`](#hosts-for-one-repo).
+
+```toml
+[repo."/abs/path/to/repo"]
+allow_presets = ["docs"]
+```
+
+The proxy cannot see the method or the path of a request inside TLS. So a host is on the list only when its operator's
+published configuration shows two things: it takes no uploads, and it serves nothing its users wrote. Checked on
+2026-12-28, by reading that configuration and with `GET` requests that carried no credentials:
+
+| Host | How it was checked |
+|---|---|
+| `doc.rust-lang.org` | [`rust-lang/simpleinfra`](https://github.com/rust-lang/simpleinfra), `terragrunt/modules/release-distribution/cloudfront-doc.tf`: the CloudFront distribution accepts `GET`, `HEAD` and `OPTIONS` alone, over the bucket Rust's releases are published to. The host's answers name CloudFront and S3. |
+| `docs.python.org` | [`python/psf-salt`](https://github.com/python/psf-salt), `salt/docs/config/nginx.docs-backend.conf`: nginx serves one directory of static files and has no handler that takes an upload. The documentation is built from CPython's own source. |
+
+These documentation hosts are left out:
+
+| Host | Why |
+|---|---|
+| `docs.rs`, `hexdocs.pm` | They show the documentation of every published package, which anyone can publish. |
+| `pkg.go.dev` | It shows every public module's text. It also passes `POST /play/share` on to the Go playground, which stores the program sent ([`golang/pkgsite`](https://github.com/golang/pkgsite), `internal/frontend`). |
+| `developer.mozilla.org` | Its playground stores what a signed-in user saves and serves it by address ([`mdn/rumba`](https://github.com/mdn/rumba), `src/api/play.rs`). |
+
+A host left out can still be listed in `allow_dev`.
+
 ## Checking a host
 
 `emu policy check [--json] HOST [--net llm|dev] [--tool TOOL] [--repo PATH]` reports, without a session, whether each
@@ -119,8 +148,9 @@ tool's sessions on each profile (or the profile and tool named) reach HOST. It a
 
 - `--tool` takes `claude`, `codex`, `gemini`, `omp` or `shell`. Without it, every tool is checked; without `--net`,
   both profiles.
-- With `--repo`, the check is for that repo's sessions and its table's `allow_llm` and `allow_dev` count too (on both
-  routes). Such a line names `[repo."PATH"] allow_dev` (or `allow_llm`) as the source.
+- With `--repo`, the check is for that repo's sessions and its table's `allow_llm`, `allow_dev` and
+  `allow_presets` count too (on both routes). Such a line names the key as the source: `[repo."PATH"] allow_dev`,
+  `allow_llm`, or `allow_presets "docs"` for a preset's host.
 - Without `--net` and `--tool`, a last line reports the `mcp` listener, which only the MCP gateways and the host use.
   HOST is allowed there when the `url` of a `[mcp_server]` table in `policy.toml` names it.
 - `--json` prints one object instead of the lines: `{"host", "results": [{"profile", "tool", "allowed", "source",
@@ -537,7 +567,7 @@ deadline and holds only emu's own containers.
 
 ### Per-session hosts
 
-A repo table's `allow_dev` and `allow_llm` ([Hosts for one repo](#hosts-for-one-repo)) need no digest change and no
+A repo table's `allow_dev`, `allow_llm` and `allow_presets` ([Hosts for one repo](#hosts-for-one-repo)) need no digest change and no
 restart. emu writes a rule per live session, keyed to a container session's subnet or a macOS VM slot's listeners, and
 a host list of its own, under `$EMU_STATE/proxy/sessions/`. `squid.conf` includes them after the held-key refusals.
 

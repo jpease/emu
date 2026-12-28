@@ -40,7 +40,8 @@ host. [What a held key takes from each tool](allowlist.md#what-each-session-reac
 #### Your additions
 
 `allow_llm` and `allow_dev` in `~/.config/emu/policy.toml` add hosts, for all sessions or for one repo's
-([Adding hosts](allowlist.md#adding-hosts), [Hosts for one repo](allowlist.md#hosts-for-one-repo)).
+([Adding hosts](allowlist.md#adding-hosts), [Hosts for one repo](allowlist.md#hosts-for-one-repo)). `allow_presets = ["docs"]` adds the documentation hosts emu has
+checked ([Documentation hosts](allowlist.md#documentation-hosts-allow_presets)).
 
 #### Go modules
 

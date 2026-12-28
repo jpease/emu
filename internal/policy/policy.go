@@ -59,6 +59,8 @@ type policySettings struct {
 	// that repo's sessions alone (D-182, D-188).
 	AllowDev []string `toml:"allow_dev"`
 	AllowLLM []string `toml:"allow_llm"`
+	// AllowPresets are the shipped host lists the repo's dev sessions reach (policy_presets.go); per repo only.
+	AllowPresets []string `toml:"allow_presets"`
 	// The rest are per repo only. Env: literal non-secret NAME = "value" pairs for that repo's container sessions.
 	Env         map[string]string `toml:"env"`
 	Include     []string          `toml:"include"`      // copied into the workspace like --include
@@ -144,6 +146,7 @@ func repoOnlyKeys(s policySettings) []string {
 		name string
 		set  bool
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
+		{"allow_presets", s.AllowPresets != nil},
 		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"apt", s.Apt != nil}, {"publish", s.Publish != nil},
@@ -268,6 +271,7 @@ type settings struct {
 	taskTools     map[string][]string            // task_tools, checked; nil: unset
 	allowLLM      []proxy.Host                   // a [repo] table's allow_llm, checked (D-182); the global one is Policy.AllowLLM
 	allowDev      []proxy.Host                   // a [repo] table's allow_dev, checked (D-182); the global one is Policy.AllowDev
+	presets       []proxy.Preset                 // allow_presets, checked
 	pushRemote    string                         // push_remote, checked; "" when unset
 	pushRepo      ghctx.Repo                     // push_repo; zero when unset
 	pushAllowCI   bool                           // push_allow_ci_changes
@@ -562,6 +566,7 @@ func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
 	r.hostIdentity = s.HostGitIdentity != nil && *s.HostGitIdentity
 	r.llmRegistry = s.LLMRegistry != nil && *s.LLMRegistry
+	r.presets = resolvePresets(s.AllowPresets, check)
 	r.rawTerminal = s.RawTerminal != nil && *s.RawTerminal
 	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
 	r.block = resolveRiskyPaths("block_paths", s.BlockPaths, check)
@@ -967,6 +972,7 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	list(PathList, "build_output", o.BuildOutput, FromRepo)
 	list(hostList, "allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
 	list(hostList, "allow_dev", hostNames(o.RepoAllowDev), FromRepo)
+	out = append(out, presetEffective(o.RepoPresets)...)
 	out = append(append(append(append(out, switchEffective(o)...), p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
@@ -1013,7 +1019,7 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
 	o.Verify, o.VerifyTimeout, o.VerifyAllow = table.verify, table.verifyTimeout.Duration(), table.verifyAllow
-	o.RepoAllowLLM, o.RepoAllowDev = table.allowLLM, table.allowDev
+	o.RepoAllowLLM, o.RepoAllowDev, o.RepoPresets = table.allowLLM, table.allowDev, table.presets
 	return applyEnv(o, table.env)
 }
 

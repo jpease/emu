@@ -401,6 +401,37 @@ func TestSlotHostsPerSlot(t *testing.T) {
 	waitFor(1, "example.org", "403")
 }
 
+// The docs preset's hosts are refused to a dev session until its repo's hosts carry them, and then each is reached.
+func TestDocsPresetHosts(t *testing.T) {
+	shell := ClassOf(tool.ToolShell, false)
+	name, dir, ports := startTestSquidAt(t, nil, nil, VMListener(0, NetDev, shell).Port)
+	connectCode := func(host string) string {
+		out, _ := exec.Command("curl", "-sk", "-m", "10", "-o", "/dev/null", "-w", "%{http_connect}", "-x", "http://127.0.0.1:"+ports[0], "https://"+host+"/").Output()
+		return strings.TrimSpace(string(out))
+	}
+	for _, host := range PresetDocs.Hosts() {
+		if got := connectCode(string(host)); got != "403" {
+			t.Errorf("without the preset: CONNECT %s got %q, want 403", host, got)
+		}
+	}
+	h := slotHosts{dir: sessionsDirOf(dir), lock: func(context.Context) (func(), error) { return func() {}, nil },
+		reconfigure: func(ctx context.Context, files map[string]string) error { return reconfigureIn(ctx, name, files) }}
+	if err := h.start(context.Background(), SlotLease{Slot: 0, Session: "a-1.bundle", Slug: "a"}, PresetDocs.Hosts()); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range PresetDocs.Hosts() {
+		deadline := time.Now().Add(20 * time.Second)
+		got := connectCode(string(host))
+		for got != "200" && time.Now().Before(deadline) {
+			time.Sleep(500 * time.Millisecond)
+			got = connectCode(string(host))
+		}
+		if got != "200" {
+			t.Errorf("with the preset: CONNECT %s got %q, want 200", host, got)
+		}
+	}
+}
+
 // bufferedConn is a net.Conn whose reads drain r first: the reader that took the CONNECT response may hold the start
 // of the TLS stream.
 type bufferedConn struct {
