@@ -127,11 +127,14 @@ func parseArray(dec *json.Decoder, depth int) ([]any, error) {
 }
 
 // quote is s for a refusal message: quoted, and cut to 64 bytes.
-func quote(s string) string {
-	if len(s) > 64 {
-		s = s[:64] + "..."
+func quote(s string) string { return strconv.Quote(cut(s, 64)) }
+
+// cut is s, or its first n bytes and "..." when it is longer.
+func cut(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "..."
 	}
-	return strconv.Quote(s)
+	return s
 }
 
 // sameName reports whether a provider could read key as the field name: Go's encoding/json matches names

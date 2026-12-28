@@ -196,7 +196,7 @@ func TestGitCredentialsShareThePackSlots(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("the second credential: status %d, want 503", w.Code)
 	}
-	if !bytes.Contains([]byte(logs.String()), []byte(`"POST" "/cred/second/jpease/private/git-upload-pack" 503`)) {
+	if !bytes.Contains([]byte(logs.String()), []byte(`POST "/cred/second/jpease/private/git-upload-pack" 503`)) {
 		t.Errorf("log:\n%s", &logs)
 	}
 }

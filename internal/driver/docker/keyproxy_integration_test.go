@@ -627,6 +627,12 @@ func (s *keySession) checkKeyless(key string) {
 	requireNoKey(t, "docker inspect of the forwarder", dockerAll("inspect", s.sidecar), key)
 	requireNoKey(t, "the forwarder's log", dockerAll("logs", s.sidecar), key)
 	requireNoKey(t, "the host's process list", hostProcesses(), key)
+	// A session adds to these containers' logs with every request, so Docker must bound them.
+	for _, c := range []string{s.sidecar, proxy.ProxyContainer(), proxy.GoProxyContainer()} {
+		if got := dockerAll("inspect", "--format", `{{index .HostConfig.LogConfig.Config "max-size"}}`, c); got != "10m" {
+			t.Errorf("the log of %s has max-size %q, want 10m", c, got)
+		}
+	}
 	// -s: a tool's temporary files (codex's plugin clone) can vanish mid-scan; only matching paths are output.
 	if out := dockerAll("exec", s.name, "grep", "-rIlsF", "--", key, "/home/agent", "/work"); strings.Contains(out, "/") {
 		t.Errorf("the key is written into the session's volumes:\n%s", out)

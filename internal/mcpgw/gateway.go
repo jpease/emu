@@ -103,7 +103,7 @@ func egressTransport(egress *url.URL) *http.Transport {
 // ServeHTTP routes /NAME/mcp; every other path, /.well-known/ included, is 404.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sw := &statusWriter{ResponseWriter: w}
-	defer func() { g.logTo.Printf("%s %s %d", r.Method, sanitizePath(r.URL.Path), sw.code()) }()
+	defer func() { g.logTo.Printf("%s %s %d", sanitizeLog(r.Method), sanitizeLog(r.URL.Path), sw.code()) }()
 	name, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/mcp")
 	st := g.servers[name]
 	if !ok || st == nil || strings.Contains(name, "/") {
@@ -558,8 +558,9 @@ func replyCode(m *Object) int {
 	return i
 }
 
-// sanitizePath is a request path for the gateway's stderr: cut, and only printable ASCII.
-func sanitizePath(p string) string {
+// sanitizeLog is p, a request's method or path or a server's name, for the gateway's stderr: cut, and only printable
+// ASCII.
+func sanitizeLog(p string) string {
 	if len(p) > 128 {
 		p = p[:128]
 	}
@@ -680,7 +681,7 @@ func ReadTokens(r *bufio.Reader, cfg Config, t *Tokens) error {
 		if line = strings.TrimRight(line, "\r\n"); line != "" {
 			name, tok, _ := strings.Cut(line, " ")
 			if !slices.ContainsFunc(cfg.Servers, func(s Server) bool { return s.Name == name }) {
-				return fmt.Errorf("a token line names %q, which the configuration lacks", sanitizePath(name))
+				return fmt.Errorf("a token line names %q, which the configuration lacks", sanitizeLog(name))
 			}
 			if err := keyproxy.CheckBearer(tok); err != nil {
 				return fmt.Errorf("the token for %s: %w", name, err)

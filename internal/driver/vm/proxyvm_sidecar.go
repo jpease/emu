@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -44,7 +45,8 @@ rm -rf "$dir"
 install -d -o admin -g admin -m 700 "$dir"
 /usr/bin/docker run -i --rm --name "$name" --label emu.proxyvm.sidecar=1 --network host --user "$u" \
   --cap-drop ALL --security-opt no-new-privileges --read-only --memory 256m --memory-swap 256m --cpus 1 \
-  --pids-limit 64 --ulimit core=0 -v "$dir:$dir" -e "HTTPS_PROXY=http://127.0.0.1:$egress" "$image" "$@" <&0 &
+  --pids-limit 64 --ulimit core=0 ` + dockerdriver.SidecarLogOpts + ` \
+  -v "$dir:$dir" -e "HTTPS_PROXY=http://127.0.0.1:$egress" "$image" "$@" <&0 &
 wait $!
 `
 

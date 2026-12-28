@@ -531,8 +531,14 @@ func newGatedHandler(r route, upstream *url.URL, key string, rt http.RoundTrippe
 		} else {
 			rp.ServeHTTP(sw, req)
 		}
-		logTo.Printf("%s %q %d", req.Method, req.URL.Path, sw.code())
+		logRequest(logTo, req, sw.code())
 	})
+}
+
+// logRequest logs req's method and path and the status it got. The session chooses both, so each is cut. The method is
+// a token by then, which holds no space or control character.
+func logRequest(logTo *log.Logger, req *http.Request, code int) {
+	logTo.Printf("%s %q %d", cut(req.Method, 32), cut(req.URL.Path, 256), code)
 }
 
 // refuse answers a request the forwarder does not send, in a JSON shape all three providers' clients read an error

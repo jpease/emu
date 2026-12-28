@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/jpease/emu/internal/mcprun"
 	"github.com/jpease/emu/internal/proxy"
@@ -77,6 +78,7 @@ func planMCP(id SessionID, d Deadline, image string, p *mcprun.Plan, t tool.Tool
 func mcpArgs(id SessionID, d Deadline, image string) []string {
 	a := []string{"run", "-i", "--rm", "--sig-proxy=false", "--name", id.MCP(), "--network", id.MCPNetwork(),
 		"--memory", "128m", "--memory-swap", "128m", "--cpus", "1", "--pids-limit", "64", "--ulimit", "core=0"}
+	a = append(a, strings.Fields(SidecarLogOpts)...)
 	a = append(a, HardenArgs()...)
 	a = append(a, "--label", "emu=1", "--label", deadlineLabel+"="+d.String(), "--label", id.label())
 	a = append(a, instanceLabelArgs()...)

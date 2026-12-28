@@ -183,5 +183,10 @@ func HardenArgs() []string {
 		"--user", "1000:1000", "--tmpfs", "/tmp:size=1g,mode=1777,exec"}
 }
 
+// SidecarLogOpts are the docker run options that bound the log Docker keeps of a session's key forwarder or MCP gateway,
+// here and in the proxy VM. Each logs a line per request, so without a bound a session could fill the disk. The driver
+// refuses a single file with its default compression.
+const SidecarLogOpts = "--log-driver local --log-opt max-size=10m --log-opt max-file=1 --log-opt compress=false"
+
 // CheckImage fails, naming the fix, unless the local store holds c.Image built from this binary's image/ assets.
 func CheckImage(ctx context.Context, c *config.Config) error { return ensureImage(ctx, c) }

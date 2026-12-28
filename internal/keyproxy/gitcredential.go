@@ -216,6 +216,6 @@ func gitHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *lo
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
 		serve(sw, req)
-		logTo.Printf("%s %s %d", quote(req.Method), quote(req.URL.Path), sw.code())
+		logRequest(logTo, req, sw.code())
 	})
 }

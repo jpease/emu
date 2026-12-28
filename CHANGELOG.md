@@ -103,6 +103,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- The logs Docker keeps of the key forwarder, the MCP gateway, the proxy and the registry proxy have a size limit, and a
+  logged request's method and path are cut to a fixed length.
 - `emu run` no longer says a session sees an old clone after you land that workspace's own work with `emu land` (#449).
 - A resumed `emu run` notes uncommitted host changes, which are not in the session (#450).
 - `emu doctor --task`'s memory check says what happens to tasks over the memory cap (#430). It counts `docker_mem` for

@@ -285,7 +285,7 @@ func credentialHandler(c Credential, upstream *url.URL, rt http.RoundTripper, lo
 		} else {
 			rp.ServeHTTP(sw, below(req, rest))
 		}
-		logTo.Printf("%s %q %d", req.Method, req.URL.Path, sw.code())
+		logRequest(logTo, req, sw.code())
 	})
 }
 
@@ -332,6 +332,6 @@ func Forwarder(providers http.Handler, creds []Credential, egress *url.URL, logT
 		}
 		sw := &statusWriter{ResponseWriter: w}
 		refuse(sw, http.StatusForbidden, "path not allowed")
-		logTo.Printf("%s %q %d", req.Method, req.URL.Path, sw.code())
+		logRequest(logTo, req, sw.code())
 	}), nil
 }
