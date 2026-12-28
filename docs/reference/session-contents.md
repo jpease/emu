@@ -195,11 +195,12 @@ A session clones commits and their tags only.
 ### Native npm addons
 
 On the Linux routes, an npm package without a prebuilt binary compiles in the session and in the import's verify run.
-The image has the headers of its `node` in `/usr/local/include/node`, and `npm_config_nodedir` points `node-gyp` at
-them, so nothing is downloaded from `nodejs.org`. npm 11 prints `Unknown env config "nodedir"` for that variable. The
-warning is harmless.
+The image has the headers of its `node` in `/usr/local/include/node`, and `NPM_PACKAGE_CONFIG_NODE_GYP_NODEDIR` points
+`node-gyp` at them, so nothing is downloaded from `nodejs.org`. This works with npm, pnpm, yarn and bun.
 
-Another `node` version that you install in HOME needs its own headers: set `npm_config_nodedir` to its prefix.
+- Another `node` version that you install in HOME needs its own headers: set the variable to its prefix.
+- `node-gyp` before 11.4 does not read the variable. If your repo depends on an older one, set
+  `npm_config_nodedir = "/usr/local"` in its `[repo.env]` table. npm then prints a warning about that name.
 
 ### Rust toolchains
 

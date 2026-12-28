@@ -10486,6 +10486,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the shipped `node` and need no egress.
 - **Consequence:** npm 11 warns about the variable on every command, and says that its next major version stops
   supporting it. `node-gyp` 12 still reads it, and prefers `npm_package_config_node_gyp_nodedir`.
+- **Amended (#484):** the variable is `NPM_PACKAGE_CONFIG_NODE_GYP_NODEDIR`, which npm does not warn about. `node-gyp`
+  11.4 and later read it in any case. In lower case, pnpm 10 to 12 drop it before a build and `node-gyp` downloads.
 - **Rejected:** nodejs.org on the dev list. The import gate, which has no web proxy, would still fail.
 
 ### One memory budget covers macOS, Linux and proxy VMs: `vm_mem` (#433; D-402 amended) {#D-650}
