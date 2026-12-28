@@ -77,9 +77,7 @@ func TestContainerSeedsUncommittedChanges(t *testing.T) {
 	if got := gitIn(t, repo, "status", "--porcelain", "--untracked-files=no"); got != "M go.mod" {
 		t.Errorf("host status = %q", got)
 	}
-	if r = run(t, repo, "rm"); r.rc != 0 {
-		t.Errorf("emu rm after the import: rc=%d\n%s", r.rc, r.out)
-	}
+	checkNothingToLose(t, repo)
 }
 
 // A session has the submodule's files at the recorded commit, and emu rm needs no --force while they are untouched.
@@ -99,8 +97,16 @@ func TestContainerSeedsSubmodules(t *testing.T) {
 	if r.rc != 0 || line(r.out, "lib=") != "lib" || line(r.out, "at=") != gitIn(t, lib, "rev-parse", "HEAD") || line(r.out, "remotes=") != "" || line(r.out, "write=") != "no" {
 		t.Fatalf("rc=%d\n%s", r.rc, r.out)
 	}
-	if r = run(t, repo, "rm"); r.rc != 0 {
-		t.Errorf("emu rm: rc=%d\n%s", r.rc, r.out)
+	checkNothingToLose(t, repo)
+}
+
+// checkNothingToLose checks that emu rm names no unimported work in repo's workspace: without a terminal it stops only
+// at its question.
+func checkNothingToLose(t *testing.T, repo string) {
+	t.Helper()
+	r := run(t, repo, "rm")
+	if r.rc == 0 || !strings.Contains(r.out, "needs a confirmation") || strings.Contains(r.out, "holds") {
+		t.Errorf("emu rm: rc=%d, want its question alone\n%s", r.rc, r.out)
 	}
 }
 
@@ -139,7 +145,7 @@ func TestContainerSecondWorkspace(t *testing.T) {
 	repo := newRepo(t, "go.mod")
 	t.Cleanup(func() { run(t, repo, "rm", "--force", "--workspace", "two") })
 	stop := startSession(t, repo) // it leaves ./live-marker in its own clone
-	r := run(t, repo, "run", "--workspace", "two", "--timeout", "5m", "shell", "--", "bash", "-c",
+	r := run(t, repo, "run", "--workspace", "two", "--mem", "1g", "--timeout", "5m", "shell", "--", "bash", "-c",
 		`if [ -e live-marker ]; then echo clone=shared; else echo clone=own; fi; echo two > two.txt; git add -A; git commit -qm "from two"`)
 	if got := line(r.out, "clone="); r.rc != 0 || got != "own" {
 		t.Fatalf("the second session: rc=%d clone=%s\n%s", r.rc, got, r.out)
