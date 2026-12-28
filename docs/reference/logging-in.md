@@ -168,7 +168,8 @@ provider.
 | Paths and methods | Only the provider's inference paths, each with its one method: `POST` for messages, `count_tokens`, `responses` and the three Gemini verbs, `GET` for `/v1/models`. Another path gets 403, another method 405, any protocol upgrade (WebSocket included) 403. |
 | Gemini query | Only `alt=sse`, once. Another parameter or value gets 403 naming the parameter (Google takes a key, `key` or `$key`, and a project there). |
 | Betas | An `anthropic-beta` value outside the betas Claude Code sends for plain inference (plus the OAuth beta) gets 403 naming it, so a new beta after a pin bump fails visibly. |
-| Body size | Up to 32 MiB (else 413). It must arrive within 60 s (else 408). At most 16 bodies are read at once (else 503). |
+| Body size | Up to 32 MiB and 250,000 JSON values (else 413). It must arrive within 60 s (else 408). |
+| Bodies at once | At most 16 are read at once, and those not yet sent on hold at most 64 MiB together (else 503 with `Retry-After`). |
 | Body form | A compressed body gets 415. The body must be one JSON object (else 400). |
 
 **Headers.** Only `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent` and the provider's own headers pass:

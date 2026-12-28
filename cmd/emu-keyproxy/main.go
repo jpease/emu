@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"syscall"
 
@@ -93,6 +94,7 @@ func run(args []string) error {
 	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}); err != nil {
 		return fmt.Errorf("setting RLIMIT_CORE to 0: %w", err)
 	}
+	debug.SetMemoryLimit(keyproxy.MemoryLimit)
 	c, err := parseArgs(args)
 	if err != nil {
 		return err

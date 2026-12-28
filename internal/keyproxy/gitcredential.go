@@ -157,8 +157,7 @@ type gitAnswer string
 func (e gitAnswer) Error() string { return string(e) }
 
 // maxGitPacks is how many pack requests a forwarder has in flight. Each keeps its unpacked body until its response
-// ends, so they hold at most 8 x 4 MiB = 32 MiB of the forwarder's 256 MiB (docker's keyArgs), which leaves 224 MiB,
-// or seven provider bodies of maxBody.
+// ends, so they hold at most 8 x 4 MiB = 32 MiB of the forwarder's 256 MiB, which maxHeld leaves room for.
 const maxGitPacks = 8
 
 // newPackSlots are the slots for pack requests that all git credentials of one forwarder share.
@@ -169,7 +168,7 @@ func newPackSlots() chan struct{} { return make(chan struct{}, maxGitPacks) }
 // ends; without a free one it gets 503. Its refusals are plain text, the one type git prints.
 func gitHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger, packs chan struct{}) http.Handler {
 	value := "Basic " + base64.StdEncoding.EncodeToString([]byte(c.User+":"+c.Value))
-	g := newBodyGate(maxGitPacks, bodyTimeout) // never full: a body is read with one of packs held
+	g := newBodyGate(maxGitPacks, bodyTimeout, 0) // never full: a body is read with one of packs held
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream)
