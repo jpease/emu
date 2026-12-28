@@ -10,6 +10,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 - Sessions, `emu sync` and the import's verify run have the tags on the seeded history, so `git describe` works. An
   import does not bring them back (#470).
+- `emu ls` and `task_info` show how much of each limit is in use: `machine_cap`, the VM slots, `linux_vm_mem` and free
+  disk. `emu ls` also names each holder (#441).
+- A VM start is refused while macOS reports critical memory pressure; `emu run --wait` queues it. emu warns when
+  `linux_vm_mem` is above the host's memory (#437).
 - The policy key `task_verify_retries` sends a failed verify back to the task's agent, up to that many times. The
   default is 0. `emu import` prints the command that does the same for your own session (#469).
 - `emu verify --suggest` proposes a `verify` line from the `check` or `test` recipe of the repo's justfile. It writes
@@ -42,6 +46,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 ### Changed
 
 - On a Linux host, `emu land` still refuses, and now prints the merge command with hooks off for you to run (#446).
+- `machine_cap` counts only tasks and schedule ticks. Open VM sessions no longer refuse a task or skip a tick (#434).
+- A session starts only when the disk has 4 GiB above `min_free` for each live session and for itself (#440).
+- A new workspace's clone commits as `agent <agent@localhost>`, so imported commits carry that author. Set
+  `host_git_identity = true` in the repo's table to keep your git identity (#448).
+- `emu-verify` runs the verify command with the import run's registry settings, and with no web proxy unless
+  `verify_allow` is set. A command that needs GitHub fails in the session as it does at import (#468).
 - **Breaking:** a `[credential.NAME]` table must set `paths`; without it the policy does not load. A repo's dev sessions
   get only the credentials its `credentials` key lists. `emu policy show` prints the line to add (#447).
 - `emu help all`, shell completion and the commands page list the advanced commands in a group of their own (#461).
