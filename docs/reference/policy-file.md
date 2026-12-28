@@ -98,6 +98,7 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 - Precedence, highest first: the `emu run` flag, the repo's table, the global keys, the built-in default.
 - A `[repo."ABS PATH"]` table applies to one repo. The path is absolute and matched against the repo's resolved root, so symlinked paths match.
+- Write the path in the letter case of the directory's name on disk. On a case-insensitive volume, the macOS default, another case fails the load, and the error gives the spelling to use.
 - Unknown keys, keys at the wrong level (such as `vm_dir` in a `[repo]` table) and invalid values are errors naming the table and key.
 - Loading fails on a `[repo]` table whose path is missing or not a directory (an unmounted volume included), so every interactive command fails until you fix it. It also fails on two tables naming one directory.
 - A schedule's tick (its `emu run` and `emu import`) reads only its repo's table (with its main repo's, for a linked worktree) and the global keys, so another repo's faulty table does not stop it.

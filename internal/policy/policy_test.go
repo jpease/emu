@@ -123,6 +123,46 @@ func TestPolicyShm(t *testing.T) {
 
 // include, context, base and build_output are per repo: applied to that repo's run options and listed by policy show
 // with their source, an --include flag listed beside the policy's.
+// On a case-insensitive volume a [repo] path in other letters than the directory's would apply to nothing, so it
+// fails the load and names the directory's spelling.
+func TestPolicyRepoPathInOtherCase(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(root, "Code", "CaseRepo")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(root, "code", "caserepo")
+	if _, err := os.Stat(other); err != nil {
+		t.Skip("case-sensitive volume")
+	}
+	dir := t.TempDir()
+	load := func(key string, load func() (*Policy, error)) (*Policy, error) {
+		t.Helper()
+		text := fmt.Sprintf("[repo.%q]\nblock_paths = [\"secret\"]\nverify = \"make test\"\n", key)
+		if err := os.WriteFile(filepath.Join(dir, PolicyFile), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return load()
+	}
+	all := func() (*Policy, error) { return LoadPolicy(dir) }
+	scoped := func() (*Policy, error) { return LoadPolicyFor(dir, real) }
+	for name, l := range map[string]func() (*Policy, error){"every table": all, "the repo's table": scoped} {
+		if _, err := load(other, l); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q on disk", real)) {
+			t.Errorf("%s: err = %v, want one that names %s", name, err, real)
+		}
+	}
+	p, err := load(real, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := p.VerifySetting(real); len(v) == 0 || v[0].Value != "make test" {
+		t.Errorf("verify of %s = %v", real, v)
+	}
+}
+
 func TestPolicyRepoPathKeys(t *testing.T) {
 	text := "[repo.\"/r\"]\ninclude = [\"vendor\"]\ncontext = [\"AGENTS.md\", \".claude\"]\nbase = \"main\"\n" +
 		"build_output = [\"/output/\", \"/.moon/cache/\", \"logs/\"]\n"

@@ -2642,6 +2642,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#321):** the tick's `emu run` and `emu import` load for their one repo too, and each `[repo]` table is
   decoded by itself, so an unknown key or a wrong type stays with its table. A linked worktree's main table counts as
   its own. `LoadGlobalPolicy` ignores any fault inside a `[repo]` table that is valid TOML.
+- **Amended (#494):** `LoadPolicy` also fails on a `[repo."PATH"]` table whose path differs in letter case from the
+  directory's name on disk, and the error gives that name. On a case-insensitive volume such a path passes the existence
+  check, and the table applies to nothing, because it is looked up by the spelling git reports.
 - **Rejected:**
   - Warning instead of failing: the review's point is that the restriction goes unnoticed.
   - Matching paths case-insensitively: not verified, and wrong on case-sensitive volumes.
