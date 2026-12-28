@@ -189,6 +189,10 @@ func parseVMTool(d vmToolDoc) (VMTool, error) {
 			return t, fmt.Errorf("%s: check argument %q: letters, digits and . _ = - only", t.Name, a)
 		}
 	}
+	// Both become paths and package specs in the guest, where provisioning refuses "..".
+	if strings.Contains(t.Name, "..") || strings.Contains(t.Version, "..") {
+		return t, fmt.Errorf("%s: name and version take no \"..\"", t.Name)
+	}
 	if len(t.Bin) == 0 {
 		return t, fmt.Errorf("%s: bin is empty: name the commands the tool puts on the agent's PATH", t.Name)
 	}
