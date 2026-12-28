@@ -73,7 +73,8 @@ var langReach = map[repo.Lang]struct{ name, dev, llm string }{
 // hooks a session would skip, and whether the proxy serves the current allowlist. Only the first is required: the
 // others are advice an orchestrator reads before its first task, each with the policy line or command that changes it.
 func taskChecks(t taskDoctor) []doctorCheck {
-	table := fmt.Sprintf("[repo.%q] of policy.toml", t.root)
+	owner := t.policy.TaskRepo(context.Background(), repo.Path{Root: t.root})
+	table := fmt.Sprintf("[repo.%q] of policy.toml", owner.String())
 	check := func(name string, state checkState, detail, fix string) doctorCheck {
 		return doctorCheck{Route: doctorTasks, Name: name, State: state, Detail: detail, Fix: fix}
 	}
