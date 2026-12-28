@@ -128,7 +128,7 @@ CI. One reason is the licence. The other is that a `dev` session can send any fi
 
 ### Submodules and Git LFS
 
-A session clones commits only. Submodule contents do not arrive. Git LFS files have their content only when your repo
+A session clones commits and the tags on them. Submodule contents do not arrive. Git LFS files have their content only when your repo
 has their objects. [Details](reference/session-contents.md#submodules-and-git-lfs).
 
 ### What the allowlist does not stop

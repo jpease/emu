@@ -8,6 +8,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- Sessions, `emu sync` and the import's verify run have the tags on the seeded history, so `git describe` works. An
+  import does not bring them back (#470).
 - `emu vm open` opens a throwaway clone of the newest golden in a window, to test by hand. It reaches the network as a
   `dev` session does, `--allow-host` adds hosts for the run, `--share` lets it read a directory, and `--admin` makes the
   desktop user an administrator with a printed password
@@ -33,6 +35,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- On a Linux host, `emu land` still refuses, and now prints the merge command with hooks off for you to run (#446).
 - Closing the window of a VM, as in the manual step of `emu vm golden create`, now stops the VM. Before, the VM kept
   running with no window.
 - `emu vm golden create` finishes a manual setup that was interrupted after the admin's password was replaced, with no
@@ -70,6 +73,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu doctor --task` says task sessions over the Linux VM memory cap are refused, as they are (#430). Its memory check
   counts `docker_mem` for repos with `docker = true`, and rounds each session's memory up to whole GiB (#431).
 - The Linux VM pages no longer suggest that `idle_timeout` ends an interactive session (#429).
+- The session guide on a macOS VM names the tools the golden has, and every guide says that an import brings
+  uncommitted changes as `emu-wip-export` (#462).
+- On a Linux host, the import's verify run no longer fails when dependencies fill a 1 GiB HOME. HOME is a volume that is
+  removed with the run (#476).
 - A second or third Ctrl-C in `emu lead` also kills what a helper of the tool started after the first press when the
   helper's own parent had exited by then (#415).
 - When git's time limit ends before git has started, as on a very loaded host, an import now says which git command timed
