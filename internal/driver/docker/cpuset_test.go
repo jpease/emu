@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -179,7 +180,7 @@ func TestCPUsLoweredToTheEngines(t *testing.T) {
 			for name, args := range map[string][]string{
 				"session": p.args,
 				"verify":  verifyArgs(job, "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpus, nil),
-				"helper":  newHelper(ctx, helperArgs()).Cmd.Args,
+				"helper":  newHelper(ctx, &config.Config{}, helperArgs()).Cmd.Args,
 			} {
 				if !hasPair(args, "--cpus", engine) {
 					t.Errorf("%s: want --cpus %s in %q", name, engine, args)

@@ -276,6 +276,12 @@ On a Linux host the container route's sessions share the host's kernel with ever
 Squid, the host's own processes. A kernel escape from a session (no added capabilities, default seccomp, uid 1000) would
 reach all of it.
 
+By default these containers run in Docker's default runtime, `runc`. With the global policy key `container_runtime` the
+sessions, verify runs and helpers run in a runtime you installed, such as gVisor's `runsc`. An escape then has to get
+through that runtime's own kernel first. Squid, the registry proxy, the key forwarder and the MCP gateway stay in
+Docker's default. emu's tests do not cover a sandboxed runtime
+([Container runtime](reference/resource-limits.md#container-runtime)).
+
 The session network's bridge has no address in the host's root namespace (`gateway_mode_ipv4=isolated`). That keeps
 sessions off services listening there, but does not stop a kernel escape. That is why a Linux host's route refuses
 `docker = true`.

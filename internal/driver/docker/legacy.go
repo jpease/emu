@@ -70,8 +70,9 @@ type legacyHost struct {
 func ScanLegacy(ctx context.Context, c *config.Config, each func(LegacyVolume)) error {
 	return scanLegacy(ctx, legacyHost{
 		Volumes: legacyVolumes,
+		// The Docker of a macOS host, whose sessions the policy's container runtime is not about.
 		Git: func(ctx context.Context, args []string) ([]byte, error) {
-			return newHelper(ctx, args).Output(probeOutputLimit)
+			return newHelperIn(ctx, "", args).Output(probeOutputLimit)
 		},
 		Lacks: hostLacks,
 	}, c.Image, each)

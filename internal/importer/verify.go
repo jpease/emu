@@ -335,6 +335,8 @@ type Verification struct {
 	// Engine names the sources of the Docker engine a verify_docker run gets: the Linux image's asset digest (D-473);
 	// "" without verify_docker.
 	Engine string
+	// Runtime is policy container_runtime, "" when unset. It is keyed on every host, though only a container uses it.
+	Runtime string
 	// Services are policy services with verify_docker; nil without it.
 	Services []service.Service
 	// Host-checked forms of the above, import and emu verify only (Trunk is the base). Unready, when set, is why they
@@ -372,9 +374,11 @@ func (v Verification) Key() string {
 		// Engine is the Docker engine's sources (D-473), left out without one: a result stored by another engine is
 		// never reused.
 		Engine string `json:",omitempty"`
+		// Runtime is container_runtime (D-736), left out when unset like Report: a sandboxed kernel can change a result.
+		Runtime string `json:",omitempty"`
 		// Services are what the run finds running (D-747), left out without any.
 		Services []service.Service `json:",omitempty"`
-	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts, v.Docker, v.Engine, v.Services})
+	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts, v.Docker, v.Engine, v.Runtime, v.Services})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

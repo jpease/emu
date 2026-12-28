@@ -28,8 +28,8 @@ type listing struct {
 	done chan struct{}
 }
 
-func listTree(ctx context.Context, args []string) *listing {
-	l := &listing{h: newHelper(ctx, args), done: make(chan struct{})}
+func listTree(ctx context.Context, c *config.Config, args []string) *listing {
+	l := &listing{h: newHelper(ctx, c, args), done: make(chan struct{})}
 	go func() {
 		defer close(l.done)
 		l.out, l.err = l.h.Output(manifestLimit)
@@ -42,8 +42,8 @@ func listTree(ctx context.Context, args []string) *listing {
 // compare it with. It only informs: a failure is a warning.
 func noteChanges(c *config.Config, ctx context.Context, slug repo.Slug, made bool) {
 	name := workspace.NameOf(c, slug)
-	home := listTree(ctx, treeArgs(c.Image, homewatch.Home, homeVolume(slug), "/home/agent", "/home/agent"))
-	clone := listTree(ctx, treeArgs(c.Image, homewatch.Clone, workspaceVolume(slug), "/work", "/work/repo"))
+	home := listTree(ctx, c, treeArgs(c.Image, homewatch.Home, homeVolume(slug), "/home/agent", "/home/agent"))
+	clone := listTree(ctx, c, treeArgs(c.Image, homewatch.Clone, workspaceVolume(slug), "/work", "/work/repo"))
 
 	seeded, err := homeseed.ReadRecord(homeSeedRecord(c, slug))
 	home.report(name, homewatch.Home, "HOME's tool config", workspace.HomeManifestPath(c, slug), seeded, err)

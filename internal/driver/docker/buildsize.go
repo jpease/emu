@@ -30,7 +30,7 @@ func buildSizeContainer(ctx context.Context, c *config.Config, slug repo.Slug, b
 		return 0, nil
 	}
 	args = append(args, c.Image, "bash", "-c", wsscript.SizeScript, "emu")
-	h := newHelper(ctx, append(args, b.CleanArgs(true)...))
+	h := newHelper(ctx, c, append(args, b.CleanArgs(true)...))
 	out, err := h.Output(buildSizeLimit)
 	if err != nil {
 		if h.TimedOut() {

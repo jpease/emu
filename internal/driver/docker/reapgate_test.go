@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 )
 
@@ -556,7 +557,7 @@ func TestReapableMarksBeforeTheCommandCanRun(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("EMU_STATE", state)
 	t.Cleanup(func() { dropMarks(state) })
-	_ = newHelper(context.Background(), helperArgs()) // builds the docker client; starts nothing
+	_ = newHelper(context.Background(), &config.Config{}, helperArgs()) // builds the docker client; starts nothing
 	if !present(reapPath(state, reapMarker)) {
 		t.Fatal("a helper container was prepared without a marker")
 	}

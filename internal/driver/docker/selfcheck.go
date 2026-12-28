@@ -179,11 +179,12 @@ func runSelfCheck(run checkRunner, network, image string, p proxy.NetProfile, re
 	return confinementVerdict(out, err, p, c, selfCheckLines(proxy.SelfChecks(p, c, owner)))
 }
 
-// dockerCheckRunner runs the check as a helper, so the host stops it at the helper time limit.
-func dockerCheckRunner(ctx context.Context) checkRunner {
+// dockerCheckRunner runs the check as a helper in the session's runtime rt, so the host stops it at the helper time
+// limit.
+func dockerCheckRunner(ctx context.Context, rt string) checkRunner {
 	return func(args []string) (string, error) {
 		var buf bytes.Buffer
-		h := newHelper(ctx, args)
+		h := newHelperIn(ctx, rt, args)
 		h.Cmd.Stdout, h.Cmd.Stderr = &buf, &buf
 		err := h.Run()
 		return buf.String(), err
@@ -200,12 +201,12 @@ func networkGateway(ctx context.Context, network string) (string, error) {
 }
 
 // checkSessionNetwork is the fail-closed start check of a container session of class c on its network. registry is
-// whether the session reaches the Go module proxy, and owner the hosts the owner's policy allows it.
-func checkSessionNetwork(ctx context.Context, network, image string, p proxy.NetProfile, registry bool, c proxy.Class, owner []proxy.Host) error {
+// whether the session reaches the Go module proxy, owner the hosts the owner's policy allows it, and rt its runtime.
+func checkSessionNetwork(ctx context.Context, rt, network, image string, p proxy.NetProfile, registry bool, c proxy.Class, owner []proxy.Host) error {
 	gw, err := networkGateway(ctx, network)
 	if err != nil {
 		return err
 	}
 	sys.Info("checking the session network's egress (%s profile, %s)", p, c)
-	return runSelfCheck(dockerCheckRunner(ctx), network, image, p, registry, c, owner, gw)
+	return runSelfCheck(dockerCheckRunner(ctx, rt), network, image, p, registry, c, owner, gw)
 }

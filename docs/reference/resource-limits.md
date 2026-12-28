@@ -20,6 +20,26 @@ value, and the session reports it in `EMU_CPUS`.
 On macOS the session container runs inside its Linux VM with the same hardening and no Docker socket. The VM's memory
 and CPU count (`mem`, 3 CPUs by default) are the limits, and `emu-vm` enforces the deadline and the disk floor there.
 
+#### Container runtime
+
+On a Linux host, containers run in the Docker daemon's default runtime, which is `runc` unless you changed it. They
+then share the host's kernel. The global policy key `container_runtime` names another one that you registered with the
+daemon, such as gVisor's `runsc`, which puts a kernel of its own between the container and the host's:
+
+```toml
+container_runtime = "runsc"
+```
+
+- It applies to session containers, verify runs, the start's egress self-check and helper containers.
+- It does not apply to the proxy, the registry proxy, a session's key forwarder and MCP gateway, image builds, and the
+  helper that measures Docker's free disk. Those run emu's own programs or your build files.
+- `emu run` and verify runs refuse a runtime that `docker info` does not list. `emu doctor` names the runtime sessions
+  use.
+- A changed key runs `verify` again for commits that already have a result.
+- emu's tests run no sandboxed runtime. Whether a repo's toolchain works in one, how much slower its builds are, and
+  what the limits above do in it are not measured. Try it on one repo first.
+- macOS ignores the key: each session has a VM of its own there.
+
 #### Memory budget
 
 On a Linux host, session containers and verify runs share one memory budget, over every emu instance. It is the memory

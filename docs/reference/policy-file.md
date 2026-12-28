@@ -34,6 +34,7 @@ quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily w
 machine_cap = 2                 # task sessions and schedule ticks at once; global only
 task_notify = true              # notify (macOS) when a task waits, imports, is refused or ends; global or [repo]
 vm_mem = "24g"                  # memory all VMs (macOS, Linux, proxy) get at once, every instance's; global only
+container_runtime = "runsc"     # Linux host: the Docker runtime sessions run in; default Docker's own; global only
 unattended_overrides = ["allow"]   # emu denied --allow --yes may run without a terminal; global only
 home_seed = [                  # copied into the session's HOME at every start; global only
   { from = "~/.claude/CLAUDE.md" },
@@ -189,6 +190,7 @@ Each is an error inside a `[repo]` table.
 
 - `machine_cap` (global, 1 to 16, default 2): limits tasks and schedule ticks running at once ([Machine cap](delegated-tasks.md#machine-cap)). Interactive sessions and VMs do not count.
 - `vm_mem` (global, at least `1g`, default half the host's memory) caps the memory of all macOS, Linux and proxy VMs together ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)). Its old name `linux_vm_mem` is an error.
+- `container_runtime` (global, default Docker's own): the Docker runtime of a Linux host's session, verify and helper containers ([Container runtime](resource-limits.md#container-runtime)). `emu policy show` prints `(unset: Docker's default)` without it.
 - `task_net` (repo, `llm` or `dev`, default `llm`), `task_yolo` (repo, boolean, **default true**) and `task_tools` (repo): see [What a session runs](delegated-tasks.md#what-a-session-runs) and [Tool and model](delegated-tasks.md#tool-and-model). `net` does not apply to tasks, and no caller can set any of these.
 - `task_verify_retries` (repo, 0 to 5, default 0, needs `verify`): see [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back). No caller of a task can set it.
 - `task_notify` (global or repo, default `false`; the repo wins, so it can turn the global one off): see [Notifications](delegated-tasks.md#notifications). On Linux `emu policy show` marks it `true (unsupported: notifications need macOS)`.

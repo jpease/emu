@@ -41,7 +41,7 @@ func (d Driver) ExportLFS(ctx context.Context, slug repo.Slug, oids []string, w 
 	if !exists {
 		return driver.ErrNoClone
 	}
-	h := newHelper(ctx, lfsExportArgs(ws, d.Config.Image))
+	h := newHelper(ctx, d.Config, lfsExportArgs(ws, d.Config.Image))
 	h.Cmd.Stdin = strings.NewReader(strings.Join(oids, "\n") + "\n")
 	h.Cmd.Stdout = w
 	if h.Run() != nil {

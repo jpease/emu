@@ -59,7 +59,7 @@ func stageVerify(dir, registry string, o *driver.RunOptions) error {
 
 // verificationOf is root's verify command for emu review: the host policy's verify and image keys, the policy inputs a
 // session of the repo gets (include, env, siblings, base, shm: they key the stored results), its verify_timeout,
-// verify_allow (D-191) and verify_docker (D-360) with the engine's sources (D-473) and its services (D-747), keyed too,
+// verify_allow (D-191) and verify_docker (D-360) with the engine's sources (D-473) and its services (D-747), and its container_runtime (D-736), keyed too,
 // docker_mem, and the results file. Nothing is read from the repo.
 func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopkg.Slug) importer.Verification {
 	keys := p.Repo(root)
@@ -82,6 +82,7 @@ func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopk
 	for _, h := range keys.VerifyAllow {
 		v.Hosts = append(v.Hosts, string(h))
 	}
+	v.Runtime = p.ContainerRuntime
 	v.SeedDir = func() (string, error) { return c.MkTemp(config.TempVerifySeed, 0o755) }
 	v.ScratchRepo = func() (string, error) { return c.MkTemp(config.TempVerifyRepo, 0o700) }
 	if keys.Base != nil {

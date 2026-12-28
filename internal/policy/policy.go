@@ -183,6 +183,7 @@ type policyDoc struct {
 	MCPServer  map[string]mcpServerDoc   `toml:"mcp_server"`
 	Credential map[string]credentialDoc  `toml:"credential"`
 	MachineCap *int                      `toml:"machine_cap"`
+	Runtime    *string                   `toml:"container_runtime"`
 	Repo       map[string]toml.Primitive `toml:"repo"` // each decoded by itself (decodeRepoTables)
 }
 
@@ -218,6 +219,9 @@ type Policy struct {
 	// credentials are the [credential.NAME] tables by name; a repo gets those its credentials key lists (Credentials).
 	credentials map[string]driver.Credential
 	machineCap  int // machine_cap; 0: unset (policy_task.go)
+	// ContainerRuntime is container_runtime, the Docker runtime of a Linux host's container route; "" is Docker's
+	// default. Global only: which isolation a session gets is never a repo's choice (policy_runtime.go).
+	ContainerRuntime string
 }
 
 // settings holds the values one level sets; nil is "not set here".
@@ -412,7 +416,7 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 	errs = append(append(append(errs, p.parseVM(name, doc.vmDoc)...), p.parseHomeSeed(name, doc.HomeSeed)...), p.parseQuiet(name, doc.Quiet)...)
 	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
 	errs = append(errs, p.parseCLIMatch(name, doc.CLIMatch)...)
-	errs = append(errs, p.parseMachineCap(name, doc.MachineCap)...)
+	errs = append(append(errs, p.parseMachineCap(name, doc.MachineCap)...), p.parseContainerRuntime(name, doc.Runtime)...)
 	errs = append(errs, p.parseMCPServers(name, doc.MCPServer)...)
 	errs = append(append(errs, p.parseCredentials(name, doc.Credential)...), p.checkRepoNames(name, concerns)...)
 	if err := errors.Join(errs...); err != nil {

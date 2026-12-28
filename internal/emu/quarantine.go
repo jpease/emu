@@ -198,8 +198,12 @@ func printQuarantined(w io.Writer, c *config.Config, root repopkg.Path, slug rep
 	r := sys.ShellQuote(root.String())
 	container := "" // a host with no container route (D-512) has no container workspace to inspect
 	if Drivers(c).Container != nil {
-		container = "  container route (read-only, no network): " + dockerdriver.InspectCommand(c.Image, slug) +
-			"\n    the clone is /inspect/work/repo, the HOME /inspect/home\n"
+		if inspect, err := dockerdriver.InspectCommand(c, slug); err != nil {
+			container = "  container route: " + err.Error() + "\n"
+		} else {
+			container = "  container route (read-only, no network): " + inspect +
+				"\n    the clone is /inspect/work/repo, the HOME /inspect/home\n"
+		}
 	}
 	_, _ = fmt.Fprintf(w, `quarantined %s (workspace %s) since %s. Nothing was deleted.
 Nothing runs, imports or syncs in it until it is lifted; emu gc keeps it.

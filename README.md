@@ -114,7 +114,8 @@ Doesn't stop:
   sessions the registries back.
 - Bad code. Imported work is untrusted, so review it before you land it.
 - Your model vendor's retention and training settings. emu sets and checks none of them.
-- On a Linux host, a session shares the host's kernel with everything else on it. On macOS each session has its own VM.
+- On a Linux host, a session shares the host's kernel with everything else on it, unless you name a
+  [sandboxed Docker runtime](docs/reference/resource-limits.md#container-runtime). On macOS each session has its own VM.
 
 [The security model](docs/security.md) has the full list of limits. If you think a session was compromised, start with
 [incident response](docs/incident-response.md).

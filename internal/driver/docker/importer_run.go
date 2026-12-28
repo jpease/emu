@@ -29,7 +29,7 @@ func containerExport(c *config.Config, job importer.ExportJob) error {
 	}
 	archiveTranscripts(context.Background(), c, job.Slug) // a killed session's; no mark, no work
 	sys.Info("exporting from %s (no network)", ws)
-	h := newHelper(context.Background(), dockerArgs(job, ws, c.Image))
+	h := newHelper(context.Background(), c, dockerArgs(job, ws, c.Image))
 	h.Cmd.Stdin = strings.NewReader(strings.Join(job.Haves, "\n") + "\n")
 	return streamBundle(job, c.TmpDir, func(stdout io.Writer) error {
 		h.Cmd.Stdout = stdout

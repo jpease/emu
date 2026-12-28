@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 	"github.com/jpease/emu/internal/wsscript"
@@ -112,7 +113,7 @@ const probeParallel = 4
 
 // runProbes runs each job in a container of its own, probeParallel at a time. ctx is only the trace parent: the
 // probes are not cancelled with it.
-func runProbes(ctx context.Context, image string, jobs []ProbeJob) []workspace.ProbeRun {
+func runProbes(ctx context.Context, c *config.Config, jobs []ProbeJob) []workspace.ProbeRun {
 	runs := make([]workspace.ProbeRun, len(jobs))
 	slots := make(chan struct{}, probeParallel)
 	var wg sync.WaitGroup
@@ -120,7 +121,7 @@ func runProbes(ctx context.Context, image string, jobs []ProbeJob) []workspace.P
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			runs[i] = runProbe(ctx, image, j)
+			runs[i] = runProbe(ctx, c, j)
 		})
 	}
 	wg.Wait()
@@ -128,8 +129,8 @@ func runProbes(ctx context.Context, image string, jobs []ProbeJob) []workspace.P
 }
 
 // runProbe runs job in its own container.
-func runProbe(ctx context.Context, image string, job ProbeJob) workspace.ProbeRun {
-	h := newHelper(context.WithoutCancel(ctx), probeDockerArgs(image, job))
+func runProbe(ctx context.Context, c *config.Config, job ProbeJob) workspace.ProbeRun {
+	h := newHelper(context.WithoutCancel(ctx), c, probeDockerArgs(c.Image, job))
 	h.Cmd.Stdin = strings.NewReader(ProbeStdin([]ProbeJob{job}))
 	out, err := h.Output(probeOutputLimit)
 	if h.TimedOut() {

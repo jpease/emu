@@ -120,6 +120,9 @@ type doctorEnv struct {
 	Docker    func(ctx context.Context, args ...string) (string, error)
 	// Image is nil when the local store holds the image built from this binary's assets.
 	Image func(ctx context.Context) error
+	// ContainerRuntime is the Docker runtime sessions use, or why emu run refuses the one the policy names
+	// (dockerdriver.RuntimeStatus).
+	ContainerRuntime func(ctx context.Context) (string, error)
 	// Run runs a host command, output combined; Look finds one on PATH.
 	Run  func(ctx context.Context, name string, args ...string) (string, error)
 	Look func(name string) (string, error)
@@ -209,7 +212,8 @@ func cliPinsChecks(load func() (clipin.Active, []string, error)) []doctorCheck {
 	return out
 }
 
-// containerChecks are a Linux host's container route: the docker CLI, its daemon, buildx, compose and the image.
+// containerChecks are a Linux host's container route: the docker CLI, its daemon, buildx, compose, the image and the
+// container runtime.
 func containerChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	var out []doctorCheck
 	add := func(c doctorCheck) { out = append(out, c) }
@@ -226,7 +230,7 @@ func containerChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	cliErr := env.DockerCLI()
 	if cliErr != nil {
 		add(missing("docker CLI", "not found", docker.InstallHint(env.GOOS)))
-		for _, n := range []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image"} {
+		for _, n := range []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image", "container runtime"} {
 			add(skipped(n, "needs the docker CLI"))
 		}
 	} else {
@@ -251,11 +255,17 @@ func containerChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 		switch {
 		case !daemonUp:
 			add(skipped("image", "needs the docker daemon"))
+			add(skipped("container runtime", "needs the docker daemon"))
 		default:
 			if err := env.Image(ctx); err != nil {
 				add(missing("image", firstLine(err.Error()), "emu build refresh"))
 			} else {
 				add(found("image", "built from this emu binary's assets"))
+			}
+			if rt, err := env.ContainerRuntime(ctx); err != nil {
+				add(missing("container runtime", firstLine(err.Error()), "register it with the Docker daemon, or correct container_runtime in policy.toml"))
+			} else {
+				add(found("container runtime", rt))
 			}
 		}
 	}
@@ -700,7 +710,8 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 			out, err := docker.DockerContext(ctx, args...).CombinedOutput()
 			return string(out), err
 		},
-		Image: func(ctx context.Context) error { return dockerdriver.CheckImage(ctx, c) },
+		Image:            func(ctx context.Context) error { return dockerdriver.CheckImage(ctx, c) },
+		ContainerRuntime: func(ctx context.Context) (string, error) { return dockerdriver.RuntimeStatus(ctx, c) },
 		Run: func(ctx context.Context, name string, args ...string) (string, error) {
 			ctx, cancel := context.WithTimeout(ctx, limit)
 			defer cancel()
