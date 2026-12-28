@@ -210,9 +210,10 @@ running Linux VM, its own included, fits under the global `linux_vm_mem` (a size
 memory). Beyond either, it is refused, naming the holders, or with `--wait` queued. `linux_vm_mem` must be at least `mem`
 plus the proxy VM's 2 GB; a larger VM is refused at once, never queued.
 
-A Linux VM has no memory balloon: its memory goes back to the host when the session ends. So size `mem` for the work
-and use `idle_timeout` to end idle sessions. A Docker session's VM held its whole `mem` within 45 s of starting; sizing
-measurements are in [linux-vm-load.md](../linux-vm-load.md).
+A Linux VM has no memory balloon: its memory goes back to the host when the session ends. So size `mem` for the work.
+Exit an interactive session to return its memory. `idle_timeout` never ends a session at a terminal; it applies only to
+sessions without one ([Idle timeout](running.md#idle-timeout)). A Docker session's VM held its whole `mem` within 45 s
+of starting; sizing measurements are in [linux-vm-load.md](../linux-vm-load.md).
 
 ### The proxy VM
 

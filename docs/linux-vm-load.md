@@ -148,8 +148,10 @@ One session with `docker = true`, the Docker workload, at three sizes. No run ha
 
 ## Sizing
 
-- **`mem` is what the host loses.** Give a session what its work needs and end idle sessions (`idle_timeout`). A Go
-  module of this size ran build, tests and race tests in 2 GiB; 1 GiB killed race-test binaries.
+- **`mem` is what the host loses.** Give a session what its work needs. A Go module of this size ran build, tests and
+  race tests in 2 GiB; 1 GiB killed race-test binaries.
+- **Idle sessions keep their memory.** Exit an interactive session to return it. `idle_timeout` never ends a session at
+  a terminal; it applies only to sessions without one ([Idle timeout](reference/running.md#idle-timeout)).
 - **`docker_mem` defaults to as much again as `mem`.** A stack of three small containers ran in 1 GiB + 1 GiB, 12 %
   slower than in 2 GiB + 2 GiB. Set `docker_mem` to what the stack's containers hold; the engine does not enforce their
   own `--memory`.
