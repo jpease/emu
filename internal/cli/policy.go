@@ -51,7 +51,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   tool = "claude"         # lets 'emu run' omit the tool; no default
   allow_dev = ["deb.debian.org"]   # extra hosts for dev (and the macOS route); global, or [repo] for that repo alone
   allow_llm = []              # extra hosts for llm, which dev inherits; global, or [repo] for that repo alone
-  vm_dir = "/Volumes/Images/emu-vm"   # the macOS VM images (an APFS volume); global only, no default
+  vm_dir = "/Volumes/Images/emu-vm"   # the VM images (an APFS volume); global only; default ~/.local/share/emu/vm
   quiet = "22:00-07:00"               # scheduled runs (emu schedule) skip their tick in this daily window, which may wrap past midnight; global only; read at each tick
   cli_match = "keep"                  # emu run does not compare the host's agent CLI version with the session's; default "ask"; global only
   task_notify = true                  # notify (macOS) when a task waits, imports, is refused or ends; global, or [repo], which wins; default false
@@ -101,6 +101,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   context = ["AGENTS.md", ".claude"]   # untracked context: refreshed every session, git-ignored, never exported
   base = "main"                        # seed trunk as refs/remotes/origin/main (first seed, --fresh, emu sync)
   host_git_identity = true             # a new clone commits as you; default false: agent <agent@localhost>
+  raw_terminal = true                  # pass the tool's terminal output unfiltered, clipboard copy included; default false
   build_output = ["/output/", "/.venv/"]   # extra build output: --max-build, emu clean, never work or exported
   accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through
   block_paths = ["tools/agent-rules"]  # emu import blocks changes to these, like agent config
@@ -137,7 +138,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   [repo."/abs/path/to/repo".env]    # that repo's container sessions only; non-secret literals
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
-env, include, context, base, host_git_identity, llm_registry, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
+env, include, context, base, host_git_identity, llm_registry, raw_terminal, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
 publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
 provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:

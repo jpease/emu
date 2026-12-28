@@ -312,9 +312,9 @@ var forwardings = map[Tool]Forwarding{
 	// capture against a listener refusing the upgrade, after seven WebSocket attempts). Neither goes to
 	// api.openai.com directly. Its top-level config key web_search takes live, indexed, cached or disabled (the
 	// binary's own help text); the hosted search it turns on is a provider-side tool, so a session whose policy does
-	// not allow web_search gets it disabled. A ChatGPT login has no OPENAI_API_KEY, so nothing is held for it.
+	// not allow web_search gets it disabled.
 	ToolCodex: {Provider: keyproxy.OpenAI, Keys: []string{"OPENAI_API_KEY"}, Placeholders: []string{"OPENAI_API_KEY"},
-		ConfigKey: "openai_base_url", URLPath: "/v1", NoWebSearch: []string{"-c", `web_search="disabled"`}},
+		ConfigKey: codexBaseURL, URLPath: "/v1", NoWebSearch: codexNoWebSearch},
 	// omp 19.3.0 reads ANTHROPIC_BASE_URL for its first-party Anthropic provider, and ANTHROPIC_OAUTH_TOKEN before
 	// ANTHROPIC_API_KEY (pi-ai providers/anthropic-state.ts, registry/hooks/env.ts). A held subscription token gives the
 	// session ANTHROPIC_OAUTH_TOKEN=OmpOAuthPlaceholder; omp then sends Claude Code's OAuth headers, which the forwarder
@@ -328,18 +328,67 @@ var forwardings = map[Tool]Forwarding{
 		}},
 }
 
-// loginForwardings are the tools whose shared login (internal/login) the forwarder holds rather than the session: the
-// session gets the forwarder's URL and no token. omp 19.3.0's openai-codex provider takes its base URL from a
+// codexBaseURL is codex's config key for the base URL of its built-in openai provider, whatever its credential.
+const codexBaseURL = "openai_base_url"
+
+// codexNoWebSearch turns codex's hosted web search off.
+var codexNoWebSearch = []string{"-c", `web_search="disabled"`}
+
+// loginForwardings are each tool's shared login (internal/login), which the forwarder holds: the session gets the
+// forwarder's URL and no token.
+//
+// codex 0.173.0 sends its Responses requests to openai_base_url in each of its auth modes, and takes a base URL ending
+// in /backend-api/codex for the Codex backend (codex-rs/model-provider-info ModelProviderInfo::to_api_provider,
+// supports_codex_backend_routes). Its ChatGPT modes also ask chatgpt.com itself for the workspace's backend before each
+// request and fail without it (model-provider provider.rs route_responses_api_provider), and compress the body, which
+// the forwarder refuses. So the session's auth.json holds the placeholder as an API key (login.CodexAuth): codex then
+// sends the same request without those two steps. Checked by running it against a local listener with every other host
+// refused.
+//
+// omp 19.3.0's openai-codex provider takes its base URL from a
 // models.yml provider override only (pi-coding-agent config/model-registry.ts), sends Responses over a WebSocket unless
 // PI_CODEX_WEBSOCKET=0 (pi-ai providers/openai-codex-transport.ts), and puts no account header on a token that is not
 // a JWT, which the forwarder adds from the held token.
 var loginForwardings = map[Tool]Forwarding{
+	ToolCodex: {Provider: keyproxy.ChatGPT, ConfigKey: codexBaseURL, URLPath: "/backend-api/codex", NoWebSearch: codexNoWebSearch,
+		Files: func(string) []login.SessionFile { return []login.SessionFile{login.CodexAuth()} }},
 	ToolOmp: {Provider: keyproxy.ChatGPT, SessionVars: []string{"PI_CODEX_WEBSOCKET=0"},
 		Files: func(url string) []login.SessionFile { return []login.SessionFile{login.OmpModels(url)} }},
 }
 
-// LoginKey is the held key for token, the access token of t's shared login, when the forwarder holds t's login; false
-// for a tool whose session gets its login's files instead.
+// HomeLogin is the HOME-relative file t stores a login made inside a session in, refresh token included, on Linux and
+// where it has no Keychain: "" for shell, and for omp, whose agent.db holds its settings too and so says nothing of a
+// login. Read in the pinned CLIs: Claude Code 2.1.334 (its plaintext credential storage), codex 0.173.0
+// (codex-rs/login auth/storage.rs) and gemini-cli 0.72.0 (Storage.getOAuthCredsPath).
+func HomeLogin(t Tool) string {
+	switch t {
+	case ToolClaude:
+		return ".claude/.credentials.json"
+	case ToolCodex:
+		return ".codex/auth.json"
+	case ToolGemini:
+		return ".gemini/oauth_creds.json"
+	}
+	return ""
+}
+
+// LoginRemedy is what keeps t's login on the host, as an instruction, with envFile the env file's path: the shared
+// login where t has one, else the env-file variable HoldKey prefers.
+func LoginRemedy(t Tool, envFile string) string {
+	if _, ok := login.For(string(t)); ok {
+		return "run emu login add " + string(t)
+	}
+	return "set " + forwardings[t].Keys[0] + " in " + envFile
+}
+
+// KeyDisplacesLogin reports whether a key the env file holds for t takes the place of t's shared login: both would set
+// the tool's one base URL. omp's key and login are for two providers and serve side by side.
+func KeyDisplacesLogin(t Tool) bool {
+	k := forwardings[t].ConfigKey
+	return k != "" && k == loginForwardings[t].ConfigKey
+}
+
+// LoginKey is the held key for token, the access token of t's shared login; false for a tool without one.
 func LoginKey(t Tool, token string) (HeldKey, bool) {
 	f, ok := loginForwardings[t]
 	if !ok {
@@ -365,6 +414,18 @@ func (k HeldKey) String() string { return k.Name + " (held by the key forwarder)
 func ForwardedProvider(t Tool) (keyproxy.Provider, bool) {
 	f, ok := forwardings[t]
 	return f.Provider, ok
+}
+
+// ForwardedProviders are the providers a forwarder can hold a credential of t for: its env-file key's, then its shared
+// login's.
+func ForwardedProviders(t Tool) []keyproxy.Provider {
+	var out []keyproxy.Provider
+	for _, fs := range []map[Tool]Forwarding{forwardings, loginForwardings} {
+		if f, ok := fs[t]; ok {
+			out = append(out, f.Provider)
+		}
+	}
+	return out
 }
 
 // ForwarderVar reports whether name is a variable a key forwarding involves for any tool: an env-file key, or one the
@@ -728,7 +789,7 @@ func SecretEnv(ctx context.Context, c *config.Config, names []string) (map[strin
 }
 
 // WouldHoldKey reports whether the env file holds a key the forwarder would hold for t's session, without running any
-// key command: a command-sourced key counts as set. A shared login is not staged for such a session.
+// key command: a command-sourced key counts as set.
 func WouldHoldKey(c *config.Config, t Tool) (bool, error) {
 	env, err := providerEnv(c, t, func(string) ([]byte, error) { return []byte("set"), nil })
 	if err != nil {

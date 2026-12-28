@@ -214,13 +214,13 @@ func TestImportedRefsDropsSubjectsOverTheCap(t *testing.T) {
 	host, agent := agentClone(t)
 	gitT(t, agent, "commit", "--allow-empty", "-qm", "subject "+strings.Repeat("s", 500))
 	gitT(t, host, "fetch", "-q", agent, "HEAD:refs/agent/s/feat")
-	if got := importedRefs(host, "refs/agent/s"); !strings.Contains(got, "feat") || !strings.Contains(got, "subject ") {
+	if got := importedRefs(host, "refs/agent/s", []head{{branch: "feat"}}); !strings.Contains(got, "feat") || !strings.Contains(got, "subject ") {
 		t.Fatalf("under the cap: %q", got)
 	}
 	old := maxHeadListLen
 	maxHeadListLen = 100
 	t.Cleanup(func() { maxHeadListLen = old })
-	if got := importedRefs(host, "refs/agent/s"); !strings.Contains(got, "feat") || strings.Contains(got, "subject ") {
+	if got := importedRefs(host, "refs/agent/s", []head{{branch: "feat"}}); !strings.Contains(got, "feat") || strings.Contains(got, "subject ") {
 		t.Errorf("over the cap: %q; want the ref without its subject", got)
 	}
 }

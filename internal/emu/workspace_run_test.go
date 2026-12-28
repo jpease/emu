@@ -477,3 +477,130 @@ func TestHostHavesLeaveOutOtherBranches(t *testing.T) {
 		t.Errorf("the bundle does not build on the seed, which the host sent:\n%s", header)
 	}
 }
+
+// A file of an ignored name that the session staged with git add -f is uncommitted work: the status counts it and the
+// export takes it as the work tree has it, in the main work tree and a linked one, until it is imported. One staged and
+// then deleted is gone from the work tree, and so from both.
+func TestStatusAndExportTakeStagedIgnoredFiles(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
+	slug := repo.Slug{S: "s"}
+	for _, tc := range []struct{ name, dir, branch string }{
+		{"main work tree", "", "emu-wip-export"},
+		{"linked worktree", ".worktrees/a", "emu-wip-worktree/a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, agent := ignoringClone(t)
+			dir := filepath.Join(agent, tc.dir)
+			if tc.dir != "" {
+				gitT(t, agent, "worktree", "add", "-q", "-b", "wt/a", dir)
+			}
+			for _, f := range []string{"notes.log", "gone.log", "target/out.bin", "never staged.log"} {
+				writeFile(t, dir, f)
+			}
+			gitT(t, dir, "add", "-f", "gone.log")
+			if err := os.Remove(filepath.Join(dir, "gone.log")); err != nil {
+				t.Fatal(err)
+			}
+			if st := statusOfClone(t, host, agent, slug, "/target/"); st != (workspace.WorkState{}) {
+				t.Fatalf("ignored files, none staged that is there: %+v, want nothing to lose", st)
+			}
+			gitT(t, dir, "add", "-f", "notes.log", "target/out.bin")
+			if err := os.WriteFile(filepath.Join(dir, "notes.log"), []byte("edited since\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			index := gitT(t, dir, "ls-files", "-s")
+			if st := statusOfClone(t, host, agent, slug, "/target/"); st != (workspace.WorkState{Dirty: true}) {
+				t.Fatalf("staged ignored file: %+v, want uncommitted changes", st)
+			}
+			bundle, err := runExport(t, agent, "/target/")
+			if err != nil {
+				t.Fatalf("export: %v", err)
+			}
+			if got := gitT(t, agent, "diff", "--name-only", "HEAD", tc.branch); got != "notes.log\ntarget/out.bin" {
+				t.Errorf("%s adds %q, want the staged files alone", tc.branch, got)
+			}
+			if got := gitT(t, agent, "show", tc.branch+":notes.log"); got != "edited since" {
+				t.Errorf("notes.log = %q, want the work tree's", got)
+			}
+			if got := gitT(t, dir, "ls-files", "-s"); got != index {
+				t.Errorf("the session's index changed:\n%s\nwas\n%s", got, index)
+			}
+			if err := importer.ImportBundle(host, slug, bundle, importer.Acceptance{}, importer.Verification{}); err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if st := statusOfClone(t, host, agent, slug, "/target/"); st != (workspace.WorkState{}) {
+				t.Errorf("after import: %+v, want nothing to lose", st)
+			}
+		})
+	}
+}
+
+// ignoringClone is agentClone with *.log and target/ ignored.
+func ignoringClone(t *testing.T) (host, agent string) {
+	t.Helper()
+	host, agent = agentClone(t)
+	if err := os.WriteFile(filepath.Join(host, ".gitignore"), []byte("*.log\ntarget/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, host, "add", "-A")
+	gitT(t, host, "commit", "-qm", "ignore")
+	gitT(t, agent, "pull", "-q")
+	return host, agent
+}
+
+// An unfinished merge leaves unmerged paths in the index, among them an ignored one HEAD does not hold: the export
+// takes the work tree's version of each, with the staged ignored file beside them. A file that a staged directory
+// replaced goes too.
+func TestExportTakesStagedFilesFromAnUnmergedIndex(t *testing.T) {
+	// Serial: an import points the whole process's git at its quarantine (GIT_OBJECT_DIRECTORY).
+	host, agent := ignoringClone(t)
+	commit := func(content, msg string) {
+		t.Helper()
+		for _, f := range []string{"f.txt", "old.log"} {
+			if err := os.WriteFile(filepath.Join(agent, f), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gitT(t, agent, "add", "-f", "f.txt", "old.log")
+		gitT(t, agent, "commit", "-qm", msg)
+	}
+	writeFile(t, agent, "was-a-file")
+	gitT(t, agent, "add", "was-a-file")
+	commit("base\n", "base")
+	gitT(t, agent, "checkout", "-qb", "x")
+	commit("theirs\n", "theirs")
+	gitT(t, agent, "checkout", "-q", "main")
+	gitT(t, agent, "rm", "-q", "old.log")
+	if err := os.WriteFile(filepath.Join(agent, "f.txt"), []byte("ours\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, agent, "commit", "-qam", "ours")
+	if out, err := exec.Command("git", "-C", agent, "merge", "x").CombinedOutput(); err == nil {
+		t.Fatalf("the merge did not conflict: %s", out)
+	}
+	writeFile(t, agent, "notes.log")
+	gitT(t, agent, "add", "-f", "notes.log")
+	if err := os.Remove(filepath.Join(agent, "was-a-file")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, agent, "was-a-file/now.txt")
+	gitT(t, agent, "add", "-A", "was-a-file")
+	if u := gitT(t, agent, "diff", "--name-only", "--diff-filter=U"); u != "f.txt\nold.log" {
+		t.Fatalf("unmerged paths %q", u)
+	}
+	if st := statusOfClone(t, host, agent, repo.Slug{S: "s"}); !st.Dirty {
+		t.Errorf("status %+v, want uncommitted changes", st)
+	}
+	if _, err := runExport(t, agent); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if got := gitT(t, agent, "diff", "--name-only", "--no-renames", "HEAD", "emu-wip-export"); got != "f.txt\nnotes.log\nold.log\nwas-a-file\nwas-a-file/now.txt" {
+		t.Errorf("the export's commit changes %q", got)
+	}
+	if got := gitT(t, agent, "show", "emu-wip-export:old.log"); got != "theirs" {
+		t.Errorf("old.log = %q, want the work tree's", got)
+	}
+	if got := gitT(t, agent, "show", "emu-wip-export:f.txt"); !strings.Contains(got, "<<<<<<<") {
+		t.Errorf("f.txt = %q, want the conflict as the work tree has it", got)
+	}
+}

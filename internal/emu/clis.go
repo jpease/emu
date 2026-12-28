@@ -50,7 +50,6 @@ func cliRouteFor(c *config.Config, kind workspace.Kind, o *driver.RunOptions) cl
 	case workspace.KindLinuxVM:
 		return cliRoute{
 			what: "the Linux golden", fix: "emu build refresh && emu vm golden linux",
-			others:  "other image extensions keep their old CLIs until rebuilt\n" + sys.TryLine("emu build refresh && emu vm golden linux"),
 			cost:    "the image that all Linux VM sessions on this host use: many minutes",
 			behind:  func(context.Context, clipin.Active) bool { return !vmdriver.LinuxGoldenCurrent(c) },
 			runs:    activeVersion,

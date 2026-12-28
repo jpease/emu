@@ -63,8 +63,8 @@ except a validated, quoted branch name. Shapes are in [JSON output](running.md#j
 
 `emu lead` sets up the [lock-down profile](host-agents.md#the-lead-agents-lock-down-profile): no shell, edit, write or web
 tool, emu's task tools bound to one repo as the only MCP server, and the tool under `srt`, which hides the home
-directory, `$EMU_STATE` and `$EMU_TMP`, the repo's untracked and ignored files, and every host but the provider. It
-never lets the tool write under `$EMU_STATE`, where the control socket is. Confinement is required: emu starts a tool
+directory, `$EMU_STATE` and `$EMU_TMP`, the repo's `.git` and its untracked and ignored files, and every host but the
+provider. It never lets the tool write under `$EMU_STATE`, where the control socket is. Confinement is required: emu starts a tool
 only under srt.
 
 The profile also installs an [agent guide](../../internal/hostprofile/host-agent-guide.md). It is advice to a
@@ -82,7 +82,7 @@ Even under the profile, a prompt-injected lead agent can do the following. `emu 
 
 - **Send what it can read to its provider.** Everything it can read can leave to the provider's domain (and `--domain`
   hosts); srt cannot see inside the connection. It can read:
-  - the repo's tracked files and its `.git` (history, other branches, `.git/config`);
+  - the repo's tracked files;
   - what lies outside the home directory, `/Volumes`, your temporary directories and `/Users/Shared` (`/etc`, `/usr`,
     `/opt` with Homebrew's data, `/Library` and the like);
   - every result the surface returns.

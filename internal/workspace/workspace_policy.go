@@ -443,4 +443,5 @@ func GCSummary(taken []Info, del bool) string {
 type ProbeRun struct {
 	Out string
 	RC  int
+	Why string // set by the driver alone: why the work cannot be measured, "" when Out and RC say it
 }

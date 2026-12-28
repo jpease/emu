@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -297,6 +298,18 @@ func TestShowPrintsEveryRouteHoldingTheName(t *testing.T) {
 	}
 	if err := showOutboxes(&b, obs, "none.md"); err == nil {
 		t.Error("a name no route holds did not fail")
+	}
+}
+
+// A route that refuses the draft is reported, whichever side of it a route without the draft is on.
+func TestShowReportsARefusalOverNoDraft(t *testing.T) {
+	refusing := outbox{route: "docker", refused: []ghctx.Refused{{Name: `"x.md"`, Reason: "no title"}}}
+	empty := outbox{route: "macOS VM"}
+	for _, obs := range [][]outbox{{refusing, empty}, {empty, refusing}} {
+		err := showOutboxes(io.Discard, obs, "x.md")
+		if err == nil || err.Error() != "draft x.md is refused: no title" {
+			t.Errorf("%s first: %v", obs[0].route, err)
+		}
 	}
 }
 

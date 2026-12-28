@@ -27,8 +27,8 @@ func renderTest(t *testing.T, extra bool) string {
 }
 
 // The rendered configuration names each listener and the pool slices it serves: llm and dev only their own
-// profile's session slices, each vendor list only the slices and VM listeners of the classes that have it (omp's
-// among them), the held refusals only the slices and listeners of the classes holding that provider.
+// profile's session slices, each vendor list only the slices and VM listeners of the tool's class without a held
+// key, the held refusals only the slices and listeners of the classes holding that provider.
 func TestRenderSquidConfSlices(t *testing.T) {
 	conf := renderTest(t, false)
 	llm := func(i int) string { return fmt.Sprintf("10.1.%d.0/20", i*16) }
@@ -61,15 +61,15 @@ func TestRenderSquidConfSlices(t *testing.T) {
 		"acl net_pools src 10.1.0.0/16 10.2.0.0/16",
 		"acl net_llm src " + strings.Join(slices(llm, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
 		"acl net_dev src " + strings.Join(slices(dev, 0, 1, 2, 3, 4, 5, 6, 7, 8), " "),
-		"acl net_claude src " + both(0, 1, 7),
-		"acl net_codex src " + both(2, 3, 6, 7),
+		"acl net_claude src " + both(0),
+		"acl net_codex src " + both(2),
 		"acl net_anthropic_held src " + both(1, 7),
 		"acl net_openai_held src " + both(3),
 		"acl net_gemini_held src " + both(5),
-		"acl net_chatgpt_held src " + both(6, 7),
-		"acl on_vm_codex myportname " + vmSlots("vm-llm-codex vm-llm-codex-held vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-codex vm-dev-codex-held vm-dev-omp-codex vm-dev-omp-claude-codex"),
+		"acl net_chatgpt_held src " + both(3, 6, 7),
+		"acl on_vm_codex myportname " + vmSlots("vm-llm-codex vm-dev-codex"),
 		"acl on_vm_gemini_held myportname " + vmSlots("vm-llm-gemini-held vm-dev-gemini-held"),
-		"acl on_vm_chatgpt_held myportname " + vmSlots("vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-omp-codex vm-dev-omp-claude-codex"),
+		"acl on_vm_chatgpt_held myportname " + vmSlots("vm-llm-codex-held vm-llm-omp-codex vm-llm-omp-claude-codex vm-dev-codex-held vm-dev-omp-codex vm-dev-omp-claude-codex"),
 		`acl claude_hosts dstdomain -n "/etc/squid/allow-llm-claude.txt"`,
 		"acl anthropic_api dstdomain -n api.anthropic.com",
 		"acl openai_api dstdomain -n api.openai.com",

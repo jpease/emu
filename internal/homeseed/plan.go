@@ -52,6 +52,25 @@ func (s Seed) Files() []string {
 	return out
 }
 
+// Source is a host file a Seed copies.
+type Source struct {
+	Label string // the policy key it belongs to
+	Path  string // on the host
+	Dest  string // as Files names it
+}
+
+// Sources are the files s copies. A symlink is left out: the file it reaches is copied under its own name, or not at
+// all.
+func (s Seed) Sources() []Source {
+	var out []Source
+	for _, it := range s.items {
+		if it.link == "" {
+			out = append(out, Source{Label: it.label, Path: it.src, Dest: it.dest})
+		}
+	}
+	return out
+}
+
 // String lists the entries, as the start message prints them.
 func (s Seed) String() string {
 	out := make([]string, len(s.entries))

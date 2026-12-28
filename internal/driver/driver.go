@@ -20,8 +20,8 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// StageKeyFiles writes the files the held keys ks give a session whose forwarder is at url (omp's models.yml)
-// into dir, the session's staged login directory, before the route delivers it. A key with files comes from a shared
+// StageKeyFiles writes the files the held keys ks give a session whose forwarder is at url (codex's auth.json,
+// omp's models.yml) into dir, the session's staged login directory, before the route delivers it. A key with files comes from a shared
 // login, so dir exists whenever there are files.
 func StageKeyFiles(dir string, ks tool.HeldKeys, url string) error {
 	files := ks.SessionFiles(url)
@@ -38,6 +38,8 @@ func StageKeyFiles(dir string, ks tool.HeldKeys, url string) error {
 type Defaults struct {
 	Mem sys.Mem
 	Shm sys.Mem // 0: not enforced on this route
+	// MemNote says that Mem is below the route's usual default on this host, and why; "" when it is not.
+	MemNote string
 }
 
 // SeedSpec is what a session needs in the workspace before the tool starts.
@@ -67,13 +69,12 @@ type Session struct {
 	// GitHubContext is the host directory emu run staged --issue, --pr and --issues into, which the container
 	// route mounts read-only at ghctx.SessionDir; "" for none.
 	GitHubContext string
-	// Login is the host directory emu run staged the tool's shared login files into (#181, login.Stage): an access
-	// token, never a refresh token or the store. The container route mounts it read-only at /emu-login, the macOS VM
+	// Login is the host directory for the files that point the session's tool at the shared login in the key forwarder
+	// (#181, StageKeyFiles): the forwarder's URL and a placeholder, never a token. The container route mounts it read-only at /emu-login, the macOS VM
 	// route installs it root-owned at /private/var/emu-login, and both link the files into HOME. "" for none.
 	Login string
-	// LoginKey is the shared login's access token when the key forwarder holds it instead of the session (omp's
-	// ChatGPT login): the route's forwarder holds it beside any env-file key, and the files that point the tool
-	// at the forwarder go into Login (StageKeyFiles). nil for none.
+	// LoginKey is the shared login's access token: the route's forwarder holds it, for omp beside any env-file key.
+	// nil for none.
 	LoginKey *tool.HeldKey
 	// LoginExpires is when the shared login's access token ends; zero for none.
 	LoginExpires time.Time
@@ -108,8 +109,8 @@ const (
 	ScopeHome               // HOME only (clean --home); the clone stays
 )
 
-// ErrNoClone is Export's answer when its backend holds no clone of the slug; Import then exports from the next
-// backend in Registry.exportOrder.
+// ErrNoClone is Export's and Sync's answer when their backend holds no clone of the slug; emu import and emu sync then
+// pass that backend over (Registry.OwnFirst).
 var ErrNoClone = errors.New("no clone")
 
 // Room takes what one session needs of the host, all of it or nothing: the slot to hand the session (RunOptions.Held),
@@ -146,7 +147,7 @@ type Driver interface {
 	Seed(ctx context.Context, idle workspace.Idle, s SeedSpec) (seeded bool, err error)
 	// Sync fetches src into the workspace's clone under refs/host/ (emu sync), or queues it for the next session.
 	// With reset, a commit src holds ("" for none), the clone's checked-out branch is then reset to it (emu task send
-	// --base, D-300).
+	// --base, D-300). ErrNoClone when this backend holds no clone of idle's slug.
 	Sync(ctx context.Context, idle workspace.Idle, repo repo.Path, src repo.SeedSource, reset string) error
 
 	// Run runs one session to its end and returns the tool's exit status. err is set only when the tool never
@@ -246,16 +247,18 @@ func (r Registry) Of(k workspace.Kind) Driver {
 	panic("no backend of kind " + string(k))
 }
 
-// ExportOrder is the backends emu import tries for p: its own, then the Linux route's, which holds its workspace when
-// an earlier session took --force-linux.
-func (r Registry) ExportOrder(p repo.Path) ([]Driver, error) {
-	d, err := r.For(context.Background(), p, false)
+// OwnFirst is every backend the host has, the one of p's own route first: emu import and emu sync act on each that
+// holds a workspace of p, as an earlier session may have taken --force-linux or another route key.
+func (r Registry) OwnFirst(p repo.Path) ([]Driver, error) {
+	own, err := r.For(context.Background(), p, false)
 	if err != nil {
 		return nil, err
 	}
-	out := []Driver{d}
-	if l := r.linux(); l != nil && l != d {
-		out = append(out, l)
+	out := []Driver{own}
+	for _, d := range r.All() {
+		if d != own {
+			out = append(out, d)
+		}
 	}
 	return out, nil
 }

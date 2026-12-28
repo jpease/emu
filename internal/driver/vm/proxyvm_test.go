@@ -307,7 +307,8 @@ func TestEmptyOnNoMatch(t *testing.T) {
 
 // A Linux VM session's tunnel ends every forward to the proxy on the proxy VM relay's socket for the slot's listener of
 // its profile and class (D-463), its key forwarder's and MCP gateway's on their own sockets, and a verify run's on the
-// slot's verify listener; none on a host TCP port.
+// slot's verify listener; none on a host TCP port. The registry proxy's port with GitHub is a dev session's alone
+// (D-711): an llm session with llm_registry and a verify run get the other.
 func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
 	c := &config.Config{TmpDir: "/t/tmp", StateDir: "/t/state"}
 	d := NewLinux(c)
@@ -318,7 +319,7 @@ func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
 	if want := guestPort + ":" + pv.sock(proxy.VMListener(3, proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)).Port); m.forward != want {
 		t.Errorf("forward %q, want %q", m.forward, want)
 	}
-	if m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) || m.keys != keyForward("/t/keys/keyproxy.sock") || m.mcp != mcpForward("/t/mcp/mcpgw.sock") {
+	if m.goproxy != guestGoProxy+":"+pv.sock(goproxy.GitHubPort) || m.keys != keyForward("/t/keys/keyproxy.sock") || m.mcp != mcpForward("/t/mcp/mcpgw.sock") {
 		t.Errorf("forwards %+v", m)
 	}
 	for _, f := range []string{m.forward, m.goproxy} {
@@ -333,13 +334,17 @@ func TestLinuxTunnelModeUsesRelaySockets(t *testing.T) {
 	s.p.llmRegistry = true
 	if m := s.tunnelMode(); m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) || m.mirror != "" ||
 		m.forward != guestPort+":"+pv.sock(proxy.VMListener(3, proxy.NetLLM, s.p.class).Port) {
-		t.Errorf("an llm session with llm_registry: %+v; want the llm listener and the registry proxy alone", m)
+		t.Errorf("an llm session with llm_registry: %+v; want the llm listener and the registry proxy's port without GitHub", m)
 	}
 	s.p.llmRegistry = false
 	s.p.registryOnly, s.p.hosts = true, []proxy.Host{"a.example"}
 	m = s.tunnelMode()
 	if m.forward != guestPort+":"+pv.sock(proxy.VMVerifyListener(3).Port) || m.goproxy != guestGoProxy+":"+pv.sock(goproxy.Port) {
 		t.Errorf("a verify run with hosts: %+v", m)
+	}
+	s.p.hosts = nil
+	if m := s.tunnelMode(); m.forward != guestGoProxy+":"+pv.sock(goproxy.Port) || m.goproxy != "" {
+		t.Errorf("a verify run: %+v; want the registry proxy's port without GitHub", m)
 	}
 }
 
@@ -672,20 +677,21 @@ func TestAnnounce(t *testing.T) {
 	}
 }
 
-// A supervisor whose proxy VM cannot boot (no vm_dir) and that nobody uses gives up at once, says why in its state
+// A supervisor whose proxy VM cannot boot (no Linux golden) and that nobody uses gives up at once, says why in its state
 // and leaves the run lock free; a session's ensure then reports that failure instead of waiting out its limit.
 func TestProxyVMRefusesWithoutSetup(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default is under it
 	releaseUseForTest(t)
 	t.Cleanup(func() { releaseUseForTest(t) })
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
 	d := NewLinux(c)
 	d.fx.clk = newAutoClock()
 	p := d.proxyVM()
-	if err := p.serve(context.Background(), time.Minute); err == nil || !strings.Contains(err.Error(), "vm_dir is not set") {
+	if err := p.serve(context.Background(), time.Minute); err == nil || !strings.Contains(err.Error(), "no Linux golden image in ") {
 		t.Fatalf("serve: %v", err)
 	}
 	st, up, err := p.status()
-	if err != nil || up || st.Ready || !strings.Contains(st.Error, "vm_dir is not set") {
+	if err != nil || up || st.Ready || !strings.Contains(st.Error, "no Linux golden image in ") {
 		t.Errorf("after the refusal: %+v, running %v, %v", st, up, err)
 	}
 	old := spawnProxyVM
@@ -703,6 +709,7 @@ func TestProxyVMRefusesWithoutSetup(t *testing.T) {
 // A supervisor that never runs (its start fails silently, or it dies before writing its state) leaves ensure a reason
 // that says so and where it looked, not "no reason recorded" beside a log that does not exist.
 func TestProxyVMEnsureNamesASupervisorThatNeverRan(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default is under it
 	releaseUseForTest(t)
 	t.Cleanup(func() { releaseUseForTest(t) })
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
@@ -980,7 +987,8 @@ func TestProxyStopSignalsOnlyTheRecordedSupervisor(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeFile(t, p.stateFile(), string(b))
-			ran, err := p.stop(context.Background(), 3*time.Second, false)
+			// The clock is simulated and the process is real, so the limit is far above what a loaded host needs.
+			ran, err := p.stop(context.Background(), time.Hour, false)
 			if ran != tc.stopped || (err == nil) != tc.stopped {
 				t.Errorf("stop: ran %v, %v", ran, err)
 			}
@@ -1051,6 +1059,7 @@ func TestProxyTickAfterDown(t *testing.T) {
 
 // A supervisor spawned just before emu down exits before it publishes anything.
 func TestProxyServeAfterDown(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default is under it
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}
 	p := NewLinux(c).proxyVM()
 	if err := os.MkdirAll(p.dir(), 0o700); err != nil {
@@ -1069,6 +1078,7 @@ func TestProxyServeAfterDown(t *testing.T) {
 
 // A running session's restarts (ensure) do not undo emu down; a new start does.
 func TestProxyStartClearsDown(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default is under it
 	releaseUseForTest(t)
 	t.Cleanup(func() { releaseUseForTest(t) })
 	c := &config.Config{StateDir: t.TempDir(), TmpDir: t.TempDir(), ConfigDir: t.TempDir()}

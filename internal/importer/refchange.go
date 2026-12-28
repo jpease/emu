@@ -20,15 +20,17 @@ import (
 // before writeRefs, so the report can say what the import moved or deleted.
 type refSnapshot map[string]string
 
-// snapshotRefs reads the refs under ns.
-func snapshotRefs(repo, ns string) (refSnapshot, error) {
+// snapshotRefs reads the refs under ns that src holds.
+func snapshotRefs(repo, ns string, src Source) (refSnapshot, error) {
 	hs, err := importedHeads(repo, ns)
 	if err != nil {
 		return nil, err
 	}
 	s := make(refSnapshot, len(hs))
 	for _, h := range hs {
-		s[h.branch] = h.sha
+		if src.holds(h.branch) {
+			s[h.branch] = h.sha
+		}
 	}
 	return s, nil
 }

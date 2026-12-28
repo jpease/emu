@@ -224,6 +224,9 @@ func readReply(resp *http.Response, id int) (*Object, error) {
 		var found *Object
 		errFound := errors.New("found")
 		err := parseSSE(resp.Body, func(ev sseEvent) error {
+			if len(ev.data) == 0 {
+				return nil // carries an id alone, to prime a client to resume
+			}
 			m, err := match(ev.data)
 			if err != nil {
 				return err

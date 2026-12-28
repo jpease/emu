@@ -20,7 +20,7 @@ const (
 )
 
 // codexClaimHeaders reads the account id and the data residency from token's payload, the token being a JWT the host
-// got from omp's own login; nothing is verified, as the token is the host's and only its upstream checks it. A token
+// got from the owner's login; nothing is verified, as the token is the host's and only its upstream checks it. A token
 // that is no JWT, or a claim that could not be a header value, gives no header for it.
 func codexClaimHeaders(token string) [][2]string {
 	parts := strings.Split(token, ".")

@@ -49,7 +49,7 @@ const (
 	spanInclude      sys.SpanName = "include"
 	spanContext      sys.SpanName = "context"
 	spanHomeSeed     sys.SpanName = "home-seed"
-	spanWatchHome    sys.SpanName = "watch-home"
+	spanChanges      sys.SpanName = "changes"
 	spanSiblings     sys.SpanName = "siblings"
 	spanPlan         sys.SpanName = "plan"
 	// The steps of plan (planRun).
@@ -208,8 +208,8 @@ func (d Driver) Seed(ctx context.Context, _ workspace.Idle, s driver.SeedSpec) (
 	if err != nil {
 		return seeded, sys.InterruptOr(ctx, err)
 	}
-	sctx, span = sys.StartSpan(ctx, spanWatchHome)
-	watchHome(d.Config, sctx, s.Slug)
+	sctx, span = sys.StartSpan(ctx, spanChanges)
+	noteChanges(d.Config, sctx, s.Slug, seeded)
 	span.End(nil)
 	sctx, span = sys.StartSpan(ctx, spanSiblings)
 	err = refreshSiblings(d.Config, sctx, s.Slug, s.Siblings)
@@ -331,7 +331,7 @@ func (d Driver) runOnNetwork(ctx context.Context, p containerPlan, h containerHo
 		defer func() { stop(driver.ToolExited(ctx)) }()
 	}
 	if err := sys.InSpan(ctx, spanNetCheck, func(ctx context.Context) error {
-		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, o.HasRegistry(), p.class)
+		return checkSessionNetwork(ctx, p.id.Network(), sessionImage(d.Config.Image, o.Image), o.Net, o.HasRegistry(), p.class, o.AllowedHosts())
 	}); err != nil {
 		return 0, true, err
 	}
@@ -439,7 +439,7 @@ func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, 
 		}
 	}
 	sctx, span = sys.StartSpan(ctx, spanPlanCPUSet)
-	h.cpuset, err = cpusetFor(sctx, o.CPUs)
+	h.cpus, err = cpusetFor(sctx, o.CPUs)
 	span.End(err)
 	return h, err
 }

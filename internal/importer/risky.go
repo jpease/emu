@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"io"
 	"strings"
 
 	"github.com/jpease/emu/internal/foldpath"
@@ -25,9 +24,11 @@ type Acceptance struct {
 	// Record, when set, is told each assessed branch once the import ends, and whether the branches were written:
 	// emu import's line in the session record.
 	Record func(branches []BranchRecord, imported bool)
-	// Doc, when set, gets one ImportDoc (emu import --json) once the import is decided, and no text report is written:
-	// an import that blocked writes the document too, then returns its refusal.
-	Doc io.Writer
+	// Doc, when set, is given one ImportDoc (emu import --json) once the import is decided, and no text report is
+	// written: an import that blocked gives the document too, then returns its refusal.
+	Doc func(ImportDoc)
+	// Source is the workspace the bundle comes from, which names the refs written.
+	Source Source
 
 	// Retry is what a refused bundle's error tells the owner to do next, for a route where importing again cannot
 	// help: the macOS VM's stored bundle was made at session end. Empty: run the import again.

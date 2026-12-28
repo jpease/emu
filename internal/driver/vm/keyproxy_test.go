@@ -284,7 +284,7 @@ func TestSessionWithoutKey(t *testing.T) {
 	}
 	// The dev session's tunnel forwards the proxy and the Go module proxy, each to the relay's socket, nothing else.
 	tun := strings.Join(r.starts[1].args, " ")
-	if n := strings.Count(tun, "-R "); n != 2 || !strings.Contains(tun, "-R "+guestGoProxy+":"+r.d.proxyVM().sock(goproxy.Port)+" ") {
+	if n := strings.Count(tun, "-R "); n != 2 || !strings.Contains(tun, "-R "+guestGoProxy+":"+r.d.proxyVM().sock(goproxy.GitHubPort)+" ") {
 		t.Errorf("tunnel has %d -R: %q", n, tun)
 	}
 	if env := r.stdins["receive env"]; !strings.Contains(env, envFile([]string{"GOPROXY=" + goproxyURL + ",direct"})) {
@@ -353,6 +353,37 @@ func TestSessionPlanOmpLogin(t *testing.T) {
 		t.Errorf("models.yml %s, %v", b, err)
 	}
 	if p.class.String() != "omp-claude-codex" {
+		t.Errorf("class %s", p.class)
+	}
+}
+
+// A codex session with the shared login: the forwarder holds the token, and the guest gets the forwarder's URL and an
+// auth.json with the placeholder.
+func TestSessionPlanCodexLogin(t *testing.T) {
+	r := keyRig(t, "")
+	o := r.opts()
+	o.Tool = tool.ToolCodex
+	login, ok := tool.LoginKey(tool.ToolCodex, "eyJ.CHATGPT"+fakeKey+".sig")
+	if !ok {
+		t.Fatal("codex's login is not held")
+	}
+	dir := t.TempDir()
+	p, err := r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug, Login: dir, LoginKey: &login})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keyArgs(p.keys, nil, "/t/k.sock"); !containsSeq(got, []string{"--provider", "chatgpt"}) {
+		t.Errorf("forwarder args %q", got)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "codex-auth.json"))
+	if err != nil || !strings.Contains(string(b), tool.PlaceholderKey) {
+		t.Errorf("auth.json %s, %v", b, err)
+	}
+	if cmd := strings.Join(p.command, " "); !strings.Contains(cmd, `openai_base_url="`+keyURL+`/backend-api/codex"`) ||
+		strings.Contains(cmd+strings.Join(p.env, " ")+string(b), fakeKey) {
+		t.Errorf("guest command %q, env %q", p.command, p.env)
+	}
+	if p.class.String() != "codex-held" {
 		t.Errorf("class %s", p.class)
 	}
 }

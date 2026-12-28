@@ -25,6 +25,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/policy"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -439,8 +440,7 @@ func TestVMDirProblems(t *testing.T) {
 		fs        func(string) (fsInfo, error)
 		want      string
 	}{
-		{"unset", "", apfs, "vm_dir is not set"},
-		{"missing", filepath.Join(dir, "nope"), apfs, "no such file"},
+		{"missing", filepath.Join(dir, "nope"), apfs, "does not exist"},
 		{"file", file, apfs, "not a directory"},
 		{"hfs", dir, func(string) (fsInfo, error) { return fsInfo{typ: "hfs"}, nil }, "on hfs, not APFS"},
 		{"statfs fails", dir, func(string) (fsInfo, error) { return fsInfo{}, errors.New("boom") }, "boom"},
@@ -666,6 +666,7 @@ func TestProvisionSteps(t *testing.T) {
 		{"admin", asRoot("agent-user", "admin", "ssh-ed25519 AGENTKEY"), ""},
 		{"admin", asRoot("sshd-config", "admin"), ""},
 		{"admin", asRoot("agent-login"), ""},
+		{"admin", asRoot("agent-caches"), ""},
 		{"admin", asRoot("guest-pf"), ""},
 		{"admin", asAdmin("xcode-build"), ""},
 	}
@@ -990,34 +991,34 @@ func TestProvisionInstallsThroughTheRegistryProxy(t *testing.T) {
 	}
 }
 
-// A tool set without npm or pip packages (no Node, so no agent CLIs either) starts no proxy and opens no tunnel, and no
-// step gets registry settings.
-func TestProvisionWithoutPackagesOpensNoTunnel(t *testing.T) {
-	just := policy.VMTool{Name: "just", Version: "1.40.0", Kind: policy.VMToolArchive, URL: "https://github.com/casey/just/just.tar.gz",
-		SHA256: strings.Repeat("a", 64), Bin: []string{"just-1.40.0/just"}}
-	tools, err := toolSet([]policy.VMTool{just})
-	if err != nil {
-		t.Fatal(err)
+// provision.sh agent-caches puts Xcode's DerivedData and SwiftPM's shared cache at names home.tar carries, which
+// ~/Library is not: they are the ones emu keeps and cleans for a Swift repo (#465).
+func TestAgentCachesLeaveTheLibrary(t *testing.T) {
+	home := t.TempDir()
+	// An earlier run's, or SwiftPM's own, directory gives way to the link.
+	writeFile(t, filepath.Join(home, "Library", "Caches", "org.swift.swiftpm", "old"), "x")
+	log := filepath.Join(t.TempDir(), "defaults")
+	script := "set -euo pipefail\nAGENT=agent\nroot() { :; }\nhome_of() { echo " + home + "; }\n" +
+		"sudo() { shift 3; if [ \"$1\" = defaults ]; then shift; printf '%s\\n' \"$@\" >" + log + "; else \"$@\"; fi; }\n" +
+		guestFuncs(t, provisionScript, "agent_caches") + "\nagent_caches\nagent_caches\n"
+	if out, err := exec.Command("/bin/bash", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("agent-caches: %v\n%s", err, out)
 	}
-	e := &env{}
-	ports, err := e.packageForwards(context.Background(), tools, 0)
-	if err != nil || ports != (provisionForwards{}) {
-		t.Fatalf("forwards %+v, %v; want none", ports, err)
+	kept := repo.LangSwift.Policy().Home
+	derived, spm := filepath.Join(home, "DerivedData"), filepath.Join(home, ".cache", "swiftpm")
+	for _, d := range []string{derived, spm} {
+		rel, _ := filepath.Rel(home, d)
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() || !slices.Contains(kept, filepath.ToSlash(rel)) {
+			t.Errorf("%s: %v; want a directory among Swift's HOME caches %q", rel, err, kept)
+		}
 	}
-	dir := t.TempDir()
-	files := map[string][]string{"just": {filepath.Join(dir, "just.tgz")}, "bash": {filepath.Join(dir, "tarball")},
-		"git-lfs": {filepath.Join(dir, "git-lfs.zip")}}
-	writeFile(t, files["just"][0], "JUST")
-	writeFile(t, files["git-lfs"][0], "LFS")
-	r := provisionWith(t, tools, files, ports)
-	if slices.Contains(r.log(), "start ssh tunnel") {
-		t.Errorf("events %q; want no tunnel", r.log())
+	got, err := os.Readlink(filepath.Join(home, "Library", "Caches", "org.swift.swiftpm"))
+	if err != nil || got != spm {
+		t.Errorf("SwiftPM's cache is %q, %v; want a link to %s", got, err, spm)
 	}
-	if !slices.ContainsFunc(r.remotes, func(c string) bool { return strings.Contains(c, " tool-archive ") }) {
-		t.Fatalf("remotes %q; want the run to reach the tools", r.remotes)
-	}
-	if i := slices.IndexFunc(r.remotes, func(c string) bool { return strings.Contains(c, "--env") }); i >= 0 {
-		t.Errorf("%s gets registry settings without a tunnel", r.remotes[i])
+	want := "write\ncom.apple.dt.Xcode\nIDECustomDerivedDataLocation\n-string\n" + derived + "\n"
+	if b, err := os.ReadFile(log); err != nil || string(b) != want {
+		t.Errorf("defaults %q, %v; want %q", b, err, want)
 	}
 }
 

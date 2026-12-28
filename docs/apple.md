@@ -35,6 +35,14 @@ the export bundle, `repo.tar`, `home.tar` and the last status probe.
 - the Photos library macOS generates in `~/Pictures`;
 - the directories in the policy key `home_exclude` (none by default; see [policy file](reference/policy-file.md)).
 
+The golden keeps two build caches outside `~/Library`, so a repo's next session reuses them:
+
+- Xcode's DerivedData, package checkouts included, is `~/DerivedData`;
+- SwiftPM's shared cache is `~/.cache/swiftpm`. `~/Library/Caches/org.swift.swiftpm` is a link to it.
+
+They make `home.tar` larger ([Build output and disk use](reference/build-output.md)). A build that passes
+`-derivedDataPath` writes where it says.
+
 ### Setup
 
 ```sh
@@ -135,9 +143,15 @@ Until a golden exists, `emu run` on an Apple-looking repo refuses before it star
 
 These global policy keys are required:
 
-- `vm_dir`: an absolute APFS directory that you own, mode 700, on a volume that keeps ownership.
 - `mem`: at least 4g, the least a macOS guest boots with. `--mem` sets it per run.
 - `cpus`.
+
+`vm_dir` is the directory of the VM images, `~/.local/share/emu/vm` by default (`~/.local/share/emu-NAME/vm` for an
+instance NAME). emu makes the default directory with the first golden. Set the key to keep the images elsewhere: an
+absolute APFS directory that you own, mode 700, on a volume that keeps ownership. emu never makes a directory you name.
+
+The images can be rebuilt. To keep the default directory out of Time Machine, run
+`tmutil addexclusion ~/.local/share/emu/vm`.
 
 Before each session, `emu run` checks the following, and a failure names `emu vm doctor`:
 
@@ -183,7 +197,11 @@ After changing `vm_runtimes`, run `emu vm golden provision`.
 
 ### Tools for an XcodeGen app repo
 
-The golden's tools come from the global `[[vm_tools]]` policy tables. This example pins the tools of an XcodeGen app
+Every golden carries GNU bash, git-lfs, Node and the agent CLIs, with no policy entry.
+A [`vm_tools` entry](reference/policy-file.md#macos-vm-keys) that provides one of the first three replaces it.
+A Node of your own must include `npm` in its `bin`, which the agent CLIs install with.
+
+Other tools come from the global `[[vm_tools]]` policy tables. This example pins the tools of an XcodeGen app
 repo with a watchOS target, on an Apple Silicon host:
 
 ```toml
@@ -287,9 +305,10 @@ It needs a desktop session on the Mac, so it does not work from an ssh login. It
 is refused while both are taken. `--mem` and `--cpus` default to the policy's global keys.
 
 **Network.** The VM reaches it as a `dev` session of the `shell` tool does: HTTPS to the dev allowlist, through emu's
-proxy, which the golden's system proxy settings point at. An app that ignores the system proxy stays offline.
-`--allow-host HOST` also allows HOST, for this run only. It takes what a `[repo]` table's `allow_dev` takes, and may be
-repeated. `emu denied --all` lists what the proxy refused.
+proxy, which the golden's system proxy settings point at. GitHub is not on that list; `--allow-host github.com` adds it
+for the run. An app that ignores the system proxy stays offline. `--allow-host HOST` also allows HOST, for this run
+only. It takes what a `[repo]` table's `allow_dev` takes, and may be repeated. `emu denied --all` lists what the proxy
+refused.
 
 **Administrator.** The desktop user `agent` is not an administrator, and its password is random and kept by nobody. So
 an installer that asks for an administrator fails, and a locked screen stays locked. `--admin` makes `agent` an
@@ -368,7 +387,8 @@ never gets them.
 A verify run's way out is described in [Verifying imported branches](reference/verify.md#verifying-imported-branches).
 
 `emu vm golden provision`'s guest gets the same kind of tunnel to install npm and pip packages, opened once its pf
-filter is loaded: to the `dev` listener of a shell session and to emu's registry proxy.
+filter is loaded: to the `dev` listener of a shell session and to emu's registry proxy. It
+gets no GitHub: a package with a git dependency there, or an install script that downloads from it, fails.
 
 The vm-pf anchor blocks every other packet from the VMs' subnet, the host's own services included. It is loaded only
 while a macOS VM of emu's runs (sessions, verify runs, provisioning and doctor's clone). Otherwise, and while only Linux
@@ -405,6 +425,10 @@ If that export fails, the session is refused, naming `emu import` and `emu run -
 - prints a line naming the clone it deleted.
 
 `emu rm --force` deletes the whole workspace.
+
+While `vm_dir` is missing (its volume is not mounted), emu cannot see such a clone but keeps its record. `emu import`,
+`emu run` and `emu clean --home` refuse, `emu gc` keeps the workspace and `emu rm` needs `--force`. Each names `vm_dir`.
+Mount the volume, then run the command again.
 
 A session killed while still starting (the first 20 to 30 s, before its workspace was in the guest) leaves a clone with
 nothing the store lacks. The next `emu run`, `emu rm`, `emu reap` or `--fresh` deletes it with a note, and `emu import`

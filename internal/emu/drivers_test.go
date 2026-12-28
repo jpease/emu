@@ -94,8 +94,8 @@ func TestRouteKeyPrecedence(t *testing.T) {
 	if d := mustFor(t, reg, plain, true); d != linux {
 		t.Errorf("--force-linux over the key goes to the %s backend, want the Linux route's", d.Kind())
 	}
-	if order, _ := reg.ExportOrder(plain); len(order) != 2 || order[0] != reg.MacOS || order[1] != linux {
-		t.Errorf("ExportOrder ignores the key: %v", order)
+	if order, _ := reg.OwnFirst(plain); len(order) != 2 || order[0] != reg.MacOS || order[1] != linux {
+		t.Errorf("OwnFirst ignores the key: %v", order)
 	}
 }
 
@@ -111,7 +111,7 @@ func mustFor(t *testing.T, reg driver.Registry, p repo.Path, force bool) driver.
 
 func isVM(d driver.Driver) bool { _, ok := d.(*vm.Driver); return ok }
 
-// A policy that cannot be loaded stops For and ExportOrder with its error, never routing by detection. --force-linux
+// A policy that cannot be loaded stops For and OwnFirst with its error, never routing by detection. --force-linux
 // reads no policy: the host decides the Linux route (D-512).
 func TestBrokenPolicyFailsRouting(t *testing.T) {
 	t.Parallel()
@@ -124,8 +124,8 @@ func TestBrokenPolicyFailsRouting(t *testing.T) {
 	if d, err := reg.For(context.Background(), root, false); err == nil || d != nil || !strings.Contains(err.Error(), "route") {
 		t.Errorf("For = %v, %v; want the policy's load error", d, err)
 	}
-	if order, err := reg.ExportOrder(root); err == nil || order != nil {
-		t.Errorf("ExportOrder = %v, %v; want the load error", order, err)
+	if order, err := reg.OwnFirst(root); err == nil || order != nil {
+		t.Errorf("OwnFirst = %v, %v; want the load error", order, err)
 	}
 	if d, err := reg.For(context.Background(), root, true); err != nil || d != linuxBackend(t, reg) {
 		t.Errorf("--force-linux = %v, %v; want the Linux route's backend", d, err)
@@ -142,8 +142,8 @@ func TestHostBackends(t *testing.T) {
 	if len(all) != 2 || !slices.Contains(all, reg.MacOS) || !slices.Contains(all, linux) {
 		t.Errorf("All = %v; want the macOS VM backend and the Linux route's", all)
 	}
-	if order, _ := reg.ExportOrder(commitRepo(t, "main.go")); len(order) != 1 || order[0] != linux {
-		t.Errorf("ExportOrder of a plain repo: %v; want the Linux route's backend alone", order)
+	if order, _ := reg.OwnFirst(commitRepo(t, "main.go")); len(order) != 2 || order[0] != linux || order[1] != reg.MacOS {
+		t.Errorf("OwnFirst of a plain repo: %v; want the Linux route's backend, then the macOS VM's", order)
 	}
 }
 

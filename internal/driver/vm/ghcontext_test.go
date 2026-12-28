@@ -324,6 +324,36 @@ func TestReadHandoffFromTheStore(t *testing.T) {
 	}
 }
 
+// HomeHolds reports a regular file of the stored HOME by its name alone. A link, such as the one an earlier session's
+// staged login left, is none, and neither is a deeper file. macOS's volume folds case.
+func TestHomeHolds(t *testing.T) {
+	const rel = ".codex/auth.json"
+	link := tarEntry{name: "./" + rel, link: "/private/var/emu-login/codex-auth.json", typ: tar.TypeSymlink}
+	for _, tc := range []struct {
+		name string
+		home string // "" for no home.tar
+		want bool
+	}{
+		{name: "no home.tar"},
+		{name: "no login", home: tarOf(t, reg("./.zshrc", "x"), reg("./.codex/config.toml", "x"))},
+		{name: "a login", home: tarOf(t, reg("./"+rel, "made-up")), want: true},
+		{name: "another spelling", home: tarOf(t, reg("./.Codex/Auth.json", "made-up")), want: true},
+		{name: "a link", home: tarOf(t, link)},
+		{name: "a link after the file", home: tarOf(t, reg("./"+rel, "made-up"), link)},
+		{name: "deeper", home: tarOf(t, reg("./work/"+rel, "made-up"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			if tc.home != "" {
+				writeFile(t, r.d.ws(r.slug).path(homeTar), tc.home)
+			}
+			if got, err := r.d.homeHolds(r.slug, rel); err != nil || got != tc.want {
+				t.Errorf("homeHolds = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // A killed session's note is in its leftover clone, not the store: refused, naming emu import, as the outbox is.
 func TestReadHandoffAfterAKilledSession(t *testing.T) {
 	r := newRig(t)

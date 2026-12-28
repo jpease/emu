@@ -26,7 +26,6 @@ import (
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/keyproxy"
-	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/siblings"
@@ -320,16 +319,18 @@ func TestExitStatusPropagates(t *testing.T) {
 	}
 }
 
-// ^C belongs to the tool (its terminal, or its own process group's signal); SIGTERM to emu ends the tool, and the
-// session still exports.
+// At a terminal ^C belongs to the tool; SIGTERM to emu ends the tool, and the session still exports.
 func TestSignalsDuringTheTool(t *testing.T) {
 	r := newRig(t)
 	r.seed()
 	r.toolHangs = true
-	r.onTool = func(*fakeProc) {
+	r.d.fx.tty = func() bool { return true }
+	r.onTool = func(p *fakeProc) {
 		go func() {
-			r.sigs <- syscall.SIGINT
-			time.Sleep(20 * time.Millisecond)
+			r.signal(syscall.SIGINT)
+			if exited(p) {
+				t.Error("^C ended a tool that has the terminal")
+			}
 			r.sigs <- syscall.SIGTERM
 		}()
 	}
@@ -1475,7 +1476,7 @@ func TestSelfCheckFailureRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
 			r.seed()
-			check := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolClaude, false))
+			check := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolClaude, false), nil)
 			fail := r.d.fx.r
 			r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
 				if name == sshPath && args[len(args)-1] == check {
@@ -1594,21 +1595,21 @@ func TestMacOSTunnelEndsOnTheSlotListener(t *testing.T) {
 // The guest's self-check gets the Go module proxy's probe, then one HOST=STATUS argument per proxy.SelfChecks entry of
 // its profile and class.
 func TestSelfCheckCommand(t *testing.T) {
-	held := macLayout.selfCheckCommand(proxy.NetLLM, false, proxy.ClassOf(tool.ToolCodex, true))
-	for _, want := range []string{"auth.openai.com=200", "api.openai.com=403", "github.com=403", "api.anthropic.com=403",
+	held := macLayout.selfCheckCommand(proxy.NetLLM, false, proxy.ClassOf(tool.ToolCodex, true), nil)
+	for _, want := range []string{"auth.openai.com=403", "chatgpt.com=403", "api.openai.com=403", "github.com=403", "api.anthropic.com=403",
 		"generativelanguage.googleapis.com=403", "http://127.0.0.1:3131/sumdb/sum.golang.org/supported=000"} {
 		if !strings.Contains(held, want) {
 			t.Errorf("held codex llm check lacks %s: %s", want, held)
 		}
 	}
-	if shell := macLayout.selfCheckCommand(proxy.NetLLM, false, proxy.ClassOf(tool.ToolShell, false)); strings.Contains(shell, "=200") {
+	if shell := macLayout.selfCheckCommand(proxy.NetLLM, false, proxy.ClassOf(tool.ToolShell, false), nil); strings.Contains(shell, "=200") {
 		t.Errorf("a shell llm session must reach no host the check tries: %s", shell)
 	}
-	keyed := macLayout.selfCheckCommand(proxy.NetLLM, true, proxy.ClassOf(tool.ToolShell, false))
+	keyed := macLayout.selfCheckCommand(proxy.NetLLM, true, proxy.ClassOf(tool.ToolShell, false), nil)
 	if !strings.Contains(keyed, "/sumdb/sum.golang.org/supported=200") || !strings.Contains(keyed, "github.com=403") {
 		t.Errorf("an llm session with llm_registry must reach the Go module proxy and no GitHub: %s", keyed)
 	}
-	if dev := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false)); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 github.com=200") {
+	if dev := macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false), nil); !strings.Contains(dev, " emu http://127.0.0.1:3131/sumdb/sum.golang.org/supported=200 static.rust-lang.org=200") {
 		t.Errorf("a dev session must reach the Go module proxy, its probe first: %s", dev)
 	}
 	if strings.Count(macLayout.selfCheck(), `ok "`) != 5 {
@@ -1644,7 +1645,7 @@ func TestSelfCheckGuestPF(t *testing.T) {
 			t.Errorf("%s: %q, %v; want prefix %q", tc.name, out, err, tc.want)
 		}
 	}
-	if !strings.Contains(macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false)), "emu-guest-pf") {
+	if !strings.Contains(macLayout.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false), nil), "emu-guest-pf") {
 		t.Error("the self-check does not run the filter step")
 	}
 }
@@ -1756,9 +1757,10 @@ func TestDoctorRefusesAnUnsetUpRouteBeforeTheProxy(t *testing.T) {
 	if proxied {
 		t.Error("the proxy started before the refusal")
 	}
+	t.Setenv("HOME", t.TempDir()) // vm_dir's default, under it, is not there yet
 	writeFile(t, filepath.Join(r.c.ConfigDir, "policy.toml"), "mem = \"16g\"\ncpus = 4\n")
-	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "vm_dir is not set") || !strings.Contains(err.Error(), "--force-linux") || proxied {
-		t.Errorf("vm_dir unset: %v (proxied %v)", err, proxied)
+	if err := r.d.Doctor(context.Background(), repo.Path{Root: r.root}, 10*sys.GiB); err == nil || !strings.Contains(err.Error(), "no golden image in "+os.Getenv("HOME")) || !strings.Contains(err.Error(), "--force-linux") || proxied {
+		t.Errorf("no vm_dir yet: %v (proxied %v)", err, proxied)
 	}
 }
 
@@ -1781,8 +1783,7 @@ func TestMacOSSessionWithoutALinuxGoldenRefusesBeforeTheProxyVM(t *testing.T) {
 		t.Errorf("no Linux golden: %v; want a refusal naming emu vm golden linux", err)
 	}
 	e := goldenEnv(r)
-	npm := policy.VMTool{Name: "prettier", Kind: policy.VMToolNPM, Version: "3.0.0"}
-	if _, err := e.packageForwards(context.Background(), []policy.VMTool{npm}, 0); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
+	if _, err := e.packageForwards(context.Background(), 0); !errors.As(err, &ref) || ref.Try != "emu vm golden linux" {
 		t.Errorf("provisioning without a Linux golden: %v; want a refusal naming emu vm golden linux", err)
 	}
 	writeFile(t, filepath.Join(r.vmDir, testLinuxGolden, vsockFile), "")
@@ -1969,17 +1970,17 @@ func TestExportHavesNameTheRecordedHostHead(t *testing.T) {
 	if err := workspace.Admit(context.Background(), r.c, r.slug, repo.Path{Root: r.root}, false, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := workspace.SetHostHead(r.c, r.slug, seed); err != nil {
+	if err := workspace.SetHostHead(r.c, r.slug, workspace.KindMacOS, seed); err != nil {
 		t.Fatal(err)
 	}
 	movedOn(t, r.root, 20_000)
-	if hv := hostHaves(context.Background(), r.c, r.root, r.slug); !slices.Contains(hv, seed) || len(hv) > 40 {
+	if hv := hostHaves(context.Background(), r.c, r.root, r.slug, workspace.KindMacOS); !slices.Contains(hv, seed) || len(hv) > 40 {
 		t.Errorf("%d haves, the recorded host head %s among them: %v", len(hv), seed, slices.Contains(hv, seed))
 	}
-	if err := workspace.SetHostHead(r.c, r.slug, ""); err != nil {
+	if err := workspace.SetHostHead(r.c, r.slug, workspace.KindMacOS, ""); err != nil {
 		t.Fatal(err)
 	}
-	if hv := hostHaves(context.Background(), r.c, r.root, r.slug); slices.Contains(hv, seed) {
+	if hv := hostHaves(context.Background(), r.c, r.root, r.slug, workspace.KindMacOS); slices.Contains(hv, seed) {
 		t.Errorf("haves hold the seed %s without a record", seed)
 	}
 }

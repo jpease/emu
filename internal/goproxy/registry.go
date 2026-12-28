@@ -11,9 +11,9 @@ import (
 )
 
 // The registry hosts (D-117, D-181): what the read-only registry proxy fetches from. Squid's goproxy listener allows
-// them; a session's dev listener allows none of the first five, so a session can install from those registries but
-// never publish to one. Hex's repository and rustup's dist server are on the dev listener as well (sessions reach
-// them directly); the proxy serves them for verify runs, which reach nothing else.
+// them; a session's dev listener allows only the last, so a session can install from the registries but never publish to
+// one. rustup's dist server takes no uploads: sessions reach it directly, and the proxy serves it for verify runs, which
+// reach nothing else.
 const (
 	NPMHost          = "registry.npmjs.org"
 	PyPIHost         = "pypi.org"
@@ -21,6 +21,7 @@ const (
 	CratesIndexHost  = "index.crates.io"
 	CratesStaticHost = "static.crates.io"
 	HexHost          = "repo.hex.pm"
+	HexBuildsHost    = "builds.hex.pm"
 	RustupHost       = "static.rust-lang.org"
 )
 
@@ -41,6 +42,10 @@ var (
 	crateVer    = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]{0,63}$`)
 	hexName     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 	hexTarball  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}-[0-9][0-9A-Za-z.+-]{0,63}\.tar$`)
+	// hexInstall are the lists `mix local.hex` and `mix local.rebar` read, and the files the lists name, in the forms of
+	// every Elixir release from 1.15 on.
+	hexInstall = regexp.MustCompile(`^((hex|hex-1\.x|rebar|rebar3-1\.x)\.csv(\.signed)?|` +
+		`[0-9][0-9A-Za-z.+-]{0,31}/(hex-[0-9][0-9A-Za-z.+-]{0,63}\.ez|rebar3-[0-9][0-9A-Za-z.+-]{0,63}))$`)
 	rustChannel = regexp.MustCompile(`^channel-rust-[a-z0-9][a-z0-9.-]{0,63}\.toml(\.sha256|\.asc)?$`)
 	rustDate    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 	rustFile    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$`)
@@ -139,14 +144,21 @@ func replaceStream(dst io.Writer, src io.Reader, from, to []byte, limit int64) (
 	buf := make([]byte, 64<<10)
 	carry := 0
 	var read int64
+	src = io.LimitReader(src, limit)
 	for {
-		n, rerr := io.ReadFull(io.LimitReader(src, limit-read), buf[carry:])
-		read += int64(n)
-		data := buf[:carry+n]
-		eof := rerr != nil // a short read: the source or the limit ended
-		if eof && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
+		// Not io.ReadFull: it reports a source that was cut off the same way as one that ended.
+		n := carry
+		var rerr error
+		for n < len(buf) && rerr == nil {
+			var m int
+			m, rerr = src.Read(buf[n:])
+			n += m
+			read += int64(m)
+		}
+		if rerr != nil && rerr != io.EOF {
 			return read, rerr
 		}
+		data, eof := buf[:n], rerr == io.EOF
 		i := 0
 		for {
 			j := bytes.Index(data[i:], from)
@@ -255,15 +267,24 @@ func (s *Server) crates(w http.ResponseWriter, r *http.Request, rest string) {
 	s.pass(w, r, at(s.cfg.CratesIndex, "/"+rest), maxIndex)
 }
 
-// hex serves Hex's repository to a client whose HEX_MIRROR names /hex: the signed registry resources /hex/names,
-// /hex/versions and /hex/packages/NAME pass through uncached (they change with every release), and a tarball at
-// /hex/tarballs/NAME-VERSION.tar comes from repo.hex.pm, cached. Every byte is repo.hex.pm's, unchanged, so Hex's
-// check of the registry's signature and of each tarball's checksum still holds. Organizations' repositories
-// (/repos/...), Hex's own installs and the API are not served.
+// hexFreshness is the header with the signature Hex checks a registry resource's age by.
+const hexFreshness = "X-Hex-Freshness"
+
+// hex serves Hex to a client whose HEX_MIRROR names /hex: the signed registry resources /hex/names, /hex/versions and
+// /hex/packages/NAME and the key lists /hex/keys/intermediate and /hex/keys/signing pass through uncached, and a tarball
+// at /hex/tarballs/NAME-VERSION.tar comes from repo.hex.pm, cached. What `mix local.hex` and `mix local.rebar` install,
+// under /hex/installs/, passes through from builds.hex.pm; mix checks a file against the list's hash. Every byte passes
+// unchanged, so Hex's check of the registry's signature and of each tarball's checksum still holds. Organizations'
+// repositories (/repos/...), documentation and the API, which takes uploads, are not served.
 func (s *Server) hex(w http.ResponseWriter, r *http.Request, rest string) {
 	name, isPackage := strings.CutPrefix(rest, "packages/")
-	if rest == "names" || rest == "versions" || isPackage && hexName.MatchString(name) {
-		s.pass(w, r, at(s.cfg.Hex, "/"+rest), maxIndex)
+	if rest == "names" || rest == "versions" || rest == "keys/intermediate" || rest == "keys/signing" ||
+		isPackage && hexName.MatchString(name) {
+		s.pass(w, r, at(s.cfg.Hex, "/"+rest), maxIndex, hexFreshness)
+		return
+	}
+	if install, ok := strings.CutPrefix(rest, "installs/"); ok && s.cfg.HexBuilds != nil && hexInstall.MatchString(install) {
+		s.pass(w, r, at(s.cfg.HexBuilds, "/"+rest), maxIndex)
 		return
 	}
 	file, ok := strings.CutPrefix(rest, "tarballs/")

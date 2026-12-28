@@ -1,10 +1,10 @@
 //go:build integration || vm
 
 // The Linux route's Linux VMs (D-400, D-512) against real VMs. They run as the emu instance "it"
-// (testinstance.Settings), whose config directory (EMU_CONFIG, default ~/.config/emu-it) must name a vm_dir holding a
-// Linux golden:
+// (testinstance.Settings), whose vm_dir must hold a Linux golden. The policy in its config directory (EMU_CONFIG,
+// default ~/.config/emu-it):
 //
-//	vm_dir = "/path/to/an/apfs/dir"   # 0700, yours
+//	vm_dir = "/path/to/an/apfs/dir"   # 0700, yours; default ~/.local/share/emu-it/vm
 //	mem = "2g"
 //	cpus = 2
 //

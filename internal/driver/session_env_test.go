@@ -53,7 +53,7 @@ func TestSessionEnvColorTerm(t *testing.T) {
 }
 
 // emu-verify's command gets the import gate's registry settings (VerifyRegistryEnv), with GOPROXY's direct dropped, on
-// either profile. It loses the session's web proxy variables unless the repo sets verify_allow. A setting the repo's
+// either profile. It loses the session's git and GitHub settings, and its web proxy variables unless the repo sets verify_allow. A setting the repo's
 // policy env names is left to it, as at the gate.
 func TestSessionVerifyEnv(t *testing.T) {
 	const url = "http://emu-goproxy:3150"
@@ -62,7 +62,8 @@ func TestSessionVerifyEnv(t *testing.T) {
 	if gate[0] != "GOPROXY="+url+",direct" {
 		t.Fatalf("the gate's settings start with %q", gate[0])
 	}
-	registry := append([]string{"GOPROXY=" + url}, gate[1:]...)
+	registry := slices.Concat([]string{"GIT_CONFIG_COUNT", "EMU_GITHUB_URL", "CARGO_NET_GIT_FETCH_WITH_CLI", "UV_PYTHON_INSTALL_MIRROR", "MISE_URL_REPLACEMENTS",
+		"GOPROXY=" + url}, gate[1:])
 	for _, n := range []proxy.NetProfile{proxy.NetDev, proxy.NetLLM} {
 		if got, want := SessionVerifyEnv(&RunOptions{Net: n}, url), slices.Concat(unset, registry); !slices.Equal(got, want) {
 			t.Errorf("%s: %q\nwant %q", n, got, want)
@@ -166,16 +167,16 @@ func TestPathRecord(t *testing.T) {
 	}
 }
 
-// A build VM passes a dev session's registry settings as build arguments, which an extension may declare without a
+// A build VM passes the package managers' settings as build arguments, which an extension may declare without a
 // default: imageext.PassedArgs names exactly those settings.
 func TestImageExtPassedArgsAreTheRegistrySettings(t *testing.T) {
 	var names []string
-	for _, kv := range RegistryEnv(&RunOptions{Net: proxy.NetDev}, "http://127.0.0.1:3131") {
+	for _, kv := range PackageEnv("http://127.0.0.1:3131") {
 		name, _, _ := strings.Cut(kv, "=")
 		names = append(names, name)
 	}
 	if !slices.Equal(names, imageext.PassedArgs) {
-		t.Errorf("RegistryEnv sets %v; imageext.PassedArgs = %v", names, imageext.PassedArgs)
+		t.Errorf("PackageEnv sets %v; imageext.PassedArgs = %v", names, imageext.PassedArgs)
 	}
 }
 

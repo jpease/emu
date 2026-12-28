@@ -16,7 +16,10 @@ import (
 // Prober reads the version of a tool's CLI on the host's PATH. Running a host binary is emu executing code it did not
 // ship, so it runs only a binary outside Skip (the repo the session is of: a direnv PATH_add or node_modules/.bin
 // can put the repo's own files first on PATH, and a session's work can land there), sandboxed as
-// hostprofile.VersionOutput does, and remembers each answer by the binary's path, size and modification time.
+// hostprofile.VersionOutput does. It runs the path found on PATH, so a version manager's shim sees the tool's name.
+// It remembers each answer by that path, the binary it resolves to, and the binary's size and modification time. A
+// path that resolves to a file of another name may be a shim, whose binary does not change with the tool's version,
+// so its answer is not remembered.
 type Prober struct {
 	HostState string
 	Skip      []string
@@ -29,7 +32,7 @@ func NewProber(hostState string, skip ...string) Prober {
 	return Prober{HostState: hostState, Skip: skip, lookPath: exec.LookPath, run: hostprofile.VersionOutput}
 }
 
-// probeCache is the remembered answers, by the binary's resolved path.
+// probeCache is the remembered answers, by the path run and the binary it resolves to.
 type probeCache map[string]probeEntry
 
 type probeEntry struct {
@@ -64,19 +67,28 @@ func (p Prober) HostVersion(ctx context.Context, t tool.Tool) (version, bin stri
 	if err != nil {
 		return "", bin
 	}
+	if filepath.Base(real) != filepath.Base(bin) {
+		return p.probe(ctx, bin), bin
+	}
 	cache := p.readCache()
-	if e, ok := cache[real]; ok && e.Size == fi.Size() && e.ModTime == fi.ModTime().UnixNano() {
+	key := bin + "\x00" + real
+	if e, ok := cache[key]; ok && e.Size == fi.Size() && e.ModTime == fi.ModTime().UnixNano() {
 		return e.Version, bin
 	}
-	version, _ = hostprofile.ParseVersion(p.run(ctx, real))
-	if !ValidVersion(version) {
-		version = ""
-	}
-	if version != "" {
-		cache[real] = probeEntry{Size: fi.Size(), ModTime: fi.ModTime().UnixNano(), Version: version}
+	if version = p.probe(ctx, bin); version != "" {
+		cache[key] = probeEntry{Size: fi.Size(), ModTime: fi.ModTime().UnixNano(), Version: version}
 		p.writeCache(cache)
 	}
 	return version, bin
+}
+
+// probe is the version bin's --version output names, "" when it names none.
+func (p Prober) probe(ctx context.Context, bin string) string {
+	v, _ := hostprofile.ParseVersion(p.run(ctx, bin))
+	if !ValidVersion(v) {
+		return ""
+	}
+	return v
 }
 
 // skipped reports whether path is inside one of p.Skip.

@@ -8,6 +8,14 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu run` warns when a repo's HOME holds a login its sessions can read, and says how to keep it on the host (#444).
+- `emu run` scans `home_seed` and `siblings` files with gitleaks and refuses to copy one that holds a secret. For
+  `--include` it warns.
+- `emu run` warns when a `dev` session opens a workspace that a session on untrusted input used. It lists changes to the
+  workspace's `.git/config` and `.git/hooks`.
+- A session at a terminal is warned before `--timeout` ends it, and then told how to go on. emu keeps the tool from
+  reaching your clipboard or having your terminal type text of its choice, unless the repo sets `raw_terminal = true`. It
+  also switches off terminal modes the tool left on (#460).
 - Sessions, `emu sync` and the import's verify run have the tags on the seeded history, so `git describe` works. An
   import does not bring them back (#470).
 - The repo policy key `llm_registry` lets `llm` sessions and tasks install packages through emu's read-only registry
@@ -54,6 +62,21 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
+  usage.
+- A session with a held key or a shared login reaches none of its vendor's hosts itself. `allow_llm` can add one back
+  (#443).
+- A lead agent can no longer read the repo's `.git`. `emu host check` lists the denied paths.
+- **Breaking:** `dev` sessions read GitHub through emu's registry proxy and cannot push there. git, Git LFS and the git
+  dependencies of package managers work. A tool that opens github.com itself is refused: scripts that call `curl`, npm
+  packages that download a prebuilt file, SwiftPM binary targets, CocoaPods `:http` sources. List `github.com` and its
+  download host in the repo's `allow_dev` to open it again (#442).
+- **Breaking:** Hex packages, Hex and rebar3 come through the registry proxy too. Private Hex organizations do not work in
+  sessions yet.
+- `trunk.cocoapods.org`, where CocoaPods publishes, is no longer on the Swift list. `pod install` does not use it.
+- `vm_dir` has a default, `~/.local/share/emu/vm`, so `emu vm golden linux` works without a policy file (#423).
+- On a Mac with less than 16 GB, a session's default memory fits the VM memory cap. `emu doctor` shows how many default
+  sessions fit (#424).
 - On a Linux host, `emu land` still refuses, and now prints the merge command with hooks off for you to run (#446).
 - At the end of a session `emu run` asks one question, `Review and land now?`. A yes imports the work, prints the diff
   and opens the confirmation window. `emu land --import` does the same later (#452).
@@ -103,6 +126,44 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- On the VM routes the first Ctrl-C during an export no longer ends it. Ctrl-C in a session without a terminal ends the
+  tool and still exports its work (#517).
+- Two `emu vm golden provision` runs at once no longer fail each other's downloads with "the pin is wrong" (#514).
+- `emu build` no longer takes a shell left shift or a quoted `<<EOF` in an extension's Dockerfile for a heredoc (#516).
+- A `vm_tools` `bin` path the guest would refuse fails the policy load (#499).
+- After a CLI match on the Linux VM route, repos with other image extensions can still start sessions (#515).
+- A macOS golden has Node and the agent CLIs without a `vm_tools` entry. It needs a new golden: run
+  `emu vm golden provision` (#463).
+- macOS sessions keep Xcode's DerivedData and SwiftPM's cache between runs. This too needs a new golden (#465).
+- Verify runs on the VM routes keep to the repo's `min_free` (#483).
+- `emu denied --allow --repo` in a linked worktree writes the main checkout's table (#510).
+- `emu run` sees a new agent CLI version behind a mise shim (#495).
+- `emu rm`, `emu gc --delete` and `emu import` no longer treat a VM workspace as clean while `vm_dir`'s volume is not
+  mounted and a session's clone was never exported (#486).
+- After `emu run --force-linux`, `emu import` and `emu sync` act on the Linux workspace too. Its branches import as
+  `emu-linux-vm/<branch>` (#487).
+- `emu run --fresh` over another repository's workspace drops the old HOME on both routes (#498).
+- On the VM routes, a `home_seed` or `context` path dropped from the policy is deleted even when a session start failed in
+  between (#518).
+- A `home_seed` directory that becomes a file or symlink on the host no longer refuses every later session start (#509).
+- A file of an ignored name that a session staged with `git add -f` counts as unimported work and is exported (#519).
+- `emu lead` exits with 128 plus the signal's number when a signal ends the tool (#513).
+- `emu mcp`'s `try:` lines name the repo (#511).
+- `emu outbox --show` reports why a draft is refused when another route has none (#512).
+- After `emu pins reset TOOL`, the note about suspended overrides names the reset (#497).
+- With a mise shim on `PATH`, `emu run` no longer takes mise's version for the agent CLI's (#495).
+- `@/` or `@~/` in `~/.claude/CLAUDE.md` no longer makes `emu lead claude` deny writes to its own paths (#496).
+- `emu secrets set` refuses a symlinked env file (#506).
+- Accepting `emu lead`'s `issues_repo` offer in a linked worktree keeps the main checkout's tasks in view (#510).
+- A `[repo]` path in another letter case than the directory's name fails the policy load and names the right one. Before,
+  the table was never applied (#494).
+- A refused `emu land` no longer removes a file you just created (#488).
+- In a container session Ctrl-P reaches the tool at once, and Ctrl-P Ctrl-Q no longer ends the session (#502).
+- The registry proxy no longer serves an index or file that was cut off upstream as a complete answer (#503).
+- `emu mcp tools`, `emu mcp file` and sessions work with MCP servers that open a stream with an empty event (#504).
+- `emu reap` no longer empties the sibling copies of a running session in a repo directory named `emu-verify` (#501).
+- Sessions, verify runs and helpers start on a Docker host with fewer CPUs than `cpus` (#500).
+- A verify run on a Linux host is stopped at `min_free` and reported as not run (#483).
 - `emu import` works for a repo whose path contains `[` (#485).
 - An import that cannot run verify keeps an earlier flagged result (#489).
 - Merging the host's branch no longer lists the host's own files under hidden characters (#490).

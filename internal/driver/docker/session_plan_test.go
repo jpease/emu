@@ -175,7 +175,8 @@ func TestContainerRegistryEnv(t *testing.T) {
 	dev := args(driver.RunOptions{Net: proxy.NetDev})
 	for _, want := range []string{" GOPROXY=http://emu-goproxy:3150,direct ", ",emu-goproxy ",
 		" npm_config_registry=http://emu-goproxy:3150/npm/ ", " pnpm_config_registry=http://emu-goproxy:3150/npm/ ", " PIP_INDEX_URL=http://emu-goproxy:3150/pypi/simple/ ",
-		" PIP_TRUSTED_HOST=emu-goproxy:3150 ", " UV_DEFAULT_INDEX=http://emu-goproxy:3150/pypi/simple/ "} {
+		" PIP_TRUSTED_HOST=emu-goproxy:3150 ", " UV_DEFAULT_INDEX=http://emu-goproxy:3150/pypi/simple/ ", " HEX_MIRROR=http://emu-goproxy:3150/hex ",
+		"=url.http://emu-goproxy:3150/github/.insteadOf ", " CARGO_NET_GIT_FETCH_WITH_CLI=true "} {
 		if !strings.Contains(dev, want) {
 			t.Errorf("dev args lack %q: %s", want, dev)
 		}
@@ -259,6 +260,24 @@ func TestContainerRustupStateIsPerRepoHome(t *testing.T) {
 	for _, want := range []string{"RUSTUP_HOME=/home/agent/.rustup", `ENTRYPOINT ["/usr/local/bin/emu-entrypoint"]`} {
 		if !strings.Contains(string(df), want) {
 			t.Errorf("image/Dockerfile lacks %s", want)
+		}
+	}
+}
+
+// Docker holds back every byte that may start its detach sequence, so the session's starts with one no key types.
+func TestContainerArgsDetachKeys(t *testing.T) {
+	a, err := containerArgs(&driver.RunOptions{Tool: tool.ToolShell, CPUs: "3", Net: proxy.NetDev}, nil, "xterm", SessionID{s: "n"}, repo.SlugFor("/r/s"), true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.Index(a, "--detach-keys")
+	if i < 0 {
+		t.Fatalf("no --detach-keys in %q", a)
+	}
+	for _, k := range strings.Split(a[i+1], ",") {
+		// Docker takes one byte per key here; bytes from 0xF8 up are in no UTF-8 text.
+		if len(k) != 1 || k[0] < 0xf8 {
+			t.Errorf("detach key %q of %q can be typed", k, a[i+1])
 		}
 	}
 }

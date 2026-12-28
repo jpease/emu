@@ -24,6 +24,7 @@ import (
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/instance"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -81,6 +82,8 @@ type policySettings struct {
 	IssuesRepo *string `toml:"issues_repo"` // the GitHub tracker of --issue, --pr, --issues and emu outbox
 	// AllowPublicTracker lets a --yolo or scheduled run stage a public issues_repo's text outside --net llm (#211).
 	AllowPublicTracker *bool `toml:"allow_public_tracker"`
+
+	RawTerminal *bool `toml:"raw_terminal"` // the terminal relay passes the tool's output unfiltered (D-701)
 
 	Image *string `toml:"image"` // the image extension the repo's container sessions run (policy_image.go)
 
@@ -140,7 +143,7 @@ func repoOnlyKeys(s policySettings) []string {
 		name string
 		set  bool
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
-		{"llm_registry", s.LLMRegistry != nil},
+		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"publish", s.Publish != nil},
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
@@ -185,7 +188,8 @@ type Policy struct {
 	wtMatch  map[string]string   // repo root -> the table key it matched as a linked worktree, "" for none (policy_worktree.go)
 	AllowDev []proxy.Host
 	AllowLLM []proxy.Host
-	VMDir    string // the VM images' directory, cleaned; "" when unset
+	VMDir    string // the VM images' directory, cleaned; DefaultVMDir when unset
+	vmDirSet bool   // the file sets vm_dir
 	// VMMem is vm_mem, the memory all VMs may be given at once, over every emu instance (D-402); 0: unset.
 	VMMem sys.Mem
 	// Quiet is the daily window in which scheduled runs skip their tick; global only, as one host runs them all.
@@ -228,6 +232,7 @@ type settings struct {
 	base          *repo.BranchName
 	hostIdentity  bool // host_git_identity
 	llmRegistry   bool // llm_registry
+	rawTerminal   bool // raw_terminal
 	buildOut      []string
 	accept        []string // accept_risky_paths, cleaned
 	block         []string // block_paths, cleaned
@@ -390,7 +395,9 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 		if !filepath.IsAbs(*doc.VMDir) {
 			errs = append(errs, fmt.Errorf("%s: vm_dir: must be an absolute path, got %q", name, *doc.VMDir))
 		}
-		p.VMDir = filepath.Clean(*doc.VMDir)
+		p.VMDir, p.vmDirSet = filepath.Clean(*doc.VMDir), true
+	} else if p.VMDir, err = DefaultVMDir(); err != nil {
+		errs = append(errs, fmt.Errorf("%s: vm_dir: %w", name, err))
 	}
 	errs = append(append(append(errs, p.parseVM(name, doc.vmDoc)...), p.parseHomeSeed(name, doc.HomeSeed)...), p.parseQuiet(name, doc.Quiet)...)
 	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
@@ -553,6 +560,7 @@ func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
 	r.hostIdentity = s.HostGitIdentity != nil && *s.HostGitIdentity
 	r.llmRegistry = s.LLMRegistry != nil && *s.LLMRegistry
+	r.rawTerminal = s.RawTerminal != nil && *s.RawTerminal
 	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
 	r.block = resolveRiskyPaths("block_paths", s.BlockPaths, check)
 	r.issues = resolveIssuesRepo(s.IssuesRepo, check)
@@ -631,10 +639,7 @@ func resolveLimits(s policySettings, r *settings, check func(key string, err err
 func LoadGlobalPolicy(dir string) (*Policy, error) {
 	path := filepath.Join(dir, PolicyFile)
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return &Policy{repos: map[string]settings{}, file: path}, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	return parsePolicy(path, string(b), false, concernsRepo(""))
@@ -697,14 +702,48 @@ func repoDir(path, k string) (os.FileInfo, error) {
 	return fi, nil
 }
 
+// diskPath is path, absolute and free of symlinks, with each part spelled as its parent directory lists it, which can
+// differ in letter case on a case-insensitive volume. A part whose parent cannot be listed stays as written.
+func diskPath(path string) string {
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	parent = diskPath(parent)
+	return filepath.Join(parent, diskName(parent, filepath.Base(path)))
+}
+
+// diskName is dir's own spelling of its entry name.
+func diskName(dir, name string) string {
+	f, err := os.Open(dir)
+	if err != nil {
+		return name
+	}
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(-1)
+	if err != nil || slices.Contains(names, name) {
+		return name
+	}
+	fi, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		return name
+	}
+	for _, n := range names {
+		if !strings.EqualFold(n, name) {
+			continue
+		}
+		if other, err := os.Lstat(filepath.Join(dir, n)); err == nil && os.SameFile(fi, other) {
+			return n
+		}
+	}
+	return name
+}
+
 // loadPolicy does LoadPolicy's work; a non-empty only names the one repo whose table faults are reported.
 func loadPolicy(dir, only string) (*Policy, error) {
 	path := filepath.Join(dir, PolicyFile)
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return &Policy{repos: map[string]settings{}, file: path}, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	concerns := concernsRepo(only)
@@ -739,6 +778,13 @@ func loadPolicy(dir, only string) (*Policy, error) {
 		r := k
 		if e, err := filepath.EvalSymlinks(k); err == nil {
 			r = e
+		}
+		// git reports a repo's root as the directory is listed, and the tables are looked up by that string.
+		if disk := diskPath(r); disk != r {
+			if concerns(k, disk) {
+				errs = append(errs, fmt.Errorf(`%s: [repo.%q]: the directory is %q on disk; use that spelling`, path, k, disk))
+			}
+			continue
 		}
 		resolved[r] = p.repos[k]
 	}
@@ -918,14 +964,24 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	list(PathList, "build_output", o.BuildOutput, FromRepo)
 	list(hostList, "allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
 	list(hostList, "allow_dev", hostNames(o.RepoAllowDev), FromRepo)
+	out = append(append(append(append(out, switchEffective(o)...), p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
+	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
+	out = append(out, p.mcpEffective(repo)...)
+	o.AllowLLM, o.AllowDev = p.AllowLLM, p.AllowDev
+	o.Credentials = p.Credentials(repo)
+	out = append(out, p.credentialEffective(repo)...)
+	return out
+}
+
+// switchEffective lists llm_registry and raw_terminal, when on, as `emu policy show` prints them.
+func switchEffective(o *driver.RunOptions) []Effective {
+	var out []Effective
 	if o.LLMRegistry {
 		out = append(out, Effective{"llm_registry", "true", FromRepo})
 	}
-	out = append(append(append(out, p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
-	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
-	out = append(out, p.mcpEffective(repo)...)
-	o.Credentials = p.Credentials(repo)
-	out = append(out, p.credentialEffective(repo)...)
+	if o.RawTerminal {
+		out = append(out, Effective{"raw_terminal", "true", FromRepo})
+	}
 	return out
 }
 
@@ -944,7 +1000,7 @@ func seedEffective(o *driver.RunOptions) []Effective {
 // applyRepoTable sets o's repo-only settings from the repo's table and returns its env as applyEnv lists it.
 func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.RepoInclude, o.Context, o.Base, o.BuildOutput = table.include, table.context, table.base, table.buildOut
-	o.HostGitIdentity, o.LLMRegistry = table.hostIdentity, table.llmRegistry
+	o.HostGitIdentity, o.LLMRegistry, o.RawTerminal = table.hostIdentity, table.llmRegistry, table.rawTerminal
 	o.IssuesRepo = table.issues
 	o.AllowPublicTracker = table.publicTracker
 	o.Image = table.image
@@ -1015,11 +1071,20 @@ func (p *Policy) Repo(root string) RepoKeys {
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
 
-// VMDirSetting is vm_dir as `emu policy show` prints it. It has no built-in default: the macOS VM commands refuse
-// while it is unset.
+// DefaultVMDir is vm_dir when the file does not set it. Each instance has its own, since a golden admits only the keys
+// in the config directory of the instance that made it (D-705).
+func DefaultVMDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "share", strings.TrimSuffix(instance.Object(""), "-"), "vm"), nil
+}
+
+// VMDirSetting is vm_dir as `emu policy show` prints it.
 func (p *Policy) VMDirSetting() Effective {
-	if p.VMDir == "" {
-		return Effective{"vm_dir", "(unset: emu vm golden refuses)", FromDefault}
+	if !p.vmDirSet {
+		return Effective{"vm_dir", p.VMDir, FromDefault}
 	}
 	return Effective{"vm_dir", p.VMDir, FromGlobal}
 }

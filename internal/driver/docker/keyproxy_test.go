@@ -1,7 +1,8 @@
 package docker
 
 import (
-	"github.com/jpease/emu/internal/guide"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/guide"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -194,8 +196,8 @@ func TestPlanContainerNoHeldKey(t *testing.T) {
 		env  []string
 	}{
 		{"claude subscription", claudeOpts, nil},
-		// A ChatGPT login has no key in the env file: no forwarder, and codex's own arguments only.
-		{"codex chatgpt login", driver.RunOptions{Tool: tool.ToolCodex, CPUs: "2", Net: proxy.NetDev}, nil},
+		// Neither a key nor the shared login (a login in HOME at most): no forwarder, and codex's own arguments only.
+		{"codex without a held key", driver.RunOptions{Tool: tool.ToolCodex, CPUs: "2", Net: proxy.NetDev}, nil},
 	} {
 		// No forwarder image is needed when nothing is held.
 		p, err := planContainer(&tc.o, repo.SlugFor("/r/s"), "img", containerHost{env: tc.env, pid: 7, now: time.Unix(1795000000, 0)})
@@ -410,7 +412,7 @@ func TestPlanContainerProviderTools(t *testing.T) {
 
 // An omp session with a subscription token in the env file and the shared ChatGPT login has one forwarder holding
 // both: the session gets omp's OAuth placeholder, the base URL and SSE in its env, models.yml for ChatGPT, no token,
-// and the egress class of both providers' vendor lists.
+// and the egress class of both held providers.
 func TestPlanContainerOmpBothProviders(t *testing.T) {
 	const token = "sk-ant-oat01-FAKEFAKEFAKE"
 	login, ok := tool.LoginKey(tool.ToolOmp, "eyJ.FAKECHATGPT.sig")
@@ -457,6 +459,43 @@ func TestPlanContainerOmpBothProviders(t *testing.T) {
 	}
 	if !slices.Contains(p.args, "--auto-approve") == o.Yolo {
 		t.Errorf("args %q", p.args)
+	}
+}
+
+// A codex session with the shared ChatGPT login: the forwarder holds the token, and the session gets its URL, an
+// auth.json with the placeholder, and the class that reaches no OpenAI host.
+func TestPlanContainerCodexLogin(t *testing.T) {
+	login, ok := tool.LoginKey(tool.ToolCodex, "eyJ.FAKECHATGPT.sig")
+	if !ok {
+		t.Fatal("codex's login is not held")
+	}
+	o := driver.RunOptions{Tool: tool.ToolCodex, CPUs: "2", Net: proxy.NetLLM, Timeout: sys.Timeout(time.Hour)}
+	h := containerHost{keyImage: "emu-keyproxy:0123", term: "xterm", pid: 7, now: time.Unix(1795000000, 0), login: "/tmp/login-7", loginKey: &login}
+	p, err := planContainer(&o, repo.SlugFor("/r/s"), "img", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.keys == nil || !containsRun(p.keys.args, []string{"--provider", "chatgpt", "--port"}) || p.keys.keys.Stdin() != "eyJ.FAKECHATGPT.sig\n" {
+		t.Fatalf("forwarder plan %+v", p.keys)
+	}
+	if !containsRun(p.args, []string{"-c", `openai_base_url="` + p.keys.url + `/backend-api/codex"`, "-c", `web_search="disabled"`}) {
+		t.Errorf("codex is not pointed at the forwarder: %q", p.args)
+	}
+	dir := t.TempDir()
+	if err := driver.StageKeyFiles(dir, p.keys.keys, p.keys.url); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "codex-auth.json"))
+	if err != nil || !strings.Contains(string(b), tool.PlaceholderKey) {
+		t.Errorf("auth.json %s, %v", b, err)
+	}
+	for _, s := range [][]string{p.args, p.keys.args, p.env, {string(b)}} {
+		if strings.Contains(strings.Join(s, " "), "FAKE") {
+			t.Errorf("token in %q", s)
+		}
+	}
+	if p.class != proxy.ClassOf(tool.ToolCodex, true) {
+		t.Errorf("class %s", p.class)
 	}
 }
 

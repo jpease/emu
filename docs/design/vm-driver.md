@@ -261,8 +261,8 @@ binary):
 
 A golden image is the prepared macOS VM that every session clones. Images live under a host-specific directory; they
 can be regenerated and are not backed up (D-003). `emu` cannot hard-code that path, so the proposal is a global-only
-policy key, `vm_dir`. It must be on APFS, and the golden and its clones must share a volume so `clonefile` works.
-`doctor` refuses when `vm_dir` is unset, not APFS, or has no golden.
+policy key, `vm_dir`, with a default under the home directory (D-705). It must be on APFS, and the golden and its clones
+must share a volume so `clonefile` works. `doctor` refuses when `vm_dir` is not APFS or has no golden.
 
 Building a golden has these stages:
 
@@ -490,7 +490,8 @@ without running a session. With a VM per session there are three models, and the
   guest without a GUI login is untested.
 
 Under A, what `home.tar` carries is part of the decision. The proposal is the agent's home minus `~/Library`, which is
-outside the per-repo HOME. DerivedData and the SwiftPM caches under `~/Library` are rebuilt each session. The spike
+outside the per-repo HOME. Golden provisioning keeps DerivedData and SwiftPM's shared cache outside `~/Library`
+(D-691), so `home.tar` carries them. The spike
 measured a 17.5 s package resolve with the checkouts seeded.
 
 ### 4.5 Slots and the two-VM limit
@@ -564,6 +565,11 @@ This section covers what happens to a VM session that ends without a clean stop.
     before its workspace went in, prints nothing: the store has what it held.
 
   Nothing deletes it automatically.
+
+  While `vm_dir` is missing (an unmounted volume) or unset, the clone cannot be listed, but `meta.json` still names it
+  as started and not as exported. `Status` then reports the workspace as unexported with the missing `vm_dir` as the
+  reason, `Inventory` leaves it unsized, and `Export`, the outbox, `clean --home` and a session's start refuse. A
+  `Destroy` after `--force` drops the record too, so `emu reap` deletes the clone once `vm_dir` is back.
 - **`emu run` killed during the start** (#371), before the `started` record. The clone holds nothing the store lacks.
   The guest may have no repo yet, a half-extracted tree, or a host key that its identity check swapped and the host
   never pinned (no `known_hosts` in the bundle). Booting it to export would fail, or would export a truncated tree
@@ -583,7 +589,8 @@ This section covers what happens to a VM session that ends without a clean stop.
   settles `applied/`:
   - the export of the started clone is recorded: it is removed;
   - the started clone exists, or `vm_dir` is missing (an unmounted volume, the clone may come back): it is kept;
-  - otherwise it is queued again, and a newer entry of the same name in `pending/` wins.
+  - otherwise it is queued again, and a newer entry of the same name in `pending/` wins. The records of what the clone
+    held (`context.applied`, `home-seed.applied`) are dropped with it.
 
   A leftover of an emu without `applied/` has its whole `pending/` counted as applied. `emu run --fresh` and `emu rm`
   drop both directories.
@@ -804,7 +811,8 @@ first. emu limits what it takes in:
   is stopped and its step fails (#346).
 - Stdout and stderr that no caller routed reach the owner's terminal one line at a time through `sys.Sanitize`,
   each line after `guest: `. A line over 8 KiB is cut with `[cut by emu]`.
-- Only the tool's own ssh keeps the raw terminal.
+- Only the tool's own ssh gets a terminal: emu's relay between it and the owner's, whose filter leaves out what does
+  more than draw (DECISIONS D-700, D-701).
 
 All clones share the golden's host key. So the golden's pin identifies "a clone of this golden", not one session.
 emu ties a connection to one session in three layers.
@@ -892,8 +900,9 @@ sections 2 to 5.
    *As implemented*, the interface differs from 2.2:
    - `Inventory` also returns the backend's storage that belongs to no workspace (the container's stray volumes for
      `ls`).
-   - `Import` does not pick the backend through `Inventory`. It tries `Registry.ExportOrder` (the repo's backend,
-     then the container backend), and a backend's `Export` returns `driver.ErrNoClone` when it has no clone.
+   - `Import` and `Sync` do not pick the backend through `Inventory`. They run on each of `Registry.OwnFirst` (the
+     repo's backend, then the others), and a backend's `Export` or `Sync` returns `driver.ErrNoClone` when it has no
+     clone (D-680).
    - `workspace.Info` carries a `workspace.Kind`, and `Registry.Of(kind)` dispatches `rm`, `gc`, `clean` and the
      status probes.
    - `import` holds the per-repo lock, so a running container session refuses it with the `LiveError` text.
@@ -1058,9 +1067,10 @@ sections 2 to 5.
 
    *As implemented*, in `internal/driver/vm` (`golden*.go`) with guest scripts in `vm/host/guest/` (Bash 3.2), shipped
    in the assets with `vm/host`. Where it differs from 4.2, 4.8 and 5.8 or fills a gap:
-   - **`vm_dir`** is a global-only `policy.toml` key, an absolute path with no default; `emu policy show` prints it.
-     The commands and `doctor` refuse while it is unset, missing or not APFS. The VMs they boot take the global `mem`
-     and `cpus` (rounded up to whole GiB and CPUs), and refuse when those are unset. Each takes a slot (4.5,
+   - **`vm_dir`** is a global-only `policy.toml` key, an absolute path; `emu policy show` prints it. The golden
+     commands make its default (D-705), and refuse a directory that the policy names and that is missing. The commands
+     and `doctor` refuse one that is not APFS. The VMs they boot take the global `mem` and `cpus` (rounded up to whole
+     GiB and CPUs), and refuse when those are unset. Each takes a slot (4.5,
      `$EMU_HOST_STATE/vm/slots/{0,1}`), passed to `emu-vm run` as `--slot-fd`; a clone boots with its slot's MAC.
    - **Layout.** `emu vm golden create [IPSW]` installs into `vm_dir/base.partial.bundle` and renames it
      `base.bundle` once the owner's step is done, or sets up a clone, `setup-PID.bundle`, that becomes `base.bundle`; a
@@ -1101,9 +1111,10 @@ sections 2 to 5.
        `127.0.0.1:3128` to the dev profile's VM listener of a shell session and its `127.0.0.1:3131` to emu's
        registry proxy, as a dev session's tunnel does (#424). npm and pip reach npm and PyPI only through the
        registry proxy (D-117): `golden provision` starts it with the proxy, and `provision.sh tool-npm`, `tool-pip`
-       and `agent-clis` get a dev session's registry settings (`driver.RegistryEnv` at `127.0.0.1:3131`) as `--env`
+       and `agent-clis` get the package managers' settings (`driver.PackageEnv` at `127.0.0.1:3131`) as `--env`
        arguments. Those go into `_emu-build`'s environment for that command only; none of them is written into the
-       golden. The web proxy carries the rest (a git dependency, an allowed install script's download).
+       golden. The web proxy carries the rest (an allowed install script's download). GitHub is on neither
+       (D-711, D-713).
      - The tunnel is a step of its own, after the `guest-pf` step: the guest's filter keeps state only for a
        connection it saw open, so a tunnel opened earlier is dropped. `golden provision` (and `emu vm doctor`'s
        throwaway clone) loads the vm-pf anchor once emu-vm has started and vmnet's bridge is up, before the first
@@ -1139,6 +1150,9 @@ sections 2 to 5.
      into `/usr/local/emu-tools/bash-5.3.20`, behind a root-owned wrapper `/usr/local/bin/bash` like every tool.
      `/bin/bash` (3.2) is untouched. A `vm_tools` entry whose `bin` provides `bash` replaces the built-in one
      (DECISIONS D-074: the golden ships GNU bash 5.3).
+   - **Node (default, D-690).** Every golden carries Node 26.15.0, the version of the image's pinned Node: the
+     darwin-arm64 release from nodejs.org, pinned by sha256 and installed as an archive is (`goldenNode`). A
+     `vm_tools` archive whose `bin` provides `node`, `npm` or `npx` replaces it, and must provide `npm`.
    - **Agent CLIs.** The golden installs `claude`, `codex` and `gemini` from `image/clis/package.json` and
      `package-lock.json`, the lock the container image uses (`agentCLIs` in `golden_tools.go` names them;
      `TestAgentCLIPinsMatchTheImage` fails when they drift). `provision.sh agent-clis` gets both files on stdin and, as
@@ -1146,8 +1160,7 @@ sections 2 to 5.
      npm fetches the lock's `registry.npmjs.org` URLs from the registry proxy, `replace-registry-host`'s default)
      and then `npm rebuild @anthropic-ai/claude-code` alone, as the image does; root copies the tree into
      `/usr/local/emu-tools/npm/agent-clis-<lock sha256, 12 digits>`. Both files are inputs of the golden's digest.
-     It runs after `vm_tools` when the tool set provides `npm` (an archive whose `bin` includes it, normally Node).
-     Without `npm`, provisioning says so and the golden has no agent CLIs: its sessions run only the shell tool. A tool
+     It runs after `vm_tools`, with the tool set's `npm`. A tool
      that would claim one of their commands, or a `vm_tools` npm entry naming one of them, is refused.
    - **Manifest.** `/etc/emu/manifest` (root-owned, tab-separated) records the Xcode build, each runtime and each
      tool with its kind (`archive`, `npm`, `pip`, or `source` for the built-in bash), version, commands, check and
@@ -1211,7 +1224,9 @@ sections 2 to 5.
 
      Then `sudo shutdown -h now` and `emu-vm` exiting 0, the rename to the golden name, and deletion of older
      goldens whose lock is free. A failed run deletes its clone.
-   - **The guest firewall** (5.7, #349) is the step after `agent-login`. `provision.sh guest-pf` writes
+   - **Build caches (#465, D-691).** After `agent-login`, `provision.sh agent-caches` points Xcode's DerivedData at
+     `~/DerivedData` and links SwiftPM's shared cache to `~/.cache/swiftpm`, both outside `~/Library`.
+   - **The guest firewall** (5.7, #349) is the step after `agent-caches`. `provision.sh guest-pf` writes
      `/etc/emu/guest-pf.conf` and the LaunchDaemon `dev.emu.guest-pf`, which loads the rules into the guest's pf
      anchor `com.apple/100.EmuGuest` at every boot (`guest-pf-load`), and loads them once for the provisioning boot.
      They accept inbound IPv4 from `192.168.64.1` only (plus loopback) and drop the rest. `guest-pf-load` writes the
@@ -1333,8 +1348,9 @@ sections 2 to 5.
      emu-vm's own exit 4 during the tool is treated the same. A breach before the tool starts exits 1 with an error
      that names `--min-free`; nothing ran.
    - **Signals.** Until the tool's process exists, any signal abandons the start: no tool runs and the fresh clone is
-     deleted. While the tool runs, SIGTERM and SIGHUP end it and ^C is the tool's (raw terminal, or its own group).
-     During the export the first ^C only says that a second abandons it, keeping the clone.
+     deleted. While the tool runs, SIGTERM and SIGHUP end it. ^C is the tool's at a terminal, whose relay sends it on as a key; without one it ends the
+     tool too, and the export follows. During the export the first ^C only says that a second abandons it, keeping the
+     clone. emu's ssh and `vm-pf` children run in process groups of their own, so a terminal's ^C reaches emu alone.
    - **Sizes.** `Defaults` is empty and `--cpus` counts only from the flag or policy, so the container default of 3
      does not size a VM. Recovery boots by `emu import` take the policy's size.
    - **Code=6 with an emu slot held** is recognised in emu-vm's stderr and refused as a VM emu does not manage.
@@ -1347,15 +1363,16 @@ sections 2 to 5.
        carries its refspec as a second line of `<sync>.refspec` (`BASE_REFSPEC`);
      - `include` and `--include` are a pending tar; `context` is a pending `context.tar` plus the list
        `pending/context`, applied after the include by `wsscript.ContextScript` with the paths of the store's
-       `context.applied` record as the previous ones, and the record is rewritten once the guest has applied it. A
-       repo with no context and no record queues nothing;
+       `context.applied` record as the previous ones. A repo with no context and no record queues nothing. The new
+       record, like `home-seed.applied`, is written to `applied/` with the `started` record and moves into the store
+       when the clone's export is committed: a start that fails deletes its clone and leaves the records as they were;
      - export and the status probe leave out the policy's `build_output` and the context copies, as on containers
        (`driver.NotWork`), not only the built-in output patterns;
      - `shm` does not apply: macOS has no `/dev/shm` to size. A `--shm` flag prints a note; the policy key is
        ignored on this route.
    - The "unexported clone" status text of 4.7 is not implemented.
-   - The agent CLIs come from golden provisioning (step 5) when `vm_tools` provides Node; without them a
-     session runs the tool by name on `/usr/local/bin` first and ends with 127.
+   - The agent CLIs come from golden provisioning (step 5); a golden without them runs the tool by name on
+     `/usr/local/bin` first and ends with 127.
    - Not run against a VM: the unit tests, which use fakes for every effect. The `vm`-tagged tests in
      `vm_integration_test.go` cover the acceptance list and run only on the owner's host:
      `go test -tags vm -count=1 -timeout 90m -v ./internal/driver/vm/ -run '^TestVM'`, as the test instance `it`, not
@@ -1640,7 +1657,7 @@ changes:
 | identity | `emu-id` share read by root (#187) | `guest.sh session-id` on the admin's stdin (D-393) |
 | guest filter wait | the LaunchDaemon's record | `emu-guest-filter.service` active |
 | layout | `/Users/agent`, root installs in `/private/var`, bsdtar | `/home/agent`, root installs in `/var/lib`, GNU tar |
-| size | policy only, at least 4 GiB (D-043) | container defaults (6 GiB, 3 CPUs), at least 1 GiB |
+| size | policy only, at least 4 GiB (D-043) | container defaults (6 GiB, 3 CPUs), less memory under a small `vm_mem` (D-706), at least 1 GiB |
 
 Everything else is shared: the session's order (section 6 step 6), the store and recovery (4.4, 4.7), the tunnel and
 the key forwarder and MCP gateway on the host, the egress and floor watches, verify (a Linux run's

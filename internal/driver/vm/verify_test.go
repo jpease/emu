@@ -296,3 +296,23 @@ func TestVerifyRefusesAnUnsetUpRoute(t *testing.T) {
 		t.Errorf("events %q; want nothing booted", got)
 	}
 }
+
+// A verify run keeps the repo's min_free, as its sessions do: it is not started below it, and emu-vm stops the VM
+// there (#483).
+func TestVerifyKeepsTheReposMinFree(t *testing.T) {
+	r := newRig(t)
+	job := r.verifyJob()
+	job.MinFree = 20 * sys.GiB
+	r.vmFree = 15 * sys.GiB
+	if v := r.d.Verify(context.Background(), job); v.Ran || !strings.Contains(v.Reason, "20g") || len(r.log()) != 0 {
+		t.Errorf("result %+v, events %q; want not run below min_free, nothing booted", v, r.log())
+	}
+	r.vmFree = 25 * sys.GiB
+	if v := r.d.Verify(context.Background(), job); !v.Ran {
+		t.Fatalf("result %+v", v)
+	}
+	args := r.starts[0].args
+	if i := slices.Index(args, "--min-free"); i < 0 || args[i+1] != strconv.FormatInt(int64(20*sys.GiB), 10) {
+		t.Errorf("emu-vm run %q: want --min-free of 20 GiB", args)
+	}
+}

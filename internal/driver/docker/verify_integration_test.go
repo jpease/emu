@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/importer"
+	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/testinstance"
 )
 
@@ -56,7 +58,8 @@ func verifyNetworks() (string, error) {
 
 // The policy's verify command runs against the imported branch's checkout in a container whose only network reaches
 // emu's registry proxy (D-181): the proxy answers, with the registry settings a dev session gets plus Hex's and
-// rustup's mirrors, while a direct connection, the egress proxy, GitHub and a DNS lookup of an outside name all fail.
+// rustup's mirrors, while a direct connection, the egress proxy, GitHub, the proxy's GitHub route and a DNS lookup of an
+// outside name all fail.
 // Its non-zero exit flags the branch in the import summary and in emu review (text and --json), the import still
 // writes the ref, and the run's network is gone afterwards.
 func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
@@ -74,6 +77,7 @@ func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
 		`if curl -sS -m 5 -o /dev/null https://1.1.1.1 2>/dev/null; then echo net=open; else echo net=none; fi; ` +
 		`if curl -sS -m 5 -o /dev/null http://emu-proxy:3129 2>/dev/null; then echo squid=open; else echo squid=none; fi; ` +
 		`if curl -sS -m 5 -o /dev/null https://github.com 2>/dev/null; then echo github=open; else echo github=none; fi; ` +
+		`echo "route=$(curl -sS -m 10 -o /dev/null -w "%{http_code}" "${GOPROXY%,direct}/github/octocat/Hello-World/raw/master/README" 2>/dev/null)"; ` +
 		`if getent hosts example.com >/dev/null 2>&1; then echo dns=open; else echo dns=none; fi; exit 3`
 	cfg := t.TempDir()
 	policy := fmt.Sprintf("[repo.%q]\nverify = '%s'\n", repo, check)
@@ -93,7 +97,7 @@ func TestContainerVerifyReachesOnlyTheRegistryProxy(t *testing.T) {
 	sha := gitIn(t, repo, "rev-parse", "refs/agent/"+slug+"/main")
 	for _, want := range []string{"VERIFY FAILED", "exit 3", "| tree=ok", "| branch=main uid=1000",
 		"| mirrors=http://emu-goproxy:3150/hex http://emu-goproxy:3150/rustup", "| registry=200",
-		"| net=none", "| squid=none", "| github=none", "| dns=none"} {
+		"| net=none", "| squid=none", "| github=none", "| route=403", "| dns=none"} {
 		if !strings.Contains(imp.out, want) {
 			t.Errorf("import summary lacks %q\n%s", want, imp.out)
 		}
@@ -239,5 +243,32 @@ func TestContainerVerifyReachesItsAllowedHosts(t *testing.T) {
 	js := run(t, repo, "review", "--json")
 	if !strings.Contains(js.out, `"hosts"`) || !strings.Contains(js.out, "example.com") {
 		t.Errorf("review --json does not name the run's hosts\n%s", js.out)
+	}
+}
+
+// A verify run that takes Docker's disk below the repo's min_free is killed and reported as not run (#483). The floor
+// is 1 GiB under the free space, and the command writes 8 GiB into /work in steps a second apart (see checkDiskFloor).
+func TestContainerVerifyStopsAtTheDiskFloor(t *testing.T) {
+	needContainerRoute(t)
+	repo := newRepo(t, "go.mod")
+	testinstance.QuietDisk(t)
+	free, err := dockerDisk(config.EnvOr("EMU_IMAGE", "emu:latest")).Free()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if free < 16*sys.GiB {
+		t.Fatalf("only %s free on Docker's disk; the test may write 8 GiB and needs 16 GiB free", free)
+	}
+	// No single quote: the command goes into a TOML literal string.
+	check := `for i in $(seq 32); do dd if=/dev/zero of=/work/fill bs=1048576 count=256 oflag=append conv=notrunc 2>/dev/null; sleep 1; done`
+	cfg := t.TempDir()
+	policy := fmt.Sprintf("[repo.%q]\nmin_free = %q\nverify = '%s'\n", repo, (free - sys.GiB).String(), check)
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMU_CONFIG", cfg)
+
+	if r := run(t, repo, "verify", "--json"); !strings.Contains(r.out, "below the min_free floor") {
+		t.Errorf("the run was not reported as stopped at the floor (%d)\n%s", r.rc, r.out)
 	}
 }

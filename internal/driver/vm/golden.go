@@ -408,37 +408,65 @@ type fsInfo struct {
 	ignoresOwnership bool
 }
 
-// vmDirProblems checks vm_dir as the images need it: set, a directory, owned by the caller with nothing granted to
+// makeVMDir is vmDirProblems of p's vm_dir as a refusal, for the commands that put images there. It makes the default
+// directory first (D-705). A directory the policy names is never made: it may lie on a volume that is not mounted.
+func makeVMDir(p *policy.Policy, statfs func(string) (fsInfo, error)) error {
+	if p.VMDirSetting().Source == policy.FromDefault {
+		if err := os.MkdirAll(p.VMDir, 0o700); err != nil {
+			return sys.Errorf("cannot make vm_dir: %v\n  %s", err, setVMDirFix)
+		}
+	}
+	if problems := vmDirProblems(p.VMDir, statfs); len(problems) > 0 {
+		return sys.Errorf("%s", strings.Join(problems, "\n  "))
+	}
+	return nil
+}
+
+// setVMDirFix is the fix of a vm_dir that cannot serve where it is.
+const setVMDirFix = "fix: set vm_dir in policy.toml to a directory of yours on an APFS volume"
+
+// isDefaultVMDir reports whether dir is vm_dir's default, which the first golden command makes.
+func isDefaultVMDir(dir string) bool {
+	def, err := policy.DefaultVMDir()
+	return err == nil && dir == def
+}
+
+// vmDirProblems checks vm_dir as the images need it: a directory, owned by the caller with nothing granted to
 // group or other, on a volume that honours ownership, and on APFS, where the clones are clonefile copies that cost
 // nothing until written. The golden holds the guest's host key, the agent's login password and the admin's password
 // hash, so anyone who can read or replace it owns every session cloned from it. statfs reports the volume.
 func vmDirProblems(dir string, statfs func(string) (fsInfo, error)) []string {
-	if dir == "" {
-		return []string{"vm_dir is not set in policy.toml (the macOS VM images' directory, on an APFS volume)"}
-	}
 	st, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if isDefaultVMDir(dir) {
+			return []string{fmt.Sprintf("no VM image yet: vm_dir %s does not exist\n%s", dir, sys.TryLine("emu vm golden linux"))}
+		}
+		return []string{fmt.Sprintf("vm_dir %s does not exist\n  if its volume is not mounted, mount it; otherwise make the directory\n%s",
+			dir, sys.TryLine("mkdir -p -m 700 "+sys.ShellQuote(dir)))}
+	}
 	if err != nil {
 		return []string{fmt.Sprintf("vm_dir: %v", err)}
 	}
 	if !st.IsDir() {
-		return []string{fmt.Sprintf("vm_dir %s is not a directory", dir)}
+		return []string{fmt.Sprintf("vm_dir %s is not a directory\n  %s", dir, setVMDirFix)}
 	}
 	var problems []string
 	if own, ok := st.Sys().(*syscall.Stat_t); ok && int(own.Uid) != os.Getuid() {
-		problems = append(problems, fmt.Sprintf("vm_dir %s is owned by uid %d, not you; use a directory you own", dir, own.Uid))
+		problems = append(problems, fmt.Sprintf("vm_dir %s is owned by uid %d, not you\n  %s", dir, own.Uid, setVMDirFix))
 	}
 	if st.Mode().Perm()&0o077 != 0 {
-		problems = append(problems, fmt.Sprintf("vm_dir %s is %04o: other accounts could read or replace the golden image\n%s", dir, st.Mode().Perm(), sys.TryLine("chmod 700 "+dir)))
+		problems = append(problems, fmt.Sprintf("vm_dir %s is %04o: other accounts could read or replace the VM images\n%s",
+			dir, st.Mode().Perm(), sys.TryLine("chmod 700 "+sys.ShellQuote(dir))))
 	}
 	fi, err := statfs(dir)
 	if err != nil {
 		return append(problems, fmt.Sprintf("vm_dir: statfs %s: %v", dir, err))
 	}
 	if fi.ignoresOwnership {
-		problems = append(problems, fmt.Sprintf("vm_dir %s is on a volume that ignores ownership\n  turn off Ignore ownership on this volume (Get Info), or use another", dir))
+		problems = append(problems, fmt.Sprintf("vm_dir %s is on a volume that ignores ownership\n  turn off Ignore ownership on this volume (Get Info), or use another volume\n  %s", dir, setVMDirFix))
 	}
 	if fi.typ != "apfs" {
-		problems = append(problems, fmt.Sprintf("vm_dir %s is on %s, not APFS: clones would be full copies", dir, fi.typ))
+		problems = append(problems, fmt.Sprintf("vm_dir %s is on %s, not APFS: clones would be full copies\n  %s", dir, fi.typ, setVMDirFix))
 	}
 	return problems
 }

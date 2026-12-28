@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -126,6 +127,10 @@ func siblingArgsFor(c *config.Config, slug repo.Slug, rels []string) ([]string, 
 // verifyNamePrefix starts the name of every verify container, and so of its sibling stage under siblings/.
 const verifyNamePrefix = "emu-verify-"
 
+// verifyStage is the whole shape of a verify container's name, emu-verify-<slug>-<pid>-<commit>. A session stage is
+// named for its slug, which ends in 6 hex digits and so never matches, whatever the repo's directory is called.
+var verifyStage = regexp.MustCompile(`^` + verifyNamePrefix + `.+-[0-9]+-[0-9a-f]{12}$`)
+
 // verifyStageGrace is how long a verify stage is left alone whatever the daemon lists: the run stages its siblings
 // before its container exists, so a fresh stage with no container is a run in progress.
 const verifyStageGrace = 10 * time.Minute
@@ -141,7 +146,7 @@ func verifyContainerNames() ([]string, error) {
 
 // reapVerifyStages removes each verify sibling stage under stateDir/siblings whose container is not in the list
 // names returns, and that is older than verifyStageGrace at now: a killed verify leaves its stage behind. The
-// per-repo session stages (not named for a verify container) are never touched. If the list cannot be had, nothing
+// per-repo session stages (not named as verifyStage) are never touched. If the list cannot be had, nothing
 // is removed. Removal never follows a symlink: a stage that is one is unlinked, not emptied. It returns how many
 // verify stages it found, removed or not.
 func reapVerifyStages(stateDir string, names func() ([]string, error), now time.Time) (int, []error) {
@@ -156,7 +161,7 @@ func reapVerifyStages(stateDir string, names func() ([]string, error), now time.
 	var stale []string
 	staged := 0
 	for _, e := range ents {
-		if !strings.HasPrefix(e.Name(), verifyNamePrefix) {
+		if !verifyStage.MatchString(e.Name()) {
 			continue
 		}
 		staged++

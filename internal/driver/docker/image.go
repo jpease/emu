@@ -59,12 +59,12 @@ var GatewayImage = &HelperImage{
 }
 
 // GoProxyImage is the Go module proxy's image (cmd/emu-goproxy), which the proxy's compose project runs as the shared
-// emu-goproxy container.
+// emu-goproxy container. It also compiles the key forwarder's git fetch code.
 var GoProxyImage = &HelperImage{
 	what:       "Go module proxy",
 	repo:       "emu-goproxy",
 	dockerfile: "image/goproxy/Dockerfile",
-	inputs:     []string{"image/goproxy", "cmd/emu-goproxy", "internal/goproxy"},
+	inputs:     []string{"image/goproxy", "cmd/emu-goproxy", "internal/goproxy", "internal/keyproxy"},
 }
 
 // HelperImages are the images emu build and emu up build beside the base image.

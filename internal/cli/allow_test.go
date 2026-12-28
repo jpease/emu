@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -24,7 +27,7 @@ func allowConfig(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"allow-llm-claude.txt": "api.anthropic.com\nclaude.example\n",
-		"allow-llm-codex.txt": "api.openai.com\n", "allow-llm-gemini.txt": "gemini.example\n", "allow-dev.txt": "dev.example\n"} {
+		"allow-llm-codex.txt": "api.openai.com\nauth.openai.com\n", "allow-llm-gemini.txt": "gemini.example\n", "allow-dev.txt": "dev.example\n"} {
 		if err := os.WriteFile(filepath.Join(root, "proxy", name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -49,21 +52,25 @@ func TestPolicyCheck(t *testing.T) {
 		want []string
 	}{
 		{[]string{"policy", "check", "claude.example"}, []string{
-			"llm  claude allowed  proxy/allow-llm-claude.txt: claude.example",
+			"llm  claude allowed  proxy/allow-llm-claude.txt: claude.example; denied with a held key",
 			"llm  codex  denied   no entry in the llm allowlists of codex sessions",
-			"llm  gemini denied", "llm  omp    allowed  proxy/allow-llm-claude.txt: claude.example", "llm  shell  denied",
+			"llm  gemini denied", "llm  omp    denied", "llm  shell  denied",
 			"dev  claude allowed  proxy/allow-llm-claude.txt: claude.example",
-			"dev  codex  denied", "dev  gemini denied", "dev  omp    allowed", "dev  shell  denied",
+			"dev  codex  denied", "dev  gemini denied", "dev  omp    denied", "dev  shell  denied",
 			"mcp  -      denied   no [mcp_server] url names it"}},
 		{[]string{"policy", "check", "api.anthropic.com", "--net", "llm", "--tool", "claude"}, []string{
 			"llm  claude allowed  proxy/allow-llm-claude.txt: api.anthropic.com; with a held key only through the key forwarder"}},
 		{[]string{"policy", "check", "api.anthropic.com", "--net", "llm", "--tool", "omp"}, []string{
 			"llm  omp    allowed  only through the key forwarder"}},
 		{[]string{"policy", "check", "api.openai.com", "--net", "llm", "--tool", "omp"}, []string{
-			"llm  omp    allowed  proxy/allow-llm-codex.txt: api.openai.com"}},
+			"llm  omp    denied   no entry in the llm allowlists of omp sessions"}},
+		{[]string{"policy", "check", "auth.openai.com", "--net", "llm", "--tool", "codex"}, []string{
+			"llm  codex  allowed  proxy/allow-llm-codex.txt: auth.openai.com; denied with a held key"}},
 		{[]string{"policy", "check", "mine.example", "--tool", "shell"}, []string{"llm  shell  denied",
 			"dev  shell  allowed  " + conf + " allow_dev: mine.example"}},
 		{[]string{"policy", "check", "Nope.example", "--net", "dev", "--tool", "codex"}, []string{"dev  codex  denied   no entry in the dev allowlists of codex sessions"}},
+		{[]string{"policy", "check", "github.com", "--tool", "shell"}, []string{"llm  shell  denied   no entry in the llm allowlists of shell sessions",
+			"dev  shell  denied   no entry in the dev allowlists of shell sessions; dev reads GitHub through emu's registry proxy, which forwards no push"}},
 	} {
 		cmd, err := ParseCommand(tt.args)
 		if err != nil {
@@ -233,6 +240,41 @@ func TestDeniedAllowRepo(t *testing.T) {
 	}
 }
 
+// In a linked worktree with no table of its own the host goes to the main checkout's table, so the worktree keeps
+// reaching the main checkout's tasks (D-240); the question names that repo.
+func TestDeniedAllowInAWorktreeWritesTheMainTable(t *testing.T) {
+	base := resolvedTempDir(t)
+	main, wt := filepath.Join(base, "app"), filepath.Join(base, "app-feat")
+	for _, args := range [][]string{{"-C", base, "init", "-q", "-b", "main", main}, {"-C", main, "commit", "-q", "--allow-empty", "-m", "init"},
+		{"-C", main, "worktree", "add", "-q", "-b", "feat", wt}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	c := allowConfig(t)
+	var out bytes.Buffer
+	cmd := deniedAllowCommand{host: "cdn.example", net: proxy.NetDev, root: wt}
+	if err := cmd.run(c, testConsole(strings.NewReader("y\n"), true, &out), &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "of the [repo] table of " + main + " in "; !strings.Contains(out.String(), want) {
+		t.Errorf("the question lacks %q: %q", want, out.String())
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if table, ok := p.RepoTable(wt); !ok || table != main {
+		t.Errorf("the worktree's table is %q, %v, want %q", table, ok, main)
+	}
+	if _, dev := p.RepoAllow(wt); len(dev) != 1 || dev[0] != "cdn.example" {
+		t.Errorf("the worktree's allow_dev is %v", dev)
+	}
+	if got := p.TaskRepo(context.Background(), repo.Path{Root: wt}); got.Root != main {
+		t.Errorf("TaskRepo of the worktree = %q, want %q", got.Root, main)
+	}
+}
+
 func TestPolicyCheckRejectsBadHost(t *testing.T) {
 	cmd, err := ParseCommand([]string{"policy", "check", "*.example.com"})
 	if err != nil {
@@ -393,5 +435,39 @@ func TestDeniedAllowNoInputRefuses(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(c.ConfigDir, policy.PolicyFile)); string(b) != commentedPolicy {
 		t.Error("a refused add must not change policy.toml")
+	}
+}
+
+// Adding GitHub to a list says what it opens: the proxy sees the host of a tunnel, so a push passes too.
+func TestAllowWordingNamesThePush(t *testing.T) {
+	for _, table := range []string{"", "/r/app"} {
+		for host, want := range map[proxy.Host]bool{"github.com": true, "cdn.example": false} {
+			q, _, _ := deniedAllowCommand{host: host, net: proxy.NetDev}.wording("allow_dev", "policy.toml", table)
+			if strings.Contains(q, "push there") != want {
+				t.Errorf("%s in table %q: %q", host, table, q)
+			}
+		}
+	}
+}
+
+// The shipped lists give no session of either profile a GitHub host.
+func TestNoShippedListHoldsGitHub(t *testing.T) {
+	c := allowConfig(t)
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Root = root
+	p := &policy.Policy{}
+	for _, host := range []string{"github.com", "codeload.github.com", "raw.githubusercontent.com"} {
+		_, rows, err := policyCheckCommand{host: host}.rows(c, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if r.Allowed {
+				t.Errorf("%s: %s %s sessions reach it: %s", host, r.Profile, r.Tool, r.Detail)
+			}
+		}
 	}
 }

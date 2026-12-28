@@ -1,15 +1,33 @@
 package importer
 
-import "github.com/jpease/emu/internal/sys"
+import (
+	"slices"
+
+	"github.com/jpease/emu/internal/sys"
+)
 
 // ImportDoc is `emu import --json`: the branches the import assessed, as `emu review --json` prints them. Imported
 // is false for an import that blocked (a branch changes hooks or agent config, or carries a secret, and --accept-risky
 // was not given or not allowed): nothing was written, each branch's Blocking and Secrets say why, State is unimported
 // and Verify not_run, and emu import exits 1 with the refusal on stderr. Branches are the session's: the document
-// follows the rules of ReviewDoc.
+// follows the rules of ReviewDoc. An import from several routes prints one document (MergeImportDocs).
 type ImportDoc struct {
 	Imported bool `json:"imported"`
 	ReviewDoc
+}
+
+// MergeImportDocs is the document of the imports of one repo's workspaces, at least one of them: the branches of all.
+// Imported is whether each of docs was; a branch's State says which were written.
+func MergeImportDocs(docs []ImportDoc) ImportDoc {
+	out := docs[0]
+	for _, d := range docs[1:] {
+		out.Imported = out.Imported && d.Imported
+		out.Branches = append(out.Branches, d.Branches...)
+		if len(out.AllowedActions) == 0 {
+			out.AllowedActions = d.AllowedActions
+		}
+	}
+	return out
 }
 
 // blockedImportDoc is the document of an import that wrote nothing, from the branch reports it printed.
@@ -26,21 +44,21 @@ func blockedImportDoc(repo string, reports []branchReport) ImportDoc {
 	return d
 }
 
-// writeBlockedDoc writes the document of a blocked import to a.Doc, if set.
-func (a Acceptance) writeBlockedDoc(repo string, reports []branchReport) error {
-	if a.Doc == nil {
-		return nil
+// blockedDoc gives a.Doc, if set, the document of a blocked import.
+func (a Acceptance) blockedDoc(repo string, reports []branchReport) {
+	if a.Doc != nil {
+		a.Doc(blockedImportDoc(repo, reports))
 	}
-	return sys.WriteJSON(a.Doc, blockedImportDoc(repo, reports))
 }
 
-// importedDoc is the document of an import that wrote its refs under ns: every branch there, with the verify results
-// the import stored, as `emu review --json` shows them straight after.
+// importedDoc is the document of an import that wrote its refs under ns: every branch of a.Source there, with the
+// verify results the import stored, as `emu review --json` shows them straight after.
 func importedDoc(repo, ns string, a Acceptance, v Verification) (ImportDoc, error) {
 	heads, err := importedHeads(repo, ns)
 	if err != nil {
 		return ImportDoc{}, err
 	}
+	heads = slices.DeleteFunc(heads, func(h head) bool { return !a.Source.holds(h.branch) })
 	heads = withVerify(heads, v)
 	rec := loadReviewed(v.Reviewed)
 	sc := scope{commands: true, task: v.Task}

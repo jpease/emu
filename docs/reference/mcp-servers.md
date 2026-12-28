@@ -9,7 +9,7 @@ MCP (Model Context Protocol) servers give an agent extra tools. Two kinds reach 
 
 The tool inside the session reads `.mcp.json`, so its servers run in the session. One works only when:
 
-- its program is in the session: the base image (Node with `npx`, Python 3 with `pip`, `uv`), the repo's image extension (`image`, `emu build NAME`) or, on the macOS VM route, the golden's `vm_tools`;
+- its program is in the session: the base image (Node with `npx`, Python 3 with `pip`, `uv`), the repo's image extension (`image`, `emu build NAME`) or, on the macOS VM route, the golden's Node and `vm_tools`;
 - it needs no credential: no API key, OAuth login or token reaches a session except the tool's own provider keys;
 - every host it contacts is on the allowlist of the session's `--net` profile. `npx -y` and `uvx` reach registries through emu's registry proxy on `dev` and reach none on `llm`.
 

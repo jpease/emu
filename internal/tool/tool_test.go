@@ -1,7 +1,9 @@
 package tool
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -184,6 +186,39 @@ func TestCodexForwarding(t *testing.T) {
 	}
 }
 
+// The shared codex login is held as a key: codex reaches the forwarder's ChatGPT route through the config key it has for
+// a key, and its auth.json holds the placeholder in place of the token.
+func TestCodexLoginForwarding(t *testing.T) {
+	const token = "eyJ.FAKECHATGPT.sig"
+	k, ok := LoginKey(ToolCodex, token)
+	if !ok || k.Provider != keyproxy.ChatGPT || k.Value != token {
+		t.Fatalf("held %v, provider %q", ok, k.Provider)
+	}
+	if got := k.SessionEnv("http://s-keys:8080"); len(got) != 0 {
+		t.Errorf("SessionEnv = %q, want none", got)
+	}
+	if got, want := k.SessionArgs("http://s-keys:8080"), []string{"-c", `openai_base_url="http://s-keys:8080/backend-api/codex"`, "-c", `web_search="disabled"`}; !slices.Equal(got, want) {
+		t.Errorf("SessionArgs = %q, want %q", got, want)
+	}
+	files := k.SessionFiles("http://s-keys:8080")
+	if len(files) != 1 || files[0].Home != ".codex/auth.json" {
+		t.Fatalf("session files %+v", files)
+	}
+	var a map[string]string
+	if err := json.Unmarshal(files[0].Data, &a); err != nil || !maps.Equal(a, map[string]string{"auth_mode": "apikey", "OPENAI_API_KEY": PlaceholderKey}) {
+		t.Errorf("auth.json %s, %v", files[0].Data, err)
+	}
+}
+
+// codex has one base URL, so its env-file key and its login exclude each other. omp's two are for two providers.
+func TestKeyDisplacesLogin(t *testing.T) {
+	for tl, want := range map[Tool]bool{ToolCodex: true, ToolOmp: false, ToolClaude: false} {
+		if got := KeyDisplacesLogin(tl); got != want {
+			t.Errorf("KeyDisplacesLogin(%s) = %v, want %v", tl, got, want)
+		}
+	}
+}
+
 // Folder trust is off for Gemini only; the variable does not depend on a held key.
 func TestSandboxEnv(t *testing.T) {
 	if got, want := ToolGemini.SandboxEnv(), []string{"GEMINI_CLI_TRUST_WORKSPACE=true"}; !slices.Equal(got, want) {
@@ -224,6 +259,15 @@ func TestBuffersOutput(t *testing.T) {
 	} {
 		if got := BuffersOutput(tc.t, tc.args); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestHomeLogin(t *testing.T) {
+	for tl, want := range map[Tool]string{ToolClaude: ".claude/.credentials.json", ToolCodex: ".codex/auth.json",
+		ToolGemini: ".gemini/oauth_creds.json", ToolOmp: "", ToolShell: ""} {
+		if got := HomeLogin(tl); got != want {
+			t.Errorf("HomeLogin(%s) = %q, want %q", tl, got, want)
 		}
 	}
 }

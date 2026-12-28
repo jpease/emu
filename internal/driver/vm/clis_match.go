@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -70,9 +71,9 @@ func (ib *imageBuilds) matchLock(ctx context.Context, t tool.Tool, v string) (cl
 
 // stageBase builds the base from pending in the build VM (the job a refresh would run, built with pending's
 // image/clis), checks each overridden CLI's --version in the built image there and tags it c.Image in the host's
-// cache; ext, when not "", is the run's image extension, then rebuilt on it. It writes no override: matchLinux does,
-// once the Linux golden holds the image.
-func (ib *imageBuilds) stageBase(ctx context.Context, pending clipin.Active, ext imageext.Name) error {
+// cache; then exts (rebuildExtensions) on it. It writes no override: matchLinux does, once the Linux golden holds the
+// images.
+func (ib *imageBuilds) stageBase(ctx context.Context, pending clipin.Active, exts []imageext.Name) error {
 	assets, err := dockerdriver.ActiveImageAssets(pending)
 	if err != nil {
 		return err
@@ -89,14 +90,59 @@ func (ib *imageBuilds) stageBase(ctx context.Context, pending clipin.Active, ext
 	if err := ib.run(ctx, j); err != nil {
 		return err
 	}
-	if ext == "" {
-		return nil
+	for _, n := range exts {
+		ib.planExtension(n)
 	}
-	ib.planExtension(ext)
-	if err := ib.plans[ext]; err != nil {
-		return err
+	return ib.rebuildExtensions(ctx, exts)
+}
+
+// rebuildExtensions runs the planned builds of exts in turn, naming the one that fails.
+func (ib *imageBuilds) rebuildExtensions(ctx context.Context, exts []imageext.Name) error {
+	for _, n := range exts {
+		err := ib.plans[n]
+		if err == nil {
+			err = ib.run(ctx, ib.exts[n])
+		}
+		if err != nil {
+			return fmt.Errorf("image extension %s could not be rebuilt, so the Linux golden is kept: %w", n, err)
+		}
 	}
-	return ib.run(ctx, ib.exts[ext])
+	return nil
+}
+
+// linuxExtensions are the image extensions a Linux golden made after a new base must be rebuilt with (#515): ext, the
+// run's own ("" for none), then each one the newest Linux golden holds that is still defined on this host.
+func linuxExtensions(c *config.Config, ext imageext.Name) ([]imageext.Name, error) {
+	var out []imageext.Name
+	if ext != "" {
+		out = append(out, ext)
+	}
+	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
+	if err != nil || p.VMDir == "" {
+		return out, err
+	}
+	m := images{dir: p.VMDir}
+	g, err := newestLinuxGolden(m)
+	if err != nil || g == "" {
+		return out, err
+	}
+	gi, err := readGoldenImages(m.golden(g))
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	defined, err := imageext.Defined(c.ConfigDir)
+	if err != nil {
+		return out, err
+	}
+	for _, im := range gi.Extensions {
+		if n := imageext.Name(im.Ext); n != ext && slices.Contains(defined, im.Ext) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
 }
 
 // checkCLIs runs each CLI of want (by tool, the version it must print) with --version in image in the build VM,
@@ -123,7 +169,7 @@ func (ib *imageBuilds) checkCLIs(ctx context.Context, image registry.Tagged, wan
 // or vm_dir cannot be read, reports true: the session's own checks name what is missing.
 func LinuxGoldenCurrent(c *config.Config) bool {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
-	if err != nil || p.VMDir == "" {
+	if err != nil {
 		return true
 	}
 	m := images{dir: p.VMDir}
@@ -138,7 +184,7 @@ func LinuxGoldenCurrent(c *config.Config) bool {
 // MacGoldenCLIs is GoldenCLIs of the newest macOS golden in the policy's vm_dir (or the trial golden trial).
 func MacGoldenCLIs(c *config.Config, trial string) (map[tool.Tool]string, bool) {
 	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
-	if err != nil || p.VMDir == "" {
+	if err != nil {
 		return nil, false
 	}
 	return GoldenCLIs(p.VMDir, trial)
@@ -154,8 +200,8 @@ func lockMatch(c *config.Config) (func(), error) {
 }
 
 // MatchLinuxVM matches the Linux VM route's CLI t to version v (D-556) on a macOS host: the lock is generated in a
-// build VM, the base built and checked there with it and the override written (commitBase), the run's image
-// extension ext rebuilt, then the Linux golden remade with them (emu vm golden linux). A refusal is a
+// build VM, the base built and checked there with it, the run's image extension ext and the golden's others rebuilt,
+// then the Linux golden remade with them (emu vm golden linux) and the override written. A refusal is a
 // clipin.MatchError, and nothing is written.
 func MatchLinuxVM(ctx context.Context, c *config.Config, t tool.Tool, v string, ext imageext.Name) error {
 	release, err := lockMatch(c)
@@ -183,33 +229,42 @@ func (ib *imageBuilds) remember(tag string) (restore func()) {
 	}
 }
 
-// matchLinux is MatchLinuxVM's work: the lock, the base and extension (stageBase), the build VM stopped, the Linux
-// golden made with them, and only then, under the store's lock, the override written. A failure at any step writes
-// nothing and puts c.Image back in the host's cache as it was; the Linux golden is replaced only when made, so the
-// one sessions use stays until then, and a failure before that puts the extension's tag back too, on the image that
-// golden holds. An extension rebuilt for a golden whose override could not then be written reads as on an earlier
+// matchLinux is MatchLinuxVM's work: the lock, the base and the extensions (stageBase), the build VM stopped, the
+// Linux golden made with them, and only then, under the store's lock, the override written. A failure at any step
+// writes nothing and puts c.Image back in the host's cache as it was; the Linux golden is replaced only when made, so
+// the one sessions use stays until then, and a failure before that puts the extensions' tags back too, on the images
+// that golden holds. An extension rebuilt for a golden whose override could not then be written reads as on an earlier
 // base until emu build refresh. When the write is refused after the golden was made (another match or a reset landed
 // meanwhile), the golden holds the matched image and the next emu run offers to rebuild it.
 func (ib *imageBuilds) matchLinux(ctx context.Context, t tool.Tool, v string, ext imageext.Name) error {
 	c := ib.c
+	exts, err := linuxExtensions(c, ext)
+	if err != nil {
+		return err
+	}
 	pending, err := ib.matchLock(ctx, t, v)
 	if err != nil {
 		return err
 	}
-	restore, restoreExt := ib.remember(c.Image), func() {}
-	if ext != "" {
-		restoreExt = ib.remember(ext.Tag())
+	restore := ib.remember(c.Image)
+	restoreExts := make([]func(), len(exts))
+	for i, n := range exts {
+		restoreExts[i] = ib.remember(n.Tag())
 	}
-	if err := ib.stageBase(ctx, pending, ext); err != nil {
+	restoreAll := func() {
 		restore()
-		restoreExt()
+		for _, r := range restoreExts {
+			r()
+		}
+	}
+	if err := ib.stageBase(ctx, pending, exts); err != nil {
+		restoreAll()
 		return err
 	}
 	ib.close()
 	ib.vm, ib.online = nil, false
 	if err := ib.golden(ctx, &pending); err != nil {
-		restore()
-		restoreExt()
+		restoreAll()
 		return fmt.Errorf("making the Linux golden with the matched CLIs: %w", err)
 	}
 	store := clipin.Open(c.HostStateDir)
@@ -227,27 +282,32 @@ func (ib *imageBuilds) matchLinux(ctx context.Context, t tool.Tool, v string, ex
 }
 
 // RebuildLinuxVM is the Linux VM route's own rebuild when its golden is behind the active pins (D-556, after a match
-// on another route or emu pins reset): emu build base, the run's image extension ext, then emu vm golden linux.
+// on another route or emu pins reset): emu build base, the run's image extension ext and the golden's others, then
+// emu vm golden linux.
 func RebuildLinuxVM(ctx context.Context, c *config.Config, ext imageext.Name) error {
-	err := BuildImages(ctx, c, ImageBuild{Base: true, Refresh: true,
-		Extensions: func(imageext.Images, bool) ([]string, error) {
-			if ext == "" {
-				return nil, nil
-			}
-			return []string{string(ext)}, nil
-		},
-		Each: func(names []string, build func(imageext.Name) error) error {
-			for _, n := range names {
-				if err := build(imageext.Name(n)); err != nil {
-					return err
-				}
-			}
-			return nil
-		}})
+	return newImageBuilds(c).rebuildLinux(ctx, ext)
+}
+
+// rebuildLinux is RebuildLinuxVM's work. An extension that cannot be rebuilt leaves the golden as it is.
+func (ib *imageBuilds) rebuildLinux(ctx context.Context, ext imageext.Name) error {
+	exts, err := linuxExtensions(ib.c, ext)
 	if err != nil {
 		return err
 	}
-	return GoldenLinuxCommand{}.Exec(c)
+	err = ib.build(ctx, ImageBuild{Base: true, Refresh: true,
+		Extensions: func(imageext.Images, bool) ([]string, error) {
+			names := make([]string, len(exts))
+			for i, n := range exts {
+				names[i] = string(n)
+			}
+			return names, nil
+		},
+		// build has planned them; rebuildExtensions builds them all and stops at the first failure.
+		Each: func([]string, func(imageext.Name) error) error { return ib.rebuildExtensions(ctx, exts) }})
+	if err != nil {
+		return err
+	}
+	return ib.golden(ctx, nil)
 }
 
 // MatchMacOS matches the macOS VM route's CLI t to version v (D-556): the lock is generated in a build VM, then the

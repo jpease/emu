@@ -256,7 +256,7 @@ type headState struct {
 func parseHeadState(heads []head) headState {
 	s := headState{kind: onBranch}
 	for _, h := range heads {
-		switch h.branch {
+		switch _, name := SplitRoute(h.branch); name {
 		case rebasingBranch:
 			return headState{rebasing, h.sha}
 		case DetachedBranch:
@@ -486,7 +486,7 @@ func importedText(repo, ns, refs string, sc scope, s headState, heads []head, no
 	b.WriteString("Imported branches (nothing checked out or merged):\n")
 	b.WriteString(sys.Sanitize(refs))
 	b.WriteString(notes)
-	if msg := s.notice(ns); msg != "" {
+	if msg := s.notice(routeNS(ns, heads)); msg != "" {
 		b.WriteString(msg + "\n")
 	}
 	b.WriteString("\nEvery imported commit is untrusted code.\n")

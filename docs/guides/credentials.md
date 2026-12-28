@@ -16,4 +16,6 @@ To encrypt the file, run `emu secrets encrypt` once (needs `dotenvx`). Then add 
 `pbpaste | emu secrets set ANTHROPIC_API_KEY`, which refuses a plaintext file.
 
 `emu doctor` reports a missing env file without failing. `emu run` prints a `note:` when the tool has no key in the file
-and no shared login (`emu login add`). A login inside a repo's own HOME doesn't count.
+and no shared login (`emu login add`). A login inside a repo's own HOME doesn't count,
+and `emu run` warns about it: the repo's sessions can read it
+([Logins in HOME](../reference/logging-in.md#logins-in-home)).

@@ -19,13 +19,13 @@ import (
 
 // The narrowest profile sticks once seen; GitHub text and --yolo, once used, stay recorded.
 func TestHomeUseWith(t *testing.T) {
-	var u HomeUse
+	var u Use
 	u = u.With(proxy.NetDev, false, false)
-	if u != (HomeUse{Narrowest: proxy.NetDev}) {
+	if u != (Use{Narrowest: proxy.NetDev}) {
 		t.Errorf("first dev session: %+v", u)
 	}
 	u = u.With(proxy.NetLLM, true, false).With(proxy.NetDev, false, true)
-	if u != (HomeUse{Narrowest: proxy.NetLLM, GitHub: true, Yolo: true}) {
+	if u != (Use{Narrowest: proxy.NetLLM, GitHub: true, Yolo: true}) {
 		t.Errorf("after llm with GitHub text, then dev --yolo: %+v", u)
 	}
 }
@@ -33,15 +33,15 @@ func TestHomeUseWith(t *testing.T) {
 // Opening with dev warns after an llm session or staged GitHub text; llm never warns; a dev-only HOME never does.
 func TestHomeUseWarnsFor(t *testing.T) {
 	for _, tc := range []struct {
-		use  HomeUse
+		use  Use
 		net  proxy.NetProfile
 		want bool
 	}{
-		{HomeUse{}, proxy.NetDev, false},
-		{HomeUse{Narrowest: proxy.NetDev, Yolo: true}, proxy.NetDev, false},
-		{HomeUse{Narrowest: proxy.NetLLM}, proxy.NetDev, true},
-		{HomeUse{Narrowest: proxy.NetDev, GitHub: true}, proxy.NetDev, true},
-		{HomeUse{Narrowest: proxy.NetLLM, GitHub: true}, proxy.NetLLM, false},
+		{Use{}, proxy.NetDev, false},
+		{Use{Narrowest: proxy.NetDev, Yolo: true}, proxy.NetDev, false},
+		{Use{Narrowest: proxy.NetLLM}, proxy.NetDev, true},
+		{Use{Narrowest: proxy.NetDev, GitHub: true}, proxy.NetDev, true},
+		{Use{Narrowest: proxy.NetLLM, GitHub: true}, proxy.NetLLM, false},
 	} {
 		if got := tc.use.WarnsFor(tc.net); got != tc.want {
 			t.Errorf("%+v opened with %s: warns %v, want %v", tc.use, tc.net, got, tc.want)
@@ -56,7 +56,7 @@ func TestHomeUseRecordAndReset(t *testing.T) {
 	dir := t.TempDir() + "/app"
 	a := initRepo(t, dir, "repo A")
 	slug := repo.SlugFor(dir)
-	if prev, err := NoteHomeUse(c, slug, proxy.NetLLM, false, false); err != nil || prev != (HomeUse{}) {
+	if prev, err := NoteHomeUse(c, slug, proxy.NetLLM, false, false); err != nil || prev != (Use{}) {
 		t.Fatalf("no record: %+v, %v", prev, err)
 	}
 	if _, have := LoadRecords(c)[slug]; have {
@@ -72,7 +72,7 @@ func TestHomeUseRecordAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	prev, err := NoteHomeUse(c, slug, proxy.NetDev, false, false)
-	if err != nil || prev != (HomeUse{Narrowest: proxy.NetLLM, GitHub: true}) || !prev.WarnsFor(proxy.NetDev) {
+	if err != nil || prev != (Use{Narrowest: proxy.NetLLM, GitHub: true}) || !prev.WarnsFor(proxy.NetDev) {
 		t.Fatalf("second session sees %+v, %v", prev, err)
 	}
 	for _, p := range []string{OutboxRecordPath(c, slug), HomeManifestPath(c, slug)} {
@@ -87,12 +87,58 @@ func TestHomeUseRecordAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := LoadRecords(c)[slug]
-	if r.Home != (HomeUse{}) || r.Roots == "" || r.LastUsed.Before(time.Now().Add(-time.Hour)) {
+	if r.Home != (Use{}) || r.Roots == "" || r.LastUsed.Before(time.Now().Add(-time.Hour)) {
 		t.Errorf("after reset: %+v", r)
 	}
 	for _, p := range []string{OutboxRecordPath(c, slug), HomeManifestPath(c, slug)} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Errorf("%s survived the reset: %v", p, err)
+		}
+	}
+}
+
+// A clone's use is recorded per route beside the HOME's. A new clone starts over; emu clean --home leaves the clones'
+// record, and a workspace made for another repository drops it.
+func TestCloneUseRecord(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	dir := t.TempDir() + "/app"
+	a := initRepo(t, dir, "repo A")
+	slug := repo.SlugFor(dir)
+	if err := Admit(context.Background(), c, slug, a, false, true); err != nil {
+		t.Fatal(err)
+	}
+	note := func(k Kind, made bool, net proxy.NetProfile, github bool, want Use) {
+		t.Helper()
+		if prev, err := NoteCloneUse(c, slug, k, made, net, github, false); err != nil || prev != want {
+			t.Errorf("%s clone (made %v): used %+v before, %v; want %+v", k, made, prev, err, want)
+		}
+	}
+	tainted := Use{Narrowest: proxy.NetLLM, GitHub: true}
+	note(KindContainer, true, proxy.NetLLM, true, Use{})
+	note(KindMacOS, true, proxy.NetDev, false, Use{})
+	if err := ResetHome(c, slug); err != nil {
+		t.Fatal(err)
+	}
+	note(KindContainer, false, proxy.NetDev, false, tainted)
+	note(KindMacOS, false, proxy.NetDev, false, Use{Narrowest: proxy.NetDev})
+	if r := LoadRecords(c)[slug]; r.Home != (Use{}) {
+		t.Errorf("a clone's use reached the HOME's: %+v", r.Home)
+	}
+	note(KindContainer, true, proxy.NetDev, false, Use{})
+	note(KindContainer, false, proxy.NetDev, false, Use{Narrowest: proxy.NetDev})
+	if err := Replace(c, slug, a); err != nil {
+		t.Fatal(err)
+	}
+	note(KindMacOS, false, proxy.NetDev, false, Use{})
+}
+
+// The warning names the command for each part that was used, and no other.
+func TestTaintWarning(t *testing.T) {
+	for _, tc := range []struct{ home, clone bool }{{}, {home: true}, {clone: true}, {true, true}} {
+		w := TaintWarning(tc.home, tc.clone)
+		if strings.Contains(w, "try: emu clean --home") != tc.home || strings.Contains(w, "try: emu run --fresh") != tc.clone ||
+			(w == "") != (!tc.home && !tc.clone) {
+			t.Errorf("%+v: %q", tc, w)
 		}
 	}
 }
@@ -268,7 +314,7 @@ func TestRecordWritesKeepEachOther(t *testing.T) {
 			}
 		})
 		wg.Go(func() {
-			if err := SetHostHead(c, slug, "abc"); err != nil {
+			if err := SetHostHead(c, slug, KindMacOS, "abc"); err != nil {
 				t.Error(err)
 			}
 		})
@@ -279,7 +325,7 @@ func TestRecordWritesKeepEachOther(t *testing.T) {
 		})
 		wg.Wait()
 		r := LoadRecords(c)[slug]
-		if r.Quarantine == nil || r.HostHead != "abc" || r.Home != (HomeUse{Narrowest: proxy.NetLLM, GitHub: true, Yolo: true}) {
+		if r.Quarantine == nil || r.HostHeads[KindMacOS] != "abc" || r.Home != (Use{Narrowest: proxy.NetLLM, GitHub: true, Yolo: true}) {
 			t.Fatalf("round %d lost a write: %+v", round, r)
 		}
 	}

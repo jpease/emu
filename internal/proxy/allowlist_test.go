@@ -124,7 +124,7 @@ func TestMatchHost(t *testing.T) {
 		{NetLLM, shell, "api.openai.com", false, "", "", false},
 		{NetLLM, held, "api.anthropic.com", false, "", "", true}, // in its vendor list and in allow_llm, still refused
 		{NetDev, held, "api.anthropic.com", false, "", "", true},
-		{NetLLM, held, "claude.example", true, "proxy/allow-llm-claude.txt", "claude.example", false},
+		{NetLLM, held, "claude.example", true, "allow_llm", "claude.example", false}, // a held class has no vendor list
 		{NetLLM, shell, "mine.llm.example", true, "allow_llm", "mine.llm.example", false},
 		{NetLLM, shell, "crates.example", false, "", "", false},
 		{NetDev, shell, "crates.example", true, "proxy/allow-dev.txt", "crates.example", false},

@@ -443,7 +443,7 @@ func TestRemoveArchiveRemovesNothingWhenAnExportFails(t *testing.T) {
 	if len(ctr.destroyed)+len(vm.destroyed) != 0 {
 		t.Errorf("destroyed %v and %v after a failed archive", ctr.destroyed, vm.destroyed)
 	}
-	if _, have := workspace.HostHead(c, slug); !have {
+	if _, have := workspace.LoadRecords(c)[slug]; !have {
 		t.Error("the workspace's record was dropped after a failed archive")
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
@@ -466,7 +466,7 @@ func TestRemoveArchiveExitsIncompleteForABundleThatNeedsCommits(t *testing.T) {
 	if len(ctr.destroyed) != 1 || len(vm.destroyed) != 1 {
 		t.Errorf("destroyed %v and %v; want both workspaces", ctr.destroyed, vm.destroyed)
 	}
-	if _, have := workspace.HostHead(c, slug); have {
+	if _, have := workspace.LoadRecords(c)[slug]; have {
 		t.Error("the workspace's record outlived the removal")
 	}
 	entries, _ := os.ReadDir(dir)

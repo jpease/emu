@@ -108,7 +108,7 @@ Unimported work is what `emu import` has not brought back to the host repo:
 
 - commits that no ref of the host repo reaches, on the workspace's branches, the tags the agent made or moved, stash entries, HEAD and linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`.
 - a seeded commit the host has since dropped from every ref.
-- uncommitted changes, in the clone or a linked worktree.
+- uncommitted changes, in the clone or a linked worktree. A file of an ignored name counts once the session stages it (`git add -f`).
 - git repositories nested in the clone or a linked worktree (a test fixture made with `git init`, a scaffolder's output, a cloned dependency).
 
 `emu import` does not bring a nested repository back. The export leaves it out and names it. A gitlink the session committed stays in the branch, without the repository's files. While a workspace holds one, `emu rm`, `emu gc --delete` and `emu run --fresh` delete it only with `--force`, also after an import. A repository in an ignored directory does not count, nor does a submodule directory without a `.git`.
@@ -208,7 +208,7 @@ A different repository (a new clone where the old one was deleted, or a slug col
 
 `emu rm <slug>` and `--fresh` (which clones again) still work. `emu task start` is refused too, with its own message: the old record blocks every task of the repo until `emu rm <slug>`, which also removes the repo's tasks. `emu import` cannot bring back the old workspace's or its tasks' commits, so the refusals name `emu rm --archive DIR <slug>` (or the repo's path) to save them as bundles first ([Archiving before removal](#archiving-before-removal---archive)).
 
-When the host record names another repository than the one at the path, `--fresh` also discards that workspace's HOME (logins, tool settings, caches), as `emu clean --home` does, and its question says so. Only once the deletion is done does the record take the new identity and forget the HOME's recorded use, the outbox's filed record and the tool-config manifest. A declined or failed `--fresh` changes nothing.
+When the host record names another repository than the one at the path, `--fresh` also discards that workspace's HOME (logins, tool settings, caches), as `emu clean --home` does, and its question says so. It does this for the repo's workspace on every [route](running.md#routes), and refuses when one of them cannot be read. Only once the deletion is done does the record take the new identity and forget the HOME's recorded use, the outbox's filed record and the tool-config manifest. A declined or failed `--fresh` changes nothing.
 
 Only the host's record is compared, so a workspace whose record was lost keeps its HOME under `--fresh`.
 
@@ -223,5 +223,6 @@ A shallow clone has no identity to record: git reports its cut commits as roots,
 A moved repo gets a new slug, so a new workspace. The old one shows as `unknown (repo moved or deleted)`. To keep its work, move the repo back, run `emu import`, then `emu rm`, or save bundles with `emu rm --archive DIR <slug>`.
 
 A workspace whose session left its clone unexported shows as `unknown (a session left its clone unexported; emu import recovers it)`.
+While `vm_dir` is missing, for example on an unmounted volume, it shows as `unknown (a session left its clone <clone> unexported, and vm_dir is missing: <path>)`. `emu import`, `emu outbox` and `emu clean --home` refuse it until `vm_dir` is back. `emu rm` needs `--force`, which gives up the clone's work.
 
 `ls` lists volumes not named `emu-ws-<slug>` or `emu-home-<slug>` separately. Remove them with `docker volume rm`. On the macOS VM route these entries are paths: stray session clones, scratch bundles from a provision, doctor or verify run, and other files in `vm_dir` or the workspace store. `emu reap` deletes a scratch bundle once its process is gone. No emu command removes the others, so delete the directory once no emu VM is running. `emu ls --json` lists both kinds in `other_volumes`.

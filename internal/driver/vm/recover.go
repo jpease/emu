@@ -71,6 +71,9 @@ type slugClones struct {
 	exported []string // stopped, their export recorded; emu reap deletes them
 	leftover []string // stopped after their workspace went in, without an export: they hold the session's work
 	discard  []string // stopped before their workspace was in (#371): they hold nothing the store lacks
+	// away says why the started, never exported clone cannot be looked at: vm_dir is missing. "" when it is listed
+	// above, was exported, is gone or never was.
+	away string
 }
 
 func (d *Driver) clonesFor(slug repo.Slug) (slugClones, error) {
@@ -87,11 +90,11 @@ func (d *Driver) clonesFor(slug repo.Slug) (slugClones, error) {
 
 func (d *Driver) slugClones(slug repo.Slug, bundles []string) (slugClones, error) {
 	var sc slugClones
-	if len(bundles) == 0 {
-		return sc, nil
-	}
 	m, err := d.ws(slug).readMeta()
 	if err != nil {
+		return sc, err
+	}
+	if sc.away, err = d.awayClone(m); err != nil {
 		return sc, err
 	}
 	for _, b := range bundles {
@@ -110,6 +113,56 @@ func (d *Driver) slugClones(slug repo.Slug, bundles []string) (slugClones, error
 		}
 	}
 	return sc, nil
+}
+
+// awayClone is slugClones.away for the workspace whose record is m.
+func (d *Driver) awayClone(m meta) (string, error) {
+	if m.Started == "" || m.Started == m.Exported {
+		return "", nil
+	}
+	_, there, err := d.startedThere(m)
+	if err != nil || there {
+		return "", err
+	}
+	vmDir, err := d.vmDir()
+	if err != nil {
+		return "", err
+	}
+	return "a session left its clone " + m.Started + " unexported, and " + missingVMDir(vmDir), nil
+}
+
+// missingVMDir says that vmDir, the policy's vm_dir, is not there.
+func missingVMDir(vmDir string) string { return "vm_dir is missing: " + vmDir }
+
+// refuseAway refuses what needs the clone sc.away is about; nil when there is none.
+func (sc slugClones) refuseAway(slug repo.Slug) error {
+	if sc.away == "" {
+		return nil
+	}
+	return sys.RefuseNoTry(slug.String() + ": " + sc.away + "\n  fix: mount the volume of vm_dir, or set vm_dir in policy.toml to where the clone is")
+}
+
+// unexported reports whether a session's clone holds work the store lacks, listed or not.
+func (sc slugClones) unexported() bool { return len(sc.leftover) > 0 || sc.away != "" }
+
+// refuseHome refuses the deletion of the stored HOME while an unexported clone holds a newer one, and unimported work:
+// the next import or run recovers both into the store.
+func (sc slugClones) refuseHome(slug repo.Slug) error {
+	if len(sc.leftover) > 0 {
+		return sys.Refuse(slug.String()+" has a stopped clone not yet recovered into the store ("+strings.Join(sc.leftover, ", ")+")", "emu import")
+	}
+	return sc.refuseAway(slug)
+}
+
+// noteDiscarded names the unexported clones a Destroy gave up. Only a started, never exported clone held work the store
+// lacks; its name, which carries the pid of the session that made it, is all the record keeps of that session.
+func (sc slugClones) noteDiscarded(slug repo.Slug) {
+	for _, c := range sc.leftover {
+		sys.Info("discarded %s: a clone never exported; its work is gone", c)
+	}
+	if sc.away != "" {
+		sys.Info("discarded the workspace of %s: %s\n  emu reap deletes the clone once vm_dir is back", slug, sc.away)
+	}
 }
 
 // recoveryPlan is the boot emu import makes of a leftover clone: no tool and the VM sized by policy. It has no timeout,
@@ -221,6 +274,9 @@ func leftoverFailure(clone, what string, err error, note, try string) error {
 func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 	sc, err := d.clonesFor(p.slug)
 	if err != nil {
+		return err
+	}
+	if err := sc.refuseAway(p.slug); err != nil {
 		return err
 	}
 	if err := d.removeUnstarted(sc.discard); err != nil {

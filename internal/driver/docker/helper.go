@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -22,21 +24,22 @@ var helperTimeout = 10 * time.Minute
 // helperGrace is how long past helperTimeout the helper's reap label lets the host stop it first.
 const helperGrace = time.Minute
 
-// helperCPUs and helperPids bound a helper as a session is bounded; its memory is the session default.
+// helperCPUs and helperPids bound a helper as a session is bounded; its memory is the session default. An engine with
+// fewer CPUs lowers helperCPUs (fitHelperCPUs).
 const (
-	helperCPUs = "2"
+	helperCPUs = 2
 	helperPids = "512"
 )
 
-// Stdout limits per helper. The size and the HOME manifest are small by construction; the probe's report is a few lines
-// per workspace. All are proposals, not measured.
+// Stdout limits per helper. The size and the manifests of HOME and the clone are small by construction; the probe's
+// report is a few lines per workspace. All are proposals, not measured.
 const (
-	buildSizeLimit    = 64
-	homeSeedLimit     = sys.MiB
-	homeManifestLimit = 4 * sys.MiB
-	probeOutputLimit  = 32 * sys.MiB
-	outboxLimit       = 2 * ghctx.MaxDrafts * ghctx.MaxDraftBytes
-	handoffLimit      = ghctx.MaxHandoffBytes + 1
+	buildSizeLimit   = 64
+	homeSeedLimit    = sys.MiB
+	manifestLimit    = 4 * sys.MiB
+	probeOutputLimit = 32 * sys.MiB
+	outboxLimit      = 2 * ghctx.MaxDrafts * ghctx.MaxDraftBytes
+	handoffLimit     = ghctx.MaxHandoffBytes + 1
 )
 
 var helperSeq atomic.Uint64
@@ -50,9 +53,19 @@ func helperName() string {
 // emu import reads that label as "a session runs on this workspace" (idle.go).
 func helperLimitArgs(name string, now time.Time) []string {
 	mem := containerMem.Docker()
-	a := []string{"--name", name, "--init", "--memory", mem, "--memory-swap", mem, "--cpus", helperCPUs, "--pids-limit", helperPids,
+	a := []string{"--name", name, "--init", "--memory", mem, "--memory-swap", mem, "--cpus", strconv.Itoa(helperCPUs), "--pids-limit", helperPids,
 		"--label", "emu=1", "--label", deadlineLabel + "=" + deadlineAfter(now, sys.Timeout(helperTimeout+helperGrace)).String()}
 	return append(a, instanceLabelArgs()...)
+}
+
+// fitHelperCPUs lowers the --cpus of a helper's args to the engine's CPU count, above which Docker refuses to run it.
+// A count that cannot be read leaves args alone, and docker run reports its own error. ctx is the trace parent of the
+// docker info.
+func fitHelperCPUs(ctx context.Context, args []string) {
+	cores, err := dockercli.EngineCPUs(ctx)
+	if i := slices.Index(args, "--cpus"); err == nil && i >= 0 && cores < helperCPUs {
+		args[i+1] = strconv.Itoa(cores)
+	}
 }
 
 // helperNameOf returns the --name of args built by helperArgs.
@@ -76,9 +89,10 @@ type helper struct {
 	errw     *sys.LineSanitizer
 }
 
-// newHelper prepares the docker client for args (from helperArgs), with stderr on the owner's terminal through
+// newHelper prepares the docker client for args (from helperArgs, fitted to the engine's CPUs), with stderr on the owner's terminal through
 // sys.Sanitize, and, once started, stops the container when helperTimeout passes. A helper whose emu is gone is stopped by emu reap through the deadline label.
 func newHelper(ctx context.Context, args []string) *helper {
+	fitHelperCPUs(ctx, args)
 	h := &helper{Cmd: reapable(dockercli.DockerContext(ctx, args...)), ctx: ctx, name: helperNameOf(args), done: make(chan struct{}),
 		errw: &sys.LineSanitizer{W: os.Stderr}}
 	h.Cmd.Stderr = h.errw

@@ -35,9 +35,9 @@ func accessToken(tag string, exp time.Time) string {
 }
 
 // stored is a store's credential for account, its access token expiring at exp.
-func stored(account, refresh string, exp time.Time) []byte {
+func stored(account string, exp time.Time) []byte {
 	b, _ := json.Marshal(codexAuth{AuthMode: "chatgpt", Tokens: codexTokens{IDToken: idToken(account),
-		AccessToken: accessToken("old", exp), RefreshToken: refresh, AccountID: account}, LastRefresh: t0.Add(-time.Hour)})
+		AccessToken: accessToken("old", exp), RefreshToken: "rt-1", AccountID: account}, LastRefresh: t0.Add(-time.Hour)})
 	return b
 }
 
@@ -103,31 +103,15 @@ func readCred(t *testing.T, s Store) []byte {
 	return b
 }
 
-// The session's auth.json carries the access token and the account only: auth_mode chatgptAuthTokens, an empty
-// refresh token, and neither the stored refresh token nor the real id_token anywhere in it.
-func TestSessionFileHasNoRefreshToken(t *testing.T) {
-	cred := stored("acct-1", "rt-SECRET", t0.Add(24*time.Hour))
-	files, err := newCodex().Session(cred, t0)
-	if err != nil {
-		t.Fatal(err)
+// A codex session's auth.json holds the placeholder as an API key and nothing of the login.
+func TestCodexAuth(t *testing.T) {
+	f := CodexAuth()
+	if f.Link != newCodex().Links()[0] || f.Home != ".codex/auth.json" {
+		t.Errorf("link %+v", f.Link)
 	}
-	if len(files) != 1 || files[0].Name != "codex-auth.json" || files[0].Home != ".codex/auth.json" {
-		t.Fatalf("files %+v", files)
-	}
-	out := string(files[0].Data)
-	if strings.Contains(out, "rt-SECRET") || strings.Contains(out, idToken("acct-1")) {
-		t.Errorf("session file holds the refresh token or the real id_token:\n%s", out)
-	}
-	var a codexAuth
-	if err := json.Unmarshal(files[0].Data, &a); err != nil {
-		t.Fatal(err)
-	}
-	if a.AuthMode != "chatgptAuthTokens" || a.Tokens.RefreshToken != "" || a.Tokens.AccountID != "acct-1" ||
-		a.Tokens.AccessToken != accessToken("old", t0.Add(24*time.Hour)) || a.Tokens.IDToken != a.Tokens.AccessToken {
-		t.Errorf("session auth %+v", a)
-	}
-	if !strings.Contains(out, `"OPENAI_API_KEY": null`) {
-		t.Errorf("OPENAI_API_KEY not null:\n%s", out)
+	var a map[string]string
+	if err := json.Unmarshal(f.Data, &a); err != nil || len(a) != 2 || a["auth_mode"] != "apikey" || a["OPENAI_API_KEY"] != "emu-proxy-held" {
+		t.Errorf("auth.json %s, %v", f.Data, err)
 	}
 }
 
@@ -152,7 +136,7 @@ func TestStage(t *testing.T) {
 // A token that outlives the deadline plus Margin is used as it is: no request.
 func TestPrepareNoRefreshNeeded(t *testing.T) {
 	srv, p := newAuthServer(t, func(w http.ResponseWriter, _ string, _ int) { answer(w, 500, nil) })
-	s := newStore(t, stored("acct-1", "rt-1", t0.Add(10*time.Hour)), "acct-1")
+	s := newStore(t, stored("acct-1", t0.Add(10*time.Hour)), "acct-1")
 	prep, ok, err := Prepare(context.Background(), s, p, srv.Client(), t0, t0.Add(8*time.Hour))
 	if err != nil || !ok || len(srv.paths) != 0 || len(prep.Notes) != 0 {
 		t.Fatalf("ok %v err %v requests %q notes %q", ok, err, srv.paths, prep.Notes)
@@ -160,13 +144,13 @@ func TestPrepareNoRefreshNeeded(t *testing.T) {
 }
 
 // A token expiring before the deadline plus Margin is refreshed with codex's request, the new tokens are written back
-// (a rotated refresh token included), and the session gets the new access token.
+// (a rotated refresh token included), and the forwarder gets the new access token alone.
 func TestPrepareRefreshes(t *testing.T) {
 	newAccess := accessToken("new", t0.Add(20*time.Hour))
 	srv, p := newAuthServer(t, func(w http.ResponseWriter, path string, _ int) {
 		answer(w, 200, map[string]string{"access_token": newAccess, "refresh_token": "rt-2", "id_token": idToken("acct-1")})
 	})
-	s := newStore(t, stored("acct-1", "rt-1", t0.Add(time.Hour)), "acct-1")
+	s := newStore(t, stored("acct-1", t0.Add(time.Hour)), "acct-1")
 	prep, ok, err := Prepare(context.Background(), s, p, srv.Client(), t0, t0.Add(8*time.Hour))
 	if err != nil || !ok {
 		t.Fatalf("ok %v err %v", ok, err)
@@ -182,8 +166,8 @@ func TestPrepareRefreshes(t *testing.T) {
 	if a.Tokens.AccessToken != newAccess || a.Tokens.RefreshToken != "rt-2" || !a.LastRefresh.Equal(t0) {
 		t.Errorf("stored after refresh %+v", a)
 	}
-	if !strings.Contains(string(prep.Files[0].Data), newAccess) || strings.Contains(string(prep.Files[0].Data), "rt-2") {
-		t.Errorf("session file %s", prep.Files[0].Data)
+	if prep.Token != newAccess {
+		t.Errorf("token %q, want the refreshed one", prep.Token)
 	}
 	if !prep.Cred.Expires.Equal(t0.Add(20 * time.Hour)) {
 		t.Errorf("expires %v", prep.Cred.Expires)
@@ -196,7 +180,7 @@ func TestPrepareFailedRefresh(t *testing.T) {
 	srv, p := newAuthServer(t, func(w http.ResponseWriter, _ string, _ int) {
 		answer(w, 401, map[string]any{"error": map[string]string{"code": "refresh_token_expired"}})
 	})
-	old := stored("acct-1", "rt-1", t0.Add(2*time.Hour))
+	old := stored("acct-1", t0.Add(2*time.Hour))
 	s := newStore(t, old, "acct-1")
 	prep, ok, err := Prepare(context.Background(), s, p, srv.Client(), t0, t0.Add(8*time.Hour))
 	if err != nil || !ok {
@@ -210,7 +194,7 @@ func TestPrepareFailedRefresh(t *testing.T) {
 		t.Error("a failed refresh changed the store")
 	}
 
-	expired := stored("acct-1", "rt-1", t0.Add(-time.Minute))
+	expired := stored("acct-1", t0.Add(-time.Minute))
 	s = newStore(t, expired, "acct-1")
 	if _, _, err := Prepare(context.Background(), s, p, srv.Client(), t0, t0.Add(8*time.Hour)); err == nil ||
 		!strings.Contains(err.Error(), "has expired") || !strings.Contains(err.Error(), "emu login add codex") {
@@ -227,7 +211,7 @@ func TestPreparePinMismatch(t *testing.T) {
 	srv, p := newAuthServer(t, func(w http.ResponseWriter, _ string, _ int) {
 		answer(w, 200, map[string]string{"access_token": accessToken("evil", t0.Add(20*time.Hour)), "id_token": idToken("acct-2")})
 	})
-	expired := stored("acct-1", "rt-1", t0.Add(-time.Minute))
+	expired := stored("acct-1", t0.Add(-time.Minute))
 	s := newStore(t, expired, "acct-1")
 	if _, _, err := Prepare(context.Background(), s, p, srv.Client(), t0, t0.Add(8*time.Hour)); err == nil || !strings.Contains(err.Error(), "account") {
 		t.Errorf("refresh for another account: %v", err)
@@ -236,20 +220,20 @@ func TestPreparePinMismatch(t *testing.T) {
 		t.Error("a refresh for another account was written")
 	}
 
-	s = newStore(t, stored("acct-2", "rt-1", t0.Add(20*time.Hour)), "acct-1")
+	s = newStore(t, stored("acct-2", t0.Add(20*time.Hour)), "acct-1")
 	if _, _, err := Prepare(context.Background(), s, p, srv.Client(), t0, t0.Add(8*time.Hour)); err == nil || !strings.Contains(err.Error(), "another account") {
 		t.Errorf("store for another account than its pin: %v", err)
 	}
 }
 
-// A failed write-back leaves the old credential in place, removes its temp file, and still gives the session the
+// A failed write-back leaves the old credential in place, removes its temp file, and still hands over the
 // new token with a note that the stored refresh token may be spent.
 func TestWriteBackAtomic(t *testing.T) {
 	newAccess := accessToken("new", t0.Add(20*time.Hour))
 	srv, p := newAuthServer(t, func(w http.ResponseWriter, _ string, _ int) {
 		answer(w, 200, map[string]string{"access_token": newAccess, "refresh_token": "rt-2"})
 	})
-	old := stored("acct-1", "rt-1", t0.Add(time.Hour))
+	old := stored("acct-1", t0.Add(time.Hour))
 	s := newStore(t, old, "acct-1")
 	rename = func(string, string) error { return errors.New("disk full") }
 	t.Cleanup(func() { rename = os.Rename })
@@ -260,8 +244,8 @@ func TestWriteBackAtomic(t *testing.T) {
 	if !bytes.Equal(readCred(t, s), old) {
 		t.Error("a failed write changed the stored credential")
 	}
-	if len(prep.Notes) == 0 || !strings.Contains(prep.Notes[0], "could not save") || !strings.Contains(string(prep.Files[0].Data), newAccess) {
-		t.Errorf("notes %q, file %s", prep.Notes, prep.Files[0].Data)
+	if len(prep.Notes) == 0 || !strings.Contains(prep.Notes[0], "could not save") || prep.Token != newAccess {
+		t.Errorf("notes %q, token %q", prep.Notes, prep.Token)
 	}
 	ents, _ := os.ReadDir(s.Dir())
 	for _, e := range ents {
@@ -274,7 +258,7 @@ func TestWriteBackAtomic(t *testing.T) {
 // Symlinks are refused everywhere in the store: the credential, the pin, the lock, the store directory and its
 // parent. Nothing is read or written through them, and a link's target is left as it was.
 func TestStoreRefusesSymlinks(t *testing.T) {
-	cred := stored("acct-1", "rt-1", t0.Add(20*time.Hour))
+	cred := stored("acct-1", t0.Add(20*time.Hour))
 	for _, name := range []string{credFile, pinFile, lockFile} {
 		t.Run(name, func(t *testing.T) {
 			s := newStore(t, cred, "acct-1")
@@ -322,7 +306,7 @@ func TestStoreRefusesSymlinks(t *testing.T) {
 
 // A hard-linked credential, one open to other users, or a store directory open to them is refused.
 func TestStoreRefusesLinksAndModes(t *testing.T) {
-	cred := stored("acct-1", "rt-1", t0.Add(20*time.Hour))
+	cred := stored("acct-1", t0.Add(20*time.Hour))
 	s := newStore(t, cred, "acct-1")
 	if err := os.Link(filepath.Join(s.Dir(), credFile), filepath.Join(t.TempDir(), "hard")); err != nil {
 		t.Fatal(err)
@@ -415,7 +399,7 @@ func TestAddDeviceLoginDisabled(t *testing.T) {
 // Remove revokes the refresh token and deletes the store; a failed revocation still deletes it.
 func TestRemove(t *testing.T) {
 	srv, p := newAuthServer(t, func(w http.ResponseWriter, _ string, _ int) { answer(w, 500, nil) })
-	s := newStore(t, stored("acct-1", "rt-1", t0.Add(time.Hour)), "acct-1")
+	s := newStore(t, stored("acct-1", t0.Add(time.Hour)), "acct-1")
 	revokeErr, err := Remove(context.Background(), s, p, srv.Client())
 	if err != nil || revokeErr == nil {
 		t.Errorf("revoke %v, err %v", revokeErr, err)

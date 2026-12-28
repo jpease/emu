@@ -219,6 +219,107 @@ func TestReset(t *testing.T) {
 	}
 }
 
+// The suspension note names what suspended the override: a reset of another tool's, or a change of emu's pins, which
+// still reads so once Prune has removed the stale overlay.
+func TestSuspendedNoteNamesItsCause(t *testing.T) {
+	pin := embeddedClaude(t)
+	emb := files(t, pin)
+	m, err := ParseManifest(emb.Package)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded := emb
+	upgraded.Lock = append([]byte(" "), emb.Lock...)
+	note := func(t *testing.T, s Store, emb Files) string {
+		t.Helper()
+		st, err := s.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, notes := Resolve(st, emb)
+		return strings.Join(notes, "\n")
+	}
+	two := stateWith(t, emb, "2.1.999", pin)
+	omp := m.Version(tool.ToolOmp)
+	two.Overrides[tool.ToolOmp] = Override{Version: omp, Pin: omp}
+
+	s := Open(t.TempDir())
+	if err := s.Update(func(st *State) error { *st = two; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Reset([]tool.Tool{tool.ToolClaude}); err != nil {
+		t.Fatal(err)
+	}
+	if got := note(t, s, emb); !strings.Contains(got, "suspended: emu pins reset") || strings.Contains(got, "pins changed") {
+		t.Errorf("after a reset: %q", got)
+	}
+
+	s = Open(t.TempDir())
+	if err := s.Update(func(st *State) error { *st = stateWith(t, emb, "2.1.999", pin); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prune(upgraded); err != nil {
+		t.Fatal(err)
+	}
+	if got := note(t, s, upgraded); !strings.Contains(got, "pins changed") {
+		t.Errorf("after a pin change: %q", got)
+	}
+}
+
+// A version manager's shim is a symlink to one program that answers by the name it was run as, so the probe runs the
+// name on PATH.
+func TestProberRunsAShimByItsOwnName(t *testing.T) {
+	bin := t.TempDir()
+	mise := filepath.Join(bin, "mise")
+	script := "#!/bin/sh\ncase ${0##*/} in claude) echo 2.1.352 ;; omp) echo 14.0.1 ;; *) echo 2026.12.20 ;; esac\n"
+	if err := os.WriteFile(mise, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"claude", "omp"} {
+		if err := os.Symlink(mise, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := NewProber(t.TempDir())
+	p.lookPath = func(name string) (string, error) { return filepath.Join(bin, name), nil }
+	for range 2 {
+		for tl, want := range map[tool.Tool]string{tool.ToolClaude: "2.1.352", tool.ToolOmp: "14.0.1"} {
+			if v, _ := p.HostVersion(context.Background(), tl); v != want {
+				t.Errorf("%s: version %q, want %q", tl, v, want)
+			}
+		}
+	}
+}
+
+// A shim's binary stays the same when the tool's version changes, so its answer is read anew each time.
+func TestProberSeesAShimsNewVersion(t *testing.T) {
+	bin := t.TempDir()
+	mise, installed := filepath.Join(bin, "mise"), filepath.Join(bin, "installed")
+	if err := os.WriteFile(mise, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mise, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	p := Prober{HostState: t.TempDir(),
+		lookPath: func(name string) (string, error) { return filepath.Join(bin, name), nil },
+		run: func(context.Context, string) string {
+			b, err := os.ReadFile(installed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}}
+	for _, want := range []string{"2.1.352", "2.1.400"} {
+		if err := os.WriteFile(installed, []byte(want+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := p.HostVersion(context.Background(), tool.ToolClaude); v != want {
+			t.Errorf("version %q, want %q", v, want)
+		}
+	}
+}
+
 // The probe never runs a binary inside the repo, and runs one outside it once per path, size and modification time.
 func TestProberSkipsTheRepoAndCaches(t *testing.T) {
 	repo, bin := t.TempDir(), t.TempDir()

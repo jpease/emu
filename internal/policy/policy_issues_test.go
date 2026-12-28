@@ -45,6 +45,24 @@ func TestIssuesRepoIsARepoKey(t *testing.T) {
 	}
 }
 
+// raw_terminal is a per-repo opt-in: it reaches that repo's sessions alone, and policy show lists it when true.
+func TestRawTerminalKey(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/r/app\"]\nraw_terminal = true\n[repo.\"/r/off\"]\nraw_terminal = false\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for root, want := range map[string]bool{"/r/app": true, "/r/off": false, "/r/other": false} {
+		var o driver.RunOptions
+		es := p.Apply(&o, root, driver.Defaults{})
+		if o.RawTerminal != want || slices.Contains(es, Effective{"raw_terminal", "true", FromRepo}) != want {
+			t.Errorf("%s: raw terminal %v, want %v; %v", root, o.RawTerminal, want, es)
+		}
+	}
+	if _, err := ParsePolicy("p.toml", "raw_terminal = true"); err == nil || !strings.Contains(err.Error(), "raw_terminal: only allowed inside a [repo") {
+		t.Errorf("global: err %v", err)
+	}
+}
+
 // host_git_identity is a per-repo opt-in: it reaches that repo's sessions alone, policy show lists it when true, and a
 // global one or a value that is no boolean is refused.
 func TestHostGitIdentityKey(t *testing.T) {

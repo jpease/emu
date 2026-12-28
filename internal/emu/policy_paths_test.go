@@ -546,3 +546,44 @@ func TestDockerSessionRefused(t *testing.T) {
 		}
 	}
 }
+
+// A Linux VM session whose default mem the memory cap makes smaller says so at its start; one with a mem of its own
+// says nothing, and its verify run gets that mem under the key it always had.
+func TestSmallDefaultMemIsNoted(t *testing.T) {
+	root := hostRepo(t, "go.mod")
+	keys := map[string]bool{}
+	for _, tc := range []struct {
+		vmMem, table, mem string
+		noted             bool
+	}{{"4g", "", "2g", true}, {"16g", "", "6g", false}, {"4g", "mem = \"1g\"", "1g", false}, {"16g", "mem = \"1g\"", "1g", false}} {
+		c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir(), HostStateDir: t.TempDir()}
+		text := fmt.Sprintf("vm_mem = %q\n[repo.%q]\nverify = \"just check\"\n%s\n", tc.vmMem, root.String(), tc.table)
+		if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		o, err := ParseRun([]string{"shell", root.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := vm.NewLinux(c)
+		out := captureStderr(t, func() { _, err = resolveRun(context.Background(), c, o, root, d) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "note: mem defaults to "+tc.mem+" on this host") != tc.noted {
+			t.Errorf("vm_mem %s, %q: stderr %q", tc.vmMem, tc.table, out)
+		}
+		p, err := policy.LoadPolicy(c.ConfigDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := importVerification(c, p, root.String(), repo.Slug{S: "r-1"}, d)
+		if err != nil || v.Mem.String() != tc.mem {
+			t.Errorf("vm_mem %s, %q: verify mem %s, %v; want %s", tc.vmMem, tc.table, v.Mem, err, tc.mem)
+		}
+		keys[v.Key()] = true
+	}
+	if len(keys) != 1 {
+		t.Errorf("mem changed the verify key: %v", keys)
+	}
+}

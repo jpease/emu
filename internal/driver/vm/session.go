@@ -26,6 +26,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/term"
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
@@ -92,6 +93,8 @@ type sessionPlan struct {
 	llmRegistry bool
 	class       proxy.Class  // the tool's egress, held or not: which of its slot's VM listeners the tunnel reaches
 	hosts       []proxy.Host // the repo's own hosts (D-182), on the slot's listeners (D-188); a verify run's verify_allow (D-191); nil for none
+	// allowed are every host the owner's policy allows the session beyond the shipped lists, hosts included.
+	allowed []proxy.Host
 	// registryOnly makes the tunnel forward guestGoProxy, and the slot's verify listener only for hosts: a verify run's (verify.go).
 	registryOnly bool
 	mcp          *mcprun.Plan // the session's MCP gateway as emu run decided it (mcpgw.go); nil for none
@@ -110,6 +113,7 @@ type sessionPlan struct {
 	maxHome     sys.Size   // --max-home; 0 warns of nothing
 	homeExclude []string   // the policy home_exclude: HOME directories the export leaves out of home.tar besides the built-in ones
 	tty         bool
+	rawTerminal bool             // the policy raw_terminal: the terminal relay filters nothing
 	wait        bool             // --wait: queue for a slot while both are taken instead of refusing
 	waitFlag    bool             // the command takes --wait, so a refusal for a busy slot names it
 	held        *slotfile.Held   // the slot taken for the session before it (Room); nil: the boot takes one
@@ -208,7 +212,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	d.planInstalled(&p, s)
 	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
 	p.llmRegistry = o.LLMRegistry
-	p.hosts, p.loginExpires = o.RepoHosts(), s.LoginExpires
+	p.hosts, p.allowed, p.loginExpires = o.RepoHosts(), o.AllowedHosts(), s.LoginExpires
 	d.planMCP(&p, s.MCP)
 	d.planLimits(ctx, &p, o, m.Repo)
 	if err := checkTunnelPorts(s.Publish.Ports); err != nil {
@@ -273,7 +277,8 @@ func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOp
 	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, root, o.BuildOutput), o.MaxBuild, o.MaxHome
 	p.homeExclude = o.HomeExclude
 	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
-	p.tty, p.wait, p.waitFlag, p.held = d.fx.tty(), o.Wait, true, o.Held
+	p.tty, p.rawTerminal = d.fx.tty(), o.RawTerminal
+	p.wait, p.waitFlag, p.held = o.Wait, true, o.Held
 }
 
 // planInstalled sets what s installs root-owned outside the clone at session start beyond its hooks and login, each
@@ -364,7 +369,7 @@ type phase int
 
 const (
 	phaseStart phase = iota // booting and preparing: any signal abandons the start
-	phaseTool               // the tool runs: SIGTERM and SIGHUP end it; ^C belongs to the tool
+	phaseTool               // the tool runs: SIGTERM and SIGHUP end it, and ^C does when the tool has no terminal
 	phaseEnd                // export and stop: a second ^C, SIGTERM or SIGHUP abandons the export, keeping the clone
 )
 
@@ -387,8 +392,10 @@ type session struct {
 	g       guest
 	// push is g as workspaceIn's steps reach it: the same guest with the calls of each login on one shared ssh
 	// connection (sshMux). Only workspaceIn sets it, and only its steps use it, so the concurrent xcrun warm-up keeps g.
-	push   guest
-	tunnel proc
+	push guest
+	// refreshed is the refreshRecords of the clone: what this start's context and home_seed refreshes put into it.
+	refreshed map[string][]string
+	tunnel    proc
 	// tunnelStderr is a window's tunnel ssh stderr (openTunnel): it holds back the closing line a guest shut down
 	// from inside leaves, and watchEgress releases that line when the tunnel is lost while the VM runs.
 	tunnelStderr *closingLine
@@ -497,7 +504,7 @@ func (s *session) handleSignals() {
 		switch {
 		case ph == phaseStart:
 		case ph == phaseTool:
-			if sig != syscall.SIGINT {
+			if sig != syscall.SIGINT || !s.p.tty { // at a terminal ^C is a key of the tool's
 				s.p.notes.End(driver.EndSignal)
 				s.endTool(t)
 			}
@@ -623,7 +630,7 @@ func (s *session) start(ctx context.Context) error {
 	if err := sys.InSpan(ctx, "workspace.in", s.workspaceIn); err != nil {
 		return err
 	}
-	if err := s.w.started(filepath.Base(s.clone)); err != nil {
+	if err := s.w.started(filepath.Base(s.clone), s.refreshed); err != nil {
 		return fmt.Errorf("record the started clone: %w", err)
 	}
 	return nil
@@ -1015,7 +1022,8 @@ func (s *session) endSlotHosts(ctx context.Context) {
 // through the relay's socket for it on the host, and nothing else out (design 5.2, #186, D-188, D-463, D-511): the
 // guest cannot change the slot, profile or class, and egress ends with this ssh. With a held key it also forwards the
 // guest's guestKeys to the key forwarder's socket, and with hasRegistry the guest's guestGoProxy to the Go module
-// proxy; a dev session with Docker also gets its guestImageMirror forwarded to the proxy's image route (D-471). The
+// proxy; a dev session with Docker also gets its guestImageMirror forwarded to the proxy's image route (D-471).
+// Only a dev session's guestGoProxy ends on the Go module proxy's port with GitHub (goproxy.PortFor, D-711). The
 // same ssh forwards the session's published ports in, from its host address only (#108), so they close with it at the
 // session's end. A verify run's tunnel (registryOnly) forwards the guest's guestGoProxy
 // (with verify_docker its guestImageMirror too) and, when the run has verify_allow hosts (D-191), its guestPort to the
@@ -1029,7 +1037,7 @@ func (s *session) openTunnel(ctx context.Context) error {
 		stderr = s.tunnelStderr
 	}
 	t, err := s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(s.d.agent(), m, ""),
-		io: cmdIO{stdout: io.Discard, stderr: stderr}})
+		io: cmdIO{stdout: io.Discard, stderr: stderr}, setpgid: true})
 	if err != nil {
 		s.tunnelUp.End(err)
 		return fmt.Errorf("ssh tunnel: %w", err)
@@ -1070,7 +1078,7 @@ func (s *session) proxyForwards(to func(guest string, port int) string) sshMode 
 		m.mcp = mcpForward(s.mcp.sock)
 	}
 	if s.p.hasRegistry() {
-		m.goproxy = to(guestGoProxy, goproxy.Port)
+		m.goproxy = to(guestGoProxy, goproxy.PortFor(s.p.net == proxy.NetDev))
 	}
 	return m
 }
@@ -1098,7 +1106,7 @@ func (s *session) closeTunnel() {
 // failure: the session is refused either way, as the allowed path was not shown to work.
 func (s *session) selfCheck(ctx context.Context) error {
 	sys.Info("checking the guest's egress (%s profile, %s)", s.p.net, s.p.class)
-	err := s.g.ssh(ctx, s.p.admin, s.lay().selfCheckCommand(s.p.net, s.p.hasRegistry(), s.p.class), cmdIO{})
+	err := s.g.ssh(ctx, s.p.admin, s.lay().selfCheckCommand(s.p.net, s.p.hasRegistry(), s.p.class, s.p.allowed), cmdIO{})
 	if exited(s.tunnel) {
 		s.tunnelUp.End(errTunnelExited)
 	}
@@ -1257,7 +1265,7 @@ func (f *firstError) set(err error, cancel context.CancelFunc) {
 
 // refreshContext applies the queued context refresh (#94, wsscript.ContextScript): the host's copies replace the
 // clone's, copies of paths dropped since the last refresh are deleted, and the clone's exclude block names exactly
-// the current ones. The host's record of what the clone holds is written once the guest has applied it.
+// the current ones. They are the host's record of what the clone holds once the guest has applied it.
 func (s *session) refreshContext(ctx context.Context) error {
 	w := s.w
 	if !w.has(w.pending(contextList)) {
@@ -1279,7 +1287,17 @@ func (s *session) refreshContext(ctx context.Context) error {
 	if err := s.push.ssh(ctx, s.p.admin, s.lay().contextCommand(paths, prev), cmdIO{}); err != nil {
 		return sys.Errorf("the context refresh failed in the guest: %v", err)
 	}
-	return driver.WritePathRecord(w.path(contextDone), paths)
+	s.noteRefreshed(contextDone, paths)
+	return nil
+}
+
+// noteRefreshed keeps paths as the clone's refresh record name, for the store once the clone is started: a start that
+// fails deletes the clone, and the store's records still describe what the next one starts from.
+func (s *session) noteRefreshed(name string, paths []string) {
+	if s.refreshed == nil {
+		s.refreshed = map[string][]string{}
+	}
+	s.refreshed[name] = paths
 }
 
 // ensureClone leaves a finished clone in the guest, with the queued syncs fetched into it: a guest without one is
@@ -1393,31 +1411,43 @@ func (s *session) sendFileAs(ctx context.Context, l login, file, remote string) 
 // runTool runs the tool as the agent over ssh, with a terminal when emu has one (ssh forwards resizes, and ^C
 // reaches the tool through it), and returns its exit status. On a Linux guest the agent's tool runs in the session
 // image's container, which only root may start, so its ssh is the admin's (D-411). The timeout, the idle timeout (no
-// output on ssh's stdout or stderr; never with a terminal), a disk-floor breach or the VM's exit end it early. The
+// output on ssh's stdout or stderr; never with a terminal), a disk-floor breach or the VM's exit end it early. A
+// session at a terminal is warned before the timeout. The
 // tool's spawn ends session.start (driver.ToolSpawned). The error is for a session cancelled before the tool's process
 // existed: no tool ran.
 func (s *session) runTool(ctx context.Context) (int, error) {
 	fx := s.d.fx
 	idle := driver.NewIdleWatch(s.p.idle, s.p.tty, fx.clk.now)
-	t, err := s.enterTool(func() (proc, error) { return s.spawnTool(ctx, idle) })
+	tio, err := s.toolStdio(idle)
+	if err != nil {
+		return 0, err
+	}
+	defer tio.close()
+	t, err := s.enterTool(func() (proc, error) { return s.spawnTool(ctx, tio) })
 	if err != nil {
 		if s.ctx.Err() != nil {
 			return 0, s.ctx.Err()
 		}
+		tio.close()
 		sys.Say(sys.Stderr(), sys.ErrorLine, "cannot start ssh for the tool: %v", err)
 		s.endPhase()
 		return 127, nil
 	}
+	tio.started()
 	driver.ToolSpawned(ctx)
 	quit := make(chan struct{})
 	defer close(quit)
 	deadline, silent := fx.clk.after(s.p.deadline.Sub(fx.clk.now())), idle.Expired(fx.clk.after, quit)
+	warnAt, warning := tio.warning(s.p, fx.clk)
 	low, lost, vmDone := s.low, s.lost, s.vm.p.done()
 	for {
 		select {
 		case <-t.done():
 			s.endPhase()
 			return t.status(), nil
+		case <-warnAt:
+			warnAt = nil
+			tio.relay.Warn(warning)
 		case <-deadline:
 			deadline = nil
 			s.p.notes.End(driver.EndDeadline)
@@ -1444,14 +1474,77 @@ func (s *session) runTool(ctx context.Context) (int, error) {
 	}
 }
 
-// spawnTool starts the tool's ssh.
-func (s *session) spawnTool(ctx context.Context, idle *driver.IdleWatch) (proc, error) {
+// toolIO is what the tool's ssh reads and writes.
+type toolIO struct {
+	io    cmdIO
+	relay toolTerminal // nil without a terminal
+	pipe  *os.File     // what carries a terminal's input to a tool without one, else nil
+	stop  func()       // ends pipe's reading of the terminal
+}
+
+// toolStdio connects the tool to the owner's terminal through a relay (D-700). Without a terminal the tool gets emu's
+// own files; a terminal that is stdin alone goes through a pipe, as the tool's ssh is not in its foreground group.
+func (s *session) toolStdio(idle *driver.IdleWatch) (toolIO, error) {
+	stdout := s.p.stdoutOr(os.Stdout)
+	if s.p.tty {
+		r, err := s.d.fx.relay(stdout, s.p.rawTerminal)
+		if err != nil {
+			return toolIO{}, err
+		}
+		in, out, stderr := r.Stdio()
+		return toolIO{io: cmdIO{stdin: in, stdout: out, stderr: stderr}, relay: r}, nil
+	}
+	t := toolIO{io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(stdout), stderr: idle.Writer(os.Stderr)}}
+	if sys.IsTTY(os.Stdin) {
+		var err error
+		if t.pipe, t.stop, err = term.Feed(os.Stdin); err != nil {
+			return toolIO{}, err
+		}
+		t.io.stdin = t.pipe
+	}
+	return t, nil
+}
+
+// started closes emu's copies of what the tool's ssh has now.
+func (t *toolIO) started() {
+	if t.relay != nil {
+		t.relay.Started()
+	}
+	if t.pipe != nil {
+		_ = t.pipe.Close()
+	}
+}
+
+// close gives the terminal back. A second call does nothing.
+func (t *toolIO) close() {
+	if t.relay != nil {
+		t.relay.Close()
+	}
+	if t.pipe != nil {
+		_ = t.pipe.Close()
+		t.stop()
+		t.pipe = nil
+	}
+}
+
+// warning is when p's session is warned of its deadline, and the text; never without a terminal.
+func (t *toolIO) warning(p sessionPlan, clk clock) (at <-chan time.Time, text string) {
+	if t.relay == nil {
+		return nil, ""
+	}
+	when, text := driver.DeadlineWarning(p.timeout, p.deadline)
+	return clk.after(when.Sub(clk.now())), text
+}
+
+// spawnTool starts the tool's ssh. At a terminal it leads a session of its own on the relay's. Without one it leads a
+// process group, so a ^C to emu's group reaches emu alone, which ends the tool (handleSignals).
+func (s *session) spawnTool(ctx context.Context, tio toolIO) (proc, error) {
 	l, remote := s.d.agent(), s.lay().toolCommand(s.p.command)
 	if s.p.image != "" {
 		l, remote = s.p.admin, s.lay().containerToolCommand(s.p.container(), s.p.command)
 	}
 	return s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(l, sshMode{tty: s.p.tty}, remote),
-		io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}})
+		io: tio.io, setpgid: !s.p.tty, leader: s.p.tty})
 }
 
 // noteVMExit records why emu-vm ended during the tool, and says so.
@@ -1624,7 +1717,7 @@ func (s *session) export(ctx context.Context) error {
 	defer mux.close(ctx, g) // on every exit: a connection left behind lives until its persist time ends
 	s.warnBuildSize(ctx, g) // while the build output exists: the export removes it
 	e := &exporter{s: s, g: g, dir: staging, limit: limit, left: limit}
-	haves := strings.Join(hostHaves(ctx, d.c, s.p.repo, s.p.slug), "\n") + "\n"
+	haves := strings.Join(hostHaves(ctx, d.c, s.p.repo, s.p.slug, d.plat.kind), "\n") + "\n"
 	if err := e.status(ctx, haves); err != nil {
 		return err
 	}

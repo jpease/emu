@@ -42,13 +42,15 @@ type Overlay struct {
 // Files is the overlay's package.json and lock.
 func (o Overlay) Files() Files { return Files{Package: []byte(o.Package), Lock: []byte(o.Lock)} }
 
-// State is the store: the overrides, the host versions the owner said to stop asking about, by tool, and the overlay.
-// Overrides without an overlay, or with one made from other embedded files, are suspended: recorded, not built.
+// State is the store: the overrides, the host versions the owner said to stop asking about, by tool, the overlay, and
+// whether a reset of another override removed it. Overrides without an overlay, or with one made from other embedded
+// files, are suspended: recorded, not built.
 type State struct {
 	Format    int                    `json:"format"`
 	Overrides map[tool.Tool]Override `json:"overrides,omitempty"`
 	Quiet     map[tool.Tool][]string `json:"quiet,omitempty"`
 	Overlay   *Overlay               `json:"overlay,omitempty"`
+	Reset     bool                   `json:"reset,omitempty"`
 }
 
 // Store is the override file in the host's shared state, EMU_HOST_STATE/clipin/state.json, shared by the instances
@@ -284,7 +286,11 @@ func Resolve(st State, emb Files) (a Active, notes []string) {
 	}
 	if st.Overlay == nil || st.Overlay.Embedded != emb.Digest() {
 		if len(st.Overrides) > len(dropped) {
-			notes = append(notes, suspendedNote(suspended(st, dropped)))
+			why := pinsChanged
+			if st.Overlay == nil && st.Reset {
+				why = wasReset
+			}
+			notes = append(notes, suspendedNote(suspended(st, dropped), why))
 		}
 		return a, notes
 	}
@@ -300,8 +306,14 @@ func droppedNote(t tool.Tool, pin, matched string) string {
 	return fmt.Sprintf("emu now pins %s %s, so your %s override no longer applies", t, pin, matched)
 }
 
-func suspendedNote(versions map[tool.Tool]string) string {
-	return "the CLI override (" + summary(versions) + ") is suspended: emu's pins changed\n" +
+// Why an override is suspended, for suspendedNote.
+const (
+	pinsChanged = "emu's pins changed"
+	wasReset    = "emu pins reset removed an override it was built with"
+)
+
+func suspendedNote(versions map[tool.Tool]string, why string) string {
+	return "the CLI override (" + summary(versions) + ") is suspended: " + why + "\n" +
 		"  the next emu run of the tool offers the match again\n  this removes the override:\n" + sys.TryLine(ResetCommand)
 }
 
@@ -363,7 +375,7 @@ func (s Store) Prune(emb Files) ([]string, error) {
 			delete(st.Overrides, t)
 		}
 		if st.Overlay != nil && st.Overlay.Embedded != emb.Digest() && len(st.Overrides) > 0 {
-			notes = append(notes, suspendedNote(suspended(*st, nil)))
+			notes = append(notes, suspendedNote(suspended(*st, nil), pinsChanged))
 		}
 		if st.Overlay != nil && (st.Overlay.Embedded != emb.Digest() || len(st.Overrides) == 0) {
 			st.Overlay = nil
@@ -418,6 +430,7 @@ func (s Store) Commit(a Active) error {
 		st.Overrides[t] = Override{Version: v, Pin: pins.Version(t)}
 	}
 	st.Overlay = nil
+	st.Reset = false
 	if a.Overridden() {
 		st.Overlay = &Overlay{Package: string(a.Package), Lock: string(a.Lock), Embedded: a.Embedded.Digest()}
 	}
@@ -455,6 +468,7 @@ func (s Store) Reset(tools []tool.Tool) (map[tool.Tool]Override, error) {
 			}
 		}
 		if len(removed) > 0 {
+			st.Reset = len(st.Overrides) > 0 && (st.Reset || st.Overlay != nil)
 			st.Overlay = nil
 		}
 		return nil

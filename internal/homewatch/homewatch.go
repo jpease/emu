@@ -1,7 +1,7 @@
-// Package homewatch tells the owner, at each session start, which tool-config files in a repo's HOME changed since
-// the last session start: a repo's HOME persists, so whatever a session wrote there (a shell startup file, a CLI's
-// hooks or MCP servers, ~/.gitconfig) is loaded by the next one. The host keeps a manifest of names, sizes and
-// hashes per slug and route. The manifest is built from agent-written data, so it is only ever printed, never used to
+// Package homewatch tells the owner, at each session start, which files that a tool or git loads changed in a repo's
+// HOME and clone since the last session start: both persist, so whatever a session wrote there (a shell startup file, a
+// CLI's hooks or MCP servers, ~/.gitconfig, a git hook) is loaded by the next one. The host keeps a manifest of names,
+// sizes and hashes per tree, slug and route. The manifest is built from agent-written data, so it is only ever printed, never used to
 // decide anything.
 package homewatch
 
@@ -27,9 +27,38 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Watched are the HOME-relative files and directories a shell, git or an agent CLI loads at start: shell startup
+// Tree is a directory that persists between sessions, and what of it is watched.
+type Tree struct {
+	Watched  []string // relative to the tree
+	folded   []string // Watched as foldpath.Fold spells it, index for index
+	name     string   // the speaker of the tree's lines
+	prefix   string   // goes before a path in them
+	loads    string   // what a changed file does to the session
+	uncheck  string   // what an owner is told when the tree could not be read
+	reset    string   // the command that makes a new tree
+	archived string   // the directory of an archive that holds the tree, with its "/"; "" for the archive's top
+	ignored  string   // the suffix of names nothing loads; "" for none
+}
+
+func newTree(t Tree) *Tree {
+	t.folded = make([]string, len(t.Watched))
+	for i, w := range t.Watched {
+		t.folded[i] = foldpath.Fold(w)
+	}
+	return &t
+}
+
+// Home is a repo's HOME.
+var Home = newTree(Tree{Watched: homeWatched, name: "HOME", prefix: "~/", loads: "this session loads it",
+	uncheck: "could not check what changed; treat HOME as changed", reset: "emu clean --home"})
+
+// Clone is a workspace's clone: its git config and hooks. git never runs the ".sample" files it puts beside hooks.
+var Clone = newTree(Tree{Watched: []string{".git/config", ".git/hooks"}, name: "workspace", loads: "this session's git loads it",
+	uncheck: "could not check .git/config and .git/hooks; treat them as changed", reset: "emu run --fresh", archived: "repo/", ignored: ".sample"})
+
+// homeWatched are the HOME-relative files and directories a shell, git or an agent CLI loads at start: shell startup
 // files, git's config, each CLI's settings, instructions, hooks, commands and MCP server definitions.
-var Watched = []string{
+var homeWatched = []string{
 	".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".inputrc", ".zshrc", ".zshenv", ".zprofile",
 	".gitconfig", ".config/git",
 	".claude.json", ".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md",
@@ -49,14 +78,14 @@ var Watched = []string{
 
 const (
 	// MaxDepth is how deep a watched directory is walked; MaxEntries caps the entries recorded per watched root, so a
-	// flooded directory cannot hide the others. wsscript.HomeWatchScript carries the same numbers.
+	// flooded directory cannot hide the others. wsscript.WatchScript carries the same numbers.
 	MaxDepth   = 8
 	MaxEntries = 500
 	// MaxHashed is the largest file hashed; a larger one is compared by size.
 	MaxHashed = 1 << 20
 )
 
-// Manifest maps a HOME-relative path to what it held: "f <sha256> <size>" for a file, "l <sha256>" for a link (the
+// Manifest maps a path in the tree to what it held: "f <sha256> <size>" for a file, "l <sha256>" for a link (the
 // hash of its target and a newline, as `readlink | sha256sum` gives). A directory above watched paths has an entry
 // only when it is a link. A key starting with "!" records something about the walk instead: no watched path starts
 // so, hence none collides with a file.
@@ -90,14 +119,15 @@ func shallower(a, b entry) int {
 // builder collects a manifest with at most MaxEntries entries per watched root, the shallowest ones, and records each
 // root whose walk was cut short, by that count or by MaxDepth. It holds under twice MaxEntries per root.
 type builder struct {
-	fold bool // the HOME's volume folds case, so a watched path is matched however it is spelled
+	t    *Tree
+	fold bool // the tree's volume folds case, so a watched path is matched however it is spelled
 	m    Manifest
 	kept map[string][]entry
 	seen map[string]int
 }
 
-func newBuilder() *builder {
-	return &builder{m: Manifest{}, kept: map[string][]entry{}, seen: map[string]int{}}
+func newBuilder(t *Tree) *builder {
+	return &builder{t: t, m: Manifest{}, kept: map[string][]entry{}, seen: map[string]int{}}
 }
 
 // deeper records that root holds a directory whose content is not walked.
@@ -137,29 +167,23 @@ func (b *builder) done() Manifest {
 	return b.m
 }
 
-// foldedWatched is Watched as foldpath.Fold spells it, index for index.
-var foldedWatched = func() []string {
-	out := make([]string, len(Watched))
-	for i, w := range Watched {
-		out[i] = foldpath.Fold(w)
-	}
-	return out
-}()
-
 // compared gives p and the Watched names as they compare: folded where the volume folds case.
-func compared(p string, fold bool) (string, []string) {
+func (t *Tree) compared(p string, fold bool) (string, []string) {
 	if fold {
-		return foldpath.Fold(p), foldedWatched
+		return foldpath.Fold(p), t.folded
 	}
-	return p, Watched
+	return p, t.Watched
 }
 
 // rootOf returns the Watched entry that p is or lies inside ("" for an unwatched path).
-func rootOf(p string, fold bool) string {
-	n, names := compared(p, fold)
+func (t *Tree) rootOf(p string, fold bool) string {
+	if t.ignored != "" && strings.HasSuffix(p, t.ignored) {
+		return ""
+	}
+	n, names := t.compared(p, fold)
 	for i, w := range names {
 		if n == w || strings.HasPrefix(n, w+"/") {
-			return Watched[i]
+			return t.Watched[i]
 		}
 	}
 	return ""
@@ -167,8 +191,8 @@ func rootOf(p string, fold bool) string {
 
 // isAncestor reports whether p is a directory above a Watched entry. A link there redirects what a tool loads, so
 // the link is recorded itself.
-func isAncestor(p string, fold bool) bool {
-	n, names := compared(p, fold)
+func (t *Tree) isAncestor(p string, fold bool) bool {
+	n, names := t.compared(p, fold)
 	for _, w := range names {
 		if len(w) > len(n) && w[len(n)] == '/' && w[:len(n)] == n {
 			return true
@@ -180,13 +204,13 @@ func isAncestor(p string, fold bool) bool {
 // depthBelow is how many levels p lies inside root, which is rootOf(p): 0 for the root itself.
 func depthBelow(root, p string) int { return strings.Count(p, "/") - strings.Count(root, "/") }
 
-// Parse reads the records wsscript.HomeWatchScript prints: kind TAB digest TAB size TAB path, NUL-terminated.
+// Parse reads the records wsscript.WatchScript prints: kind TAB digest TAB size TAB path, NUL-terminated.
 // Malformed records and paths neither in Watched nor above it are dropped; past MaxEntries a root's records are
 // dropped too and the manifest says so. A "t" record (size: entries found, path: the root) is the script's own report
 // of that, a "d" record (path: the root) says the root holds a directory at MaxDepth, and a "u" record (path: the root)
 // that it could not all be listed.
-func Parse(out string) Manifest {
-	b := newBuilder()
+func (t *Tree) Parse(out string) Manifest {
+	b := newBuilder(t)
 	for _, rec := range strings.Split(out, "\x00") {
 		if f := strings.SplitN(rec, "\t", 4); len(f) == 4 {
 			b.record(f[0], f[1], f[2], path.Clean(f[3]))
@@ -196,11 +220,11 @@ func Parse(out string) Manifest {
 }
 
 func (b *builder) record(kind, digest, size, p string) {
-	if isAncestor(p, false) {
+	if b.t.isAncestor(p, false) {
 		b.recordAncestor(kind, digest, p)
 		return
 	}
-	root := rootOf(p, false)
+	root := b.t.rootOf(p, false)
 	if root == "" || depthBelow(root, p) > MaxDepth {
 		return
 	}
@@ -236,13 +260,13 @@ func (b *builder) recordAncestor(kind, digest, p string) {
 	}
 }
 
-// FromTar builds the manifest of a HOME archived as a tar (the macOS VM route's home.tar, entries named ./path). A
-// missing archive is an empty HOME. It reads the headers first, to pick what the manifest holds, then the archive
-// again for the content of the picked files: a hard link names an earlier member, which may be any file in HOME, so
-// only the second reading knows that member is wanted. foldCase says HOME's volume folds case: a watched path then
+// FromTar builds the manifest of a tree archived as a tar (the VM routes' home.tar, entries named ./path, and repo.tar,
+// entries named repo/path). A missing archive is an empty tree. It reads the headers first, to pick what the manifest holds, then the archive
+// again for the content of the picked files: a hard link names an earlier member, which may be any file in it, so
+// only the second reading knows that member is wanted. foldCase says the tree's volume folds case: a watched path then
 // matches in any spelling, and is recorded as found.
-func FromTar(file string, foldCase bool) (Manifest, error) {
-	b := newBuilder()
+func (t *Tree) FromTar(file string, foldCase bool) (Manifest, error) {
+	b := newBuilder(t)
 	b.fold = foldCase
 	f, err := os.Open(file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -253,7 +277,7 @@ func FromTar(file string, foldCase bool) (Manifest, error) {
 	}
 	defer func() { _ = f.Close() }()
 	wanted := map[string][]string{} // member name to the manifest paths that take its value
-	err = scan(f, func(p string, h *tar.Header, _ io.Reader) error {
+	err = t.scan(f, func(p string, h *tar.Header, _ io.Reader) error {
 		b.header(p, h, wanted)
 		return nil
 	})
@@ -262,7 +286,7 @@ func FromTar(file string, foldCase bool) (Manifest, error) {
 	}
 	m := b.done()
 	b.addUnread(wanted)
-	if err := fill(f, m, wanted, foldCase); err != nil {
+	if err := t.fill(f, m, wanted, foldCase); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	return m, nil
@@ -280,18 +304,18 @@ func (b *builder) addUnread(wanted map[string][]string) {
 }
 
 // fill reads the tar f for the members wanted names and records their values in m.
-func fill(f *os.File, m Manifest, wanted map[string][]string, fold bool) error {
+func (t *Tree) fill(f *os.File, m Manifest, wanted map[string][]string, fold bool) error {
 	if len(wanted) == 0 {
 		return nil
 	}
-	return scan(f, func(p string, h *tar.Header, body io.Reader) error {
+	return t.scan(f, func(p string, h *tar.Header, body io.Reader) error {
 		if len(wanted[p]) == 0 {
 			return nil
 		}
 		v, err := valueOf(h, body)
 		for _, q := range wanted[p] {
 			// Above the watched paths only a link counts.
-			if v != "" && (v[0] == 'l' || !isAncestor(q, fold)) {
+			if v != "" && (v[0] == 'l' || !t.isAncestor(q, fold)) {
 				m[q] = v
 			}
 		}
@@ -300,7 +324,7 @@ func fill(f *os.File, m Manifest, wanted map[string][]string, fold bool) error {
 }
 
 // scan calls visit for each member of the tar f, from its start. The bodies visit leaves unread are seeked over.
-func scan(f *os.File, visit func(p string, h *tar.Header, body io.Reader) error) error {
+func (t *Tree) scan(f *os.File, visit func(p string, h *tar.Header, body io.Reader) error) error {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
@@ -313,26 +337,29 @@ func scan(f *os.File, visit func(p string, h *tar.Header, body io.Reader) error)
 		if err != nil {
 			return err
 		}
-		if err := visit(memberPath(h.Name), h, tr); err != nil {
+		if err := visit(t.memberPath(h.Name), h, tr); err != nil {
 			return err
 		}
 	}
 }
 
-func memberPath(name string) string { return path.Clean(strings.TrimPrefix(name, "./")) }
+// memberPath is the path in the tree of an archive's member name.
+func (t *Tree) memberPath(name string) string {
+	return path.Clean(strings.TrimPrefix(strings.TrimPrefix(name, "./"), t.archived))
+}
 
 // header takes what the member p's header alone says; a value that needs content is asked for later.
 func (b *builder) header(p string, h *tar.Header, wanted map[string][]string) {
-	root := rootOf(p, b.fold)
+	root := b.t.rootOf(p, b.fold)
 	if root == "" {
-		if !isAncestor(p, b.fold) {
+		if !b.t.isAncestor(p, b.fold) {
 			return
 		}
 		switch h.Typeflag {
 		case tar.TypeSymlink:
 			b.m[p] = linkValue(h.Linkname)
 		case tar.TypeLink:
-			target := memberPath(h.Linkname)
+			target := b.t.memberPath(h.Linkname)
 			wanted[target] = append(wanted[target], p)
 		}
 		return
@@ -348,7 +375,7 @@ func (b *builder) header(p string, h *tar.Header, wanted map[string][]string) {
 	case tar.TypeReg:
 		b.add(root, entry{path: p, from: p})
 	case tar.TypeLink:
-		b.add(root, entry{path: p, from: memberPath(h.Linkname)})
+		b.add(root, entry{path: p, from: b.t.memberPath(h.Linkname)})
 	case tar.TypeSymlink:
 		b.add(root, entry{path: p, value: linkValue(h.Linkname)})
 	}
@@ -394,72 +421,93 @@ func Changed(prev, now Manifest, seeded []string) []string {
 	return out
 }
 
-// Unchecked says that HOME could not be read for its manifest, because of err. A session can bring that about, so it
+// Unchecked says that the tree could not be read for its manifest, because of err. A session can bring that about, so it
 // reads as a change at every start until the reading succeeds; the stored manifest stays for that comparison.
-func Unchecked(out io.Writer, err error) {
+func (t *Tree) Unchecked(out io.Writer, err error) {
 	sys.Say(out, sys.WarnLine, "%v", err)
-	sys.Say(out, sys.NoteLine, "HOME: could not check what changed; treat HOME as changed\n%s", sys.TryLine("emu clean --home"))
+	sys.Say(out, sys.NoteLine, "%s: %s\n%s", t.name, t.uncheck, sys.TryLine(t.reset))
 }
 
-// Report prints one line for each watched file in HOME that changed since the last session start on route kind, and
+// Report prints one line for each watched file in the tree that changed since the last session start on route kind, and
 // one for each watched root the walk did not cover, then records now as that route's manifest in file (mode 0600). It
 // never refuses: failures come back for the caller to warn about. It matches the manifest's paths folding case for
 // every route: a case-sensitive one holds only the watched spellings, which folding leaves matching as before.
-func Report(out io.Writer, file, kind string, now Manifest, seeded []string) error {
-	all := map[string]Manifest{}
-	b, err := os.ReadFile(file)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+func (t *Tree) Report(out io.Writer, file, kind string, now Manifest, seeded []string) error {
+	all, err := read(file)
+	if err != nil {
 		return err
-	default:
-		_ = json.Unmarshal(b, &all) // a damaged manifest is a first start
 	}
-	printCuts(out, now)
-	printChanges(out, all[kind], now, seeded)
+	t.printCuts(out, now)
+	t.printChanges(out, all[kind], now, seeded)
 	now[depthKey] = strconv.Itoa(MaxDepth)
 	all[kind] = now
 	return write(file, all)
 }
 
+// Forget drops route kind's manifest from file: the tree it described is gone, and the next Report is a first start.
+func Forget(file, kind string) error {
+	all, err := read(file)
+	if err != nil || all[kind] == nil {
+		return err
+	}
+	delete(all, kind)
+	return write(file, all)
+}
+
+// read is the manifests in file by route; none when it is missing or damaged, which makes a first start.
+func read(file string) (map[string]Manifest, error) {
+	all := map[string]Manifest{}
+	b, err := os.ReadFile(file)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return all, nil
+	case err != nil:
+		return nil, err
+	}
+	if json.Unmarshal(b, &all) != nil || all == nil {
+		return map[string]Manifest{}, nil
+	}
+	return all, nil
+}
+
 // printCuts names each watched root of now that holds something the walk left out, and each linked directory above
 // the watched paths, which it did not follow.
-func printCuts(out io.Writer, now Manifest) {
+func (t *Tree) printCuts(out io.Writer, now Manifest) {
 	for _, key := range slices.Sorted(maps.Keys(now)) {
-		if isAncestor(key, true) {
-			sys.Say(out, sys.NoteLine, "HOME: ~/%s is a symlink; emu did not check what is behind it", key)
+		if t.isAncestor(key, true) {
+			sys.Say(out, sys.NoteLine, "%s: %s%s is a symlink; emu did not check what is behind it", t.name, t.prefix, key)
 		}
 		if root, ok := strings.CutPrefix(key, deeperKey); ok {
-			sys.Say(out, sys.NoteLine, "HOME: ~/%s holds directories %d levels down; emu did not check what is in them", root, MaxDepth)
+			sys.Say(out, sys.NoteLine, "%s: %s%s holds directories %d levels down; emu did not check what is in them", t.name, t.prefix, root, MaxDepth)
 		}
 		if root, ok := strings.CutPrefix(key, unlistedKey); ok {
-			sys.Say(out, sys.NoteLine, "HOME: could not list all of ~/%s; emu did not check the rest", root)
+			sys.Say(out, sys.NoteLine, "%s: could not list all of %s%s; emu did not check the rest", t.name, t.prefix, root)
 		}
 		if root, ok := strings.CutPrefix(key, truncKey); ok {
 			n, _ := strconv.Atoi(strings.TrimPrefix(now[key], "t "))
-			sys.Say(out, sys.NoteLine, "HOME: ~/%s: %d watched paths not checked (over %d entries)", root, n-MaxEntries, MaxEntries)
+			sys.Say(out, sys.NoteLine, "%s: %s%s: %d watched paths not checked (over %d entries)", t.name, t.prefix, root, n-MaxEntries, MaxEntries)
 		}
 	}
 }
 
 // printChanges names what Changed lists. A prev walked to oldDepth holds nothing deeper, so there is nothing to
 // compare those paths with: they are counted per root instead of each being called changed.
-func printChanges(out io.Writer, prev, now Manifest, seeded []string) {
+func (t *Tree) printChanges(out io.Writer, prev, now Manifest, seeded []string) {
 	shallow := prev != nil && prev[depthKey] == ""
 	uncompared := map[string]int{}
 	var changed []string
 	for _, p := range Changed(prev, now, seeded) {
-		if root := rootOf(p, true); shallow && depthBelow(root, p) > oldDepth {
+		if root := t.rootOf(p, true); shallow && depthBelow(root, p) > oldDepth {
 			uncompared[root]++
 			continue
 		}
 		changed = append(changed, p)
 	}
 	for _, root := range slices.Sorted(maps.Keys(uncompared)) {
-		sys.Say(out, sys.NoteLine, "HOME: ~/%s: cannot tell if %d deeper path(s) changed before this start", root, uncompared[root])
+		sys.Say(out, sys.NoteLine, "%s: %s%s: cannot tell if %d deeper path(s) changed before this start", t.name, t.prefix, root, uncompared[root])
 	}
 	for _, p := range changed {
-		sys.Say(out, sys.NoteLine, "HOME: ~/%s changed since the last session start; this session loads it", strings.Trim(strconv.Quote(p), `"`))
+		sys.Say(out, sys.NoteLine, "%s: %s%s changed since the last session start; %s", t.name, t.prefix, strings.Trim(strconv.Quote(p), `"`), t.loads)
 	}
 }
 

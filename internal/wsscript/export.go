@@ -1,10 +1,10 @@
 package wsscript
 
 // ExportScript runs inside a network-less container and prints the bundle on stdout (diagnostics go to stderr only).
-// Its arguments are the patterns that are not work (build output,
-// built-in and the policy's build_output, then the policy's context paths), left out of the commit as untracked
-// files. Uncommitted work is committed onto emu-wip-export via a temporary index, leaving the working tree untouched.
-// Each linked worktree (git worktree add) gets the same, with the same patterns left out, on
+// Its arguments are the patterns that are not work (build output, built-in and the policy's build_output, then the
+// policy's context paths), left out of the commit as untracked files; one the session staged is taken. Uncommitted work
+// is committed onto emu-wip-export via a temporary index, leaving the working tree untouched. Each linked worktree
+// (git worktree add) gets the same, with the same patterns left out, on
 // emu-wip-worktree/<id> (WorktreeBranchPrefix); a detached one whose HEAD no branch reaches gets that HEAD there when
 // it is clean, so its commits are kept too. Those branches are rewritten at every export, and a clean worktree on a
 // branch adds none. A worktree inside another work tree is left out of that tree's commit. A worktree whose directory

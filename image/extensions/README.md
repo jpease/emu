@@ -209,9 +209,10 @@ large trees, so they are locked (`image/clis/package-lock.json`).
   - run `rustup target add x86_64-pc-windows-gnu` once in a session (it downloads from `static.rust-lang.org`, which
     is allowed), or
   - delete that toolchain's directory under `~/.rustup/toolchains/` in a session, so the next session relinks it.
-- `cargo audit` and `cargo deny` fetch the RustSec advisory database from `github.com` at run time (allowed in
-  `dev`).
-- `prek` installs hook environments from their repositories (github.com, PyPI, npm: all allowed).
+- `cargo audit` and `cargo deny` fetch the RustSec advisory database from `github.com` at run time. In `dev` that goes
+  through emu's registry proxy when the tool follows git's `insteadOf` settings, which has not been checked for either.
+- `prek` clones hook repositories with git and installs from PyPI and npm, all through emu's registry proxy in `dev`. A
+  hook that downloads a release itself is refused.
 - `starship` is pinned to 1.27.0, the version one shell-prompt project's lock file uses. The sums come from the
   release's asset digests; the amd64 one equals that lock's. Change the pin to match your repo's lock.
 
@@ -244,7 +245,7 @@ It does not get the session's HOME or the workspace volume. So a `.venv` or `nod
 there.
 
 Its only network reaches emu's read-only registry proxy, with the registry settings a `dev` session gets plus
-`HEX_MIRROR` and `RUSTUP_DIST_SERVER` (D-181). So the command can install from the committed lockfile itself
+`RUSTUP_DIST_SERVER` (D-181). So the command can install from the committed lockfile itself
 (`npm ci`, `uv sync`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin), and an extension is no
 longer needed only to hold a repo's dependencies. It still is for what the proxy does not serve: git dependencies, a
 download from any other host, or a toolchain and caches too large for the run's 1 GiB HOME.
@@ -272,7 +273,8 @@ Changing `verify`, `image` or any of those inputs runs the check again on the ne
 This template is for a Rust repo that uses moon.
 
 - The repo's `prepush` moon tasks `audit` and `machete` call the base image's cargo-audit and cargo-machete.
-  `cargo audit` fetches the RustSec database from `github.com` at run time.
+  `cargo audit` fetches the RustSec database from `github.com` at run time (see
+  [shell-prompt notes](#shell-prompt-notes)).
 - moon 2.2.4 is the version that repo's owner runs. The repo pins none (no `versionConstraint`, no `.prototools`).
 - Its toolchain config provisions nothing, so moon drives the base image's cargo. The `rust` entry in the repo's
   `mise.toml` is for mise, which the image lacks.

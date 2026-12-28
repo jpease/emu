@@ -313,3 +313,50 @@ func TestLogLinesAreBounded(t *testing.T) {
 		}
 	}
 }
+
+// fetchThrough serves h on a socket and returns what a client reads of target: the body and the error.
+func fetchThrough(t *testing.T, h http.Handler, target string) (string, error) {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	resp, err := srv.Client().Get(srv.URL + target)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	return string(b), err
+}
+
+// An answer the upstream cut off, or one over its size limit, never ends as a complete body.
+func TestTruncatedUpstreamAbortsTheResponse(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "v1.0.0\n")
+		_ = http.NewResponseController(w).Flush()
+		if !strings.HasPrefix(r.URL.Path, "/whole") {
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	defer up.Close()
+	var log bytes.Buffer
+	p := New(Config{Modules: mustURL(t, up.URL), SumDB: mustURL(t, up.URL), NPM: mustURL(t, up.URL),
+		CacheDir: t.TempDir(), CacheCap: DefaultCap, Log: &log})
+
+	for _, target := range []string{"/npm/left-pad", "/example.com/m/@v/list"} {
+		if body, err := fetchThrough(t, p, target); err == nil {
+			t.Errorf("%s: client got a complete body %q", target, body)
+		}
+	}
+	for _, tc := range []struct {
+		limit    int64
+		complete bool
+	}{{6, false}, {7, true}} {
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.pass(w, r, mustURL(t, up.URL+"/whole"), tc.limit) })
+		if body, err := fetchThrough(t, h, "/"); (err == nil) != tc.complete {
+			t.Errorf("limit %d of a 7 byte answer: body %q, err %v; want complete = %v", tc.limit, body, err, tc.complete)
+		}
+	}
+	if !strings.Contains(log.String(), "GET /example.com/m/@v/list 200") {
+		t.Errorf("an aborted request is missing from the log:\n%s", log.String())
+	}
+}

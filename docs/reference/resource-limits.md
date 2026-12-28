@@ -13,6 +13,10 @@ The session container runs with:
 - `--memory/--memory-swap 6g`, `--cpus 3`, `--pids-limit 2048`;
 - on a Linux host, `--cpuset-cpus` with the 3 daemon cores that running sessions use least, so `nproc` reports 3.
 
+On a Linux host whose Docker engine has fewer CPUs than `cpus`, sessions, verify runs and helper containers get
+`--cpus` lowered to the engine's count, as Docker refuses more. `emu run` and verify runs print a note with the new
+value, and the session reports it in `EMU_CPUS`.
+
 On macOS the session container runs inside its Linux VM with the same hardening and no Docker socket. The VM's memory
 and CPU count (`mem`, 3 CPUs by default) are the limits, and `emu-vm` enforces the deadline and the disk floor there.
 
@@ -37,7 +41,7 @@ emu's proxy and sidecars, and the helper containers. There is no setting for it.
 
 #### Helper containers
 
-Helper containers (seed, include, context, export, status, size, clean, sync, outbox, home_seed, HOME manifest) have no
+Helper containers (seed, include, context, export, status, size, clean, sync, outbox, home_seed, the listing of changes in HOME and the clone) have no
 network and the same hardening, with `--init`, `--memory/--memory-swap 6g`, `--cpus 2` and `--pids-limit 512`. They
 carry labels `emu=1` and `emu.deadline` but no slug label.
 
@@ -94,7 +98,8 @@ sessions.
 - The 4 GiB is checked at the start alone. It is no quota: a session may write more.
 - A verify run and a build VM need only the floor.
 
-Once a session runs, a 1-second poll kills it when free space drops below the floor, whatever filled the disk.
+Once a session or a verify run has started, a 1-second poll kills it when free space drops below the floor, whatever
+filled the disk. A verify run killed this way is reported as not run.
 
 A runaway write overshoots the floor until the kill lands. A 600 MB/s `dd` in a container went about 3 GB past it. A
 write can also finish first, because the kill stalls while the VM flushes a big write. The container session still ends

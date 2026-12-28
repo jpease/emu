@@ -13,12 +13,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/tool"
 )
 
 func rt(version, build string) runtimeImage {
@@ -171,18 +176,19 @@ func TestToolSet(t *testing.T) {
 	if err != nil || !slices.Equal(names(got), want) {
 		t.Errorf("install order %q, %v; want GNU bash, git-lfs, archives, then packages, then the agent CLIs", names(got), err)
 	}
-	if !needsProxy(got) {
-		t.Error("packages need the proxy tunnel")
+	// Without a Node of the owner's, emu's pinned one is built in, so every golden has the agent CLIs (#463).
+	clis := []string{"@anthropic-ai/claude-code", "@openai/codex", "@google/gemini-cli", "@oven/bun-darwin-aarch64", "@oh-my-pi/pi-coding-agent"}
+	got, err = toolSet(nil)
+	if err != nil || !slices.Equal(names(got), slices.Concat([]string{"bash", "git-lfs", "node"}, clis)) {
+		t.Errorf("no vm_tools: %q, %v; want the built-in tools and the agent CLIs", names(got), err)
 	}
-	got, err = toolSet([]policy.VMTool{just, semgrep})
-	if err != nil || !slices.Equal(names(got), []string{"bash", "git-lfs", "just", "semgrep"}) {
-		t.Errorf("without Node: %q, %v; want no agent CLIs", names(got), err)
+	got, err = toolSet([]policy.VMTool{just, graph})
+	if err != nil || !slices.Equal(names(got), slices.Concat([]string{"bash", "git-lfs", "node", "just", "@colbymchenry/codegraph"}, clis)) {
+		t.Errorf("an npm package and no Node of the owner's: %q, %v", names(got), err)
 	}
-	if got, _ := toolSet([]policy.VMTool{just}); needsProxy(got) {
-		t.Error("archives alone need no proxy")
-	}
-	if _, err := toolSet([]policy.VMTool{just, graph}); err == nil || !strings.Contains(err.Error(), "need an archive entry whose bin includes npm") {
-		t.Errorf("npm package without npm: %v", err)
+	bare := policy.VMTool{Name: "nodejs", Version: "22.11.0", Kind: policy.VMToolArchive, Bin: []string{"bin/node"}}
+	if _, err := toolSet([]policy.VMTool{bare}); err == nil || !strings.Contains(err.Error(), "npm") {
+		t.Errorf("a Node in vm_tools without npm: %v; want a refusal naming npm", err)
 	}
 	fake := policy.VMTool{Name: "x", Version: "1.0.0", Kind: policy.VMToolArchive, Bin: []string{"bin/claude"}}
 	if _, err := toolSet([]policy.VMTool{fake}); err == nil || !strings.Contains(err.Error(), "claims claude") {
@@ -195,13 +201,13 @@ func TestToolSet(t *testing.T) {
 	// A vm_tools entry that provides bash is the owner's pin: it replaces emu's GNU bash, and installs with the other
 	// archives, after the built-in git-lfs.
 	own := policy.VMTool{Name: "bash", Version: "5.2.15", Kind: policy.VMToolArchive, Bin: []string{"bash"}}
-	if got, err := toolSet([]policy.VMTool{own, just}); err != nil || !slices.Equal(names(got), []string{"git-lfs", "bash", "just"}) ||
-		got[1].Kind != policy.VMToolArchive {
+	if got, err := toolSet([]policy.VMTool{own, just}); err != nil ||
+		!slices.Equal(names(got), slices.Concat([]string{"git-lfs", "node", "bash", "just"}, clis)) || got[2].Kind != policy.VMToolArchive {
 		t.Errorf("vm_tools bash: %+v, %v; want it in place of GNU bash", got, err)
 	}
 	// So does one that provides git-lfs: emu's pinned release is left out.
 	ownLFS := policy.VMTool{Name: "lfs", Version: "3.0.0", Kind: policy.VMToolArchive, Bin: []string{"bin/git-lfs"}}
-	if got, err := toolSet([]policy.VMTool{ownLFS}); err != nil || !slices.Equal(names(got), []string{"bash", "lfs"}) {
+	if got, err := toolSet([]policy.VMTool{ownLFS}); err != nil || !slices.Equal(names(got), slices.Concat([]string{"bash", "node", "lfs"}, clis)) {
 		t.Errorf("vm_tools git-lfs: %q, %v; want it in place of emu's git-lfs", names(got), err)
 	}
 }
@@ -252,6 +258,15 @@ func TestAgentCLIPinsMatchTheImage(t *testing.T) {
 		if !strings.HasPrefix(name, "@oven/bun-") || v != manifest.OptionalDependencies["@oven/bun-darwin-aarch64"] {
 			t.Errorf("image/clis/package.json: optional %s@%s is not a Bun platform package at the golden's Bun version", name, v)
 		}
+	}
+	// The golden's built-in Node is of the release series the image's is; `just pins` compares the exact versions.
+	df, err := os.ReadFile(filepath.Join(dir, "..", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	major, _, _ := strings.Cut(goldenNode.Version, ".")
+	if !strings.Contains(string(df), "\nARG NODE_IMAGE=node:"+major+"-") {
+		t.Errorf("image/Dockerfile's Node image is not Node %s, the golden's built-in one", major)
 	}
 	for name, p := range lock.Packages {
 		if name != "" && !p.Link && p.Integrity == "" {
@@ -307,7 +322,7 @@ func TestToolInstallVerbs(t *testing.T) {
 	}
 }
 
-// Provisioning's registry settings are a dev session's, at the guest's end of the forward to the registry proxy.
+// Provisioning's registry settings are a dev session's without the GitHub ones, at the guest's end of the forward to the registry proxy.
 func TestProvisionRegistryIsTheSessions(t *testing.T) {
 	got := provisionRegistry()
 	for _, s := range []string{"npm_config_registry=http://127.0.0.1:3131/npm/", "npm_config_audit=false",
@@ -316,8 +331,22 @@ func TestProvisionRegistryIsTheSessions(t *testing.T) {
 			t.Errorf("provisionRegistry() %q lacks %s", got, s)
 		}
 	}
-	if want := driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL); !slices.Equal(got, want) {
-		t.Errorf("provisionRegistry() %q; a dev VM session gets %q", got, want)
+	if session := driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL); !slices.Equal(got, session[:len(got)]) {
+		t.Errorf("provisionRegistry() %q; a dev VM session gets %q", got, session)
+	}
+	if strings.Contains(strings.Join(got, " "), "/github/") {
+		t.Errorf("provisionRegistry() %q names the GitHub route, which its tunnel does not reach", got)
+	}
+}
+
+// Provisioning's tunnel ends on the relay's sockets for its slot's dev listener of a shell session and for the registry
+// proxy's port without GitHub (D-711).
+func TestProvisionForwardsHaveNoGitHub(t *testing.T) {
+	pv := New(&config.Config{TmpDir: "/t/tmp", StateDir: "/t/state"}).proxyVM()
+	want := provisionForwards{proxy: guestPort + ":" + pv.sock(proxy.VMListener(1, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)).Port),
+		registry: guestGoProxy + ":" + pv.sock(goproxy.Port)}
+	if got := pv.provisionForwards(1); got != want {
+		t.Errorf("forwards %+v, want %+v", got, want)
 	}
 }
 
@@ -352,6 +381,41 @@ func TestFetchFile(t *testing.T) {
 	ents, _ := os.ReadDir(dir)
 	if len(ents) != 1 {
 		t.Errorf("tools dir holds %d files; the mismatching download must be deleted", len(ents))
+	}
+}
+
+// Two provisions fetch into one tools directory at once, so each download has a file of its own (#514).
+func TestFetchFileConcurrent(t *testing.T) {
+	body := "release bytes"
+	h := sha256.Sum256([]byte(body))
+	p := pin{"https://github.com/x/just.tgz", hex.EncodeToString(h[:])}
+	dir := filepath.Join(t.TempDir(), "tools")
+	var running sync.WaitGroup
+	running.Add(2)
+	f := &fakeRunner{reply: func(c call) (string, error) {
+		out := c.args[slices.Index(c.args, "-o")+1]
+		err := os.WriteFile(out, []byte(body), 0o600)
+		running.Done()
+		running.Wait() // both downloads are on disk before either is checked
+		return "", err
+	}}
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			file, err := fetchFile(context.Background(), f, dir, "vm_tools just@1.40.0", p)
+			if err == nil {
+				err = checkDigest(file, p.sha256)
+			}
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Errorf("tools dir holds %d files, want the download alone", len(ents))
 	}
 }
 
@@ -470,6 +534,28 @@ func TestToolBashBuildsPatchedSource(t *testing.T) {
 	}
 	if got, err := exec.Command(filepath.Join(dest, "bin", "bash")).Output(); err != nil || string(got) != "fake bash 1.0.1\n" {
 		t.Errorf("the installed bash printed %q, %v; want the patched version", got, err)
+	}
+}
+
+// The policy load and provision.sh's safe give the same answer for an archive's bin path, so a path the guest would
+// refuse is named before provisioning starts (#499).
+func TestArchiveBinPathsMatchTheGuest(t *testing.T) {
+	script := "set -euo pipefail\n" + guestFuncs(t, provisionScript, "fail", "safe") + "\nsafe \"$1\"\n"
+	for bin, want := range map[string]bool{
+		"bin/jq": true, "node-v1.2.3-darwin-arm64/bin/npm": true, "@x/y+z/tool_1": true, ".hidden/tool": true,
+		"Some Tool.app/Contents/MacOS/sometool": false, "Tool(x)/tool": false, "a..b/tool": false, "-x/tool": false,
+		"d\u00e9/tool": false, "it's/tool": false, "/abs/tool": false, "../tool": false,
+	} {
+		_, err := policy.ParsePolicy("p.toml", "[[vm_tools]]\nname = \"x\"\nversion = \"1.0.0\"\nurl = \"https://x/a.tar.gz\"\n"+
+			"sha256 = \""+strings.Repeat("a", 64)+"\"\nbin = ["+strconv.Quote(bin)+"]\n")
+		for _, locale := range []string{"C", "en_US.UTF-8"} { // where a range such as A-Z can hold accented letters
+			cmd := exec.Command("/bin/bash", "-c", script, "provision.sh", bin)
+			cmd.Env = append(os.Environ(), "LC_ALL="+locale)
+			out, gerr := cmd.CombinedOutput()
+			if (err == nil) != want || (gerr == nil) != want {
+				t.Errorf("%q in locale %s: the policy says %v, safe says %v %s; want accepted = %v", bin, locale, err, gerr, out, want)
+			}
+		}
 	}
 }
 

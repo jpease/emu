@@ -49,8 +49,8 @@ func TestSessionImage(t *testing.T) {
 }
 
 // A helper image's tag follows its build inputs: a source or Dockerfile change gives a new tag; a test file or an
-// unrelated asset does not. The gateway's tag also follows the key forwarder's sources and internal/sys, which it
-// compiles; the forwarder's does not follow the gateway's.
+// unrelated asset does not. The gateway's and the Go module proxy's tags also follow the key forwarder's sources, which
+// both compile, and the gateway's internal/sys; the forwarder's does not follow theirs.
 func TestHelperImageRef(t *testing.T) {
 	assets := fstest.MapFS{
 		"image/keyproxy/Dockerfile":     {Data: []byte("FROM scratch\n")},
@@ -83,8 +83,8 @@ func TestHelperImageRef(t *testing.T) {
 			[]string{"image/mcpgw/Dockerfile", "cmd/emu-mcpgw/main.go", "internal/mcpgw/gateway.go", "internal/keyproxy/keyproxy.go", "internal/sys/errors.go"},
 			"cmd/emu-mcpgw/main.go"},
 		{GoProxyImage, `^emu-goproxy:[0-9a-f]{16}$`,
-			[]string{"image/Dockerfile", "proxy/allow-llm.txt", "cmd/emu-keyproxy/main.go", "internal/keyproxy/keyproxy.go", "internal/sys/errors.go"},
-			[]string{"image/goproxy/Dockerfile", "cmd/emu-goproxy/main.go", "internal/goproxy/goproxy.go"},
+			[]string{"image/Dockerfile", "proxy/allow-llm.txt", "cmd/emu-keyproxy/main.go", "internal/keyproxy/key_test.go", "internal/sys/errors.go"},
+			[]string{"image/goproxy/Dockerfile", "cmd/emu-goproxy/main.go", "internal/goproxy/goproxy.go", "internal/keyproxy/keyproxy.go"},
 			"cmd/emu-goproxy/main.go"},
 	} {
 		tag := func() string {
@@ -389,6 +389,8 @@ func TestHelperImagesIgnoreDisk(t *testing.T) {
 		KeyForwarderImage: {KeyForwarderImage.dockerfile, "cmd/emu-keyproxy/main.go", "internal/keyproxy/keyproxy.go"},
 		GatewayImage: {GatewayImage.dockerfile, "cmd/emu-mcpgw/main.go", "internal/mcpgw/gateway.go",
 			"internal/keyproxy/body.go", "internal/sys/errors.go"},
+		GoProxyImage: {GoProxyImage.dockerfile, "cmd/emu-goproxy/main.go", "internal/goproxy/github.go",
+			"internal/keyproxy/gitfetch.go"},
 	}
 	for _, h := range HelperImages {
 		before, err := h.Ref(shipped.Assets)

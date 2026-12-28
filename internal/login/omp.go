@@ -52,7 +52,7 @@ var ompModelsLink = Link{Home: ".omp/agent/models.yml", Name: "omp-models.yml"}
 func OmpModels(url string) SessionFile {
 	b, _ := json.Marshal(url + "/backend-api") // a JSON string is a YAML scalar
 	return SessionFile{Link: ompModelsLink, Data: []byte("# emu's models.yml for this session: omp's ChatGPT login is held by the key forwarder.\n" +
-		"providers:\n  " + ompProvider + ":\n    baseUrl: " + string(b) + "\n    apiKey: emu-proxy-held\n" +
+		"providers:\n  " + ompProvider + ":\n    baseUrl: " + string(b) + "\n    apiKey: " + placeholder + "\n" +
 		"    remoteCompaction:\n      enabled: false\n")}
 }
 
@@ -129,9 +129,6 @@ func (omp) Tool() string { return "omp" }
 
 func (omp) Links() []Link { return []Link{ompModelsLink} }
 
-// Held: the key forwarder holds omp's access token.
-func (omp) Held() bool { return true }
-
 func (p omp) Token(b []byte) (string, error) {
 	var r ompRecord
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -142,10 +139,6 @@ func (p omp) Token(b []byte) (string, error) {
 	}
 	return r.AccessToken, nil
 }
-
-// Session: the session gets no file from the login; its models.yml names the forwarder, which only the route knows
-// (OmpModels), and the token stays with the forwarder.
-func (omp) Session([]byte, time.Time) ([]SessionFile, error) { return nil, nil }
 
 func (omp) Parse(b []byte) (Credential, error) {
 	var r ompRecord

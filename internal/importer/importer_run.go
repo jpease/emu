@@ -42,10 +42,10 @@ func updateRefs(repo, script string) error {
 
 // ImportBundle is the host half of import, shared by both routes. The bundle is a plain file produced by the
 // sandbox; it is verified and its objects fetched with hooks off and fsck on. Each branch is assessed against
-// HEAD and its imported commits scanned for secrets; the branches are written to refs/agent/<slug>/* only if none
-// changes hooks or agent/editor config that a doesn't accept or carries a secret, or a.All is set. Nothing is checked
-// out or merged. Once the refs are written, v's verify command runs against each branch tip in v.Verifier's
-// boundary; its result flags a branch and never changes which refs were written.
+// HEAD and its imported commits scanned for secrets; the branches are written to refs/agent/<slug>/*, under the names
+// a.Source gives them, only if none changes hooks or agent/editor config that a doesn't accept or carries a secret, or
+// a.All is set. Nothing is checked out or merged. Once the refs are written, v's verify command runs against each
+// branch tip in v.Verifier's boundary; its result flags a branch and never changes which refs were written.
 //
 // SIGINT, SIGTERM or SIGHUP before the objects are kept ends the process with nothing written. After that it never
 // does: it cancels the verify run and an LFS copy in progress, and the import runs to its end.
@@ -107,6 +107,9 @@ func takeOverSignals(stop func()) (context.Context, context.CancelFunc) {
 // assessBundle fetches the bundle's objects, refuses what no import may take and writes each branch's report to out.
 func assessBundle(out io.Writer, repo, bundle string, a Acceptance) ([]head, []head, blockCause, []branchReport, error) {
 	heads, err := fetchBundle(repo, bundle, a.retryAdvice())
+	if err == nil {
+		heads, err = a.Source.named(heads)
+	}
 	if err != nil {
 		return nil, nil, blockCause{}, nil, err
 	}
@@ -126,39 +129,38 @@ func assessBundle(out io.Writer, repo, bundle string, a Acceptance) ([]head, []h
 func refuseBlocked(out io.Writer, repo string, q *quarantine, blocked []head, cause blockCause, reports []branchReport, a Acceptance) error {
 	if len(blocked) > 0 && !a.All {
 		_, _ = fmt.Fprint(out, blockedText(repo, blocked, q.reviewEnv()))
-		if err := a.writeBlockedDoc(repo, reports); err != nil {
-			return err
-		}
+		a.blockedDoc(repo, reports)
 		return blockedRefusal(repo, blocked, cause, q.reviewEnv())
 	}
 	if len(blocked) > 0 && a.Override != nil {
 		if err := a.Override(blockedLog(repo, blocked[0], q.reviewEnv())); err != nil {
 			_, _ = fmt.Fprint(out, blockedText(repo, blocked, q.reviewEnv()))
-			return errors.Join(err, a.writeBlockedDoc(repo, reports))
+			a.blockedDoc(repo, reports)
+			return err
 		}
 	}
 	return nil
 }
 
 // writeAndReport writes the refs of an import that went ahead, verifies the branches and writes the closing report to
-// out, lfs (the Git LFS lines, importLFS) first, or, with a.Doc, the ImportDoc to that. ctx ending cuts verify short.
+// out, lfs (the Git LFS lines, importLFS) first, and gives a.Doc, if set, the ImportDoc. ctx ending cuts verify short.
 func writeAndReport(ctx context.Context, out io.Writer, repo string, slug repopkg.Slug, heads []head, a Acceptance, v Verification, lfs string) error {
 	ns := "refs/agent/" + slug.String()
 	drivers, err := hostDrivers(repo)
 	if err != nil {
 		return err
 	}
-	before, err := snapshotRefs(repo, ns)
+	before, err := snapshotRefs(repo, ns, a.Source)
 	if err != nil {
 		return err
 	}
-	if err := writeRefs(repo, ns, heads); err != nil {
+	if err := writeRefs(repo, ns, heads, a.Source); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprint(out, lfs)
 	rs, verifyNotes := verifyBranches(ctx, repo, slug, ns, heads, v)
 	_, _ = fmt.Fprint(out, verifyText(heads, rs, verifyNotes, v)+"\n")
-	refs := importedRefs(repo, ns)
+	refs := importedRefs(repo, ns, heads)
 	notes := changesText(before.changesTo(heads))
 	rec := loadReviewed(v.Reviewed)
 	for _, h := range heads {
@@ -172,16 +174,24 @@ func writeAndReport(ctx context.Context, out io.Writer, repo string, slug repopk
 	if err != nil {
 		return err
 	}
-	return sys.WriteJSON(a.Doc, doc)
+	a.Doc(doc)
+	return nil
 }
 
-// importedRefs is the refs under ns, one line each with the commit's abbreviated id and subject. A commit message
-// can be as large as the bundle allows, so the output is capped; past the cap the subjects are left out.
-func importedRefs(repo, ns string) string {
+// importedRefs is the refs of heads under ns, one line each with the commit's abbreviated id and subject. A commit
+// message can be as large as the bundle allows, so the output is capped; past the cap the subjects are left out.
+func importedRefs(repo, ns string, heads []head) string {
+	list := func(format string) (string, error) {
+		args := []string{"for-each-ref", "--format=" + format}
+		for _, h := range heads {
+			args = append(args, ns+"/"+h.branch)
+		}
+		return repopkg.GitCapped(context.Background(), repo, maxHeadListLen, "the imported branches", args...)
+	}
 	const format = "  %(refname:short)  %(objectname:short)"
-	refs, err := repopkg.GitCapped(context.Background(), repo, maxHeadListLen, "the imported branches", "for-each-ref", "--format="+format+"  %(subject)", ns)
+	refs, err := list(format + "  %(subject)")
 	if errors.Is(err, repopkg.ErrOutputCap) {
-		refs, _ = repopkg.GitCapped(context.Background(), repo, maxHeadListLen, "the imported branches", "for-each-ref", "--format="+format, ns)
+		refs, _ = list(format)
 	}
 	return refs
 }
@@ -405,12 +415,12 @@ func rawDiff(repo, base, sha string) (string, error) {
 		"--no-renames", base, sha)
 }
 
-// writeRefs makes the refs under ns exactly heads. The stale refs are deleted and the new ones written in one
-// transaction, so a failed update leaves every previously imported ref in place. git cannot, in one transaction,
+// writeRefs makes the refs under ns that src holds exactly heads. The stale refs are deleted and the new ones written in
+// one transaction, so a failed update leaves every previously imported ref in place. git cannot, in one transaction,
 // create a ref under a name that is a ref (feat -> feat/a) or the reverse, nor, where the volume folds case, lock
 // two names that differ only by case (Fix -> fix, Feat -> feat/a); the stale refs in that way are deleted first, and
 // put back under their own spelling if the transaction then fails.
-func writeRefs(repo, ns string, heads []head) error {
+func writeRefs(repo, ns string, heads []head, src Source) error {
 	out, err := repopkg.Git(context.Background(), repo, "for-each-ref", "--format=%(refname) %(objectname)", ns)
 	if err != nil {
 		return sys.Errorf("cannot list %s/*", ns)
@@ -418,7 +428,7 @@ func writeRefs(repo, ns string, heads []head) error {
 	var names []string
 	shas := map[string]string{}
 	for _, l := range strings.Split(out, "\n") {
-		if name, sha, ok := strings.Cut(l, " "); ok {
+		if name, sha, ok := strings.Cut(l, " "); ok && src.holds(strings.TrimPrefix(name, ns+"/")) {
 			names = append(names, name)
 			shas[name] = sha
 		}

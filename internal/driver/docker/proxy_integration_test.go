@@ -46,7 +46,7 @@ var testVendors = map[tool.Tool]string{
 }
 
 // startTestSquid runs a throwaway Squid with the repo's real squid.conf and shipped lists, the vendor lists replaced
-// by testVendors, and returns its container name. Sessions reach it on their networks.
+// by testVendors and dns.google as the owner's allow_llm, and returns its container name. Sessions reach it on their networks.
 func startTestSquid(t *testing.T) string {
 	t.Helper()
 	return startTestSquidWith(t)
@@ -72,6 +72,7 @@ func startTestSquidWith(t *testing.T, runFlags ...string) string {
 	}
 	in.Pools = defaultPoolsForTest(t)
 	maps.Copy(in.Vendors, testVendors)
+	in.ExtraLLM = []proxypkg.Host{"dns.google"} // the owner's allow_llm
 	files, err := proxypkg.RenderProxy(in)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +138,7 @@ func testNet(t *testing.T, proxy, name string, subnet netip.Prefix, alias string
 
 // Each session has its own internal network from its class's pool slice: a session cannot reach another session's
 // listening service, can use only its own profile's listener, reaches only its own vendor's hosts, and with a held key
-// not its provider's API host, which the forwarder's network reaches through the keys listener.
+// none of them; the forwarder's network reaches the API host through the keys listener.
 func TestSessionNetworksIsolate(t *testing.T) {
 	proxy := startTestSquid(t)
 	image := config.EnvOr("EMU_IMAGE", "emu:latest")
@@ -178,7 +179,8 @@ func TestSessionNetworksIsolate(t *testing.T) {
 		{"dev claude through dev", "emu-proxytest-dev-a", "3129", "dns.google", "200"},
 		{"dev claude: an OpenAI host", "emu-proxytest-dev-a", "3129", "auth.openai.com", "403"},
 		{"held claude: its API host direct", "emu-proxytest-held", "3128", "api.anthropic.com", "403"},
-		{"held claude: the rest of its list", "emu-proxytest-held", "3128", "platform.claude.com", "200"},
+		{"held claude: the rest of its list", "emu-proxytest-held", "3128", "platform.claude.com", "403"},
+		{"held claude: the owner's allow_llm", "emu-proxytest-held", "3128", "dns.google", "200"},
 		{"shell: no vendor host", "emu-proxytest-shell", "3128", "api.anthropic.com", "403"},
 		{"llm session on the dev listener", "emu-proxytest-llm-a", "3129", "dns.google", "403"},
 		{"llm session on the keys listener", "emu-proxytest-llm-a", "3130", "api.anthropic.com", "403"},
@@ -250,7 +252,7 @@ func TestSessionCannotResolveExternalNames(t *testing.T) {
 			if err == nil {
 				t.Fatalf("an external name resolved inside the session network:\n%s", out)
 			}
-			if err := checkSessionNetwork(context.Background(), net, image, proxypkg.NetLLM, false, c); err != nil {
+			if err := checkSessionNetwork(context.Background(), net, image, proxypkg.NetLLM, false, c, nil); err != nil {
 				t.Errorf("the start check refused a correctly built network: %v", err)
 			}
 		})
@@ -262,7 +264,7 @@ func TestSelfCheckRefusesNetworkWithoutInternal(t *testing.T) {
 	proxyName := startTestSquid(t)
 	c := proxypkg.ClassOf(tool.ToolClaude, false)
 	net := sessionNetworkForCheck(t, proxyName, proxypkg.NetLLM, c, true)
-	err := checkSessionNetwork(context.Background(), net, config.EnvOr("EMU_IMAGE", "emu:latest"), proxypkg.NetLLM, false, c)
+	err := checkSessionNetwork(context.Background(), net, config.EnvOr("EMU_IMAGE", "emu:latest"), proxypkg.NetLLM, false, c, nil)
 	if err == nil || !strings.Contains(err.Error(), "self-check failed") {
 		t.Fatalf("err = %v, want a self-check refusal", err)
 	}
@@ -274,7 +276,7 @@ func TestSelfCheckRefusesWrongClassNetwork(t *testing.T) {
 	proxyName := startTestSquid(t)
 	net := sessionNetworkForCheck(t, proxyName, proxypkg.NetLLM, proxypkg.ClassOf(tool.ToolClaude, false), false)
 	err := checkSessionNetwork(context.Background(), net, config.EnvOr("EMU_IMAGE", "emu:latest"), proxypkg.NetLLM, false,
-		proxypkg.ClassOf(tool.ToolClaude, true))
+		proxypkg.ClassOf(tool.ToolClaude, true), nil)
 	if err == nil || !strings.Contains(err.Error(), "api.anthropic.com") {
 		t.Fatalf("err = %v, want a refusal naming api.anthropic.com", err)
 	}

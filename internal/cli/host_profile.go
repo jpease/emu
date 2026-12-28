@@ -287,7 +287,7 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 		e.ToolRoots = toolRoots(e.ToolBin, home)
 		e.ToolVersion = hostprofile.ToolVersionOutput(context.Background(), t, e.ToolBin)
 	}
-	if e.Untracked, err = hostprofile.Untracked(e.Repo); err != nil {
+	if err := repoDenials(&e); err != nil {
 		return e, root, err
 	}
 	if t == hostprofile.Claude {
@@ -313,6 +313,19 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 		}
 	}
 	return e, root, nil
+}
+
+// repoDenials sets what of e.Repo the profile keeps unreadable.
+func repoDenials(e *hostprofile.Env) error {
+	subs, err := hostprofile.Submodules(e.Repo)
+	if err != nil {
+		return err
+	}
+	if e.Untracked, err = hostprofile.Untracked(e.Repo, subs); err != nil {
+		return err
+	}
+	e.GitDirs, err = hostprofile.GitDirs(e.Repo, subs)
+	return err
 }
 
 // toolRoots is what a tool installed under home (npm under nvm, fnm or volta, bun's ~/.bun) needs besides its entry
@@ -978,7 +991,7 @@ func runUnderSRT(p hostprofile.Profile, dir string, extra []string, toolLog stri
 	case err == nil:
 		return nil
 	case errors.As(err, &ee):
-		return sys.ExitError{Code: ee.ExitCode()}
+		return sys.ExitError{Code: sys.StatusOf(ee)}
 	}
 	return err
 }

@@ -1048,3 +1048,18 @@ func TestEndedStreamLeftAlone(t *testing.T) {
 		})
 	}
 }
+
+// An event that only carries an id primes the client to resume: it passes, and a clean end after it owes no answer.
+func TestPrimedStreamCanBeResumed(t *testing.T) {
+	for name, stream := range map[string]string{"empty data": "id: p1\ndata: \n\n", "no data": "id: p1\n\n"} {
+		t.Run(name, func(t *testing.T) {
+			g := answering(t, io.Discard, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, stream)
+			})
+			if b := post(g, "/tracker/mcp", getIssue, nil).Body.String(); b != "id: p1\ndata: \n\n" {
+				t.Errorf("client got %q", b)
+			}
+		})
+	}
+}

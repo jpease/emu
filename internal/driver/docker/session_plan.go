@@ -27,14 +27,14 @@ type containerHost struct {
 	tty      bool      // stdin and stdout are both terminals
 	pid      int       // emu run's pid, which names the session
 	now      time.Time // when planning ended, after any image build: --timeout counts from here
-	cpuset   string    // the cores the session is pinned to (cpusetFor); "" for none
+	cpus     cpuPlan   // the session's CPU quota and cores (cpusetFor)
 
 	siblings  []string // `docker run` options mounting the staged sibling copies (siblingArgs)
 	ghContext string   // host directory staged by --issue, --pr and --issues; "" for none
 	login     string   // host directory emu run staged the shared login's session files into; "" for none
 	hooks     string   // host directory holding the session's commit hooks (stageHooks); "" for none
 	precheck  string   // host directory holding the session's import pre-check (stagePrecheck); "" for none
-	// loginKey is the shared login's access token when the forwarder holds it (omp); nil otherwise.
+	// loginKey is the shared login's access token, which the forwarder holds; nil for none.
 	loginKey *tool.HeldKey
 
 	mcp      *mcprun.Plan // the session's MCP gateway as emu run decided it; nil for none
@@ -57,6 +57,11 @@ type containerPlan struct {
 
 // planContainer decides a container session from its options and what it reads from the host.
 func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h containerHost) (containerPlan, error) {
+	if h.cpus.quota != "" && h.cpus.quota != o.CPUs {
+		lowered := *o // the arguments, the session's environment and the banner all report what it gets
+		lowered.CPUs = h.cpus.quota
+		o = &lowered
+	}
 	id := newSessionID(o.Tool, slug, h.pid)
 	deadline := deadlineAfter(h.now, o.Timeout)
 	held, env := tool.HoldKeys(o.Tool, h.env, h.loginKey)
@@ -112,7 +117,7 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 // hostArgs are the session's `docker run` options from what emu run read or staged on the host: its CPU set, the
 // GitHub context, the shared login, the siblings, the commit hooks and the import pre-check.
 func hostArgs(o *driver.RunOptions, h containerHost) []string {
-	return slices.Concat(cpusetArgs(h.cpuset), ghContextArgs(h.ghContext), loginArgs(o.Tool, h.login), h.siblings,
+	return slices.Concat(cpusetArgs(h.cpus.set), ghContextArgs(h.ghContext), loginArgs(o.Tool, h.login), h.siblings,
 		hooksArgs(h.hooks), precheckArgs(h.precheck))
 }
 
@@ -133,6 +138,12 @@ func containerCommand(o *driver.RunOptions, keys *keyPlan, mcp *mcpPlan) []strin
 	}
 	return o.Extra
 }
+
+// detachKeys replaces Docker's default detach sequence, Ctrl-P Ctrl-Q: emu has no reattach, and it removes the
+// container when the client leaves. Docker holds back each byte that may start the sequence, and every byte below
+// 0x80 is some tool's key, so the sequence is made of 0xFF, which UTF-8 never uses. It takes three because a mouse
+// report in the X10 encoding can carry two in a row.
+const detachKeys = "\xff,\xff,\xff"
 
 // containerArgs builds the `docker run` argument list (without the image and command) for a session. With a key
 // forwarder (keys not nil), the session reaches the provider through it and sees only its URL and placeholders; with
@@ -192,7 +203,7 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 		a = append(a, "-e", name)
 	}
 	if tty {
-		return append(a, "-it"), nil
+		return append(a, "-it", "--detach-keys", detachKeys), nil
 	}
 	return append(a, "-i"), nil
 }

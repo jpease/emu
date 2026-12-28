@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -62,8 +63,9 @@ Arguments after -- go to the tool; for shell they are the command to run instead
 
   tool             optional when policy.toml sets tool; a lone argument that is not a tool name is the repo
   repo             the git repository (default: the one containing the current directory)
-  --net llm|dev    egress profile: llm = model APIs only; dev = + registries and GitHub (default dev)
-  --mem SIZE       memory (and swap) cap            (default 6g; a macOS VM takes the policy's mem, at least 4g)
+  --net llm|dev    egress profile: llm = model APIs only; dev = + registries and GitHub, read-only (default dev)
+  --mem SIZE       memory (and swap) cap            (default 6g, less under a vm_mem below 8g;
+                   a macOS VM takes the policy's mem, at least 4g)
   --shm SIZE       /dev/shm size                    (default 1g; not used on the macOS VM route)
   --cpus N         CPU cap                          (default 3; a macOS VM takes the policy's cpus)
   --timeout DUR    stop the session after DUR       (default 8h; e.g. 90m)
@@ -376,11 +378,11 @@ const (
 	spanDoctor        sys.SpanName = "doctor"
 	spanImageCheck    sys.SpanName = "image.check"
 	spanFresh         sys.SpanName = "fresh"
-	spanHomeNote      sys.SpanName = "home.note"
 	spanPublishLease  sys.SpanName = "publish.lease"
 	spanGitHubContext sys.SpanName = "github.context"
 	spanLoginStage    sys.SpanName = "login.stage"
 	spanSeed          sys.SpanName = "seed"
+	spanUseNote       sys.SpanName = "use.note"
 	spanBuildSize     sys.SpanName = "buildsize.warn"
 	spanMCPSession    sys.SpanName = "mcp.session"
 	spanGuideStage    sys.SpanName = "guide.stage"
@@ -483,7 +485,7 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 		return 0, "", err
 	}
 	defer lock.Release()
-	prevHead, _ := workspace.HostHead(c, slug)
+	prevHead := workspace.HostHead(c, slug, d.Kind())
 	sctx, span := sys.StartSpan(ctx, spanAdmit)
 	err = workspace.Admit(sctx, c, slug, root, o.Fresh, true)
 	span.End(err)
@@ -497,9 +499,6 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	if err != nil {
 		return 0, "", err
 	}
-	_, span = sys.StartSpan(ctx, spanHomeNote)
-	noteHomeUse(c, slug, o)
-	span.End(nil)
 	// Read before the seed: a commit made meanwhile then gives a needless note rather than a missing one.
 	heads := hostHeads{now: hostHead(ctx, root), prev: prevHead}
 	rc, reason, err := runSession(c, ctx, d, o, root, rp, idle, heads)
@@ -507,6 +506,9 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 		return 0, "", err
 	}
 	if land != nil && !driver.SessionStartFailed(rc) {
+		if reason == driver.EndDeadline {
+			sys.Note("%s", deadlineNote(o, root))
+		}
 		endRun(driver.ToolExited(ctx), c, d, w, root, lock, land)
 	}
 	return rc, reason, nil
@@ -551,24 +553,26 @@ func endRun(ctx context.Context, c *config.Config, d driver.Driver, w workspace.
 	span.End(nil)
 }
 
-// noteHomeUse records how this session opens the repo's HOME and warns, without refusing, when an earlier session
-// on untrusted input (--net llm or staged GitHub text) may have left something there for this wider one to load.
-// A failure to record is a warning: the session is not the record's to stop.
-func noteHomeUse(c *config.Config, slug repopkg.Slug, o *driver.RunOptions) {
+// noteUse records how this session opens the repo's HOME and its clone on route k, which this start made or not, and
+// warns, without refusing, when an earlier session on untrusted input (--net llm or staged GitHub text) may have left
+// something in either for this wider one to load. A failure to record is a warning: the session is not the record's to
+// stop.
+func noteUse(c *config.Config, slug repopkg.Slug, k workspace.Kind, made bool, o *driver.RunOptions) {
 	github := !(ghctx.Request{Issues: o.Issues, PRs: o.PRs, List: o.IssueList}).Empty()
-	prev, err := workspace.NoteHomeUse(c, slug, o.Net, github, o.Yolo)
-	if err != nil {
-		sys.Warn("cannot record how the HOME is used: %v", err)
+	home, herr := workspace.NoteHomeUse(c, slug, o.Net, github, o.Yolo)
+	clone, cerr := workspace.NoteCloneUse(c, slug, k, made, o.Net, github, o.Yolo)
+	if err := errors.Join(herr, cerr); err != nil {
+		sys.Warn("cannot record how the workspace and HOME are used: %v", err)
 	}
-	if prev.WarnsFor(o.Net) {
-		sys.Warn("%s", workspace.TaintedHomeWarning)
+	if w := workspace.TaintWarning(home.WarnsFor(o.Net), clone.WarnsFor(o.Net)); w != "" {
+		sys.Warn("%s", w)
 	}
 }
 
 // runSession runs the session on its idle workspace: it leases the address of its published ports, stages its GitHub
-// context and its tool's shared login, seeds the workspace, records or notes the host's HEAD (noteHostHead), warns
-// about build size, then runs the tool, with the policy of its import pre-check and its emu-verify, and returns its
-// status.
+// context and its tool's shared login, seeds the workspace, records or notes the host's HEAD (noteHostHead), notes how
+// the workspace and HOME are used (noteUse), warns about build size, then runs the tool, with the policy of its import
+// pre-check and its emu-verify, and returns its status.
 func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle, heads hostHeads) (int, string, error) {
 	_, span := sys.StartSpan(ctx, spanPublishLease)
 	pub, unlease, err := leasePublish(c, o)
@@ -594,11 +598,15 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 	noteNoCredential(c, o, staged)
 	buildSize, seeded, err := seedSession(ctx, d, o, root, rp, idle)
 	if err == nil || seeded {
-		noteHostHead(ctx, c, o, root, rp.slug, heads.now, heads.prev, seeded)
+		noteHostHead(ctx, c, o, root, rp.slug, d.Kind(), heads.now, heads.prev, seeded)
+		_, span = sys.StartSpan(ctx, spanUseNote)
+		noteUse(c, rp.slug, d.Kind(), seeded, o)
+		span.End(nil)
 	}
 	if err != nil {
 		return 0, "", err
 	}
+	noteHomeLogin(ctx, c, d, o, rp.slug, staged)
 	return runTool(c, ctx, d, root, idle, driver.Session{Opts: o, Slug: rp.slug, GitHubContext: ghDir, Login: staged.dir,
 		LoginKey: staged.key, LoginExpires: staged.expires, Publish: pub}, buildSize)
 }
@@ -694,13 +702,15 @@ func refuseShellFlags(o *driver.RunOptions) error {
 // resolveRun applies policy and the host's COLORTERM to o, refuses a repo whose policy turns docker on off the Linux VM
 // route (DECISIONS D-360, D-470), reads the host's commit-attribution keys for a claude session (claudeSettings), and
 // checks the include paths (the policy's, then --include) and context paths against the repo: inside it, not build
-// output, and no path both included and context. It checks the policy's home_seed against the host last, so a refused
-// entry stops the run before anything is seeded or copied.
+// output, and no path both included and context. It checks the policy's home_seed and siblings against the host and then
+// scans what the start would copy (checkCopies), so a refusal stops the run before anything is seeded or copied.
 func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
 	repo := root.String()
-	if err := policy.ApplyPolicy(c, o, repo, d.Defaults()); err != nil {
+	def := d.Defaults()
+	if err := policy.ApplyPolicy(c, o, repo, def); err != nil {
 		return resolvedRun{}, err
 	}
+	noteSmallMem(o, def)
 	o.ColorTerm = driver.HostColorTerm(os.Getenv("COLORTERM"))
 	if o.Docker {
 		if err := policy.DockerRefusal("docker", d.Kind()); err != nil {
@@ -723,9 +733,6 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	if r.include, err = checkedIncludes(root, o, r.build); err != nil {
 		return resolvedRun{}, err
 	}
-	if err := warnDeniedIncludes(root, r.include); err != nil {
-		return resolvedRun{}, err
-	}
 	if r.context, err = repopkg.ParseContextPaths(ctx, root, o.Context); err != nil {
 		return resolvedRun{}, err
 	}
@@ -739,8 +746,17 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	if r.homeSeed, err = checkHomeSeed(c, o.HomeSeed); err != nil {
 		return resolvedRun{}, err
 	}
-	r.siblings, err = checkSiblings(c, repo, o.Siblings)
-	return r, err
+	if r.siblings, err = checkSiblings(c, repo, o.Siblings); err != nil {
+		return resolvedRun{}, err
+	}
+	return r, checkCopies(c, root, r)
+}
+
+// noteSmallMem notes a default mem that the host made smaller, when o's session gets it.
+func noteSmallMem(o *driver.RunOptions, def driver.Defaults) {
+	if o.Mem == nil && def.MemNote != "" {
+		sys.Note("%s", def.MemNote)
+	}
 }
 
 // checkedIncludes are the include paths of a session of root (the policy's, then --include), checked against the
@@ -763,23 +779,8 @@ func checkedIncludes(root repopkg.Path, o *driver.RunOptions, build repopkg.Buil
 	return out, build.RefuseIncludes(out)
 }
 
-// warnDeniedIncludes warns about each include path that carries a deny-listed name or a nested .git. It only
-// informs: include is the owner's explicit choice.
-func warnDeniedIncludes(root repopkg.Path, paths []repopkg.IncludePath) error {
-	for _, p := range paths {
-		w, err := repopkg.DeniedContent(root, p)
-		if err != nil {
-			return err
-		}
-		if w != "" {
-			sys.Warn("include %s will be copied into the session with %s", p, w)
-		}
-	}
-	return nil
-}
-
 // preflight proves the workspace idle, checks the backend, and under --fresh discards the clone (and, when the
-// workspace is another repository's, its HOME).
+// workspace is another repository's, its HOME and those of the other routes).
 func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, lock *workspace.Lock) (workspace.Idle, error) {
 	sctx, span := sys.StartSpan(ctx, spanLive)
 	live, err := d.Live(sctx, w.Slug)
@@ -807,7 +808,7 @@ func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver
 	}
 	if o.Fresh {
 		sctx, span = sys.StartSpan(ctx, spanFresh)
-		err = freshDiscard(c, sctx, d, o, root, w, idle)
+		err = freshDiscard(c, sctx, d, o, root, w, idle, lock)
 		span.End(err)
 		if err != nil {
 			return workspace.Idle{}, err
@@ -816,20 +817,70 @@ func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver
 	return idle, nil
 }
 
-// freshDiscard is --fresh's part of preflight: it checks the workspace's work, asks, and discards it.
-func freshDiscard(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, idle workspace.Idle) error {
+// freshTarget is a workspace --fresh discards: w on d, proven idle.
+type freshTarget struct {
+	d    driver.Driver
+	w    workspace.Info
+	idle workspace.Idle
+}
+
+// freshDiscard is --fresh's part of preflight: it checks the work of the workspaces to go, asks, and discards them.
+// These are w, the one on the session's route d, and, when the record names another repository, those of the other
+// routes: the record is one for all of them, and says nothing of that repository once --fresh replaced it.
+func freshDiscard(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, idle workspace.Idle,
+	lock *workspace.Lock) error {
 	other, err := workspace.OtherRepo(c, w.Slug, root)
 	if err != nil {
 		return err
 	}
-	if err := freshRemovable(w, workOf(ctx, c, w, &root), o.Force, other); err != nil {
-		return err
+	targets := []freshTarget{{d, w, idle}}
+	if other != "" {
+		more, err := otherRouteTargets(ctx, c, d, w.Slug, lock)
+		if err != nil {
+			return err
+		}
+		targets = append(targets, more...)
 	}
-	question, what := freshAsk(w, other)
+	ws := make([]workspace.Info, len(targets))
+	for i, t := range targets {
+		ws[i] = t.w
+		if err := freshRemovable(t.w, workOf(ctx, c, t.w, &root), o.Force, other); err != nil {
+			return err
+		}
+	}
+	question, what := freshAsk(ws, other)
 	if err := confirmDestroy(o.Force, question, what); err != nil {
 		return err
 	}
-	return discardForFresh(c, ctx, d, idle, root, other)
+	return discardForFresh(c, ctx, targets, root, other)
+}
+
+// otherRouteTargets is slug's workspaces on the backends other than d. One that cannot be listed is an error: it may
+// hold a HOME of the old repository.
+func otherRouteTargets(ctx context.Context, c *config.Config, d driver.Driver, slug repopkg.Slug, lock *workspace.Lock) ([]freshTarget, error) {
+	var out []freshTarget
+	for _, r := range Drivers(c).All() {
+		if r.Kind() == d.Kind() {
+			continue
+		}
+		ws, _, err := r.Inventory(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(ws, func(w workspace.Info) bool { return w.Slug == slug }) {
+			continue
+		}
+		live, err := r.Live(ctx, slug)
+		if err != nil {
+			return nil, err
+		}
+		idle, err := workspace.ProveIdle(lock, live)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, freshTarget{r, workspace.Info{Kind: r.Kind(), Slug: slug}, idle})
+	}
+	return out, nil
 }
 
 // freshRemovable is --fresh's work check. Work in a workspace made for another repository cannot be imported into
@@ -841,29 +892,36 @@ func freshRemovable(w workspace.Info, s workspace.WorkState, force bool, other s
 	return sys.Refuse(fmt.Sprintf("%s holds work (%s) from another repository\n  seeded from %s; emu import cannot bring it into this one\n  --force deletes it", w, s, other), sys.Rerun("--force"))
 }
 
-// freshAsk is --fresh's question and its refusal's subject. other is the repository the workspace's record names
-// when it is not the one being run (workspace.OtherRepo): its HOME goes too, and the question says so.
-func freshAsk(w workspace.Info, other string) (question, what string) {
+// freshAsk is --fresh's question and its refusal's subject for ws, the workspaces to go. other is the repository the
+// record names when it is not the one being run (workspace.OtherRepo): each workspace's HOME goes too, and the question
+// says so.
+func freshAsk(ws []workspace.Info, other string) (question, what string) {
 	if other == "" {
-		return "--fresh discards the " + w.String() + " (if there is one) and re-clones the repo. Continue?",
+		return "--fresh discards the " + workspaceNames(ws) + " (if there is one) and re-clones the repo. Continue?",
 			"emu run --fresh discards the repo's workspace"
 	}
-	return "--fresh discards the " + w.String() + " and its HOME (logins, tool settings, caches), both made for another repository, " + other + ", then re-clones this one. Continue?",
-		"emu run --fresh discards the workspace and HOME made for another repository (" + other + ")"
+	return "--fresh discards " + workspaceNames(ws) + " with HOME (logins, tool settings, caches), made for another repository, " + other + ", then re-clones this one. Continue?",
+		"emu run --fresh discards " + workspaceNames(ws) + " with HOME, made for another repository (" + other + "),"
 }
 
-// discardForFresh is --fresh's deletion. The clone goes, and HOME stays, unless other names another repository
-// (workspace.OtherRepo): its HOME goes with it and the host's record starts over (workspace.Replace). The record is
-// replaced only after the driver deleted what it held, so a failure leaves it naming the old repository and the next
-// --fresh does the same again.
-func discardForFresh(c *config.Config, ctx context.Context, d driver.Driver, idle workspace.Idle, root repopkg.Path, other string) error {
+// discardForFresh is --fresh's deletion of targets, at least one, all of one slug. The clone goes, and HOME stays,
+// unless other names another repository (workspace.OtherRepo): each HOME goes with its clone and the host's record
+// starts over (workspace.Replace). The record is replaced only after the drivers deleted what they held, so a failure
+// leaves it naming the old repository and the next --fresh does the same again.
+func discardForFresh(c *config.Config, ctx context.Context, targets []freshTarget, root repopkg.Path, other string) error {
+	scope := driver.ScopeClone
+	if other != "" {
+		scope = driver.ScopeAll
+	}
+	for _, t := range targets {
+		if err := t.d.Destroy(ctx, t.idle, scope); err != nil {
+			return err
+		}
+	}
 	if other == "" {
-		return d.Destroy(ctx, idle, driver.ScopeClone)
+		return nil
 	}
-	if err := d.Destroy(ctx, idle, driver.ScopeAll); err != nil {
-		return err
-	}
-	return workspace.Replace(c, idle.Slug, root)
+	return workspace.Replace(c, targets[0].idle.Slug, root)
 }
 
 // sessionEnded tells the user how to bring work back, and warns when the workspace holds work the host lacks. It

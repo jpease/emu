@@ -202,7 +202,7 @@ func squidEgressLines(extraLLM, mcp bool) string {
 		a := string(p)
 		l = append(l, "http_access deny net_"+a+"_held "+a+"_api", "http_access deny on_vm_"+a+"_held "+a+"_api")
 	}
-	l = append(l, "# Each tool's own vendor hosts (omp's: its providers'); shell has none.")
+	l = append(l, "# Each tool's own vendor hosts, without a held key; shell has none.")
 	for _, t := range vendorTools {
 		a := string(t)
 		l = append(l, allowLine("net_"+a, a+"_hosts"), allowLine("on_vm_"+a, a+"_hosts"))
@@ -213,7 +213,7 @@ func squidEgressLines(extraLLM, mcp bool) string {
 			l = append(l, allowLine(src, "extra_llm_hosts"))
 		}
 	}
-	l = append(l, "# dev: registries and GitHub (with allow_dev); the macOS VM route's dev listeners add Swift's hosts.",
+	l = append(l, "# dev: allow-dev.txt (with allow_dev); the macOS VM route's dev listeners add Swift's hosts.",
 		allowLine("net_dev", "dev_hosts"),
 		allowLine("on_vm_dev", "dev_hosts"),
 		allowLine("on_vm_swift", "swift_hosts"))

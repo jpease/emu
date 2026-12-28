@@ -32,23 +32,23 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663
-- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663
-- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
+- **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716
+- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651
-- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706
+- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
 
@@ -475,6 +475,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   requested name, listed or not, to the proxy's resolver, which has external DNS, and a session could send data out in
   the name's labels. With this order, only a name already on the source's list is looked up, and one that resolves to
   a private address is still refused. `TestSquidConfDstOnlyAfterAllowlist` pins the order.
+- **Amended (#442):** `dev` no longer adds GitHub. Sessions read it through the registry proxy, which forwards no push
+  (D-710). `dev` stays the default.
 
 ### No credentials and no git remote in the workspace {#D-020}
 
@@ -669,6 +671,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     channel between repos.
   - Holding the ChatGPT access token in the key forwarder: codex talks to `chatgpt.com` as a ChatGPT login, not
     through a base URL the forwarder could stand in for.
+- **Amended (D-715):** the key forwarder holds the access token. The staged `auth.json` holds a placeholder, and the
+  session holds no token of the login. The store, the refresh and the pin are unchanged.
 
 ### The key forwarder refuses provider-side tools and stored objects (#185) {#D-026}
 
@@ -855,6 +859,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - An empty-file ACL for an empty `allow_llm`: Squid warns about an empty ACL, so the rules are left out instead.
 - **Amended (#25):** on the macOS VM route each of the two VM slots has its own listener per profile and class:
   slot 0's at 3132-3149, slot 1's at 3152-3169 (D-188).
+- **Amended (#443, D-716):** a held-key session reaches no host of its vendor's list, where it lost only the API host.
 
 ### Gemini folder trust is off in every sandboxed session (#164) {#D-028}
 
@@ -1168,6 +1173,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
     this; the chmod also runs on the base and golden before cloning, which fixes older bundles.
   - `emu vm doctor` lists entries owned by another account.
   - Encrypting the golden and verifying its image against a digest are not done.
+- **Amended (#423):** `vm_dir` has a default, held to the same checks (D-705).
 - **Rejected:**
   - An argument-taking helper or an SMAppService daemon now: they need signing and an app bundle.
   - The pf redirect as the primary path: it needs privileged arguments per session.
@@ -1352,6 +1358,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - only `--accept-risky` lets it through; `accept_risky_paths` does not (#184);
   - the next refresh replaces the work-tree copy, and each later import keeps blocking until the workspace stops
     tracking the path (`emu run --fresh`).
+  - **Amended (#519):** one that a session force-adds and does not commit reaches it too, and blocks the same way. The
+    export takes every file the session staged.
 - **Rejected:** Extending `include` so that every included path is excluded and never exported. A repo could then no
   longer include an untracked draft and get the agent's edits back.
 
@@ -1678,6 +1686,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#476):** on the container route HOME is an anonymous volume removed with the container, as `/work` is, and
   no longer a 1 GiB tmpfs that spent the run's memory. No state is shared between runs. No free-space floor covers a
   verify run (`min_free` is a session's), so its time limit is what bounds the two volumes.
+- **Amended (#483):** on the container route a verify run has the repo's `min_free` floor, as a session does. It is
+  labelled for `emu reap`, killed below the floor and reported as not run.
 
 ### `omp` stays on the host; sessions run claude, codex and gemini (#85, option A; superseded by #180) {#D-057}
 
@@ -1803,6 +1813,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     ownership and version.
   - The agent CLIs are installed from `image/clis`' lock when the set provides Node. A test fails when the two pin
     sets drift apart.
+  - **Amended (#463):** every golden has Node, so every golden has the agent CLIs (D-690).
   - Status: implemented and provisioned on a real VM. The package installs run unprivileged and without install
     scripts, under the vm-pf rules (#201; see "Golden package installs run as `_emu-build`").
 - **Reason:** The VM route has one global image and a 2-VM cap; a variant per repo costs 47 GB or more each. There is
@@ -2643,6 +2654,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#321):** the tick's `emu run` and `emu import` load for their one repo too, and each `[repo]` table is
   decoded by itself, so an unknown key or a wrong type stays with its table. A linked worktree's main table counts as
   its own. `LoadGlobalPolicy` ignores any fault inside a `[repo]` table that is valid TOML.
+- **Amended (#494):** `LoadPolicy` also fails on a `[repo."PATH"]` table whose path differs in letter case from the
+  directory's name on disk, and the error gives that name. On a case-insensitive volume such a path passes the existence
+  check, and the table applies to nothing, because it is looked up by the spelling git reports.
 - **Rejected:**
   - Warning instead of failing: the review's point is that the restriction goes unnoticed.
   - Matching paths case-insensitively: not verified, and wrong on case-sensitive volumes.
@@ -2663,7 +2677,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   denied file still copies it, after a warning.
 - **Rejected:**
   - Refusing in `include`: it breaks deliberate `.env` fixtures.
-  - Scanning file contents: out of scope.
+- **Amended (D-721):** the contents of `home_seed`, `siblings` and `include` files are scanned as well.
 
 ### A workspace is tied to the repository's root commits, not only its path (#219) {#D-094}
 
@@ -2678,6 +2692,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     workspace with `workspace.OtherRepo` and asks. It then calls `Destroy` with `ScopeAll` instead of `ScopeClone`, and
     only then `workspace.Replace`. That records the new identity and date, and none of the HOME's recorded use, the
     outbox's filed record or the tool-config manifest (`ResetHome`).
+    - **Amended (#498):** the workspaces of every route go this way before the record is replaced, since it is one for
+      all of them. A route that cannot be listed refuses the `--fresh`.
   - `Admit` lets `--fresh` through without writing the record. A declined or failed `--fresh` therefore changes
     nothing, and the next one still sees the other repository.
   - **Shallow clones (#168):** `repo.RootCommits` refuses a shallow clone, naming `git -C <repo> fetch --unshallow`.
@@ -2968,6 +2984,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   modes alone. The macOS guest's volume folds case, so its paths match in any spelling (`foldpath.Fold`). Known limits: edits behind a linked watched directory are not seen; deletions,
   permission changes and same-size edits above 1 MiB are not compared; scripts in unwatched paths that a watched file
   runs are not listed; the first start after the depth change only counts the files below 3 levels.
+- **Amended (D-722):** the clone's use is recorded and warned of too, and its git config and hooks are listed. The HOME's
+  use is noted once the workspace is seeded, so that one warning covers both.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -3055,6 +3073,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   stops a command that prints more and fails the step. Unrouted guest stdout and stderr reach the terminal through
   `sys.Sanitize`, a line at a time, after a `guest: ` prefix; a line over 8 KiB is cut with `[cut by emu]`. A
   helper's stderr is handled the same way (D-007). Only the tool's own ssh keeps the raw terminal.
+- **Amended (#460):** the tool's ssh gets a terminal of emu's relay, which filters what reaches the owner's (D-700,
+  D-701).
 - **Rejected:**
   - Keeping reuse and relying on the admin self-check alone: the tool would still start where the earlier agent's
     files and processes ran.
@@ -3199,6 +3219,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   own, or an override `emu run` matched from the host's omp. A matched omp whose `engines.bun` the pinned Bun misses
   moves the three `@oven/bun-*` pins with it; `image/omp-settings.yml` stays written for the pinned omp, which the
   match prompt says.
+- **Amended (#443, D-716):** the vendor hosts of the providers its forwarder holds are no longer in an omp session's
+  reach. The classes stay, each with the upstream hosts it refuses.
 
 ### omp's ChatGPT login is held on the host and by the key forwarder (#180) {#D-107}
 
@@ -3361,6 +3383,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - One proxy per session: the cache would not be shared, and each session would start another container.
   - Serving private modules: they never reach a proxy.
   - Caching the version list, `@latest` or the checksum database: they change upstream.
+- **Amended (#442):** `direct` reaches GitHub through the proxy's GitHub route (D-710), as no session's list has
+  github.com.
 
 ### `emu denied` hides the macOS VM's background traffic by default and attributes the rest by time (#238) {#D-112}
 
@@ -3571,6 +3595,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#64):** the same container serves container images read-only, on a listener of its own whose root is
   `/v2/` (D-430), with its own token handling (D-431) and digest-checked cache (D-432).
 - **Amended (#474):** an `llm` session of a repo with `llm_registry = true` has the registries too (D-641).
+- **Amended (#442):** the same container serves GitHub read-only to dev sessions (D-710). Golden provisioning gets the
+  port without it, and no GitHub from the web proxy either (D-711).
 
 ### uv.lock goes through a git clean filter in dev sessions; proxy URLs stop the import (#243) {#D-118}
 
@@ -4365,6 +4391,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the host (D-476).
 - **Amended (#468):** the command starts with the import run's registry settings, and with no web proxy unless the repo
   sets `verify_allow` (D-630). The session's network stays reachable to a process that sets the proxy again.
+- **Amended (#442):** the command also starts without the session's git and GitHub settings (D-711).
 
 ### The task control surface is `emu host serve` behind one owner-only socket, with the thin MCP front `emu-taskctl` (#259, #261, #268) {#D-146}
 
@@ -4781,6 +4808,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#323):** untracked symlinks are left out of the read denials. srt applies a denial to a link's target too,
   so a link into the tracked tree hid tracked files. An untracked target keeps its own denial, and the link's text is
   all that becomes readable.
+- **Amended (D-720):** the repo's git data is unreadable too.
 
 ### A task picks its tool and model only from a list the owner writes (#259, #282) {#D-154}
 
@@ -5755,6 +5783,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#111):** a `verify_docker` run on the Linux VM route also reaches the registry proxy's read-only image
   route (D-430), as its engine's mirror and its only image source (D-473). The run key gains `verify_docker` and the
   engine's sources, so an earlier result runs again once.
+- **Amended (#442):** the proxy has a GitHub route, which refuses a verify run (D-711). A git dependency still fails
+  there.
+- **Amended (registry proxy for Hex):** sessions get `HEX_MIRROR` too, and `hex.pm`, `repo.hex.pm` and `builds.hex.pm`
+  leave `allow-dev.txt`. The proxy serves what `mix local.hex` and `mix local.rebar` install. Private organizations stop
+  working (D-714). `RUSTUP_DIST_SERVER` stays with the runs that reach nothing else.
 
 ### A repo's own `allow_dev` and `allow_llm` reach its container sessions alone, by per-session ACLs (#17) {#D-182}
 
@@ -5857,6 +5890,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   is the VM's core count or more, the container gets no set, and emu prints a note that `nproc` reports all the VM's
   cores.
   - **Reason:** fewer cores than the quota would cap the session below N; a set of every core changes nothing.
+  - **Amended (#500):** Docker refuses a quota above its core count, so sessions, verify runs and helpers get `--cpus`
+    lowered to that count. The note then names the new value. Helpers therefore ask for the count too (`docker info`,
+    once per start through the start's daemon facts).
 - **Decision (implementer):** helper containers, the key forwarder and the MCP gateway get no set.
   - **Reason:** they run git, `df` or a small proxy, never a test runner sized by `nproc`, and a set would cost each
     helper a `docker info` and a `docker ps`.
@@ -7632,6 +7668,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the clone's bundle (D-382), deleted with the clone.
 - **Reason:** the Linux VM route replaces the container route (#112), so a repo's sizes carry over; the macOS VMs
   keep no default (D-043) because their image's minimum is 4 GB.
+- **Amended (#424, owner):** the default memory is less where `vm_mem` leaves less than 6 GiB beside the proxy VM (D-706).
 
 ### The Linux image carries git, Git LFS, curl, CA certificates and procps (#109) {#D-404}
 
@@ -7865,6 +7902,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#111):** a Linux VM session's or verify run's Docker engine pulls through the route as its registry
   mirror (D-471). It reaches the proxy VM's route through the relay's socket for port 3248 (D-463), so the port stays
   unpublished on the host.
+- **Amended (#442):** a third port serves GitHub in the proxy VM (D-711).
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 
@@ -8794,6 +8832,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   unknown key does (`unknown key(s) linux_route`). No release ever had the key. It existed only on `main` between 0.4.0
   and 0.5.0 (D-400), so the tailored message and its upgrade step in `docs/install.md` helped no one who upgrades from a
   release.
+- **Amended (#442):** the build VM's slot also gets GitHub's download hosts (D-713).
 
 ### Tasks have no ordering: a task that needs another's work starts after the owner lands it (#209) {#D-520}
 
@@ -9561,6 +9600,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Rebuilding every artifact on a match (a match from one route would stop the others' sessions until each was
     rebuilt; each route rebuilds its own when next run instead).
   - The per-instance config directory as the store (the macOS golden and the image cache are shared by instances).
+- **Amended (#515, owner):** on the Linux VM route a match, and the rebuild offered for a golden behind the pins, also
+  rebuild every image extension the current golden holds and that is still defined, before the new golden is made. A
+  golden made without one would refuse that repo's sessions. When one cannot be rebuilt, the old golden is kept and
+  the extension named. A match then puts every tag back.
 
 ### The lead agent reads what a task can run and reach with `task_info`, from the policy at each call (#246; D-525 amended) {#D-557}
 
@@ -10386,6 +10429,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** with `verify_allow` the command reaches every host of the session, and with GitHub listed there a Go
   module the registry proxy lacks fails in the session and can pass at import.
 - **Rejected:** the registry proxy for `llm` sessions. That is a policy choice about `llm` egress of its own.
+- **Amended (#442):** the session's git and GitHub settings are dropped too, with `verify_allow` or without (D-711).
 
 ### A session's clone commits as `agent` (#448) {#D-631}
 
@@ -10437,6 +10481,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   module it does not hold.
 - **Rejected:** filling HOME on the host from the lockfile before the session. It opens no path out, but the agent could
   not add a dependency.
+- **Amended (#442):** the registry proxy also reads GitHub, for dev sessions only. It refuses an `llm` session (D-711).
 
 ### The session image has node's headers, so native npm addons compile with no download (#464) {#D-642}
 
@@ -10540,6 +10585,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `insteadOf` matches a prefix, so a repository whose name continues a declared one goes to the forwarder and is
     refused.
 - **Rejected:** a credential helper in the session. It would hand the token to the agent.
+- **Amended (#442):** the registry proxy's GitHub route uses the same code for the two requests (`keyproxy.GitFetch`). A
+  credential's paths win over it (D-710).
 
 ### The first attended run offers to seed the owner's instructions (#457) {#D-661}
 
@@ -10596,3 +10643,355 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A slot held until the response ends, as for git packs. Answers stream for minutes, so agents working in parallel
     would be refused.
   - A larger container. One crafted body took more than any size worth giving it.
+
+### `emu import` and `emu sync` act on every route that holds a workspace (#487) {#D-680}
+
+- **Decision (owner):** both commands act on each route that holds a workspace for the repo, as `emu outbox` does
+  (D-068). `emu sync` records the host's HEAD per workspace it queued for. When one route fails, the other is still done
+  and the command fails.
+- **Decision (implementer):**
+  - The refs of the repo's own route keep the session's branch names. Another route's go under `emu-<route>/` in the
+    same namespace, `refs/agent/<slug>/`. An import deletes stale refs of its own route alone.
+  - A bundle with a branch under such a prefix is refused, in any case of its letters.
+  - `emu verify --branch` runs on the backend of the route the branch came from.
+  - With `--json` the branches of both routes are in one document, and `imported` is false when either failed.
+  - The workspace record holds the host's HEAD by route. The single one of an older record is not read: which clone it
+    belonged to is unknown.
+- **Reason:** `emu run --force-linux` leaves an Apple-platform repo with two workspaces. Import and sync took the macOS
+  one, so the Linux session's commits could not be reached, and a sync silenced the note about an old clone for both.
+- **Consequence:** after a change of the `route` key, the next import writes each workspace's refs under its new names.
+- **Rejected:**
+  - A refusal that asks for a flag naming the route. Every import after a `--force-linux` run would need it.
+  - Names that depend on how many routes hold a workspace. A second workspace would rename the refs of the first.
+  - A namespace of its own for the second route. `emu review`, `land`, `verify` and `ls` read one per workspace name.
+
+### A pinned Node is a built-in golden tool (#463) {#D-690}
+
+- **Decision (owner):** every macOS golden carries Node, as it carries git-lfs, and a `vm_tools` entry replaces it.
+- **Decision (implementer):**
+  - The version is the one the image's pinned Node holds. The sha256 of the darwin-arm64 `.tar.gz` comes from
+    nodejs.org's `SHASUMS256.txt`. `just pins` compares both.
+  - An archive entry providing `node`, `npm` or `npx` replaces it. It must provide `npm`, or provisioning is refused.
+  - An npm or pip package naming one of those commands does not replace it.
+- **Reason:** a golden without `npm` had no agent CLI, and the setup page did not ask for one.
+- **Consequence:** every golden provision installs packages, so it needs the proxy VM and its Linux golden. The golden
+  is larger, and there is one more pin to bump.
+- **Rejected:** keeping Node optional and refusing to provision without it unless a flag asks for a shell-only golden.
+
+### Xcode's and SwiftPM's caches are kept outside `~/Library` in the guest (#465) {#D-691}
+
+- **Decision:** golden provisioning sets the agent's `IDECustomDerivedDataLocation` to `~/DerivedData`, and makes
+  `~/Library/Caches/org.swift.swiftpm` a link to `~/.cache/swiftpm`. Both names are among Swift's HOME caches.
+- **Reason:** `home.tar` leaves `~/Library` out and the clone is deleted, so each session built from nothing.
+- **Consequence:** `home.tar` grows, which `--max-home` warns about, and `emu clean --caches` removes both caches. No
+  macOS session has yet shown a second build reusing the first one's cache.
+- **Rejected:** keeping `~/Library/Developer` and `~/Library/Caches` in `home.tar`, which carries the rest of those
+  directories too.
+
+### emu relays between the owner's terminal and the tool (#460) {#D-700}
+
+- **Decision (owner):** a session keeps its 8 h limit at a terminal too, and is warned some minutes before. On both
+  routes emu puts a relay between the owner's terminal and the docker client or ssh. Without a terminal there is no relay
+  and no warning.
+- **Decision (implementer):**
+  - The docker client or ssh leads a session of its own on a pseudo-terminal of emu's. The owner's terminal is in raw
+    mode, so every key goes to the pseudo-terminal, and the modes the client sets there decide what the key does.
+  - A shell process keeps the terminal's modes and restores them when emu ends without doing it. Go runs no deferred
+    call of `main` when another goroutine panics, and nothing runs after a SIGKILL.
+  - The warning comes 10 minutes before the deadline, or halfway through a shorter timeout. It goes on the last row,
+    between a saved and a restored cursor. It waits for one second without output, no saved cursor of the tool's and no
+    open synchronized update. After a minute, any place between two sequences will do.
+  - 20 seconds later the relay changes the tool's terminal by one row and back. A tool that draws only what changed
+    would otherwise leave the line there.
+  - An incomplete sequence is held for 50 ms at most. All other output goes out as it comes.
+  - At the end emu discards unread input before it restores the terminal. When a request the terminal answers went out
+    within the last 200 ms, it first waits out that time.
+  - The relay tracks the alternate screen, mouse and focus reporting, bracketed paste and pushed keyboard flags. At the
+    end it switches off those the tool left on, and sends nothing for the others.
+  - `sys.Interject` goes through the relay when it would write to a terminal. The line shows like the warning, and is
+    printed after the tool's end, as leaving the alternate screen removes what was drawn there. The latest 20 are kept.
+- **Reason:** `docker` and `ssh` held the terminal themselves, so emu could not tell when a line would land inside a
+  sequence or a redraw.
+- **Consequence:**
+  - A SIGKILL of `emu run` closes the pseudo-terminal, which hangs up the docker client or ssh. The container goes on
+    until its watcher ends it.
+  - A session at a terminal has one more host process, waiting.
+- **Rejected:**
+  - No limit for a session at a terminal: an abandoned one would keep its slot.
+  - A desktop notification: macOS only, and macOS can drop one without an error (D-561).
+
+### The relay filters what a tool sends to the terminal (#460) {#D-701}
+
+- **Decision (owner):** the relay drops OSC 52, OSC 1337, DCS strings and the requests a terminal answers on its input.
+  It passes colours, cursor control, the alternate screen, mouse, bracketed paste and OSC 8. The repo key `raw_terminal`
+  turns the filter off.
+- **Decision (owner):** the test for a request is its reply. It passes when the reply is numbers in a fixed form, which
+  leave a session no text of its choice, or the terminal's name and version. It is dropped when the reply can echo text
+  a session set, or reveals more about the terminal than a tool needs to draw. A new sequence is judged by the same
+  test.
+  - Passed: the cursor position (`CSI 6 n`, `CSI ? 6 n`), device attributes (`CSI c`, `CSI > c`), the name and version
+    (`CSI > q`), mode reports (`CSI $ p`, `CSI ? $ p`), the keyboard flags (`CSI ? u`), and the text and background
+    colours (OSC 10 and 11 with `?`). A session can set these colours, so it can choose the hexadecimal digits of that
+    reply and nothing else in it.
+  - Dropped: title and icon reports, DECRQSS, XTGETTCAP, the answerback, window position and size reports, palette
+    requests, and every request not listed as passed.
+- **Decision (implementer):**
+  - `docs/reference/running.md` lists what is dropped. Beyond the owner's list these are OSC 5522 (kitty's clipboard),
+    OSC 5113 (kitty's file transfer), APC, PM and SOS strings, the 8-bit C1 controls and `ESC %`. An APC string can be a
+    graphics request, which a terminal answers. Outside UTF-8 the bytes of a character could be controls.
+  - An OSC outside a short list of text strings is held to its end, and dropped when it holds a `?`. So a request with a
+    number emu does not know is dropped too.
+  - A string that another sequence cuts short is closed first, since terminals differ on where it ends.
+  - A sequence that went out in part and is then dropped is ended with CAN.
+- **What the pinned CLIs ask** (read in their published source, or for claude in the text of its program; none was run):
+  - claude 2.1.334: name and version, keyboard flags, mode 2026, cursor position, cell size, background colour, kitty
+    graphics, OSC 7501. It writes the clipboard with OSC 52.
+  - codex 0.173.0: text and background colour, keyboard flags, mode 1007, device attributes (both), cursor position, and
+    in some terminals kitty graphics. Without a cursor position it would draw from the top left corner. It writes the
+    clipboard with OSC 52.
+  - gemini 0.72.0: keyboard flags, background colour, name and version, modified keys, cursor position, device
+    attributes. It would wait up to a second without the last one. It reads the clipboard with OSC 52.
+  - omp 19.4.1: keyboard flags, background colour, colour scheme, modes 1010, 1011, 2004, 2026, 2027, 2031 and 2048, name
+    and version, cell size, graphics limits, notifications (OSC 99), its glyph and terminal protocols (APC), cursor
+    position, device attributes. It waits 250 ms at the start and has a fallback for each.
+- **Consequence:** a session learns which terminal the owner uses. claude needs that to draw without flicker: it asks for
+  the state of mode 2026 only of a terminal it knows by name.
+- **Rejected:**
+  - Answering the requests in emu: the answers differ per terminal, and a wrong one is worse than none.
+  - A list of what passes: every new drawing sequence would need a release of emu.
+
+### `vm_dir` defaults to a directory under the home directory (#423) {#D-705}
+
+- **Decision (implementer):** without the key, `vm_dir` is `~/.local/share/emu/vm`, and `~/.local/share/emu-NAME/vm` for
+  an instance NAME.
+  - The golden commands and `emu vm doctor` make the default, mode 0700. They never make a directory the policy names,
+    whose volume may not be mounted.
+  - Every check of D-043 applies to the default. A refusal names `vm_dir` and the key that moves it.
+- **Reason:** `emu vm golden linux`, the second command of the Quickstart, stopped until the owner wrote a policy file.
+- **Consequence:**
+  - A named instance does not see the default instance's goldens. A golden admits only the keys in its maker's config
+    directory, so sharing them would not work.
+  - Time Machine backs the default up unless the owner excludes it. `docs/apple.md` gives the command.
+- **Rejected:** a directory under `EMU_STATE`, which holds unimported work that must be backed up. The images can be
+  rebuilt.
+
+### The default `mem` of a Linux VM session fits the memory cap (#424; D-403 amended) {#D-706}
+
+- **Decision (owner):** without `mem` in a flag or the policy, a Linux VM session gets `vm_mem` minus the proxy VM's
+  2 GiB, at most 6 GiB. `emu run` prints a note when that is below 6 GiB.
+- **Decision (implementer):**
+  - The default never goes below 1 GiB, the least a session VM takes (D-403). Under a `vm_mem` below 3 GiB the start is
+    refused as before.
+  - `docker_mem` is not subtracted. A Docker session's VM is `mem` and `docker_mem` together (D-474), so on a host with
+    less than 32 GB the owner sets both.
+- **Reason:** `vm_mem` defaults to half the host's memory (D-650). On an 8 GB host that is 4 GiB, and a 6 GiB session
+  could never start.
+- **Consequence:** a session on an 8 GB host has 2 GiB, in which a large build may run out of memory. From 16 GB up the
+  default stays 6 GiB.
+- **Rejected:** a higher default cap on small hosts. It takes the memory from the host.
+
+### dev sessions read GitHub through the registry proxy, and no session can push there (#442; D-019 and D-111 amended) {#D-710}
+
+- **Decision (owner):** `emu-goproxy` serves github.com read-only under `/github/OWNER/REPO/`, and GitHub's hosts leave
+  `allow-dev.txt`.
+  - It passes the ref advertisement and the pack request of `git-upload-pack`, and GET or HEAD for archives, raw files,
+    release assets and Git LFS downloads (D-712).
+  - It refuses `git-receive-pack`, the API and every other method and path, and says that dev reads GitHub only.
+  - It follows GitHub's redirects itself, to a fixed list of hosts. A session never names one.
+- **Decision (implementer):**
+  - The two git requests go through `keyproxy.GitFetch`, the code of the git credentials (D-660). The proxy's image
+    compiles that package.
+  - No credential, cookie or trailer of a client goes up. A download request carries nothing of the client's but its
+    path.
+  - A path is checked escaped and unescaped. An escaped slash is allowed, as release tags hold them. A query is refused.
+  - 16 pack requests and 8 downloads run at once. A pack request holds at most 4 MiB until it has been sent.
+  - git gets there by `url.<proxy>/github/.insteadOf` for the three forms of the address, after the credentials'
+    settings. git takes the longest match, and the first of two as long, so a credential wins for its declared paths.
+  - uv, mise and cargo get a setting each, and `EMU_GITHUB_URL` is for downloads written out by hand.
+  - `github.com` is still accepted in `allow_dev`. The question of `emu denied --allow` says that it opens a push.
+- **Reason:** Squid allows by the host of a tunnel, so a session that could fetch from github.com could also push there
+  with a token it found. D-117 closed the same gap for the registries.
+- **Consequence:**
+  - A tool that connects to a GitHub host itself is refused. `docs/reference/allowlist.md` lists the cases.
+  - A session can still encode data in the names it asks for, and GitHub sees them.
+  - The start self-check of a dev session wants `static.rust-lang.org` to pass and `example.invalid` to be refused. It
+    does not try github.com, since `allow_dev` and a build VM (D-713) may name it.
+- **Rejected:**
+  - `llm` as the default profile: a session would have no registry and no GitHub until the owner passes `--net dev`.
+  - Rewriting a CONNECT to github.com: it needs TLS interception, which D-022 rejects.
+
+### Only dev sessions get the GitHub route: by address in the Docker stack, by port in the proxy VM (#442; D-181 and D-641 amended) {#D-711}
+
+- **Decision (implementer):**
+  - In the Docker stack the proxy serves GitHub on its one port to the clients in `EMU_GOPROXY_GITHUB_CLIENTS`, the
+    slices of the dev pool that sessions take. The llm pool and the verify slice are not among them. An empty list
+    serves nobody.
+  - In the proxy VM every tunnel comes from the same address. There the proxy also listens on port 3249, which serves
+    GitHub to every client. A dev session's tunnel ends on it. `goproxy.PortFor` gives every other tunnel port 3150.
+  - Golden provisioning gets port 3150, so its packages can have no git dependency on GitHub.
+  - `emu-verify` drops the session's git and GitHub settings, since the import's run has no GitHub.
+- **Reason:** verify runs and `llm_registry` sessions reach the same container, and D-181 and D-641 give them no GitHub.
+- **Rejected:** a second container (a further image, network membership and health check); a secret in the URL, which a
+  session could pass on.
+
+### Git LFS downloads are answered by the proxy (#442) {#D-712}
+
+- **Decision (implementer):**
+  - git-lfs asks where its objects are with a POST. The proxy answers it itself, with addresses of its own, and sends
+    nothing of that request up. An upload is refused.
+  - When the client downloads an object, the proxy asks GitHub for that one object. The request holds the checked object
+    ID and size only.
+  - It fetches the object from the store GitHub names, when that is `github-cloud.githubusercontent.com` or
+    `github-cloud.s3.amazonaws.com`. It checks the SHA-256 and caches the object under it.
+- **Reason:** the batch request is the only way git-lfs downloads. Forwarding it would put a body the session wrote on
+  GitHub's LFS API, which also takes uploads.
+- **Consequence:** one request to GitHub per object. The two store names come from GitHub's documentation and git-lfs
+  clients; no real LFS download has been run through the route.
+- **Rejected:** passing the request and rewriting the answer.
+
+### A build VM reaches GitHub's download hosts (#442; D-512 amended) {#D-713}
+
+- **Decision (implementer):** `emu build`'s build VM gets `github.com`, `codeload.github.com`,
+  `raw.githubusercontent.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com` on its slot,
+  beside the Debian archive.
+- **Reason:** `image/Dockerfile` and the extension templates download pinned releases from `https://github.com`. The VM
+  runs the owner's Dockerfiles, and holds no credential and no agent.
+- **Consequence:** a Dockerfile's build step could push to GitHub with a token the Dockerfile brings.
+- **Rejected:** the proxy's GitHub route in Dockerfiles. On a Linux host a build has no such proxy, so every Dockerfile
+  would need both addresses.
+
+### Hex comes through the registry proxy, and private organizations wait for a credential (D-181 amended) {#D-714}
+
+- **Decision (owner):** `hex.pm`, `repo.hex.pm` and `builds.hex.pm` leave `allow-dev.txt`. The registry proxy serves
+  what `mix local.hex`, `mix local.rebar` and `mix deps.get` read, and every session with the proxy gets `HEX_MIRROR`.
+- **Decision (implementer):**
+  - The installs under `/hex/installs/` come from `builds.hex.pm`, uncached. The accepted names are the lists and files
+    of Elixir 1.15 and later.
+  - `keys/intermediate`, `keys/signing` and the response header `X-Hex-Freshness` pass, because Hex 2.8.0 refuses a
+    registry resource without them.
+  - A repo table may not list `hex.pm`, like the registries' hosts of D-117.
+  - A build VM gets `builds.hex.pm` and `repo.hex.pm` on its slot, as `image/Dockerfile` installs Hex without a mirror.
+- **Reason:** `hex.pm` takes uploads, and Squid cannot tell a download from one.
+- **Consequence:** private organizations, Hex's API and `mix hex.docs fetch` do not work in a session. Hex sends no
+  credential to a `HEX_MIRROR`, so organizations need a `[credential]` that covers `repo.hex.pm`.
+- **Rejected:** leaving the two download hosts on the list. Without `HEX_MIRROR` a session would work, but its requests
+  would skip the cache and differ from the import's verify run.
+
+### The key forwarder holds the codex login's access token {#D-715}
+
+- **Decision:** a codex session with the shared login gets no token. Its key forwarder holds the access token on the
+  `chatgpt` route it has for omp (D-107).
+  - The session gets `-c openai_base_url="<forwarder>/backend-api/codex"` and a read-only `~/.codex/auth.json` holding
+    `emu-proxy-held` as an API key.
+  - The login is refreshed on the host, as in D-025. `OPENAI_API_KEY` in the env file still takes the login's place, as
+    codex has one base URL.
+  - The session's listener refuses `chatgpt.com`, `auth.openai.com` and `api.openai.com`. A codex session with a held
+    API key has the same class and the same refusals.
+- **Reason:** a session could read the access token and send it to any allowed host. D-025 took codex to have no base URL
+  for the ChatGPT backend. codex 0.173.0 uses `openai_base_url` for its built-in provider whatever the credential, and
+  treats a base URL ending in `/backend-api/codex` as the Codex backend (`codex-rs/model-provider-info/src/lib.rs`).
+- **Checked:** codex 0.173.0 ran against a local listener, with every other host refused and a placeholder credential. It
+  sent `POST /backend-api/codex/responses`, which the forwarder passes (`internal/keyproxy/testdata/codex-login.json`),
+  and completed the turn. No request was sent to the ChatGPT backend with a real token.
+- **Consequence:**
+  - codex takes itself for an API key client. It has no plan or usage display, no model list from the account, no commit
+    trailer from the account's setting, and no ChatGPT apps.
+  - `emu login rm codex` leaves the token with the forwarders of running sessions until it expires.
+- **Rejected:**
+  - `"auth_mode": "chatgptAuthTokens"` with a made-up JWT: codex asks `chatgpt.com` itself for the workspace's backend
+    before each request and fails without an answer.
+  - `auth.openai.com` left open for a login inside the session: such a login would sit in the session's HOME.
+
+### A held-key session reaches no vendor host (#443) {#D-716}
+
+- **Decision (owner):** a session whose key or shared login the key forwarder holds reaches no host of its vendor's
+  list. Before, it lost only the provider's API host (D-027).
+- **Decision (implementer):**
+  - The owner's `allow_llm` and `allow_dev` still apply, so the owner can give one host back. The API hosts of the held
+    class stay refused ahead of them.
+  - The start self-check tries every host of the vendor's list and wants a refusal, except for a host the policy allows.
+    It has no vendor host that must pass, as for `shell`.
+- **Reason:** claude.ai, chatgpt.com and `www.googleapis.com` take data under any account. With the key in the
+  forwarder, no tool is known to need them for a prompt.
+- **Checked:** claude, codex and gemini at their pins each ran one prompt against a local listener, with a placeholder key
+  and every other host refused. All three completed it. claude 2.1.334 asked for no other host. codex 0.173.0 asked for `chatgpt.com`,
+  `ab.chatgpt.com`, `github.com` and `api.github.com`. gemini 0.72.0 asked for `play.googleapis.com`. omp was read in
+  its source and not run. No interactive session and no real key was tried.
+- **Consequence:** a sign-in inside a held-key session fails.
+- **Rejected:** refusing the vendor's hosts ahead of `allow_llm` too: a CLI that turns out to need one would have no way
+  out but a release of emu.
+
+### `emu run` warns about a login in HOME and does not remove it (#444) {#D-717}
+
+- **Decision:** after the seed, `emu run` looks in the repo's HOME for the file the session's tool stores a login in
+  (`tool.HomeLogin`). When it is there, one warning names the file, what keeps the login on the host, and
+  `emu clean --home`. The session starts.
+  - The look is by name. emu never opens the file. A link at the path is none, as a staged login's is one.
+  - A codex session with the shared login gets no warning, since the link step replaces the file.
+  - omp gets none: its `agent.db` holds settings too, so its presence says nothing. An omp session reaches no vendor
+    host to sign in at (D-716).
+- **Reason:** every session of the repo runs as the same user on the same HOME, so any of them can read the login and
+  its refresh token.
+- **Consequence:** on the container route each start of a claude, codex or gemini session runs one more helper
+  container.
+- **Rejected:**
+  - Refusing the session, or deleting the file: the per-repo login is documented and may be the owner's only one.
+  - Watching the path as homewatch does: its manifest holds a hash of the content, which would mean reading the login.
+
+### The lead agent cannot read the repo's git data {#D-720}
+
+- **Decision:** every tool's srt settings deny reading the repo's `.git`. Where `.git` is a file (a linked worktree, a
+  submodule), they also deny the git directory it names and the common one, which holds the config, refs and reflogs.
+  Submodules are covered one by one, since one can keep a `.git` directory of its own. `emu host check` names the denied
+  paths while `srt.json` matches, and fails when one is missing from it.
+- **Reason:** a remote URL can hold a token. Ref names and reflogs tell of work the lead was not given. The lead writes
+  task prompts and issue drafts, so whatever it reads can end up there and at its provider.
+- **Consequence:**
+  - The task tools need no such read. The front only relays to the control socket, and the process behind it runs git
+    outside the sandbox. `task_review` is how a lead reads commits.
+  - Under srt 0.0.83 on macOS the denied `.git` still shows in a listing, so ripgrep goes on honouring `.gitignore`.
+    `git` in the repo fails.
+- **Rejected:** denying `.git/config` and `logs` by name: `packed-refs`, `FETCH_HEAD` and hooks hold the same kind of
+  data, and a new git version can add files.
+
+### Files copied from the host are scanned for secrets {#D-721}
+
+- **Decision:** once every check by name has passed, `emu run` scans the files of `home_seed` and `siblings` with the
+  gitleaks rules of an import. A finding, or a scan that fails, refuses the start with file, line and rule. Without
+  gitleaks a note says so and the start goes on, as for a task prompt.
+  - For `include` a finding joins the warning about names, as D-093 decided for names. Above 64 MiB a path is not
+    scanned, since an include has no size limit.
+  - gitleaks reads private copies in `$EMU_TMP`, one run for all files. `$EMU_STATE/secret-scan.json` keeps rule and line
+    by a digest of a file's name and content. The name is part of the key because gitleaks has rules and exceptions by
+    path. A changed gitleaks or rule set drops the whole cache.
+  - The first-run offer (D-661) leaves out an entry with a finding, since the next start would refuse it.
+  - The siblings of an import's verify run are scanned too, because the branch's code reads them there.
+- **Reason:** the deny list knows names. A token pasted into `CLAUDE.md` or a sibling's script passed it.
+- **Consequence:**
+  - A false positive has no override but a narrower list or a changed file: `gitleaks:allow` is ignored, as in an import.
+  - A file that changes between the scan and the copy is copied as it is then.
+  - `context` files are checked by name alone.
+- **Rejected:** a cache by path and modification time (a restored file keeps its old time); a process per file (a skills
+  directory has hundreds).
+
+### A clone's use is recorded, and its git config and hooks are listed, as a HOME's are {#D-722}
+
+- **Decision:** the workspace record keeps, for each route's clone, what it keeps for the HOME (D-101): the narrowest
+  `--net`, staged GitHub text and `--yolo`.
+  - Opening on `dev` a clone that saw `llm` or GitHub text warns and never refuses. One warning covers clone and HOME. It
+    names `emu run --fresh`, `emu clean --home` or both, whichever drops what was used.
+  - Each start lists `.git/config` and the files in `.git/hooks` that changed since the last start, with the HOME
+    listing's code, limits and manifest (`$EMU_STATE/clone-manifest/<slug>.json`). `*.sample` files are left out.
+  - The record and, on the container route, the manifest start over when a start makes the clone. No command that deletes
+    a clone has to reset them.
+- **Reason:** `--fresh` is not the default, so a hook, a `core.fsmonitor` command or a planted build artifact of an `llm`
+  session ran in the next `dev` session without a word.
+- **Consequence:**
+  - The container route starts a second listing helper, beside the first.
+  - A new clone on a VM route is recorded as empty, since the guest makes it later. So its second session names
+    `.git/config` once.
+  - Submodules' config and hooks, `.git/info/attributes` and build output are covered by the warning alone.
+- **Rejected:**
+  - One record for all routes: `--fresh` drops the clone of one route, and the other's would lose its warning.
+  - Naming `emu clean --home` when only the clone was used: it would delete logins for nothing.
+  - Listing build output: every session changes it.

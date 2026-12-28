@@ -130,8 +130,10 @@ func TestHomeSeedRefreshedEverySession(t *testing.T) {
 	r.d.pid = 4343
 	g.out = ""
 	session(homeseed.Seed{})
-	if slices.Contains(r.log(), "ssh receive home") {
-		t.Errorf("events %q: want nothing copied", r.log())
+	// The refused start's clone is gone: the stored HOME still holds the copy the first session was given.
+	if entries := tarEntries(t, r.stdins["receive home"]); !slices.Contains(r.log(), "ssh home seed") ||
+		!slices.Equal(entries, []string{homeseed.NewName + ": ", homeseed.PrevName + ": .claude/CLAUDE.md\n"}) {
+		t.Errorf("events %q, staged %q: want the dropped copy deleted and nothing copied", r.log(), entries)
 	}
 	if len(record()) != 0 {
 		t.Errorf("record %q: want it gone", record())
@@ -162,14 +164,57 @@ func TestWatchHomeUnreadableTarSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := captureStderr(t, func() {
-		d.watchHome(w, slug)
-		d.watchHome(w, slug)
+		d.noteChanges(w, slug)
+		d.noteChanges(w, slug)
 	})
 	if n := strings.Count(out, "note: HOME: could not check what changed; treat HOME as changed"); n != 2 {
 		t.Errorf("%d notes in:\n%s", n, out)
 	}
 	if b, err := os.ReadFile(manifest); err != nil || string(b) != stored {
 		t.Errorf("manifest %q, %v", b, err)
+	}
+}
+
+// A hook the last session left in the clone is named at the next start. A new clone has none to compare with.
+func TestWatchNamesAChangedHook(t *testing.T) {
+	c := &config.Config{StateDir: t.TempDir()}
+	d, slug, w := New(c), repo.Slug{S: "app-abc123"}, wsDir(t.TempDir())
+	store := func(hook string) {
+		t.Helper()
+		var b bytes.Buffer
+		tw := tar.NewWriter(&b)
+		for _, m := range [][2]string{{"repo/.git/config", "[core]"}, {"repo/.git/hooks/pre-commit", hook}, {"repo/a.go", hook}} {
+			if err := tw.WriteHeader(&tar.Header{Name: m[0], Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(m[1]))}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte(m[1])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(w.path(repoTar), b.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() string { return captureStderr(t, func() { d.noteChanges(w, slug) }) }
+	if out := start(); out != "" {
+		t.Errorf("a clone not made yet:\n%s", out)
+	}
+	store("a")
+	if out := start(); strings.Count(out, "changed since") != 2 {
+		t.Errorf("the clone the first session's guest made:\n%s", out)
+	}
+	store("b")
+	if out := start(); out != "note: workspace: .git/hooks/pre-commit changed since the last session start; this session's git loads it\n" {
+		t.Errorf("a changed hook:\n%s", out)
+	}
+	if err := os.Remove(w.path(repoTar)); err != nil { // --fresh
+		t.Fatal(err)
+	}
+	if out := start(); out != "" {
+		t.Errorf("a new clone:\n%s", out)
 	}
 }
 
@@ -192,7 +237,7 @@ func TestWatchHomeFoldsCaseOnMacOSOnly(t *testing.T) {
 		if err := os.WriteFile(w.path(homeTar), home.Bytes(), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		d.watchHome(w, slug)
+		d.noteChanges(w, slug)
 		b, err := os.ReadFile(workspace.HomeManifestPath(c, slug))
 		if err != nil || strings.Contains(string(b), ".Claude/settings.json") != tc.want {
 			t.Errorf("%s: manifest %s, %v; want the file recorded: %v", d.plat.name, b, err, tc.want)

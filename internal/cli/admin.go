@@ -66,7 +66,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   policy show [--json] [repo]   print the run defaults policy.toml gives the repo, with their sources (see emu policy show --help)
   policy check [--json] HOST [--net llm|dev] [--repo PATH]   check whether the proxy allows HOST on each profile, and which entry decides it (see emu policy check --help)
 
-Shared logins (held on the host; a session never gets the refresh token; see emu login add --help):
+Shared logins (held on the host; a session gets no token; see emu login add --help):
   login add [--force] codex|omp       log in from the host (codex's device code, or the host's omp); every session of that tool of every repo uses the login
   login ls [--json]                   list the stored logins: account, email, access token expiry, last refresh
   login rm [--force] codex|omp        revoke the stored login at the provider and delete it, after asking
@@ -362,7 +362,8 @@ Docs: {docs}/apple.md#setup
 `
 	vmGoldenUsage = `usage: emu vm golden <create|provision|ls|rm|linux>
 
-The golden image every macOS VM session clones, under vm_dir in policy.toml (an APFS directory; no default).
+The golden image every macOS VM session clones, under vm_dir in policy.toml (an APFS directory;
+default ~/.local/share/emu/vm, made by the first golden command).
 The global mem and cpus in policy.toml size the VMs create and provision boot. 'emu vm golden <command> --help'
 describes one.
 `

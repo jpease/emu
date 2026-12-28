@@ -31,8 +31,8 @@ import (
 )
 
 // agentCLIs are the agent CLIs a golden carries, at the pins image/clis locks (design 4.2;
-// TestAgentCLIPinsMatchTheImage keeps them in step). They are npm packages, so they are installed only when the tool
-// set provides npm (Node in vm_tools), and from the lock itself in one step (agentCLIsInstall). Only claude-code's own
+// TestAgentCLIPinsMatchTheImage keeps them in step). They are npm packages, installed with the tool set's npm
+// (goldenNode's, or a vm_tools Node's) from the lock itself in one step (agentCLIsInstall). Only claude-code's own
 // install script runs, as in the image: it puts the native binary in place. omp is a Bun script; Bun is the lock's
 // darwin-arm64 platform package, whose binary is linked by its path in the tree (it declares no bin).
 var agentCLIs = []policy.VMTool{
@@ -69,6 +69,21 @@ var gitLFS = policy.VMTool{Name: "git-lfs", Version: "3.8.1", Kind: policy.VMToo
 	URL:    "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-darwin-arm64-v3.8.1.zip",
 	SHA256: "0ba10e897e0496412cd86eacaed4ed554c97ddc29bc5c709d28faa5eaaa2222c",
 	Bin:    []string{"git-lfs-3.8.1/git-lfs"}, Check: []string{"--version"}}
+
+// nodeVersion is the Node in the image's pinned NODE_IMAGE (image/Dockerfile); `just pins` compares the two, and the
+// digest below with nodejs.org's SHASUMS256.txt.
+const (
+	nodeVersion = "26.15.0"
+	nodeDir     = "node-v" + nodeVersion + "-darwin-arm64"
+	nodeSHA256  = "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"
+)
+
+// goldenNode is the Node every golden carries unless vm_tools provides its own (#463, DECISIONS D-690): the upstream
+// darwin-arm64 release, checked as gitLFS is. The agent CLIs install with its npm.
+var goldenNode = policy.VMTool{Name: "node", Version: nodeVersion, Kind: policy.VMToolArchive,
+	URL:    "https://nodejs.org/dist/v" + nodeVersion + "/" + nodeDir + ".tar.gz",
+	SHA256: nodeSHA256,
+	Bin:    []string{nodeDir + "/bin/node", nodeDir + "/bin/npm", nodeDir + "/bin/npx"}, Check: []string{"--version"}}
 
 // ompSettingsFile is omp's settings overlay, relative to the materialized assets; the image copies the same file.
 const ompSettingsFile = "image/omp-settings.yml"
@@ -186,10 +201,9 @@ func newestMatching(have []runtimeImage, platform, v string) (runtimeImage, bool
 	return have[found], true
 }
 
-// toolSet is the order provisioning installs the tools in: emu's GNU bash (unless a vm_tools entry provides bash) and
-// git-lfs (unless one provides git-lfs), the archives (Node, Go and Python among them), then the npm, pip and go
-// packages, then the agent CLIs when the set provides npm. npm packages without npm, go packages without go, or a
-// tool claiming an agent CLI's command, are refused.
+// toolSet is the order provisioning installs the tools in: the built-in tools (builtinTools), the vm_tools archives
+// (Go and Python among them), then the npm, pip and go packages, then the agent CLIs. A go package without go, a Node
+// in vm_tools without npm, or a tool claiming an agent CLI's command, is refused.
 func toolSet(tools []policy.VMTool) ([]policy.VMTool, error) {
 	var archives, packages []policy.VMTool
 	for _, t := range tools {
@@ -210,16 +224,11 @@ func toolSet(tools []policy.VMTool) ([]policy.VMTool, error) {
 		}
 		packages = append(packages, t)
 	}
-	if err := checkInstallers(tools); err != nil {
+	out := append(append(builtinTools(tools), archives...), packages...)
+	if err := checkInstallers(out); err != nil {
 		return nil, err
 	}
-	hasNPM := hasInstaller(tools, "npm")
-	out := append(append(builtinTools(tools), archives...), packages...)
-	if hasNPM {
-		return append(out, agentCLIs...), nil
-	}
-	sys.Note("the golden gets no agent CLIs: vm_tools has no npm\n  its sessions can run only the shell tool")
-	return out, nil
+	return append(out, agentCLIs...), nil
 }
 
 // hasInstaller reports whether an archive of tools provides the command cmd.
@@ -229,24 +238,23 @@ func hasInstaller(tools []policy.VMTool, cmd string) bool {
 	})
 }
 
-// checkInstallers refuses an npm or go package in a set whose archives provide nothing to install it with.
+// checkInstallers refuses a set whose archives provide no npm, which the agent CLIs and npm packages install with, or
+// a go package without go.
 func checkInstallers(tools []policy.VMTool) error {
-	has := func(kind policy.VMToolKind) bool {
-		return slices.ContainsFunc(tools, func(t policy.VMTool) bool { return t.Kind == kind })
+	if !hasInstaller(tools, "npm") {
+		return sys.Errorf("vm_tools: the Node entry has no npm, which installs the agent CLIs\n" +
+			"  add npm to its bin, or remove the entry to use emu's Node")
 	}
-	if has(policy.VMToolNPM) && !hasInstaller(tools, "npm") {
-		return sys.Errorf("vm_tools: npm packages need an archive entry whose bin includes npm (Node)")
-	}
-	if has(policy.VMToolGo) && !hasInstaller(tools, "go") {
+	if !hasInstaller(tools, "go") && slices.ContainsFunc(tools, func(t policy.VMTool) bool { return t.Kind == policy.VMToolGo }) {
 		return sys.Errorf("vm_tools: go packages need an archive entry whose bin includes go")
 	}
 	return nil
 }
 
-// builtinTools are the tools a golden carries ahead of vm_tools: emu's GNU bash and git-lfs, each left out when a
-// vm_tools entry provides its command.
+// builtinTools are the tools a golden carries ahead of vm_tools: emu's GNU bash, git-lfs and Node, each left out when
+// a vm_tools entry provides its command (for Node, an archive providing node, npm or npx).
 func builtinTools(tools []policy.VMTool) []policy.VMTool {
-	ownBash, ownLFS := "", false
+	ownBash, ownLFS, ownNode := "", false, false
 	for _, t := range tools {
 		for _, b := range t.Bin {
 			switch path.Base(b) {
@@ -254,6 +262,8 @@ func builtinTools(tools []policy.VMTool) []policy.VMTool {
 				ownBash = t.Spec()
 			case gitLFS.Name:
 				ownLFS = true
+			case "node", "npm", "npx":
+				ownNode = ownNode || t.Kind == policy.VMToolArchive
 			}
 		}
 	}
@@ -266,17 +276,10 @@ func builtinTools(tools []policy.VMTool) []policy.VMTool {
 	if !ownLFS {
 		out = append(out, gitLFS)
 	}
+	if !ownNode {
+		out = append(out, goldenNode)
+	}
 	return out
-}
-
-// needsProxy reports whether provisioning installs npm, pip or go packages (the agent CLIs among them). They reach npm,
-// PyPI and the Go module proxy only through emu's registry proxy, as a dev session does (D-117), and anything else they fetch (a git
-// dependency, an allowed install script's download) through the dev profile's proxy: both over the provisioning
-// tunnel, the guest having no DNS.
-func needsProxy(tools []policy.VMTool) bool {
-	return slices.ContainsFunc(tools, func(t policy.VMTool) bool {
-		return t.Kind == policy.VMToolNPM || t.Kind == policy.VMToolPip || t.Kind == policy.VMToolGo
-	})
 }
 
 // provisionForwards are the provisioning tunnel's -R forwards: the guest's proxy port (guestPort) and its registry
@@ -284,14 +287,13 @@ func needsProxy(tools []policy.VMTool) bool {
 type provisionForwards struct{ proxy, registry string }
 
 // packageForwards are the provisioning tunnel's forwards from VM slot slot, which the caller holds, with the instance's
-// proxy VM ready (D-511): to the relay's socket for the slot's dev profile VM listener for a tool-less (shell)
-// session, which reaches the dev hosts and no registry or vendor host, and to the registry proxy's, as a dev session's
-// tunnel has them. A repo's hosts that a killed session left on the slot's listeners are dropped first (D-188). None
-// when the tool set installs no package.
-func (e *env) packageForwards(ctx context.Context, tools []policy.VMTool, slot int) (provisionForwards, error) {
-	if !needsProxy(tools) {
-		return provisionForwards{}, nil
-	}
+// proxy VM ready (D-511). Through them the package installs, the agent CLIs' among them, reach npm, PyPI and the Go
+// module proxy only via emu's registry proxy, as a dev session does (D-117): the guest has no DNS. One goes to the
+// relay's socket for the slot's dev profile VM listener for a tool-less (shell) session, which reaches the dev hosts
+// and no registry or vendor host, for anything else an install fetches (an allowed install script's download). The
+// other goes to the registry proxy's port without GitHub (goproxy.PortFor), so an install that needs GitHub fails. A repo's hosts that a killed
+// session left on the slot's listeners are dropped first (D-188).
+func (e *env) packageForwards(ctx context.Context, slot int) (provisionForwards, error) {
 	d := New(e.c)
 	d.fx, d.pfHelper = e.fx, e.pfHelper
 	if err := d.proxyVMSetUp(ctx, e.img.dir); err != nil {
@@ -304,16 +306,21 @@ func (e *env) packageForwards(ctx context.Context, tools []policy.VMTool, slot i
 	if err := proxy.EndSlotHosts(ctx, e.c, slot, pv.reconfigure); err != nil {
 		return provisionForwards{}, err
 	}
-	web := proxy.VMListener(slot, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)).Port
-	return provisionForwards{proxy: guestPort + ":" + pv.sock(web), registry: guestGoProxy + ":" + pv.sock(goproxy.Port)}, nil
+	return pv.provisionForwards(slot), nil
 }
 
-// provisionRegistry is the registry settings provisioning's npm and pip installs run with, as NAME=VALUE: a dev
-// session's (driver.RegistryEnv), pointing at the guest's end of the tunnel's forward to the registry proxy, so they
+// provisionForwards are packageForwards' forwards to p's relay from VM slot slot.
+func (p proxyVM) provisionForwards(slot int) provisionForwards {
+	web := proxy.VMListener(slot, proxy.NetDev, proxy.ClassOf(tool.ToolShell, false)).Port
+	return provisionForwards{proxy: guestPort + ":" + p.sock(web), registry: guestGoProxy + ":" + p.sock(goproxy.PortFor(false))}
+}
+
+// provisionRegistry is the registry settings provisioning's npm and pip installs run with, as NAME=VALUE:
+// driver.PackageEnv, pointing at the guest's end of the tunnel's forward to the registry proxy, so they
 // never name the host's port. provision.sh takes them as --env words into _emu-build's environment only: none is
 // written into the golden.
 func provisionRegistry() []string {
-	return driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL)
+	return driver.PackageEnv(goproxyURL)
 }
 
 // envArgs are provision.sh's --env NAME=VALUE words for settings.
@@ -492,7 +499,8 @@ func (e *env) fetchTools(ctx context.Context, tools []policy.VMTool) (map[string
 	return files, nil
 }
 
-// fetchFile downloads p for what (named in messages) into dir as its sha256, unless it is there.
+// fetchFile downloads p for what (named in messages) into dir as its sha256, unless it is there. Each download has a
+// temporary file of its own, as two provisions share dir.
 func fetchFile(ctx context.Context, r runner, dir, what string, p pin) (string, error) {
 	file := filepath.Join(dir, p.sha256)
 	if err := checkDigest(file, p.sha256); err == nil {
@@ -503,16 +511,21 @@ func fetchFile(ctx context.Context, r runner, dir, what string, p pin) (string, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	tmp := file + ".part"
-	_ = os.Remove(tmp)
+	part, err := os.CreateTemp(dir, p.sha256+".*.part")
+	if err != nil {
+		return "", err
+	}
+	tmp := part.Name()
+	defer func() { _ = os.Remove(tmp) }() // gone already once renamed
+	if err := part.Close(); err != nil {
+		return "", err
+	}
 	sys.Info("provision: downloading %s from %s", what, p.url)
 	if err := r.run(ctx, "/usr/bin/curl", []string{"-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
 		"--retry", "3", "-o", tmp, "--", p.url}, cmdIO{}); err != nil {
-		_ = os.Remove(tmp)
 		return "", fmt.Errorf("download %s: %w", what, err)
 	}
 	if err := checkDigest(tmp, p.sha256); err != nil {
-		_ = os.Remove(tmp)
 		return "", sys.Errorf("%s: %v\n  the pin is wrong or the release changed", what, err)
 	}
 	return file, os.Rename(tmp, file)

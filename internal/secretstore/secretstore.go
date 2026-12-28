@@ -256,13 +256,16 @@ func (s *Store) lock() (func(), error) {
 // Set writes name=value into the encrypted store. The old file is replaced only after the new one decrypts with
 // the Keychain key and shows the new value and every other secret unchanged; any failure leaves it as it was and
 // returns an error. The value is an argument of the dotenvx process, which another process of the owner can read
-// from the process table for the moment it runs.
+// from the process table for the moment it runs. A symbolic link is an error, as for Encrypt.
 func (s *Store) Set(name, value string) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if err := refuseSymlink(s.Path); err != nil {
+		return err
+	}
 	old, err := os.ReadFile(s.Path)
 	if err != nil {
 		return err

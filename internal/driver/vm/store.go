@@ -69,13 +69,27 @@ const (
 	includeTar   = "include.tar"
 	contextTar   = "context.tar"     // pending: the policy's context paths, copied at the session's start
 	contextList  = "context"         // pending: those paths, one per line; present when a refresh is due
-	contextDone  = "context.applied" // the context paths the last refresh put into the clone (the host's record)
+	contextDone  = "context.applied" // the context paths in the stored clone (the host's record, see refreshRecords)
 )
+
+// refreshRecords are the host's records of what the refreshes put into the guest, from which a later one takes the
+// paths it deletes. In the workspace each describes the stored clone and HOME. In applied/ it describes the started
+// clone, and commitExport moves it into the workspace with that clone's export.
+var refreshRecords = []string{contextDone, homeSeedDone}
 
 func (w wsDir) path(name string) string    { return filepath.Join(string(w), name) }
 func (w wsDir) pending(name string) string { return filepath.Join(string(w), pendingDir, name) }
 func (w wsDir) applied(name string) string { return filepath.Join(string(w), appliedDir, name) }
 func (w wsDir) has(p string) bool          { return exists(p) }
+
+// record is the path of the refresh record name as the next session's clone will have it: the started clone's, whose
+// export goes into the store before that session starts, else the stored one's. The caller has settled the queue.
+func (w wsDir) record(name string) string {
+	if p := w.applied(name); w.has(p) {
+		return p
+	}
+	return w.path(name)
+}
 
 // meta is what the store knows about a workspace besides its files.
 type meta struct {
@@ -108,8 +122,8 @@ func (w wsDir) writeMeta(m meta) error {
 	return config.WriteAtomic(w.path(metaFile), append(b, '\n'), 0o600)
 }
 
-// begin clears the records of the earlier sessions' clones before a session makes its own, which may take the same
-// name (a pid comes round again). It writes nothing when there is none.
+// begin clears the records of the earlier sessions' clones: before a session makes its own, which may take the same
+// name (a pid comes round again), and once --fresh dropped what they held. It writes nothing when there is none.
 func (w wsDir) begin() error {
 	m, err := w.readMeta()
 	if err != nil || (m.Started == "" && m.Exported == "") {
@@ -127,18 +141,24 @@ func (w wsDir) apply() error {
 	return os.Rename(w.pending(""), w.applied(""))
 }
 
-// started records that clone's workspace is in, with the queue it applied. The queue moves before the record is
-// written: an interruption between them leaves applied/ with no record, which settle queues again. The other order
-// would leave a started clone beside a full pending/, which cannot be told from newly queued work.
-func (w wsDir) started(clone string) error {
+// started records that clone's workspace is in, with the queue it applied and refreshed, the refreshRecords of the
+// refreshes that ran. The queue moves before the record is written: an interruption between them leaves applied/ with no
+// record, which settle queues again. The other order would leave a started clone beside a full pending/, which cannot
+// be told from newly queued work.
+func (w wsDir) started(clone string, refreshed map[string][]string) error {
 	if err := w.apply(); err != nil {
 		return err
+	}
+	for name, paths := range refreshed { // an empty record is written too: it replaces the store's
+		if err := config.WriteAtomic(w.applied(name), []byte(strings.Join(append(slices.Clone(paths), ""), "\n")), 0o600); err != nil {
+			return err
+		}
 	}
 	return w.setStarted(clone)
 }
 
-// restore queues again what applied/ holds; a newer entry of the same name in pending/ wins. It can be repeated after
-// an interruption.
+// restore queues again what applied/ holds; a newer entry of the same name in pending/ wins. The refreshRecords there
+// go with the clone they describe. It can be repeated after an interruption.
 func (w wsDir) restore() error {
 	if err := w.ensure(); err != nil {
 		return err
@@ -148,7 +168,7 @@ func (w wsDir) restore() error {
 		return err
 	}
 	for _, e := range ents {
-		if w.has(w.pending(e.Name())) {
+		if w.has(w.pending(e.Name())) || slices.Contains(refreshRecords, e.Name()) {
 			continue
 		}
 		if err := os.Rename(w.applied(e.Name()), w.pending(e.Name())); err != nil {
@@ -337,12 +357,17 @@ func (w wsDir) staging() (string, error) {
 // exportFiles are what one export writes, in the order commitExport moves them into place.
 var exportFiles = []string{statusFile, exportBundle, repoTar, homeTar}
 
-// commitExport moves a finished export from staging into the workspace, records which clone it came from, and
-// drops what the session applied (applied/). Until the record is written the clone counts as unexported and is
-// recovered again, so an interruption anywhere loses nothing.
+// commitExport moves a finished export from staging into the workspace with the clone's refreshRecords, records which
+// clone it came from, and drops what the session applied (applied/). Until the record is written the clone counts as
+// unexported and is recovered again, so an interruption anywhere loses nothing.
 func (w wsDir) commitExport(staging, clone string) error {
 	for _, f := range exportFiles {
 		if err := os.Rename(filepath.Join(staging, f), w.path(f)); err != nil {
+			return err
+		}
+	}
+	for _, f := range refreshRecords {
+		if err := os.Rename(w.applied(f), w.path(f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -381,7 +406,8 @@ func (w wsDir) readStatus() (workspace.ProbeRun, bool, error) {
 	return workspace.ProbeRun{Out: p.Out, RC: p.RC}, true, nil
 }
 
-// dropClone is --fresh in the store: the clone's files and everything queued or applied go; home.tar and meta stay.
+// dropClone is --fresh in the store: the clone's files, everything queued or applied and the records of the clones go;
+// home.tar and the repo's identity stay.
 func (w wsDir) dropClone() error {
 	for _, f := range []string{repoTar, exportBundle, statusFile} {
 		if err := os.Remove(w.path(f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -391,7 +417,10 @@ func (w wsDir) dropClone() error {
 	if err := os.RemoveAll(w.applied("")); err != nil {
 		return err
 	}
-	return os.RemoveAll(w.pending(""))
+	if err := os.RemoveAll(w.pending("")); err != nil {
+		return err
+	}
+	return w.begin()
 }
 
 // dropHome is clean --home in the store: home.tar, the record of what home_seed placed in it and a staged home_seed

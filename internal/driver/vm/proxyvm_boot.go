@@ -77,12 +77,9 @@ type preparedBundle struct {
 // noGolden refuses, naming emu vm golden linux, when vmDir holds neither a Linux golden nor a build bundle that the
 // proxy VM can clone (base).
 func (p proxyVM) noGolden(vmDir string) error {
-	var b string
-	if vmDir != "" {
-		var err error
-		if b, err = p.base(vmDir); err != nil {
-			return err
-		}
+	b, err := p.base(vmDir)
+	if err != nil {
+		return err
 	}
 	if b == "" {
 		why := p.d.notSetUp(vmDir)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // instruction is one Dockerfile instruction with its continuation lines joined.
@@ -17,8 +18,9 @@ type instruction struct {
 	args string
 }
 
-// heredocStart finds a BuildKit heredoc (<<EOF, <<-"EOF") but not a shell here-string (<<<).
-var heredocStart = regexp.MustCompile(`(?:^|[^<])<<-?["']?([A-Za-z_][A-Za-z0-9_]*)["']?`)
+// heredocWord matches a shell word that opens a BuildKit heredoc (<<EOF, 3<<-"EOF", << EOF) and captures its
+// delimiter as written. A here-string (<<<) does not match.
+var heredocWord = regexp.MustCompile(`^[0-9]*<<-?\s*([^<]+)$`)
 
 // directive matches the parser directives that change how Docker reads the rest of the file (# syntax=<frontend
 // image> runs that image as the builder; # escape= changes the continuation character emu assumes).
@@ -66,17 +68,97 @@ func instructions(text string) ([]instruction, error) {
 // skipHeredocs returns the index of the last line of the heredoc bodies args opens, which start after line i. A
 // heredoc whose terminator never comes is an error.
 func skipHeredocs(lines []string, i int, args string) (int, error) {
-	for _, m := range heredocStart.FindAllStringSubmatch(args, -1) {
+	for _, name := range heredocNames(args) {
 		closed := false
 		for i+1 < len(lines) && !closed {
 			i++
-			closed = strings.TrimSpace(lines[i]) == m[1]
+			closed = strings.TrimSpace(lines[i]) == name
 		}
 		if !closed {
-			return i, fmt.Errorf("heredoc <<%s has no terminator line %s before the end of the file", m[1], m[1])
+			return i, fmt.Errorf("heredoc <<%s has no terminator line %s before the end of the file", name, name)
 		}
 	}
 	return i, nil
+}
+
+// heredocNames lists the delimiters of the heredocs args opens, as BuildKit finds them: a heredoc is a whole shell
+// word, so << inside quotes or inside a word ($((1<<n))) opens none. Arguments with an unclosed quote open none.
+func heredocNames(args string) []string {
+	words, ok := shellWords(args)
+	if !ok {
+		return nil
+	}
+	var names []string
+	for _, w := range words {
+		if m := heredocWord.FindStringSubmatch(w.raw); m != nil {
+			if delim, ok := shellWords(m[1]); ok && len(delim) == 1 && delim[0].text != "" {
+				names = append(names, delim[0].text)
+			}
+		}
+	}
+	return names
+}
+
+// shellWord is one word of a shell line: raw as written, text with its quotes and escapes removed.
+type shellWord struct{ raw, text string }
+
+// shellWords splits s at unquoted blanks, as BuildKit's lexer does: blanks right after << stay in the word. ok is
+// false when a quote is not closed.
+func shellWords(s string) (words []shellWord, ok bool) {
+	var l wordLexer
+	opener := false // the word so far ends in <<, or in blanks after it
+	for _, c := range s {
+		plain := l.quote == 0 && !l.escaped
+		switch {
+		case plain && unicode.IsSpace(c) && opener:
+			l.raw.WriteRune(c)
+		case plain && unicode.IsSpace(c):
+			words = l.end(words)
+		default:
+			opener = plain && c == '<' && strings.HasSuffix(l.raw.String(), "<")
+			l.take(c)
+		}
+	}
+	return l.end(words), l.quote == 0
+}
+
+// wordLexer holds the word shellWords is reading.
+type wordLexer struct {
+	raw, text strings.Builder
+	quote     rune // the open quote, or 0
+	escaped   bool // the last character was an escaping backslash
+}
+
+// take adds c to the word.
+func (l *wordLexer) take(c rune) {
+	l.raw.WriteRune(c)
+	switch {
+	case l.escaped:
+		// Inside double quotes a backslash escapes only these; before anything else it stays.
+		if l.quote == '"' && !strings.ContainsRune("\"$\\", c) {
+			l.text.WriteByte('\\')
+		}
+		l.text.WriteRune(c)
+		l.escaped = false
+	case c == '\\' && l.quote != '\'':
+		l.escaped = true
+	case l.quote == 0 && (c == '\'' || c == '"'):
+		l.quote = c
+	case c == l.quote:
+		l.quote = 0
+	default:
+		l.text.WriteRune(c)
+	}
+}
+
+// end appends the word, if there is one, and starts the next.
+func (l *wordLexer) end(words []shellWord) []shellWord {
+	if l.raw.Len() > 0 {
+		words = append(words, shellWord{l.raw.String(), l.text.String()})
+	}
+	l.raw.Reset()
+	l.text.Reset()
+	return words
 }
 
 var pinnedRef = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)

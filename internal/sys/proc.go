@@ -42,12 +42,15 @@ func StatusOf(err error) int {
 	return 127
 }
 
-// Passthrough runs cmd attached to our terminal and returns its exit status; a Stdout or Stderr the caller set (a
-// writer that watches the output) is kept. onStart (if set) runs once cmd has started. SIGTERM/SIGHUP sent to us
+// Passthrough runs cmd attached to our terminal and returns its exit status; a Stdin, Stdout or Stderr the caller set (a
+// writer that watches the output, a terminal relay) is kept. onStart (if set) runs once cmd has started. SIGTERM/SIGHUP sent to us
 // alone are forwarded, then onStop (if set) runs, for a child that survives them by design; SIGINT is not forwarded,
-// because a terminal Ctrl-C already reaches the whole foreground group and forwarding it would deliver it twice.
+// because a terminal Ctrl-C already reaches cmd, in the foreground group or through its own terminal, and forwarding it
+// would deliver it twice.
 func Passthrough(cmd *exec.Cmd, onStart, onStop func()) int {
-	cmd.Stdin = os.Stdin
+	if cmd.Stdin == nil {
+		cmd.Stdin = os.Stdin
+	}
 	if cmd.Stdout == nil {
 		cmd.Stdout = os.Stdout
 	}

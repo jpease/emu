@@ -456,29 +456,34 @@ func (g *Gateway) relayStream(w http.ResponseWriter, resp *http.Response, st *se
 	var out relayed
 	var sent streamSent
 	end := parseSSE(resp.Body, func(e sseEvent) error {
-		m := decodeObj(e.data)
-		if m == nil {
-			return nil // not one JSON-RPC message: dropped
-		}
-		f := st.filterMessage(x.method, m)
-		out.tools = mergeVerdicts(out.tools, f.tools...)
-		if f.upstream != nil {
-			g.answerServer(st, resp.Request.Header, f.upstream)
-		}
-		if f.client == nil {
-			return nil
-		}
 		id := e.id
 		if !safeEventID(id) {
 			id = ""
 		}
-		n, err := writeEvent(w, id, f.client)
+		var msg *Object // nil for an event that carries an id alone, to prime the client to resume
+		if len(e.data) > 0 {
+			m := decodeObj(e.data)
+			if m == nil {
+				return nil // not one JSON-RPC message: dropped
+			}
+			f := st.filterMessage(x.method, m)
+			out.tools = mergeVerdicts(out.tools, f.tools...)
+			if f.upstream != nil {
+				g.answerServer(st, resp.Request.Header, f.upstream)
+			}
+			if msg = f.client; msg == nil {
+				return nil
+			}
+		} else if id == "" {
+			return nil
+		}
+		n, err := writeEvent(w, id, msg)
 		out.bytes += n
 		if err != nil {
 			sent.failed = true
 			return err
 		}
-		sent.answered = sent.answered || x.answeredBy(f.client)
+		sent.answered = sent.answered || msg != nil && x.answeredBy(msg)
 		sent.eventID = sent.eventID || id != ""
 		return nil
 	})
@@ -492,14 +497,16 @@ func (g *Gateway) relayStream(w http.ResponseWriter, resp *http.Response, st *se
 	return out
 }
 
-// writeEvent writes m as one server-sent event, with id when it has one, and flushes it.
+// writeEvent writes m as one server-sent event, with id when it has one, and flushes it. A nil m is empty data.
 func writeEvent(w http.ResponseWriter, id string, m *Object) (int, error) {
 	var b bytes.Buffer
 	if id != "" {
 		b.WriteString("id: " + id + "\n")
 	}
 	b.WriteString("data: ")
-	b.Write(Encode(m))
+	if m != nil {
+		b.Write(Encode(m))
+	}
 	b.WriteString("\n\n")
 	n, err := w.Write(b.Bytes())
 	flush(w)

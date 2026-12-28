@@ -98,3 +98,27 @@ func ReadHandoff(ctx context.Context, c *config.Config, slug repo.Slug) ([]byte,
 	}
 	return out, nil
 }
+
+// homeHoldsScript prints a line when $1 is a regular file and no link.
+const homeHoldsScript = `if [ -f "$1" ] && [ ! -L "$1" ]; then echo held; fi`
+
+// homeHoldsArgs look for the HOME-relative rel in a HOME volume, mounted read-only in a network-less hardened
+// container.
+func homeHoldsArgs(home, image, rel string) []string {
+	return append(helperArgs(), "-v", home+":/h:ro", image, "bash", "-c", homeHoldsScript, "emu", "/h/"+rel)
+}
+
+// HomeHolds reports whether slug's HOME volume holds a regular file at the HOME-relative path rel. It reads no content.
+func HomeHolds(ctx context.Context, c *config.Config, slug repo.Slug, rel string) (bool, error) {
+	home := homeVolume(slug)
+	exists, err := dockercli.VolumeExists(ctx, home)
+	if err != nil || !exists {
+		return false, err
+	}
+	h := newHelper(ctx, homeHoldsArgs(home, c.Image, rel))
+	out, err := h.Output(1 << 10)
+	if err != nil {
+		return false, h.Fail("looking for ~/" + rel + " in " + home)
+	}
+	return len(out) > 0, nil
+}

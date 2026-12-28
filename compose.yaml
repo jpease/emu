@@ -75,6 +75,8 @@ services:
   # image route's manifests, the only answers it holds whole, are at most 4 MiB each and held only while fetched in
   # those slots. The image route listens on container port 3248 (D-430), not published. It refuses the llm pool's
   # addresses: a container session with llm_registry gets the package registries alone (D-641).
+  # It serves GitHub read-only to the dev sessions' networks, which emu lists; without the list to none (D-711). A git
+  # fetch holds its request, at most 4 MiB, until that has been sent, and at most 16 run at once.
   goproxy:
     image: ${EMU_GOPROXY_IMAGE:-emu-goproxy}
     pull_policy: never
@@ -84,6 +86,7 @@ services:
     environment:
       HTTPS_PROXY: http://emu-proxy-goproxy:3151
       EMU_GOPROXY_NO_IMAGES: ${EMU_GOPROXY_NO_IMAGES:-172.30.64.0/18}
+      EMU_GOPROXY_GITHUB_CLIENTS: ${EMU_GOPROXY_GITHUB_CLIENTS:-}
     networks:
       - goproxy
       - egress

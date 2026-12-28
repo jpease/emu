@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,6 +44,13 @@ func TestPolicyStarterMatchesDefaults(t *testing.T) {
 		if e.Source != policy.FromDefault {
 			t.Errorf("starter as written sets %s from %s; it must be all comments", k, e.Source)
 		}
+	}
+	empty, err := policy.ParsePolicy("policy.toml", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("\n# vm_dir = %q ", empty.VMDir); !strings.Contains(text, want) {
+		t.Errorf("the starter lacks %q:\n%s", want, text)
 	}
 	rows, err := starterScalars()
 	if err != nil {

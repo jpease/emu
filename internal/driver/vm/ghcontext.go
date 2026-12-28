@@ -144,6 +144,9 @@ func (d *Driver) storedHome(slug repo.Slug, what, these string) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if err := sc.refuseAway(slug); err != nil {
+		return "", err
+	}
 	if len(sc.leftover) > 0 {
 		return "", sys.Refuse(fmt.Sprintf("the %[2]s of %[1]s is still in clone %[3]s: its session was not exported",
 			slug, what, filepath.Base(sc.leftover[0])), "emu import")
@@ -185,6 +188,40 @@ func handoffFromHomeTar(p string) ([]byte, error) {
 		}
 		if note, err = io.ReadAll(io.LimitReader(r, ghctx.MaxHandoffBytes+1)); err != nil {
 			return nil, sys.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
+// HomeHolds reports whether slug's HOME in the store of the VM route of kind k holds a regular file at the
+// HOME-relative path rel. It reads no content.
+func HomeHolds(c *config.Config, k workspace.Kind, slug repo.Slug, rel string) (bool, error) {
+	return ofKind(c, k).homeHolds(slug, rel)
+}
+
+// homeHolds looks rel up in the names of home.tar, in any case on the macOS route, whose volume folds it. As extraction
+// would, the last entry of the name decides, and a link there is no file. No home.tar holds nothing.
+func (d *Driver) homeHolds(slug repo.Slug, rel string) (bool, error) {
+	p := d.ws(slug).path(homeTar)
+	f, err := os.Open(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	held := false
+	r := tar.NewReader(f)
+	for {
+		h, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			return held, nil
+		}
+		if err != nil {
+			return false, sys.Errorf("%s: %v", p, err)
+		}
+		if n := path.Clean("/" + h.Name); n == "/"+rel || !d.plat.linux && strings.EqualFold(n, "/"+rel) {
+			held = h.Typeflag == tar.TypeReg
 		}
 	}
 }

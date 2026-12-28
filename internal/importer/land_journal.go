@@ -204,9 +204,9 @@ func (l lander) failed(j LandJournal, repoArg string, err error) error {
 }
 
 // gitWroteNothing reports whether err, from applyLanding of j, is git exiting with its own refusal (not a timeout or
-// a signal, which can stop it mid-write) with the branch, the merge state, the index and every tracked file as they
-// were; submodules are left out, as a commit of the series before j's may have moved one. Only the landing that ran git
-// may ask: after a kill the work tree can be half written with the index still old.
+// a signal, which can stop it mid-write) with the branch, the merge state and the landing's own paths, in the index and
+// the work tree, as they were; the owner's other changes do not count. Only the landing that ran git may ask: after a
+// kill the work tree can be half written with the index still old.
 func gitWroteNothing(j LandJournal, err error) bool {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() <= 0 || resolve(j.Root, "HEAD") != j.Head {
@@ -215,8 +215,8 @@ func gitWroteNothing(j LandJournal, err error) bool {
 	if p, err := gitPath(j.Root, "MERGE_HEAD"); err != nil || exists(p) {
 		return false
 	}
-	st, err := reviewOutput(j.Root, "status", "--porcelain=v1", "-z", "--untracked-files=no", ignoreSubmodules)
-	return err == nil && len(st) == 0
+	changed, err := j.changedSinceHead()
+	return err == nil && len(changed) == 0
 }
 
 // indexFlags is the paths repo's index marks assume-unchanged (git ls-files -v tags those in lower case) and
@@ -490,6 +490,18 @@ func (j LandJournal) pathSet() map[string]bool {
 		m[p] = true
 	}
 	return m
+}
+
+// changedSinceHead is those of j's paths that the work tree holds other than the index, or the index other than HEAD.
+// Submodule checkouts are left out: a commit of the series before j's may have moved one.
+func (j LandJournal) changedSinceHead() ([]string, error) {
+	own := j.pathSet()
+	unstaged, err := changedAmong(j.Root, own, ignoreSubmodules)
+	if err != nil {
+		return nil, err
+	}
+	staged, err := changedAmong(j.Root, own, "--cached", ignoreSubmodules)
+	return append(unstaged, staged...), err
 }
 
 // changedAmong is those of paths that git diff with args names in repo. The paths are matched here, as a landing can
@@ -772,15 +784,11 @@ func rollBack(j LandJournal) error {
 	if err := restorePaths(j, head, drivers); err != nil {
 		return err
 	}
-	unstaged, err := changedAmong(repo, own, ignoreSubmodules)
+	changed, err := j.changedSinceHead()
 	if err != nil {
 		return err
 	}
-	staged, err := changedAmong(repo, own, "--cached", ignoreSubmodules)
-	if err != nil {
-		return err
-	}
-	if len(unstaged)+len(staged) > 0 {
+	if len(changed) > 0 {
 		return sys.Errorf("%s still differs from %s after the undo\n%s", repo, short12(j.Head), sys.TryLine("git -C "+sys.ShellQuote(repo)+" status"))
 	}
 	return nil

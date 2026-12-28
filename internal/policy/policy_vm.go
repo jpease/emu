@@ -104,6 +104,7 @@ var (
 	goVersion   = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`)
 	sha256Hex   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	commandName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+	guestWord   = regexp.MustCompile(`^[A-Za-z0-9@._+][A-Za-z0-9@/._+-]*$`)
 	checkArg    = regexp.MustCompile(`^-{0,2}[A-Za-z0-9][A-Za-z0-9._=-]*$`)
 )
 
@@ -220,7 +221,8 @@ func checkArchive(t VMTool) error {
 	}
 	for _, b := range t.Bin {
 		if !inArchive(b) {
-			return fmt.Errorf("%s: bin %q is not a relative path inside the archive", t.Name, b)
+			return fmt.Errorf("%s: bin %q is not a relative path inside the archive (letters, digits and @ . _ + - /, no ..)",
+				t.Name, b)
 		}
 	}
 	if ArchiveFormat(t.URL) == "" && len(t.Bin) != 1 {
@@ -234,10 +236,14 @@ func httpsURL(s string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != "" && !strings.ContainsAny(s, " \t\n'\"\\")
 }
 
-// inArchive reports whether b is a clean relative path that stays inside the archive and ends in a command name.
+// inArchive reports whether b is a clean relative path that stays inside the archive, ends in a command name and is a
+// word the guest takes.
 func inArchive(b string) bool {
-	return !path.IsAbs(b) && path.Clean(b) == b && b != ".." && !strings.HasPrefix(b, "../") && commandName.MatchString(path.Base(b))
+	return guestSafe(b) && path.Clean(b) == b && commandName.MatchString(path.Base(b))
 }
+
+// guestSafe mirrors provision.sh's safe, which refuses a bin path or command name that fails it.
+func guestSafe(word string) bool { return guestWord.MatchString(word) && !strings.Contains(word, "..") }
 
 func checkPackage(t VMTool) error {
 	name, version := vmToolName, vmToolVersion
@@ -257,7 +263,7 @@ func checkPackage(t VMTool) error {
 		return fmt.Errorf("%s: url and sha256 are for archives; a %s package is pinned by its exact version", t.Name, t.Kind)
 	}
 	for _, b := range t.Bin {
-		if !commandName.MatchString(b) {
+		if !commandName.MatchString(b) || !guestSafe(b) {
 			return fmt.Errorf("%s: bin %q is not a command name", t.Name, b)
 		}
 	}

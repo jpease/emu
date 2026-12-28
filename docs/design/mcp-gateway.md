@@ -485,7 +485,8 @@ dropped. Then it does the following.
 Every request that expects a response gets one. When the server's JSON answer cannot be passed on, or its stream ends
 or passes the limit before the response, the gateway answers with a JSON-RPC error under the request's id and audits
 `refused:upstream`. One stream is left alone: it ended cleanly after the client received an event id, so the client may
-resume it with `Last-Event-ID`. A 2xx answer to a `DELETE` or a notification that holds no message passes with its
+resume it with `Last-Event-ID`. An event that carries an id and no data passes as it is: a server sends one to prime
+the client to resume. A 2xx answer to a `DELETE` or a notification that holds no message passes with its
 status and no body. An event stream's headers reach the client as soon as the server sends them.
 
 Each upstream request has a 120-second limit, and each server at most 8 calls in flight. A stream that the server

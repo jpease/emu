@@ -41,8 +41,7 @@ func TestCommitHooksInstalledInGuest(t *testing.T) {
 	if !strings.Contains(r.remote(macLayout.hooks), "chown -R root:wheel") {
 		t.Errorf("hooks not installed root-owned: %s", r.remote(macLayout.hooks))
 	}
-	if env := r.stdins["receive env"]; !strings.Contains(env, envFile([]string{"GIT_CONFIG_COUNT=3"})) ||
-		!strings.Contains(env, envFile([]string{"GIT_CONFIG_KEY_2=core.hooksPath", "GIT_CONFIG_VALUE_2=" + macLayout.hooks})) {
+	if env := r.stdins["receive env"]; !strings.Contains(env, envFile([]string{"GIT_CONFIG_KEY_2=core.hooksPath", "GIT_CONFIG_VALUE_2=" + macLayout.hooks})) {
 		t.Errorf("session environment lacks core.hooksPath at %s:\n%s", macLayout.hooks, env)
 	}
 	for _, dir := range []string{macLayout.home, macLayout.work, macLayout.repo, macLayout.emu} {

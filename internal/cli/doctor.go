@@ -153,6 +153,8 @@ type doctorEnv struct {
 	CommitsBehind func(ctx context.Context, checkout, revision string) (int, error)
 	// ProxyVM is the proxy VM (vm.ProxyVMDoctor): its state, and a problem.
 	ProxyVM func() (detail, problem string)
+	// SessionRoom is the VMs' memory cap and the sessions that fit under it (vm.SessionRoom), and a problem.
+	SessionRoom func() (detail, problem string)
 	// CLIPins is the agent CLI pins builds use on this host (clipin.Load): the active overrides, what the store holds
 	// that does not apply, and an unreadable store's error.
 	CLIPins func() (clipin.Active, []string, error)
@@ -347,7 +349,7 @@ func macosChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 
 // linuxVMChecks are what every session of a macOS host needs (required): emu-vm, which runs the VMs of both routes, the
 // Linux golden, the helper images the proxy VM loads, and the proxy VM every session leaves through (a stopped one is no
-// problem: the next session boots it).
+// problem: the next session boots it). The memory cap is not required: a repo's mem or --mem may still fit under it.
 func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	var out []doctorCheck
 	check := func(name string, p []string, fix string) {
@@ -364,6 +366,12 @@ func linuxVMChecks(ctx context.Context, env doctorEnv) []doctorCheck {
 	c := doctorCheck{Route: doctorLinuxVM, Name: "proxy VM", Detail: detail}
 	if problem != "" {
 		c.State, c.Detail, c.Fix = checkMissing, problem, "emu vm proxy status (why it stopped), then emu up"
+	}
+	out = append(out, c)
+	detail, problem = env.SessionRoom()
+	c = doctorCheck{Route: doctorLinuxVM, Name: "VM memory cap", Detail: detail}
+	if problem != "" {
+		c.State, c.Detail, c.Fix = checkMissing, problem, "lower mem or raise vm_mem in policy.toml"
 	}
 	return append(out, c)
 }
@@ -710,6 +718,7 @@ func hostDoctorEnv(c *config.Config) doctorEnv {
 			return dockerdriver.LeftoverVolumes(ctx)
 		},
 		ProxyVM:           func() (string, string) { return vmdriver.ProxyVMDoctor(c) },
+		SessionRoom:       func() (string, string) { return vmdriver.SessionRoom(c) },
 		ReapBinary:        reapBinary,
 		ReapLoadedProgram: reapLoadedProgram,
 		ReapInstalled:     reapInstalledProgram,

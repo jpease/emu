@@ -22,11 +22,12 @@ const goProxyService = "goproxy"
 
 // The compose.yaml variables of the Go module proxy that emu sets before `docker compose up`.
 const (
-	GoProxyImageEnv  = "EMU_GOPROXY_IMAGE"     // its image, emu-goproxy:<digest of its sources>
-	goProxySubnetEnv = "EMU_GOPROXY_SUBNET"    // its network's subnet: Pools.GoProxy
-	goProxyCacheEnv  = "EMU_GOPROXY_CACHE"     // the cache it bind-mounts: GoModCacheDir
-	goProxyUserEnv   = "EMU_GOPROXY_USER"      // uid:gid it runs as: the host user's, who owns the cache
-	goProxyRefuseEnv = "EMU_GOPROXY_NO_IMAGES" // the pool whose clients its image route refuses: Pools.LLM
+	GoProxyImageEnv  = "EMU_GOPROXY_IMAGE"          // its image, emu-goproxy:<digest of its sources>
+	goProxySubnetEnv = "EMU_GOPROXY_SUBNET"         // its network's subnet: Pools.GoProxy
+	goProxyCacheEnv  = "EMU_GOPROXY_CACHE"          // the cache it bind-mounts: GoModCacheDir
+	goProxyUserEnv   = "EMU_GOPROXY_USER"           // uid:gid it runs as: the host user's, who owns the cache
+	goProxyRefuseEnv = "EMU_GOPROXY_NO_IMAGES"      // the pool whose clients its image route refuses: Pools.LLM
+	goProxyGitHubEnv = "EMU_GOPROXY_GITHUB_CLIENTS" // the networks it serves GitHub to: Pools.GitHubClients
 )
 
 // GoProxyURL is the Go module proxy as a container session names it.
@@ -65,6 +66,7 @@ func setGoProxyEnv(c *config.Config) error {
 		goProxyCacheEnv:  dir,
 		goProxyUserEnv:   fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		goProxyRefuseEnv: pools.LLM.String(),
+		goProxyGitHubEnv: pools.GitHubClients(),
 	} {
 		if err := os.Setenv(k, v); err != nil {
 			return err

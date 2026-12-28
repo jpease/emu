@@ -203,7 +203,8 @@ type policyCheckDoc struct {
 // for mcp. Source is the allowlist file or the policy.toml key that decides it, and Entry the entry that matches, both
 // "" when none does. ForwarderOnly says the host is the provider API host of a tool whose key the key forwarder holds:
 // a held-key session reaches it only through the forwarder (Allowed is then true); HeldKeyForwarderOnly says the same
-// for a session that holds a key while the entry allows the host to every other session. Detail is the line's text.
+// for a session that holds a key while the entry allows the host to every other session, and HeldKeyDenied that such a
+// session does not reach it at all. Detail is the line's text.
 type policyCheckRow struct {
 	Profile              string `json:"profile"`
 	Tool                 string `json:"tool"`
@@ -212,6 +213,7 @@ type policyCheckRow struct {
 	Entry                string `json:"entry"`
 	ForwarderOnly        bool   `json:"forwarder_only"`
 	HeldKeyForwarderOnly bool   `json:"held_key_forwarder_only"`
+	HeldKeyDenied        bool   `json:"held_key_denied"`
 	Detail               string `json:"detail"`
 }
 
@@ -249,7 +251,7 @@ func (o policyCheckCommand) rows(c *config.Config, p *policy.Policy) (proxy.Host
 }
 
 // report prints one line per profile and tool: whether that tool's sessions reach the host, which entry decides it,
-// and, for the provider API host of a tool the key forwarder holds a key for, that a held-key session reaches it only
+// and, for a tool the key forwarder holds a key for, whether a held-key session is denied the host or reaches it only
 // through its forwarder.
 func (o policyCheckCommand) report(w io.Writer, c *config.Config, p *policy.Policy) error {
 	_, rows, err := o.rows(c, p)
@@ -299,11 +301,17 @@ func toolRow(c *config.Config, p *policy.Policy, root string, n proxy.NetProfile
 	case m.Allowed && held.Forwarder:
 		row.HeldKeyForwarderOnly = true
 		row.Detail = fmt.Sprintf("%s: %s; with a held key only through the key forwarder", source, m.Entry)
+	case m.Allowed && !held.Allowed:
+		row.HeldKeyDenied = true
+		row.Detail = fmt.Sprintf("%s: %s; denied with a held key", source, m.Entry)
 	case m.Allowed:
 		row.Detail = fmt.Sprintf("%s: %s", source, m.Entry)
 	default:
 		row.Source, row.Entry = "", ""
 		row.Detail = fmt.Sprintf("no entry in the %s allowlists of %s sessions", n, t)
+		if n == proxy.NetDev && proxy.IsGitHub(host) {
+			row.Detail += "; " + proxy.GitHubNote
+		}
 	}
 	return row, nil
 }
@@ -441,17 +449,14 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 	if m.Allowed {
 		return sys.Errorf("%s is already allowed on the %s profile (%s: %s); nothing to add", o.host, o.net, repoSource(c, p, o.root, m.Source), m.Entry)
 	}
-	review := fmt.Sprintf("emu policy check %s --net %s", o.host, o.net)
-	question := fmt.Sprintf("Add %s to %s in %s? The sessions on the %s profile will be able to reach it.", o.host, key, path, o.net)
-	doing := fmt.Sprintf("adding %s to %s", o.host, key)
+	tableOf := "" // the repo whose table gets the host: a linked worktree's main checkout, unless it has its own (D-240)
 	if o.root != "" {
 		if proxy.RegistryHost(o.host) {
 			return sys.Errorf("%v", proxy.RegistryHostError(o.host))
 		}
-		review += " --repo " + sys.ShellQuote(o.root)
-		question = fmt.Sprintf("Add %s to %s of the [repo] table of %s in %s? That repo's sessions on the %s profile will be able to reach it.", o.host, key, o.root, path, o.net)
-		doing = fmt.Sprintf("adding %s to %s of %s", o.host, key, o.root)
+		tableOf = p.TaskRepo(context.Background(), repo.Path{Root: o.root}).String()
 	}
+	question, doing, review := o.wording(key, path, tableOf)
 	if o.yes {
 		if err := con.Override("emu denied --allow --yes", p.Unattended("", policy.OverrideAllow), review); err != nil {
 			return err
@@ -466,7 +471,7 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 		return nil
 	}
 	if o.root != "" {
-		table, err := policy.AddRepoAllowHost(c, o.root, key, o.host)
+		table, err := policy.AddRepoAllowHost(c, tableOf, key, o.host)
 		if err != nil {
 			return err
 		}
@@ -480,4 +485,20 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 	sys.Say(w, sys.StepLine, "added %s to %s in %s", o.host, key, path)
 	sys.Say(w, sys.NoteLine, "reload the proxy to serve it\n  the restart resets running sessions' open connections\n%s", sys.TryLine("emu reload"))
 	return nil
+}
+
+// wording is run's question, what a refusal says it was doing and the command that reviews the host, for key in the
+// policy file at path. tableOf is the repo whose table gets the host, "" for the global lists.
+func (o deniedAllowCommand) wording(key, path, tableOf string) (question, doing, review string) {
+	reach := "will be able to reach it."
+	if proxy.IsGitHub(o.host) {
+		reach = "will be able to reach it, and to push there with any token they find."
+	}
+	review = fmt.Sprintf("emu policy check %s --net %s", o.host, o.net)
+	if tableOf == "" {
+		return fmt.Sprintf("Add %s to %s in %s? The sessions on the %s profile %s", o.host, key, path, o.net, reach),
+			fmt.Sprintf("adding %s to %s", o.host, key), review
+	}
+	return fmt.Sprintf("Add %s to %s of the [repo] table of %s in %s? That repo's sessions on the %s profile %s", o.host, key, tableOf, path, o.net, reach),
+		fmt.Sprintf("adding %s to %s of %s", o.host, key, tableOf), review + " --repo " + sys.ShellQuote(o.root)
 }

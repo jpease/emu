@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
@@ -127,7 +130,7 @@ func TestLinuxLayoutCommands(t *testing.T) {
 	l := &linuxLayout
 	cmds := []string{l.installScript(), l.mcpFileScript(), l.siblingsScript(), l.selfCheck(), l.filterProbe(),
 		l.homeTarCommand(nil), l.repoTarCommand(), l.toolCommand([]string{"bash"}), l.envAndCleanCommand(), l.homeSeedCommand(),
-		l.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false)), l.verifyScript(),
+		l.selfCheckCommand(proxy.NetDev, true, proxy.ClassOf(tool.ToolShell, false), nil), l.verifyScript(),
 		l.containerToolCommand(containerRun{image: "sha256:x", shm: 1 << 30}, []string{"bash"})}
 	for _, c := range cmds {
 		for _, bad := range []string{"/Users", "/private/var", "wheel", "/usr/sbin/chown", "stat -f", "nc -z -G", "^$d"} {
@@ -210,7 +213,7 @@ func sessionStartWarnsOfMemOverHost(t *testing.T, plat *platform) {
 	}
 }
 
-// emu vm doctor's Linux part names each thing a Linux VM would lack: vm_dir, a golden, its host key pin, image sources
+// emu vm doctor's Linux part names each thing a Linux VM would lack: a golden, its host key pin, image sources
 // matching this emu's, the keys. A macOS golden is no Linux one: every session of a macOS host leaves through the
 // proxy VM, which clones the Linux golden (D-511, D-512).
 func TestLinuxDoctor(t *testing.T) {
@@ -266,10 +269,9 @@ func TestLinuxDoctor(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, pin, assets, image string
-		keys, noVMDir            bool
+		keys                     bool
 		want                     string
 	}{
-		{name: "no vm_dir", keys: true, noVMDir: true, want: "vm_dir is unset"},
 		{name: "no golden", keys: true, want: "vm_dir holds no Linux golden (run: emu vm golden linux)"},
 		{name: "no pin", pin: "\n", assets: want, image: wantImage, keys: true, want: "pins no host key for " + hostKeyAlias},
 		{name: "no image sources", pin: good, image: wantImage, keys: true, want: "records no image sources"},
@@ -280,11 +282,72 @@ func TestLinuxDoctor(t *testing.T) {
 		{name: "no keys", pin: good, assets: want, image: wantImage, want: "admin_ed25519 is missing"},
 	} {
 		k, vmDir := setup(t, tc.pin, tc.assets, tc.keys, tc.image)
-		if tc.noVMDir {
-			vmDir = ""
-		}
 		if p := linuxRouteProblems(k, vmDir, want, wantImage); !strings.Contains(strings.Join(p, "\n"), tc.want) {
 			t.Errorf("%s: problems %q; want %q", tc.name, p, tc.want)
 		}
+	}
+}
+
+// A session's default mem follows the memory cap (D-706): it leaves room for the proxy VM and is never above 6 GiB. The
+// default session is then admitted on an 8 GB host, and the note names the smaller size.
+func TestLinuxDefaultMemFollowsTheCap(t *testing.T) {
+	for _, tc := range []struct {
+		name, policy   string
+		hostGiB        uint64
+		want, sessions uint64 // GiB, and how many such sessions fit
+		noted          bool
+	}{
+		{"8 GB host", "", 8, 2, 1, true},
+		{"12 GB host", "", 12, 4, 1, true},
+		{"16 GB host", "", 16, 6, 1, false},
+		{"32 GB host", "", 32, 6, 2, false},
+		{"64 GB host", "", 64, 6, 5, false},
+		{"vm_mem on a large host", "vm_mem = \"5g\"\n", 64, 3, 1, true},
+		{"mem set", "mem = \"1g\"\n", 8, 1, 2, true},
+	} {
+		if tc.sessions > proxy.LinuxVMSlots {
+			tc.sessions = proxy.LinuxVMSlots
+		}
+		c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir(), HostStateDir: t.TempDir()}
+		writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), tc.policy)
+		d := NewLinux(c)
+		d.fx.hostMem = func() (uint64, error) { return tc.hostGiB * uint64(sys.GiB), nil }
+		size, err := d.sizeFor(driver.RunOptions{}, "")
+		if err != nil || size.memGB != tc.want {
+			t.Errorf("%s: %d GiB, %v; want %d", tc.name, size.memGB, err, tc.want)
+			continue
+		}
+		if def := d.Defaults(); (def.MemNote != "") != tc.noted {
+			t.Errorf("%s: note %q", tc.name, def.MemNote)
+		}
+		mem, err := d.memCap(size, true)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		var held uint64
+		for ; ; held++ {
+			s, full, err := linuxSlots.tryMem(c.HostStateDir, "app session", *mem)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if full != "" {
+				break
+			}
+			defer s.release()
+		}
+		detail, problem := d.sessionRoom()
+		if held != tc.sessions || problem != "" || !strings.Contains(detail, fmt.Sprintf("room for %d ", tc.sessions)) {
+			t.Errorf("%s: %d sessions admitted, doctor says %q, problem %q; want %d", tc.name, held, detail, problem, tc.sessions)
+		}
+	}
+}
+
+// A mem no session can start with is a problem that names both keys.
+func TestSessionRoomNamesAMemThatNeverFits(t *testing.T) {
+	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), "mem = \"16g\"\nvm_mem = \"8g\"\n")
+	if _, problem := NewLinux(c).sessionRoom(); !strings.Contains(problem, "mem of 16 GiB") || !strings.Contains(problem, "8 GiB (vm_mem)") {
+		t.Errorf("problem %q", problem)
 	}
 }

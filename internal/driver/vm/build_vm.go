@@ -24,14 +24,14 @@ import (
 
 // The build VM (D-512): on macOS, `emu build` runs Docker's builder in a throwaway clone of the build bundle, the Linux
 // golden's disk before its session images were loaded (linux-build-<digest>.bundle, kept by emu vm golden linux). The
-// clone boots as a session's does: a Linux slot under vm_mem, ssh over vsock (D-565), its own host key. Every
-// image a build's FROM or --from names is pulled on the host into its cache by emu's registry client and
-// loaded in under a local tag (BuildKit's registry resolver in the guest's Docker does not take a proxy), so the guest
-// never pulls. It boots with no network at all, as a session before its tunnel: an offline build (the helper images)
-// runs then, with `--network none`. Online gives it its only network, the tunnel to the instance's proxy VM: the dev
-// listener of its slot, whose rule adds the Debian archive, and the registry proxy; the self-check follows. The
-// guest's root Docker builds each online image with the host's network namespace, so RUN steps reach that proxy.
-// `docker save` brings each image into the host's image cache, where the goldens and the proxy VM load it from.
+// clone boots as a session's does: a Linux slot under vm_mem, ssh over vsock (D-565), its own host key. Every image a
+// build's FROM or --from names is pulled on the host into its cache by emu's registry client and loaded in under a
+// local tag (BuildKit's registry resolver in the guest's Docker does not take a proxy), so the guest never pulls. It
+// boots with no network at all, as a session before its tunnel: an offline build (the helper images) runs then, with
+// `--network none`. Online gives it its only network, the tunnel to the instance's proxy VM: the dev listener of its
+// slot, whose rule adds the Debian archive, GitHub's downloads and Hex's, and the registry proxy; the self-check
+// follows. The guest's root Docker builds each online image with the host's network namespace, so RUN steps reach that
+// proxy. `docker save` brings each image into the host's image cache, where the goldens and the proxy VM load it from.
 
 // buildVMPurpose names the build VM's scratch bundle and its slot's holder.
 const buildVMPurpose = "linux-builder"
@@ -195,11 +195,11 @@ func (b *BuildVM) Allow(ctx context.Context, hosts []proxy.Host) error {
 }
 
 // buildArgs are the arguments every build gets: the host's network namespace, so RUN steps reach the tunnel's proxy on
-// the guest's loopback, that proxy as the predefined proxy arguments (never kept in the image), and a dev session's
-// registry settings for emu's registry proxy, which a Dockerfile takes by declaring them as ARG.
+// the guest's loopback, that proxy as the predefined proxy arguments (never kept in the image), and the
+// package managers' settings for emu's registry proxy, which a Dockerfile takes by declaring them as ARG.
 func buildArgs() []string {
 	args := []string{"--network", "host"}
-	for _, kv := range append(proxyBuildArgs(), driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL)...) {
+	for _, kv := range append(proxyBuildArgs(), driver.PackageEnv(goproxyURL)...) {
 		args = append(args, "--build-arg", kv)
 	}
 	return args
@@ -291,7 +291,7 @@ func runCommand(spec RunSpec) string {
 	argv = append(argv, dockerdriver.HardenArgs()...)
 	if spec.Online {
 		argv = append(argv, "--network", "host")
-		for _, kv := range append(proxyBuildArgs(), driver.RegistryEnv(&driver.RunOptions{Net: proxy.NetDev}, goproxyURL)...) {
+		for _, kv := range append(proxyBuildArgs(), driver.PackageEnv(goproxyURL)...) {
 			argv = append(argv, "-e", kv)
 		}
 	} else {

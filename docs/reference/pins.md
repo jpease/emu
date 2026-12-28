@@ -6,6 +6,8 @@ These steps move emu's pinned versions forward. What is pinned:
 - The agent CLIs (`claude-code`, `codex`, `gemini-cli`) by `image/clis/package.json` and `package-lock.json`: exact
   versions, plus version and integrity hash of every dependency. They install with `npm ci --ignore-scripts`; only
   `claude-code`'s postinstall runs, through `npm rebuild`, to place its native binary.
+- The macOS golden's built-in Node (`nodeVersion` and `nodeSHA256` in `internal/driver/vm/golden_tools.go`): the version
+  of the image's pinned Node, with the sha256 of its darwin-arm64 `.tar.gz`.
 - Hex and rebar3 in `image/Dockerfile` (`HEX_VERSION`, `EMU_REBAR3_VERSION`, `REBAR3_SHA512`).
 - The Linux guest image's inputs in `vm/host/guest/linux/image.env`: the Debian base by published sha512 and sha256, a
   snapshot.debian.org timestamp, Docker's repository key by fingerprint and each Docker package by exact version. To bump
@@ -24,7 +26,8 @@ dropped once a pin bump passes it.
 
 1. **Find what is behind.** `just pins` queries the registries, npm, GitHub, Debian and Docker (it builds nothing). It
    lists each pin that is behind (base images, `uv`, agent CLIs and Bun packages, Hex, rebar3, `semgrep` from
-   `image/semgrep-requirements.txt`, and `image.env`) and exits non-zero when any is.
+   `image/semgrep-requirements.txt`, and `image.env`) and exits non-zero when any is. The golden's Node is behind when
+   it differs from the image's, and a sha256 that differs from nodejs.org's `SHASUMS256.txt` also exits non-zero.
    - **Linux guest image:** a wrong sha512, snapshot or key also exits non-zero.
      - The Debian base is behind when a newer dated build is older than the cooldown.
      - Its sha512 must match Debian's `SHA512SUMS` (the sha256 pins are checked only by the build).
@@ -53,6 +56,8 @@ dropped once a pin bump passes it.
      `-o` target so uv keeps the other pins. Keep the header's dependency overrides until the new semgrep allows the fixed
      versions.
    - A new Squid, Node, Go, Elixir or uv release series also needs a new tag.
+   - Node: set `nodeVersion` to the new image's `NODE_VERSION`, and `nodeSHA256` from
+     `https://nodejs.org/dist/v<version>/SHASUMS256.txt`.
 3. **Rebuild.** Skim the upstream release notes (Squid is the egress boundary), then run `emu build refresh` and
    `emu up`.
    - A bumped image pin makes sessions refuse until `emu build refresh` has run.

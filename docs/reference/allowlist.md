@@ -5,17 +5,18 @@ Node, Elixir, Python and Swift. You can add your own hosts without rebuilding.
 
 ## What each session reaches
 
-Each tool's sessions reach their own vendor's hosts and no other vendor's:
+Each tool's sessions reach their own vendor's hosts and no other vendor's. A session whose key or shared login the
+[key forwarder](logging-in.md#the-key-forwarder) holds reaches none of them:
 
-| Session | Vendor hosts (`proxy/`) | With a key the forwarder holds |
+| Session | Vendor hosts (`proxy/`) | With a held key or login |
 |---|---|---|
-| claude | `allow-llm-claude.txt`: `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, `claude.ai` | all but `api.anthropic.com` |
-| codex | `allow-llm-codex.txt`: `api.openai.com`, `auth.openai.com`, `chatgpt.com` | all but `api.openai.com` |
-| gemini | `allow-llm-gemini.txt`: `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com` (the Gemini API), `accounts.google.com`, `oauth2.googleapis.com` (sign-in and token refresh), `www.googleapis.com` | all but `generativelanguage.googleapis.com` |
+| claude | `allow-llm-claude.txt`: `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, `claude.ai` | none |
+| codex | `allow-llm-codex.txt`: `api.openai.com`, `auth.openai.com`, `chatgpt.com` | none |
+| gemini | `allow-llm-gemini.txt`: `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com` (the Gemini API), `accounts.google.com`, `oauth2.googleapis.com` (sign-in and token refresh), `www.googleapis.com` | none |
 | shell | none | (no key is held) |
 
-An omp session reaches the vendor hosts of the providers its forwarder holds keys for: claude's for an Anthropic key,
-codex's for the shared omp login, both with both and none without either. Its `emu policy check` line names both.
+An omp session reaches no vendor host. Its forwarder reaches `api.anthropic.com` for an Anthropic key and `chatgpt.com`
+for the shared omp login.
 
 On top of its vendor hosts:
 
@@ -26,13 +27,27 @@ On top of its vendor hosts:
 | macOS VM `dev` | `proxy/allow-swift.txt` |
 | container | its repo's `[repo]` table `allow_llm`, and on `dev` that table's `allow_dev` ([Hosts for one repo](#hosts-for-one-repo)) |
 
-`www.googleapis.com` fronts many Google APIs, so a gemini session can reach those too, uploads included (see
+`www.googleapis.com` fronts many Google APIs, so a gemini session without a held key can reach those too, uploads
+included (see
 [Limits and notes](../security.md#limits-and-notes)).
 
-A held-key session's provider API host is reachable only through its key forwarder, which leaves through Squid's `keys`
-listener (container port 3130). That listener's list (`allow-keys.txt`) holds the three API hosts and serves no session.
-On the container route the forwarder reaches it from its own network, `<session>-keysnet`; on the macOS VM route, from
-the host at the published port.
+With a held key the provider's API host is reachable only through the key forwarder, which leaves through Squid's `keys`
+listener (container port 3130). That listener's list (`allow-keys.txt`) holds the providers' API hosts and serves no
+session. On the container route the forwarder reaches it from its own network, `<session>-keysnet`; on the macOS VM
+route, from the host at the published port.
+
+What a held key takes from each tool, as far as it is known:
+
+- **claude:** the sign-in and token refresh (`claude.ai`, `platform.claude.com`), and the documentation pages on those
+  hosts. Claude Code 2.1.334 doesn't name `console.anthropic.com`.
+- **codex:** the sign-in and token refresh (`auth.openai.com`), and ChatGPT's plugins, apps and usage figures
+  (`chatgpt.com`).
+- **gemini:** the Google sign-in and token refresh (`accounts.google.com`, `oauth2.googleapis.com`,
+  `www.googleapis.com`), and the Code Assist backend of that sign-in (`cloudcode-pa.googleapis.com`).
+- **omp:** its own sign-ins, and the ChatGPT usage figures.
+
+If a tool needs one of these hosts, `emu denied` shows it, and `allow_llm` in the repo's table gives it back to that
+repo's sessions ([Hosts for one repo](#hosts-for-one-repo)). The provider's API host stays refused.
 
 ## Adding hosts
 
@@ -42,7 +57,7 @@ of the file they reach every session:
 - `allow_dev` extends the `dev` profile (and the macOS VM route's `dev` listeners), for every tool.
 - `allow_llm` extends both profiles, for every tool, `shell` included. Use it sparingly: `llm` is the narrow profile. A
   vendor host listed there reaches every tool's sessions, but a held-key session's own provider API host stays
-  refused.
+  refused (for codex also `chatgpt.com`).
 
 Each is a list of exact hostnames. Wildcards, leading dots, schemes, ports, paths, whitespace and IP literals are
 rejected, and the error names the file and key. Duplicates are dropped, and so are `allow_dev` hosts the shipped dev
@@ -72,13 +87,15 @@ allow_llm = ["huggingface.co"]
 
 - The hosts are checked like the global keys.
 - A registry host that emu's read-only registry proxy serves is refused: `registry.npmjs.org`, `registry.yarnpkg.com`,
-  `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io` and `static.crates.io`. A session that reached
-  one directly could also publish there.
+  `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io`, `static.crates.io` and `hex.pm`. A session that
+  reached one directly could also publish there.
 - The image registry's hosts, which emu's read-only image route serves ([Container images](#container-images)), are
   refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
   `production.cloudfront.docker.com` and `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`.
   A session that reached one directly could push images there. The error names the image route and the `docker` key,
   whose engine pulls through that route.
+- `github.com` is accepted. It lets the tools that connect to GitHub themselves work ([GitHub](#github)). It also lets
+  the repo's sessions push there with any token they find.
 - A held-key session's own provider API host stays refused, as for the global keys.
 - Squid allows a container session's repo hosts from that session's own /28 ([Session subnets](#session-subnets)). Every
   macOS VM session has the same address, so Squid tells the two VM slots apart by listener
@@ -95,7 +112,8 @@ allow_llm = ["huggingface.co"]
 tool's sessions on each profile (or the profile and tool named) reach HOST. It also names the entry that decides it: the
 `proxy/allow-*.txt` entry, the `allow_*` entry of `policy.toml`, or none. It uses the same matching as the proxy, and
 `dev` includes everything `llm` allows. A line for a tool's provider API host adds
-`with a held key only through the key forwarder`.
+`with a held key only through the key forwarder`, and one for a host that a held key takes away adds
+`denied with a held key`.
 
 - `--tool` takes `claude`, `codex`, `gemini`, `omp` or `shell`. Without it, every tool is checked; without `--net`,
   both profiles.
@@ -104,11 +122,11 @@ tool's sessions on each profile (or the profile and tool named) reach HOST. It a
 - Without `--net` and `--tool`, a last line reports the `mcp` listener, which only the MCP gateways and the host use.
   HOST is allowed there when the `url` of a `[mcp_server]` table in `policy.toml` names it.
 - `--json` prints one object instead of the lines: `{"host", "results": [{"profile", "tool", "allowed", "source",
-  "entry", "forwarder_only", "held_key_forwarder_only", "detail"}]}`, one result for each line of the text, in the
-  same order. The `mcp` result has tool `""`.
+  "entry", "forwarder_only", "held_key_forwarder_only", "held_key_denied", "detail"}]}`, one result for each
+  line of the text, in the same order. The `mcp` result has tool `""`.
 - A denied host is an answer, not a failure: the exit status is 0 either way, 1 for a failure and 2 for a usage error.
 
-Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, with no `policy.toml`:
+Output from emu v0.6.2-0.20261228204739-7c3df22e6239+dirty, with no `policy.toml`:
 
 ```text
 $ emu policy check github.com
@@ -117,18 +135,18 @@ llm  codex  denied   no entry in the llm allowlists of codex sessions
 llm  gemini denied   no entry in the llm allowlists of gemini sessions
 llm  omp    denied   no entry in the llm allowlists of omp sessions
 llm  shell  denied   no entry in the llm allowlists of shell sessions
-dev  claude allowed  proxy/allow-dev.txt: github.com
-dev  codex  allowed  proxy/allow-dev.txt: github.com
-dev  gemini allowed  proxy/allow-dev.txt: github.com
-dev  omp    allowed  proxy/allow-dev.txt: github.com
-dev  shell  allowed  proxy/allow-dev.txt: github.com
+dev  claude denied   no entry in the dev allowlists of claude sessions; dev reads GitHub through emu's registry proxy, which forwards no push
+dev  codex  denied   no entry in the dev allowlists of codex sessions; dev reads GitHub through emu's registry proxy, which forwards no push
+dev  gemini denied   no entry in the dev allowlists of gemini sessions; dev reads GitHub through emu's registry proxy, which forwards no push
+dev  omp    denied   no entry in the dev allowlists of omp sessions; dev reads GitHub through emu's registry proxy, which forwards no push
+dev  shell  denied   no entry in the dev allowlists of shell sessions; dev reads GitHub through emu's registry proxy, which forwards no push
 mcp  -      denied   no [mcp_server] url names it
 ```
 
 `emu denied --allow HOST [--net llm|dev] [--repo PATH]` adds HOST to `allow_dev` (default) or `allow_llm` after a
-`[y/N]` confirmation. With `--repo` it adds HOST to the table of the repo at PATH (its main repo's, for a linked
-worktree without a table of its own), and creates `[repo."PATH"]` at the end of the file when there is none. It keeps
-the rest of `policy.toml` (comments, other keys) as written.
+`[y/N]` confirmation. With `--repo` it adds HOST to the table of the repo at PATH, or of its main checkout when PATH is
+a linked worktree without a table of its own. When that repo has no table, emu creates one at the end of the file. It
+keeps the rest of `policy.toml` (comments, other keys) as written.
 
 - It refuses a host every session of that profile already reaches (with `--repo`, the repo's table included). A host on
   one vendor's list only can still be added, for every tool.
@@ -165,9 +183,9 @@ prunes it to 9 GiB, and `emu gc --delete` prunes it to 10 GiB. An `.info` for a 
 `@v1.2`) is passed through to the upstream each time and not cached.
 
 Private modules (`GOPRIVATE`, `GONOPROXY`) never reach it, as the go command fetches them directly. A module the public
-proxy lacks falls back to `direct` too. Either way that is git over the dev listener, so GitHub only. `GOPROXY=direct`
-in a session works the same way. An `llm` session gets no `GOPROXY` and cannot reach the container, unless its repo sets
-[`llm_registry`](#registries-for-llm-sessions).
+proxy lacks falls back to `direct` too. Either way that is git, and so GitHub only, through the proxy's [GitHub
+route](#github). `GOPROXY=direct` in a session works the same way. An `llm` session gets no `GOPROXY` and cannot reach
+the container, unless its repo sets [`llm_registry`](#registries-for-llm-sessions).
 
 ## npm, PyPI and crates.io
 
@@ -186,6 +204,7 @@ The repo's policy `env` overrides any of them.
 | bun | `BUN_CONFIG_REGISTRY` |
 | pip | `PIP_INDEX_URL=<proxy>/pypi/simple/`, `PIP_TRUSTED_HOST` |
 | uv | `UV_DEFAULT_INDEX` |
+| mix, rebar3 | `HEX_MIRROR=<proxy>/hex` |
 | cargo | source replacement `crates-io` → `sparse+<proxy>/crates/` in `/.cargo/config.toml` in the image and `/Users/.cargo/config.toml` in the macOS golden (an older golden needs provisioning again). A repo's own `.cargo/config.toml` wins. |
 
 The proxy serves GET and HEAD only, for:
@@ -200,20 +219,31 @@ login, publish, yank and the PyPI root index are not served.
 
 **Hex and rustup.** The proxy also serves, GET and HEAD only:
 
-- Hex's repository at `/hex/`, as `HEX_MIRROR` expects: `/hex/names`, `/hex/versions` and `/hex/packages/NAME` pass
-  through uncached, and `/hex/tarballs/NAME-VERSION.tar` is cached. Organizations' repositories, Hex installs and the
-  API are not served.
+- Hex at `/hex/`, as `HEX_MIRROR` expects:
+  - `names`, `versions`, `packages/NAME`, `keys/intermediate` and `keys/signing` pass through uncached from
+    `repo.hex.pm`;
+  - `tarballs/NAME-VERSION.tar` is cached;
+  - under `installs/`, the lists and files of `mix local.hex` and `mix local.rebar` pass through from `builds.hex.pm`.
 - rustup's dist server at `/rustup/`, as `RUSTUP_DIST_SERVER` expects: `/rustup/dist/channel-rust-CHANNEL.toml` (and
   its `.sha256` and `.asc`) pass through uncached, and every file under a release date, `/rustup/dist/YYYY-MM-DD/FILE`,
   is cached.
 
-It fetches them from `repo.hex.pm` and `static.rust-lang.org` (both on `allow-goproxy.txt`) and passes the bytes
-unchanged, so Hex still checks the registry's signature and each tarball's checksum, and rustup its hashes. A verify
-run, the command of a session's `emu-verify` (see
+It passes the bytes unchanged, with the header Hex checks a resource's age by. So Hex still checks the registry's
+signature and each tarball's checksum, mix the hash of what it installs, and rustup its hashes.
+
+Every session and run that has the registry proxy gets `HEX_MIRROR`. `hex.pm` takes uploads, so neither it nor its
+download hosts are on `allow-dev.txt`. A `dev` session reaches `static.rust-lang.org` directly, as it takes no uploads.
+A verify run, the command of a session's `emu-verify` (see
 [Verifying imported branches](verify.md#verifying-imported-branches)) and an `llm` session with
-[`llm_registry`](#registries-for-llm-sessions) get `HEX_MIRROR` and `RUSTUP_DIST_SERVER`. A `dev` session reaches
-`repo.hex.pm` and `static.rust-lang.org` directly through the dev listener: `HEX_MIRROR` would also send `mix local.hex` and private Hex
-organizations to the proxy, which serves neither.
+[`llm_registry`](#registries-for-llm-sessions) also get `RUSTUP_DIST_SERVER`.
+
+What does not work with Hex in a session:
+
+- **Private organizations.** Their packages (`organization: "acme"`) are not served, and no login reaches `hex.pm`. They
+  stay out until a [`[credential]`](logging-in.md#host-credentials-credential) covers them, which has not been
+  set up or tested. Until then vendor them.
+- Whatever asks Hex's API: `mix hex.publish`, `mix hex.user`, `mix hex.info`, `mix hex.search`.
+- `mix hex.docs fetch`.
 
 **Lockfiles.** npm's `package-lock.json` keeps `registry.npmjs.org` URLs, and pnpm's lockfile and Cargo.lock name no
 proxy. uv has no mirror setting, so it rewrites `uv.lock` to the proxy's URLs. The git of a session with the registry
@@ -239,6 +269,64 @@ maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while th
 - A download counts against the 10 GiB cache cap while it is still a temporary file. A download that would pass the
   cap is refused with 502, and its temporary file is removed.
 
+## GitHub
+
+The same `emu-goproxy` container serves GitHub to `dev` sessions, read-only. GitHub's hosts are not on `allow-dev.txt`,
+so a session can fetch from GitHub but not push to it. It serves, under `<proxy>/github/OWNER/REPO/`, the paths
+`github.com` has:
+
+| What | Path below the repository |
+|---|---|
+| git clone and fetch | `info/refs?service=git-upload-pack` and `git-upload-pack`, with or without `.git` |
+| archives | `archive/...`, `tarball/REF`, `zipball/REF` |
+| raw files | `raw/REF/PATH` |
+| release assets | `releases/download/TAG/FILE`, `releases/latest/download/FILE` |
+| Git LFS objects | git-lfs's download requests |
+
+Everything else is refused: `git-receive-pack`, which a push needs, the API, issue and release pages, a query, and any
+other method. The refusal says that dev reads GitHub only.
+
+- **Anonymous.** The proxy sends none of the client's credentials, cookies or trailers, so a token a session finds has
+  no use here. A private repository needs a git [`[credential]`](logging-in.md#private-git-repositories-kind--git). It
+  wins over this route for the paths it declares.
+- **Redirects.** GitHub answers a download with a redirect to another host. The proxy follows it itself, to
+  `codeload.github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`,
+  `release-assets.githubusercontent.com` and `media.githubusercontent.com` only. LFS objects come from
+  `github-cloud.githubusercontent.com` or `github-cloud.s3.amazonaws.com`.
+- **Bounds.** A git request is at most 4 MiB. At most 16 git fetches and 8 downloads run at once for all sessions.
+  Another waits up to 30 s, then gets 503. A download is at most 2 GiB. LFS objects are checked against their hash and
+  cached; nothing else of GitHub is.
+- **Who has it.** `dev` sessions and [`emu vm open`](../apple.md#opening-a-vm-by-hand). A verify run and an `llm`
+  session with [`llm_registry`](#registries-for-llm-sessions) reach the same container and are refused with 403. A
+  golden's provisioning has the registries only.
+
+**What works in a `dev` session.** The repo's policy `env` can replace the variables.
+
+| Client | How it gets there |
+|---|---|
+| git, and what runs it: Go's `direct`, mix, pip, uv, SwiftPM | `url.<proxy>/github/.insteadOf` for `https://github.com/`, `ssh://git@github.com/` and `git@github.com:`, in `GIT_CONFIG_*` |
+| git-lfs, in a clone made in the session | the same settings |
+| npm and pnpm git dependencies | the same settings: they try `codeload.github.com` first, are refused, and clone |
+| cargo git dependencies | the same settings, with `CARGO_NET_GIT_FETCH_WITH_CLI=true` |
+| `uv python install` | `UV_PYTHON_INSTALL_MIRROR` |
+| mise's `http:` tools on `github.com` and `raw.githubusercontent.com` | `MISE_URL_REPLACEMENTS` |
+| a download you write out | `$EMU_GITHUB_URL` in place of `https://github.com`: `curl -fLO "$EMU_GITHUB_URL/OWNER/REPO/releases/download/TAG/FILE"` |
+
+**What is refused.** A tool that opens a connection to a GitHub host itself gets 403 on CONNECT, whatever it wants to
+read:
+
+- `curl`, `wget` and install scripts with a `https://github.com/` or `https://raw.githubusercontent.com/` address
+  written in them;
+- SwiftPM binary targets, CocoaPods `:http` sources and Carthage binaries on GitHub releases;
+- npm packages whose install script downloads a prebuilt binary from GitHub, and a dependency given as a
+  `https://github.com/.../archive/...` or release URL;
+- a git address with a user name or token in it (`https://TOKEN@github.com/...`), which git does not rewrite;
+- a container the session's own Docker engine runs, which has none of the settings above.
+
+`api.github.com` is refused too, so tools that ask it for the latest release, mise's GitHub and aqua backends among
+them, fail. `emu denied` shows these requests and says how `dev` reads GitHub. For a tool you need, list `github.com`
+and the download host in the repo's `allow_dev`, which also allows a push.
+
 ## Registries for llm sessions
 
 `llm_registry = true` in a `[repo]` table lets that repo's `llm` sessions and tasks reach the registry proxy. It is off
@@ -250,10 +338,11 @@ llm_registry = true
 ```
 
 - **What it gives.** Go modules, npm, PyPI, crates.io, Hex and rustup, read-only, with the settings of the two sections
-  above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to. `mix local.hex` and Hex
-  organizations fail.
-- **What stays closed.** GitHub, every registry's own host and the hosts on `allow-dev.txt` are refused as before.
-  Dependencies fetched by git fail. The [image route](#container-images) refuses these sessions.
+  above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to. Private
+  Hex organizations fail.
+- **What stays closed.** GitHub and the proxy's [GitHub route](#github), every registry's own host and the hosts on
+  `allow-dev.txt` are refused as before. Dependencies fetched by git fail. The [image route](#container-images) refuses
+  these sessions.
 - **The channel it opens.** The session chooses the package names and versions it asks for, and the requests reach the
   upstream registries. An injected agent can encode data in them. A Go module path also names a host, and the public Go
   proxy asks that host for a module it does not hold
@@ -465,6 +554,8 @@ counting sessions, verify runs and [`emu vm open`](../apple.md#opening-a-vm-by-h
 shows them with `--all`.
 
 The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
-3131 to it. `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must
+3131 to it. Inside the proxy VM the container has a second port, 3249, which also serves [GitHub](#github). A `dev`
+session's tunnel ends there; the tunnels of verify runs, `llm` sessions and golden provisioning end at 3150.
+`EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must
 set it, and the pools, clear of the default instance's (3128-3247). The image route listens on container port 3248 (see
 [Container images](#container-images)) and is not published.

@@ -20,27 +20,25 @@ import (
 var loginClient = login.HTTPClient
 
 // stagedLogin is what stageLogin gives a session: the directory its login files are staged in, the login's access
-// token when the key forwarder holds it instead of the session (omp), and when that token ends.
+// token, which the key forwarder holds, and when that token ends.
 type stagedLogin struct {
 	dir     string        // "" for none
 	key     *tool.HeldKey // nil for none
 	expires time.Time     // zero for no login, or one the provider ends
 }
 
-// stageLogin gives a session of a tool with a shared login its private login files: it refreshes the host's
-// store when the access token would not outlive the session's deadline, and writes the session's files (an access
-// token, never the refresh token) into a fresh temp directory the route delivers read-only. A login the key forwarder
-// holds (omp's) gives the session no token: the token goes to the forwarder, and the directory is left for the files
-// the route writes that point the tool at the forwarder. It returns the staged login and its removal; nothing when
-// the tool has no shared login, none is stored, or the env file holds a key the forwarder will hold for the session
-// in the login's place (one credential per provider: the key wins).
+// stageLogin prepares the shared login of a session's tool: it refreshes the host's store when the access token would
+// not outlive the session's deadline, and hands the token over for the key forwarder. The session gets no token. The
+// directory is a fresh one for the files the route writes that point the tool at the forwarder. It returns the staged
+// login and its removal; nothing when the tool has no shared login, none is stored, or a key in the env file takes the
+// login's place.
 func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now time.Time) (stagedLogin, func(), error) {
 	p, ok := login.For(string(o.Tool))
 	if !ok {
 		return stagedLogin{}, func() {}, nil
 	}
 	s := login.Open(c.StateDir, p.Tool())
-	if !p.Held() {
+	if tool.KeyDisplacesLogin(o.Tool) {
 		held, err := tool.WouldHoldKey(c, o.Tool)
 		if err != nil {
 			return stagedLogin{}, nil, err
@@ -59,30 +57,17 @@ func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now
 	for _, n := range prep.Notes {
 		sys.Warn("%s", n)
 	}
+	k, ok := tool.LoginKey(o.Tool, prep.Token)
+	if !ok {
+		return stagedLogin{}, nil, sys.Errorf("the key forwarder cannot hold the %s login", p.Tool())
+	}
 	dir, err := c.MkTemp(config.TempLogin, 0o755)
 	if err != nil {
 		return stagedLogin{}, nil, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
-	if err := login.Stage(dir, prep.Files); err != nil {
-		cleanup()
-		return stagedLogin{}, nil, err
-	}
-	st := stagedLogin{dir: dir, expires: prep.Cred.Expires}
-	if p.Held() {
-		k, ok := tool.LoginKey(o.Tool, prep.Token)
-		if !ok {
-			cleanup()
-			return stagedLogin{}, nil, sys.Errorf("the key forwarder cannot hold the %s login", p.Tool())
-		}
-		st.key = &k
-		sys.Info("using the shared %s login%s until %s; the session gets no token",
-			p.Tool(), forEmail(prep.Cred.Email), expiry(prep.Cred.Expires))
-		return st, cleanup, nil
-	}
-	sys.Info("the session gets the shared %s login%s: access token until %s, no refresh token",
+	sys.Info("using the shared %s login%s until %s; the session gets no token",
 		p.Tool(), forEmail(prep.Cred.Email), expiry(prep.Cred.Expires))
-	return st, cleanup, nil
+	return stagedLogin{dir: dir, key: &k, expires: prep.Cred.Expires}, func() { _ = os.RemoveAll(dir) }, nil
 }
 
 func forEmail(e string) string {
@@ -130,9 +115,7 @@ func LoginAdd(c *config.Config, t string, force bool) error {
 			return errors.New("cancelled; the stored login is unchanged")
 		}
 	}
-	// A login the forwarder holds is for another provider than the env file's key (omp: ChatGPT beside Anthropic), so
-	// the two never displace each other.
-	if !p.Held() {
+	if tool.KeyDisplacesLogin(tool.Tool(p.Tool())) {
 		if held, err := tool.WouldHoldKey(c, tool.Tool(p.Tool())); err == nil && held {
 			sys.Warn("this login is not used while the env file holds a %s key", p.Tool())
 		}
@@ -141,7 +124,7 @@ func LoginAdd(c *config.Config, t string, force bool) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("stored the %s login%s (account %s) in %s\n  every %s session of every repo gets an access token from it\n",
+	fmt.Printf("stored the %s login%s (account %s) in %s\n  the key forwarder uses it for every %s session of every repo\n",
 		p.Tool(), forEmail(cred.Email), cred.Account, s.Dir(), p.Tool())
 	return nil
 }
@@ -208,7 +191,7 @@ func refreshed(t time.Time) string {
 }
 
 // LoginRemove revokes tool's stored login at the provider, best effort, and deletes the store, after asking; force
-// skips the question. Sessions already running keep the access token they got until it expires.
+// skips the question. The key forwarders of running sessions keep the access token they got until it expires.
 func LoginRemove(c *config.Config, t string, force bool) error {
 	p, err := loginProvider(t)
 	if err != nil {
@@ -236,6 +219,6 @@ func LoginRemove(c *config.Config, t string, force bool) error {
 	if revokeErr != nil {
 		sys.Warn("the %s login is deleted here but not revoked at the provider (%v)\n  sign out of its sessions in the provider's settings", p.Tool(), revokeErr)
 	}
-	fmt.Printf("deleted the %s login; running sessions keep their access token until it expires\n", p.Tool())
+	fmt.Printf("deleted the %s login; running sessions can use its access token until it expires\n", p.Tool())
 	return nil
 }

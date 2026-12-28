@@ -44,8 +44,8 @@ func loadEnv(c *config.Config) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
-		return nil, sys.Errorf("%s", strings.Join(problems, "\n  "))
+	if err := makeVMDir(p, statfsInfo); err != nil {
+		return nil, err
 	}
 	var o driver.RunOptions
 	p.Apply(&o, "", driver.Defaults{}) // the global keys only: "" matches no [repo] table
@@ -561,7 +561,7 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 		return err
 	}
 	defer s.release()
-	fw, err := e.packageForwards(ctx, in.tools, s.n)
+	fw, err := e.packageForwards(ctx, s.n)
 	if err != nil {
 		return err
 	}

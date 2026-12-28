@@ -20,8 +20,8 @@ import (
 )
 
 // Import brings an agent workspace's commits back into the host repo as refs/agent/<slug>/*: the repo's own
-// workspace, or with --task one of its tasks'. It holds the workspace lock, so it is refused while another emu
-// command uses the workspace.
+// workspace, or with --task one of its tasks', on every route that holds one. It holds the workspace lock, so it is
+// refused while another emu command uses the workspace.
 func Import(c *config.Config, o importer.ImportOptions) error {
 	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
 	if err != nil {
@@ -116,9 +116,9 @@ func findTask(c *config.Config, root repopkg.Path, name repopkg.TaskName) (works
 	return t, nil
 }
 
-// importWorkspace imports slug's workspace, the repo's own or one of its tasks', into the repo at root. It holds the
-// workspace's lock throughout, and the git directory's lock while it writes there, so imports from several
-// workspaces into one git directory take turns.
+// importWorkspace imports slug's workspace, the repo's own or one of its tasks', into the repo at root from every
+// backend that holds one (onRoutes). It holds the workspace's lock throughout, and the git directory's lock while it
+// writes there, so imports from several workspaces into one git directory take turns.
 func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acceptRisky bool, doc io.Writer) error {
 	repo := root.String()
 	lock, err := workspace.LockWorkspace(c, slug)
@@ -126,19 +126,55 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 		return err
 	}
 	defer lock.Release()
-	if err := workspace.Admit(context.Background(), c, slug, root, false, false); err != nil {
+	ctx := context.Background()
+	if err := workspace.Admit(ctx, c, slug, root, false, false); err != nil {
 		return err
 	}
 	p, err := policy.Load(c)
 	if err != nil {
 		return err
 	}
+	c.SweepTemp()
+	im := routeImport{c: c, p: p, root: root, slug: slug, acceptRisky: acceptRisky}
+	var docs []importer.ImportDoc
+	if doc != nil {
+		im.doc = func(d importer.ImportDoc) { docs = append(docs, d) }
+	}
+	err = onRoutes(ctx, c, root, slug, lock, "imported", im.from)
+	if errors.Is(err, driver.ErrNoClone) {
+		return sys.Refuse(fmt.Sprintf("no workspace for %s (nothing to import)", repo), "emu ls")
+	}
+	if len(docs) == 0 {
+		return err
+	}
+	merged := importer.MergeImportDocs(docs)
+	merged.Imported = merged.Imported && err == nil // a route that failed before its branches were known has no document
+	if werr := sys.WriteJSON(doc, merged); err == nil {
+		err = werr
+	}
+	return err
+}
+
+// routeImport is an import of slug's workspaces into the repo at root, one backend's at a time; doc, when set, is given
+// each one's document.
+type routeImport struct {
+	c           *config.Config
+	p           *policy.Policy
+	root        repopkg.Path
+	slug        repopkg.Slug
+	acceptRisky bool
+	doc         func(importer.ImportDoc)
+}
+
+// from imports the workspace d holds, idle as idle says; own says that d is the repo's own route.
+func (im routeImport) from(d driver.Driver, idle workspace.Idle, own bool) error {
+	c, p, root, slug, repo := im.c, im.p, im.root, im.slug, im.root.String()
+	src := importer.Source{Route: d.Kind(), Other: !own}
 	job := importer.ExportJob{Repo: repo, Slug: slug, Patterns: notWork(repo, p.Repo(repo))}
-	head, _ := workspace.HostHead(c, slug)
-	if _, job.Haves, err = workspace.ReadHostView(context.Background(), workspace.GitOn(repo), slug, nil, head); err != nil {
+	var err error
+	if _, job.Haves, err = workspace.ReadHostView(context.Background(), workspace.GitOn(repo), slug, nil, workspace.HostHead(c, slug, d.Kind())); err != nil {
 		return sys.Errorf("cannot read the refs of %s: %v", repo, err)
 	}
-	c.SweepTemp()
 	if job.Out, err = c.MkTemp(config.TempExport, 0o700); err != nil {
 		return err
 	}
@@ -146,8 +182,11 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 	if job.Limit, err = exportLimit(c, job.Out, repo); err != nil {
 		return err
 	}
-	d, err := export(c, job, root, lock)
-	if err != nil {
+	if err := d.Export(context.Background(), idle, job); err != nil {
+		return err
+	}
+	// Recorded only now: a repo with no workspace is refused above and gets no record.
+	if err := workspace.Admit(context.Background(), c, slug, root, false, true); err != nil {
 		return err
 	}
 	if st, err := os.Stat(job.Bundle()); err != nil || st.Size() == 0 {
@@ -157,9 +196,10 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 	if err != nil {
 		return err
 	}
-	v = withOwner(c, root, slug, v)
-	a := importAcceptance(p, repo, slug, acceptRisky, job.Limit, doc, d)
-	rec := &importRecord{c: c, e: workspace.SessionEvent{Event: workspace.EventImport, Repo: repo, Slug: slug.String(), AcceptRisky: acceptRisky}}
+	v = withOwner(c, root, slug, src, v)
+	a := importAcceptance(p, repo, slug, im.acceptRisky, job.Limit, d)
+	a.Doc, a.Source = im.doc, src
+	rec := &importRecord{c: c, e: workspace.SessionEvent{Event: workspace.EventImport, Repo: repo, Slug: slug.String(), AcceptRisky: im.acceptRisky}}
 	a.Record = rec.branches
 	gitDir, err := workspace.LockGitDir(c, root)
 	if err != nil {
@@ -172,23 +212,22 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 }
 
 // withOwner is v for whose workspace slug is: a task's, which it names, or that of the repo at root itself, whose
-// conversation the owner resumes.
-func withOwner(c *config.Config, root repopkg.Path, slug repopkg.Slug, v importer.Verification) importer.Verification {
+// conversation on src's route the owner resumes.
+func withOwner(c *config.Config, root repopkg.Path, slug repopkg.Slug, src importer.Source, v importer.Verification) importer.Verification {
 	if t, ok := workspace.TaskOf(c, slug); ok {
 		v.Task = t.Name.String()
 		return v
 	}
-	v.Resume = func(text string) string { return resumeCommand(c, root, slug, text) }
+	v.Resume = func(text string) string { return resumeCommand(c, root, slug, src, text) }
 	return v
 }
 
 // importAcceptance is the acceptance an import of d's bundle is held to: the policy's for repo, capped at limit new
-// bytes, with doc as its document, the retry hint a macOS session needs, --accept-risky's override, and slug's
-// workspace on d as the source of the Git LFS objects the imported commits add.
-func importAcceptance(p *policy.Policy, repo string, slug repopkg.Slug, acceptRisky bool, limit sys.Size, doc io.Writer, d driver.Driver) importer.Acceptance {
+// bytes, with the retry hint a macOS session needs, --accept-risky's override, and slug's workspace on d as the source
+// of the Git LFS objects the imported commits add.
+func importAcceptance(p *policy.Policy, repo string, slug repopkg.Slug, acceptRisky bool, limit sys.Size, d driver.Driver) importer.Acceptance {
 	a := acceptanceOf(p, repo, acceptRisky)
 	a.MaxNewBytes = limit
-	a.Doc = doc
 	if d.Kind().VM() {
 		a.Retry = "importing again cannot fix this: start another session, then import\n" + sys.TryLine("emu run")
 	}
@@ -291,31 +330,4 @@ func exportLimit(c *config.Config, out, repo string) (sys.Size, error) {
 		return 0, sys.Errorf("not enough free space to import: %s and %s must each keep %s free", c.TmpDir, repo, sys.DefaultMinFree)
 	}
 	return limit, nil
-}
-
-// export writes job.bundle() from the first backend in exportOrder that holds a clone of the slug, once that
-// backend proves the workspace idle, and returns that backend.
-func export(c *config.Config, job importer.ExportJob, root repopkg.Path, lock *workspace.Lock) (driver.Driver, error) {
-	ctx := context.Background()
-	order, err := Drivers(c).ExportOrder(root)
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range order {
-		live, err := d.Live(ctx, job.Slug)
-		if err != nil {
-			return nil, err
-		}
-		idle, err := workspace.ProveIdle(lock, live)
-		if err != nil {
-			return nil, err
-		}
-		if err := d.Export(ctx, idle, job); !errors.Is(err, driver.ErrNoClone) {
-			if err == nil { // recorded only now: a repo with no workspace is refused above and gets no record
-				err = workspace.Admit(ctx, c, job.Slug, root, false, true)
-			}
-			return d, err
-		}
-	}
-	return nil, sys.Refuse(fmt.Sprintf("no workspace for %s (nothing to import)", job.Repo), "emu ls")
 }

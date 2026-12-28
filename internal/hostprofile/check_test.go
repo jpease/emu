@@ -78,6 +78,7 @@ func TestCheckCleanProfile(t *testing.T) {
 		if !tr.SetUp || len(tr.Limits) < 5 {
 			t.Errorf("%s: set up %v, limits %v", tr.Tool, tr.SetUp, tr.Limits)
 		}
+		wantFinding(t, r, tr.Tool, Info, "ok   the repo's git data is unreadable: /home/u/src/app/.git")
 	}
 }
 
@@ -129,6 +130,9 @@ func TestCheckFlagsWhatADriftedFileGivesBack(t *testing.T) {
 		{"srt forgets an untracked file", Claude, "srt.json", func(s string) string {
 			return strings.Replace(s, `"/home/u/src/app/notes.txt"`, `"/home/u/src/app/other.txt"`, 1)
 		}, `filesystem.denyRead lacks /home/u/src/app/notes.txt`},
+		{"srt lets the tool read .git", Claude, "srt.json", func(s string) string {
+			return strings.Replace(s, `"/home/u/src/app/.git"`, `"/home/u/src/app/.gitx"`, 1)
+		}, `filesystem.denyRead lacks /home/u/src/app/.git`},
 		{"srt stops denying writes to emu's state", Claude, "srt.json", func(s string) string {
 			i := strings.Index(s, `"denyWrite"`)
 			return s[:i] + strings.Replace(s[i:], `"/home/u/.local/state/emu"`, `"/nowhere"`, 1)

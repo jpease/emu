@@ -32,6 +32,9 @@ workspace.
 | Go | `go.mod` | none | `go/pkg/mod`, `.cache/go-build` |
 | Python | `pyproject.toml`, `requirements.txt`, `setup.py`, `uv.lock` | `/.venv/`, `__pycache__/` | `.cache/uv` |
 
+On the macOS VM route `DerivedData` is where the golden points Xcode's DerivedData, and `.cache/swiftpm` is SwiftPM's
+shared cache ([Apple projects](../apple.md#how-a-session-works)).
+
 Rust's toolchain state (`~/.rustup`, seeded from the image) is also per repo, in HOME. It counts in `ls` and goes with
 `rm` ([Rust toolchains](session-contents.md#rust-toolchains)).
 
@@ -47,7 +50,8 @@ For a detected language, the untracked files under its build-output directories:
 - do not count as unimported work for `ls`, `rm` and `gc`.
 - cannot be named by `--include` or the policy's `include`. Build them in the sandbox instead.
 
-Tracked files below those directories still export and still count.
+Tracked files below those directories still export and still count, and so do files the session staged there
+(`git add -f`).
 
 Some generated state has no marker, such as `output/`, a `.venv/` built by a script, or `.moon/cache/`. Declare it per
 repo in the [policy file](policy-file.md) with `build_output = ["/output/", "/.venv/", "/.moon/cache/"]`. Each entry is a
@@ -114,8 +118,10 @@ paths. A flag adds to it, and a path named by both is copied once.
 
 If the path, or a file or directory below it, matches the `home_seed` deny list (see
 [Owner config in HOME](owner-config.md)) or is a nested `.git`, `emu run` prints a warning naming it and copies it
-anyway. `include` is your explicit choice, and it returns with an import. `context` and `siblings` refuse such paths
-instead.
+anyway. The host's `gitleaks` also scans the files, and the warning lists each secret by file, line and rule. A path that
+holds more than 64 MiB is not scanned, and a note says so. `include` is your explicit choice, and it returns with an
+import. `context` and `siblings` refuse such names instead, and `siblings` refuses a
+[secret](owner-config.md#secret-scan-of-copied-files) too.
 
 Each run re-tars and re-copies the paths. A 613 MB `vendor/` took about 1 s on the host and a 654 MB staging tar in
 `$EMU_TMP`.
@@ -135,12 +141,12 @@ The paths get the same resolve-twice and symlink checks as `include`.
 
 At every session start emu deletes the clone's previous copies and copies the host's in. It writes the paths to a
 marked block of the clone's `.git/info/exclude`, so `git status` stays clean and `git add -A` never stages them. Export
-and the unimported-work measure leave them out even if the session edits that file, so an uncommitted edit never
-reaches an import.
+and the unimported-work measure leave them out even if the session edits that file, so an edit that is neither staged
+nor committed never reaches an import.
 
-A session that force-adds a context path (`git add -f`) and commits it is caught at import instead. Any change at or
-below a context entry blocks with `context <entry>: committed in the session`. Only `--accept-risky` lets it through;
-`accept_risky_paths` does not.
+A session that force-adds a context path (`git add -f`), committed or only staged, is caught at import instead. Any
+change at or below a context entry blocks with `context <entry>: committed in the session`. Only `--accept-risky` lets
+it through; `accept_risky_paths` does not.
 
 Edits a session makes to a context path are discarded at the next start, tracked or not; edit the host's copy instead.
 A tracked path is replaced in the work tree with a warning naming it, and the next import blocks until the workspace
@@ -166,7 +172,8 @@ same position relative to the session's repo root, so the repo's relative symlin
   - hold nothing of emu's own (its config, state and temp directories).
   - not land on or inside another entry.
 
-  All files together are capped at the `home_seed` limit (64 MiB). Any of these refuses `emu run` before anything is
+  All files together are capped at the `home_seed` limit (64 MiB). `gitleaks` must find
+  [no secret](owner-config.md#secret-scan-of-copied-files) in them. Any of these refuses `emu run` before anything is
   copied, naming the path.
 - **Placement, container route.** The clone is `/work/repo`, so `../../you/scripts` lands at `/you/scripts`. emu copies on
   the host (`$EMU_STATE/siblings/<slug>`, rebuilt at every start, deleted by `emu rm`) and bind-mounts the copy read-only

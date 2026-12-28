@@ -6,6 +6,7 @@ ARG GO_IMAGE=golang:1.27-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f31
 
 FROM ${GO_IMAGE} AS build
 WORKDIR /src
+COPY internal/keyproxy internal/keyproxy
 COPY internal/goproxy internal/goproxy
 COPY cmd/emu-goproxy cmd/emu-goproxy
 # The proxy uses the standard library only, so a bare module stands in for emu's go.mod.

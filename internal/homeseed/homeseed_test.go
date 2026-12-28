@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -588,5 +589,87 @@ func TestDeniedBelowIsCaseInsensitive(t *testing.T) {
 	}
 	if DeniedName("x/.ENV") == "" || DeniedName("x/.KUBE") == "" {
 		t.Error("deny names are case-sensitive")
+	}
+}
+
+// A seeded directory that becomes a file or a symlink of the same name on the host takes the place of the directory the
+// deleted copies leave empty. One that still holds a file of the tool's is kept, with that file, and named.
+func TestRefreshReplacesADirectoryItsCopiesLeaveEmpty(t *testing.T) {
+	for name, become := range map[string]func(host string) error{
+		"file": func(host string) error {
+			return os.WriteFile(filepath.Join(host, "skills/a"), []byte("now a file\n"), 0o644)
+		},
+		"link": func(host string) error { return os.Symlink("b", filepath.Join(host, "skills/a")) },
+	} {
+		for _, toolFile := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, tool file %v", name, toolFile), func(t *testing.T) {
+				host, agent := t.TempDir(), t.TempDir()
+				record := filepath.Join(t.TempDir(), "record")
+				write(t, filepath.Join(host, "skills/a/deep/SKILL.md"), "a\n")
+				write(t, filepath.Join(host, "skills/a/x/y.md"), "y\n")
+				write(t, filepath.Join(host, "skills/b/SKILL.md"), "b\n")
+				check := func() Seed {
+					t.Helper()
+					s, err := Check(host, nil, entries(t, "~/skills"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return s
+				}
+				refresh(t, check(), agent, record)
+				if toolFile {
+					write(t, filepath.Join(agent, "skills/a/cache"), "the tool's\n")
+				}
+				if err := os.RemoveAll(filepath.Join(host, "skills/a")); err != nil {
+					t.Fatal(err)
+				}
+				if err := become(host); err != nil {
+					t.Fatal(err)
+				}
+				stderr := refresh(t, check(), agent, record)
+				rec, err := ReadRecord(record)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if toolFile {
+					if read(t, filepath.Join(agent, "skills/a/cache")) != "the tool's\n" || !strings.Contains(stderr, "~/skills/a is already in HOME") || slices.Contains(rec, "skills/a") {
+						t.Errorf("record %q, stderr %q; want the tool's directory kept and named", rec, stderr)
+					}
+					return
+				}
+				if fi, err := os.Lstat(filepath.Join(agent, "skills/a")); err != nil || fi.IsDir() || !slices.Contains(rec, "skills/a") {
+					t.Errorf("skills/a is %v, %v, record %q, stderr %q; want the host's copy placed", fi, err, rec, stderr)
+				}
+			})
+		}
+	}
+}
+
+// The directories go up to HOME, which stays, but never through a symlink the session put in their place.
+func TestRefreshRemovesNoDirectoryThroughASymlink(t *testing.T) {
+	host, agent, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	record := filepath.Join(t.TempDir(), "record")
+	write(t, filepath.Join(host, "one/two/f.md"), "f\n")
+	write(t, filepath.Join(host, "skills/a/SKILL.md"), "a\n")
+	s, err := Check(host, nil, entries(t, "~/one", "~/skills"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh(t, s, agent, record)
+	if err := os.RemoveAll(filepath.Join(agent, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(outside, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(agent, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	refresh(t, Seed{}, agent, record)
+	if exists(filepath.Join(agent, "one")) || !exists(agent) {
+		t.Error("the empty directories stayed, or HOME went")
+	}
+	if !exists(filepath.Join(outside, "a")) || !exists(filepath.Join(agent, "skills")) {
+		t.Error("a directory behind the session's symlink, or the symlink, went")
 	}
 }

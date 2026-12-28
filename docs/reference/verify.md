@@ -44,7 +44,7 @@ verify = "just check-repo"
 - `--pids-limit 2048`, and a time limit of 30 minutes or the repo's `verify_timeout` (`5m` to `4h`).
 - The container carries the `emu.deadline` label, so `emu reap` stops it if `emu import` is gone.
 - There are no provider keys, and none of a session's volumes. `/work` and HOME are new anonymous volumes, removed with the container.
-- Those volumes have no size limit, and emu does not check Docker's free space for the run: `min_free` applies to sessions only. The time limit is what ends a run that keeps writing.
+- Those volumes have no size limit. emu kills the run when free space on Docker's disk drops below the repo's `min_free` (10 GiB when unset), as it does a session, and reports it as not run. `emu reap` enforces the floor if `emu import` is gone.
 - emu starts the proxy first. When it can't (or refuses to restart it while sessions are live), there is no run and the report says why.
 - No host path is mounted except, read-only:
   - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history with its tags, made once per import;
@@ -61,10 +61,10 @@ verify = "just check-repo"
 
 An include path or sibling the host refuses (missing, or holding credentials) means no run, with the reason. The command is a host-authored `bash -c` line, so a repo whose image holds its environment links it in the command: `verify = "ln -s /opt/venv .venv && just check"`.
 
-**Its network** (on the macOS VM route, see below). The run's only network is one emu makes for it, `emu-verify-...-vnet`, whose only other member is `emu-goproxy`, the read-only registry proxy. There is no web proxy, no GitHub and no key forwarder on it.
+**Its network** (on the macOS VM route, see below). The run's only network is one emu makes for it, `emu-verify-...-vnet`, whose only other member is `emu-goproxy`, the read-only registry proxy. There is no web proxy and no key forwarder on it, and the proxy refuses the run its [GitHub route](allowlist.md#github).
 
 - It is internal, takes a /28 from a slice of the `dev` pool that no session uses, and carries the run's `emu.deadline` label. emu removes it when the run ends, and `emu reap` removes one a killed import left.
-- The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio) and [Go modules](allowlist.md#go-modules)), plus `HEX_MIRROR=http://emu-goproxy:3150/hex` and `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. `[repo.env]` overrides any of them.
+- The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio) and [Go modules](allowlist.md#go-modules)), plus `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. `[repo.env]` overrides any of them.
 - So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. HOME has no caches, so each run downloads again, from the proxy's cache where it can.
 - Package caches and a pinned toolchain land in HOME. They take space on Docker's disk and do not count against the run's memory.
 - uv has no mirror setting: `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's throwaway checkout. Use `uv sync`, not `uv sync --locked` or `--frozen`.
@@ -88,7 +88,8 @@ verify_allow = ["cdn.example.com"]
 
 - The clone is `vm_dir/verify-PID.bundle`, named after the `emu import` or `emu verify` process. emu stops and deletes it however the run ends. `emu reap` deletes one a killed process left (see [Leftover scratch bundles](../apple.md#leftover-scratch-bundles)).
 - It takes one of the two VM slots. With both in use it is not run: `verify not run: no VM slot: both macOS VM slots are in use (...)`, naming the holders and the `emu verify` command that runs it again. It is not run either while the host's [memory pressure](linux-vm-route.md#memory-pressure) is critical. `emu import` never waits for a slot.
-- The VM gets the repo's `mem` and `cpus`, and emu-vm's 10 GiB free-space floor on `vm_dir`'s volume.
+- The VM gets the repo's `mem` and `cpus`.
+- The repo's `min_free` (10 GiB when unset) is the run's free-space floor. Below it on `vm_dir`'s or the state directory's volume, the run is not started. emu-vm stops a VM that takes `vm_dir`'s volume below it, and the run is reported as not run.
 - The command runs as `agent` in a fresh repository at `~/work/repo` in the guest, with the same script, seed, bundle, Git LFS objects and policy inputs (`siblings` at a session's guest paths, `~/work/NAME` beside the repo included). There is no `/dev/shm` to size. HOME is the golden's: nothing of a session's `home.tar` goes in, and the workspace store is neither read nor written.
 - Its only network is the tunnel's forward of the guest's `127.0.0.1:3131` to emu's registry proxy, with the same registry settings. Nothing listens at the guest's proxy port, and there is no key forwarder and no MCP gateway.
 - Before anything is sent in, a self-check over the guest admin's login confirms that the guest's pf filter is loaded, direct internet, the host's ssh and DNS and the proxy port fail, and the registry proxy answers. `emu run`'s watch of `vm-pf` and of the tunnel runs too. A run whose confinement is lost is not run.
@@ -158,6 +159,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - For a task, the policy key `task_verify_retries` has the runner resume the conversation by itself ([Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back)).
 - For your own sessions, `emu import` prints an `emu run` command under `to send the failure back to the agent:`. It resumes the latest conversation of the tool the repo ran last (claude, codex or omp), names the command and its exit status, and points the agent at `emu-verify` for the output. emu starts nothing itself.
 - Neither happens when the command could not start or a dependency fetch failed.
+- Neither happens for a snapshot of uncommitted or stashed changes: `emu-wip-export`, `emu-wip-worktree/*` and `emu-stash/*`.
 
 **A series' combined tree.** `emu land` with several `--branch` runs `verify` once more on the tree the whole series leaves ([Landing a commit](landing.md#landing-a-commit)).
 
@@ -179,7 +181,7 @@ A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch 
 - It takes no arguments and runs the command written beside it, never one named in the environment or the repo.
 - It fetches HEAD into a clean clone beside the repo (`.emu-verify-repo` on the work volume, not `/tmp`), adds the policy `base` as `origin/<base>`, and copies the `include` paths from the working copy. Uncommitted changes are not in it.
 - It runs the command with `bash -c`, an empty scratch HOME and `EMU_VERIFY=1`, under the session's own caps, in a process group of its own.
-- The command starts with the import run's registry settings, `HEX_MIRROR` and `RUSTUP_DIST_SERVER` included, and with no web proxy. So a fetch from GitHub or another host outside the registries fails here as it does at import. `[repo.env]` overrides the registry settings, as at import.
+- The command starts with the import run's registry settings, `RUSTUP_DIST_SERVER` included, and with no web proxy and none of the session's git and [GitHub](allowlist.md#github) settings. So a fetch from GitHub or another host outside the registries fails here as it does at import. `[repo.env]` overrides the registry settings, as at import.
 - With `verify_allow`, the command keeps the session's web proxy.
 - In an `llm` session without the repo's `llm_registry` it says before the command that the command cannot install dependencies.
 - At the import run's time limit (staged beside it as `verify-timeout`) it sends `SIGTERM` to the group, and `SIGKILL` ten seconds later. Whatever is left in the group is ended when the command ends.
@@ -188,8 +190,8 @@ A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch 
   - The session's network stays reachable. A process can set the web proxy again and reach the session's hosts. On the macOS VM route every `zsh` the command starts sets it, from `/etc/zshenv`.
   - With `verify_allow`, the command reaches every host the session reaches. Import's run reaches the listed hosts only.
   - An `llm` session reaches the registry proxy only with [`llm_registry`](allowlist.md#registries-for-llm-sessions), and no `verify_allow` host its own allowlist lacks. Import's run reaches both.
-  - `GOPROXY` has no `direct`. With GitHub in `verify_allow`, a Go module the registry proxy lacks fails here and can pass at import.
-  - The session's other variables stay set, such as `CARGO_BUILD_JOBS` and the `GIT_CONFIG_*` that enable its commit hooks.
+  - `GOPROXY` has no `direct`. With GitHub in `verify_allow`, a fetch from it fails here in a session whose own list lacks it, and can pass at import.
+  - The session's other variables stay set, such as `CARGO_BUILD_JOBS`.
   - With `docker` and no `verify_docker`, the command reaches the session's Docker engine.
   - On the macOS VM route HOME is empty. Import's run has the golden's HOME.
   - The include paths are the session's copies, and nothing is stored or reviewed.

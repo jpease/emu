@@ -129,7 +129,7 @@ func TestReplaceStartsTheRecordOverForAnotherRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := LoadRecords(c)[slug]; r.Roots != roots || r.Home != (HomeUse{}) || r.LastUsed.Before(time.Now().Add(-time.Hour)) {
+	if r := LoadRecords(c)[slug]; r.Roots != roots || r.Home != (Use{}) || r.LastUsed.Before(time.Now().Add(-time.Hour)) {
 		t.Errorf("record after Replace: %+v; want B's roots %q, no HOME use, a current date", r, roots)
 	}
 	for _, p := range []string{OutboxRecordPath(c, slug), HomeManifestPath(c, slug)} {
@@ -204,26 +204,26 @@ func TestHostHeadSurvivesAdmitAndNeedsARecord(t *testing.T) {
 	dir := t.TempDir() + "/app"
 	root := initRepo(t, dir, "repo A")
 	slug := repo.SlugFor(dir)
-	if _, have := HostHead(c, slug); have {
+	if _, have := LoadRecords(c)[slug]; have {
 		t.Fatal("a record before any use")
 	}
-	if err := SetHostHead(c, slug, "abc"); err != nil {
+	if err := SetHostHead(c, slug, KindMacOS, "abc"); err != nil {
 		t.Fatal(err)
 	}
-	if _, have := HostHead(c, slug); have {
+	if _, have := LoadRecords(c)[slug]; have {
 		t.Fatal("SetHostHead made a record")
 	}
 	if err := Admit(context.Background(), c, slug, root, false, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetHostHead(c, slug, "abc"); err != nil {
+	if err := SetHostHead(c, slug, KindMacOS, "abc"); err != nil {
 		t.Fatal(err)
 	}
 	if err := Admit(context.Background(), c, slug, root, false, true); err != nil {
 		t.Fatal(err)
 	}
-	if head, have := HostHead(c, slug); !have || head != "abc" {
-		t.Errorf("after another Admit: %q, %v", head, have)
+	if head := HostHead(c, slug, KindMacOS); head != "abc" || HostHead(c, slug, KindLinuxVM) != "" {
+		t.Errorf("after another Admit: %q, or the other route has it too", head)
 	}
 }
 

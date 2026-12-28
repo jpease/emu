@@ -11,7 +11,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Margin is how long past a session's deadline the access token it gets must stay valid: it covers the time between
+// Margin is how long past a session's deadline its access token must stay valid: it covers the time between
 // the refresh and the tool's start (seeding, booting a VM).
 const Margin = 10 * time.Minute
 
@@ -30,11 +30,8 @@ func NeedsRefresh(c Credential, now, until time.Time) bool {
 
 // Prepared is what one session start gets from a store.
 type Prepared struct {
-	Files []SessionFile
-	// Token is the access token the key forwarder holds for the session, for a provider whose login it holds (Held);
-	// "" otherwise.
-	Token string
-	Cred  Credential // what the files or the token carry
+	Token string     // the access token the key forwarder holds for the session
+	Cred  Credential // what the token carries
 	// Notes are for the owner: a refresh that failed while the old token still serves, or a token that ends before
 	// the session's deadline.
 	Notes []string
@@ -42,7 +39,7 @@ type Prepared struct {
 
 // Prepare is the helper's step at a session's start. Under the store's lock it reads the login, checks it against
 // the pinned account, refreshes it when its access token would expire before deadline plus Margin, writes the
-// refreshed login back, and returns the session's files. ok is false when the store holds no login. A refresh that
+// refreshed login back, and returns the access token. ok is false when the store holds no login. A refresh that
 // fails leaves the store as it was; the session still starts on the old token when that outlives now plus Margin,
 // with a note, and is refused otherwise.
 func Prepare(ctx context.Context, s Store, p Provider, c Doer, now, deadline time.Time) (prep Prepared, ok bool, err error) {
@@ -75,13 +72,8 @@ func Prepare(ctx context.Context, s Store, p Provider, c Doer, now, deadline tim
 		prep.Notes = append(prep.Notes, fmt.Sprintf("the %s login's token expires at %s, before this session's deadline (%s)\n  %s then fails; start the session again",
 			p.Tool(), stamp(cred.Expires), stamp(deadline), p.Tool()))
 	}
-	if prep.Files, err = p.Session(b, now); err != nil {
+	if prep.Token, err = p.Token(b); err != nil {
 		return Prepared{}, false, err
-	}
-	if p.Held() {
-		if prep.Token, err = p.Token(b); err != nil {
-			return Prepared{}, false, err
-		}
 	}
 	prep.Cred = cred
 	return prep, true, nil

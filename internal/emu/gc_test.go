@@ -109,7 +109,7 @@ func TestGCKeepsWhatChangedSinceTheListing(t *testing.T) {
 				t.Errorf("destroyed %v, want %v\n%s", b.destroyed, want, out)
 			}
 			for slug := range roots {
-				if _, have := workspace.HostHead(c, slug); have == slices.Contains(want, slug) {
+				if _, have := workspace.LoadRecords(c)[slug]; have == slices.Contains(want, slug) {
 					t.Errorf("%s: record kept = %v", slug, have)
 				}
 			}

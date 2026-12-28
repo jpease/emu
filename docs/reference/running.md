@@ -8,6 +8,7 @@ Contents:
 
 - [Options](#options)
 - [Idle timeout](#idle-timeout)
+- [Sessions at a terminal](#sessions-at-a-terminal)
 - [Routes](#routes)
 - [When a session ends](#when-a-session-ends)
 - [Arguments and help](#arguments-and-help)
@@ -27,7 +28,8 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
 `--branch NAME`, `--force-linux`, `--wait`, `--golden NAME` (see [Trying a golden](../apple.md#trying-a-golden-without-replacing-the-current-one)), `--issue N`, `--pr N`, `--issues` (see [GitHub issues and the outbox](github-outbox.md)), `--publish PORT` (see [Previewing a session's port](environment.md#previewing-a-sessions-port)). See `emu run --help`.
 
 - **`--mem` and `--timeout`** must be above zero. `--mem` takes a whole number with an m, g or t suffix (bare is MiB), `--timeout` one with an s, m
-  or h suffix (bare is seconds). On the VM routes the timeout counts from when the session has its VM slot.
+  or h suffix (bare is seconds). On a Mac with less than 16 GB of memory the default `--mem` is
+  [smaller](linux-vm-route.md#slots-and-the-memory-cap). On the VM routes the timeout counts from when the session has its VM slot.
 - **`--branch NAME`** seeds the workspace from that branch instead of the checked-out one, on the first run or with
   `--fresh` only.
 - **`--fresh`** refuses while a session of the repo is live. Like `rm`, it refuses when the workspace holds unimported
@@ -69,15 +71,83 @@ When it fires, stderr gets `emu: the tool produced no output for Ns (--idle-time
 record's end reason is `idle-timeout`. A tool that retries silently (a throttled claude) can outlast the limit; give its
 repo a longer `idle_timeout` or `"off"`.
 
+## Sessions at a terminal
+
+When stdin and stdout are both terminals, emu stands between your terminal and the tool. The tool runs on a terminal of
+its own, of the same size as yours. Keys, Ctrl-C, resizing and the exit status work as without emu. Without a terminal
+none of this section applies, and the tool's output is passed on unchanged.
+
+### The warning before the time limit
+
+Ten minutes before `--timeout` ends the session, emu shows a line on the last row and rings the bell. For a timeout
+under 20 minutes it comes halfway.
+
+```text
+emu: this session ends at 14:32 (--timeout 8h); its work is kept
+```
+
+- emu waits until the tool has written nothing for a second. A tool that never pauses gets the line after a minute.
+- The tool's next redraw removes the line. After 20 seconds emu makes the tool redraw.
+- The limit still holds. To get more time, start the session with a longer `--timeout`.
+
+At the limit emu ends the tool, keeps the work, and prints the command that goes on with it. Runs without a terminal
+have the same limit and get no warning.
+
+### What the tool cannot send to your terminal
+
+Text, colours, cursor movement, the alternate screen, mouse reporting, bracketed paste, titles, progress and links pass.
+emu leaves these out:
+
+- clipboard access: OSC 52 and OSC 5522;
+- iTerm2's own commands (OSC 1337) and kitty's file transfer (OSC 5113);
+- DCS, APC, PM and SOS strings, which carry images among other things;
+- requests that your terminal answers as if you had typed the answer, except those below:
+  - identity: `CSI = c`, `CSI x`, `ESC Z` and ENQ;
+  - status: `CSI n` and `CSI ? n`;
+  - settings: `CSI ? m`, `CSI ? S`, `CSI $ w`, `CSI $ u`, `CSI & u`, `CSI " v`, `CSI * y`, `CSI ' |`, `CSI # |` and
+    `CSI # R`;
+  - the window's state, position, sizes and titles: `CSI 11 t`, `CSI 13 t` to `CSI 16 t` and `CSI 18 t` to `CSI 21 t`;
+  - every OSC that asks for a value with `?`, such as the palette (OSC 4), and OSC 60;
+- the 8-bit forms of control codes, and the switch out of UTF-8 (`ESC %`).
+
+A tool may ask for these, because the answers are numbers in a fixed form or the terminal's own name:
+
+- the cursor position (`CSI 6 n`, `CSI ? 6 n`);
+- device attributes, and the terminal's name and version (`CSI c`, `CSI > c`, `CSI > q`);
+- the state of a mode (`CSI $ p`, `CSI ? $ p`);
+- the keyboard flags (`CSI ? u`);
+- the text and background colours (OSC 10 and 11 with `?`).
+
+What you may notice:
+
+- Copying inside a tool does not reach your clipboard. Select with the mouse instead (most terminals: hold Shift or
+  Option).
+- Images are not shown.
+
+To pass everything unchanged for one repo, set `raw_terminal = true` in its `[repo]` table. A session can then read and
+write your clipboard as far as your terminal allows it.
+
+### How a session leaves your terminal
+
+When the tool ends, or emu ends it, emu switches off what the tool switched on and left on: the alternate screen, mouse
+and focus reporting, bracketed paste and pushed keyboard flags. It then prints again what it said during the session.
+It discards input that has arrived and that nobody has read, so a late answer does not reach your shell.
+
 ## Routes
 
 An Apple-platform repo (see [apple.md](../apple.md)) runs in a per-session macOS VM cloned from the golden image. Any
 other repo takes the Linux route: on macOS a [Linux VM](linux-vm-route.md#linux-vm-route) of its own, on a Linux host a
 Docker container.
 
-- `--force-linux` sends an Apple repo to the Linux route for one run.
-- The policy key `route = "container" | "macos"` replaces detection for every command that picks a route (`run`, `sync`,
-  `import`, `outbox`, `ls`, `rm`, `gc`). Precedence: `--force-linux`, the key, detection.
+- `--force-linux` sends an Apple repo to the Linux route for one run. The repo then has a workspace on each route it
+  ran on, each with its own clone and HOME.
+- `emu import` and `emu sync` act on every route that holds a workspace for the repo.
+  - The branches of the repo's own route import as `refs/agent/<slug>/<branch>`. Those of another route import as
+    `refs/agent/<slug>/emu-<route>/<branch>`, for example `emu-linux-vm/main`. That is the name `--branch` takes.
+  - `emu sync` records the host commit of each workspace it synced, so a later run says when its own clone is old.
+  - When one route fails, the other is still done. A note says which was done, and the command fails.
+- The policy key `route = "container" | "macos"` replaces detection and decides which route is the repo's own.
+  Precedence: `--force-linux`, the key, detection.
 - The global `mem` and `cpus` keys (or `--mem` and `--cpus`) size a macOS VM; `--shm` does not apply.
 - At most two macOS VMs run at once (Virtualization.framework's limit). A third session is refused, naming both holders,
   unless `--wait` queues it, saying so once. `--wait` also covers exporting an earlier session's unexported clone, which
@@ -219,6 +289,8 @@ The shapes:
     `--accept-risky`) writes nothing, prints `"imported": false`, exits 1 with the refusal on stderr. Branches show why
     in `blocking` and `secrets`, with `state` `unimported`, `verify.state` `not_run` and `allowed_actions` `[]`.
   - A failure before the branches are known (a bad bundle, no workspace) prints no document.
+  - An import from two [routes](#routes) prints one document with the branches of both. `imported` is `false` when
+    either failed, and each branch's `state` says whether it was written.
 - **`emu verify --json`:** `{"repo", "branch", "imported", "commit", "flagged", "verify", "allowed_actions", "untrusted"}`.
   - `verify` is the object `emu review --json` prints as a branch's `verify`, with `"manual": true`. It holds
     `state` (`passed`, `failed`, `timed_out` or `could_not_start`), `exit`, `duration_ms`, `timed_out`, `reason`,
@@ -269,13 +341,14 @@ The shapes:
   - `fix` is the command or step that makes a missing check pass (`""` otherwise).
   - `required` says whether a missing check fails the command.
   - `failed` counts the required checks missing. `ok` is `failed == 0`, and emu exits 1 when it is false.
-- **`emu policy check --json`:** `{"host", "results": [{"profile", "tool", "allowed", "source", "entry", "forwarder_only", "held_key_forwarder_only", "detail"}]}`,
+- **`emu policy check --json`:** `{"host", "results": [{"profile", "tool", "allowed", "source", "entry", "forwarder_only", "held_key_forwarder_only", "held_key_denied", "detail"}]}`,
   one result per line of the text report, in its order.
   - `profile` is `llm`, `dev` or `mcp` (the MCP listener, with `tool` `""`).
   - `source` is the allowlist file or `policy.toml` key that decides it, and `entry` the entry that matches (both
     `""` when none does).
   - `forwarder_only`: the host is the provider API host of a tool whose key the key forwarder holds.
   - `held_key_forwarder_only`: a held-key session reaches it only through the forwarder.
+  - `held_key_denied`: a held-key session does not reach it.
   - `detail` is the text line's words.
   - A denied host is an answer: `allowed` is `false` and emu exits 0. A stale-proxy warning stays on stderr.
 - **`emu gc --json`:** `{"delete", "workspaces", "reclaimed_bytes", "reclaimed_exact", "go_mod_cache"}`.

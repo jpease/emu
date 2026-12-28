@@ -4,13 +4,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -22,21 +19,6 @@ const KindGit = "git"
 // GitUser is the user name a git credential is sent with when the policy names none. GitHub takes any name with a
 // token.
 const GitUser = "x-access-token"
-
-// The two requests of a fetch, as git makes them.
-const (
-	gitRefsPath     = "/info/refs"
-	gitRefsQuery    = "service=git-upload-pack"
-	gitPackPath     = "/git-upload-pack"
-	gitRequestType  = "application/x-git-upload-pack-request"
-	gitRefsType     = "application/x-git-upload-pack-advertisement"
-	gitPackType     = "application/x-git-upload-pack-result"
-	gitMaxBody      = 4 << 20 // bytes of a pack request, as sent and as decoded
-	gitReceiveQuery = "service=git-receive-pack"
-)
-
-// gitHeaders are the request headers forwarded for a git credential, lower case.
-var gitHeaders = []string{"accept", "accept-encoding", "user-agent", "content-type", "git-protocol"}
 
 var gitUserName = regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,64}$`)
 
@@ -76,86 +58,6 @@ func (c Credential) GitConfig(url string) [][2]string {
 	return kv
 }
 
-// gitRefusal is why req, whose escaped path below c's Path is rest, is not forwarded, with the status to answer, or
-// "". It checks the repository; gitRefsRefusal and gitPackRefusal check the request.
-func (c Credential) gitRefusal(w http.ResponseWriter, req *http.Request, rest string, g *bodyGate) (int, string) {
-	if req.Header.Get("Upgrade") != "" || headerHasToken(req.Header, "Connection", "upgrade") {
-		return http.StatusForbidden, "protocol upgrades are not forwarded"
-	}
-	repo, refs := strings.CutSuffix(rest, gitRefsPath)
-	if refs && req.URL.RawQuery == gitReceiveQuery || strings.HasSuffix(rest, "/git-receive-pack") {
-		return http.StatusForbidden, "pushes are not forwarded; credential " + c.Name + " only fetches"
-	}
-	if !refs {
-		repo = strings.TrimSuffix(rest, gitPackPath)
-	}
-	if repo == rest {
-		return http.StatusForbidden, "only git fetches are forwarded for credential " + c.Name
-	}
-	if err := checkSegments(rest); err != nil || !c.allowsRepo(repo) {
-		return http.StatusForbidden, "the repository is not one the paths of credential " + c.Name + " declare"
-	}
-	if refs {
-		return gitRefsRefusal(req)
-	}
-	return gitPackRefusal(w, req, g)
-}
-
-// gitRefsRefusal is why req, for a declared repository's ref advertisement, is not forwarded, or "".
-func gitRefsRefusal(req *http.Request) (int, string) {
-	switch {
-	case req.Method != http.MethodGet:
-		return http.StatusMethodNotAllowed, "method " + quote(req.Method) + " not allowed on this path"
-	case req.URL.RawQuery != gitRefsQuery:
-		return http.StatusForbidden, "only the query " + gitRefsQuery + " is forwarded"
-	case req.ContentLength != 0 || len(req.TransferEncoding) > 0:
-		return http.StatusBadRequest, "a GET request carries no body"
-	}
-	return 0, ""
-}
-
-// gitPackRefusal is why req, for a declared repository's pack, is not forwarded, or "". It reads the body through g and
-// leaves it in req.Body, unpacked.
-func gitPackRefusal(w http.ResponseWriter, req *http.Request, g *bodyGate) (int, string) {
-	switch {
-	case req.Method != http.MethodPost:
-		return http.StatusMethodNotAllowed, "method " + quote(req.Method) + " not allowed on this path"
-	case req.URL.RawQuery != "":
-		return http.StatusForbidden, "a pack request carries no query"
-	case !slices.Equal(req.Header.Values("Content-Type"), []string{gitRequestType}):
-		return http.StatusUnsupportedMediaType, "only the content type " + gitRequestType + " is forwarded"
-	}
-	encoding := req.Header.Values("Content-Encoding")
-	if len(encoding) > 0 && !slices.Equal(encoding, []string{"gzip"}) {
-		return http.StatusUnsupportedMediaType, "only the content encoding gzip is forwarded"
-	}
-	_, code, why := g.read(w, req, gitMaxBody, len(encoding) > 0)
-	return code, why
-}
-
-// gitReply refuses an upstream answer that is not git's answer to a fetch: a redirect, which could lead anywhere, an
-// error page, or a login page.
-func (c Credential) gitReply(res *http.Response) error {
-	want := gitRefsType
-	if res.Request.Method == http.MethodPost {
-		want = gitPackType
-	}
-	switch {
-	case res.StatusCode >= 300 && res.StatusCode < 400:
-		return gitAnswer(fmt.Sprintf("%s answered %d, a redirect, which is not followed; declare the repository's current path", c.Host, res.StatusCode))
-	case res.StatusCode != http.StatusOK:
-		return gitAnswer(fmt.Sprintf("%s answered %d; the token of credential %s may not read this repository", c.Host, res.StatusCode, c.Name))
-	case res.Header.Get("Content-Type") != want:
-		return gitAnswer(c.Host + " did not answer as a git server")
-	}
-	return nil
-}
-
-// gitAnswer is why an upstream answer is not passed on, as the session may read it.
-type gitAnswer string
-
-func (e gitAnswer) Error() string { return string(e) }
-
 // maxGitPacks is how many pack requests a forwarder has in flight. Each keeps its unpacked body until its response
 // ends, so they hold at most 8 x 4 MiB = 32 MiB of the forwarder's 256 MiB, which maxHeld leaves room for.
 const maxGitPacks = 8
@@ -164,57 +66,25 @@ const maxGitPacks = 8
 func newPackSlots() chan struct{} { return make(chan struct{}, maxGitPacks) }
 
 // gitHandler forwards a git credential's fetches under c's Path to upstream through rt, with the held value as the
-// password of basic authentication. A pack request holds one of packs from before its body is read until its response
-// ends; without a free one it gets 503. Its refusals are plain text, the one type git prints.
+// password of basic authentication (GitFetch). A pack request without a free slot of packs gets 503 at once.
 func gitHandler(c Credential, upstream *url.URL, rt http.RoundTripper, logTo *log.Logger, packs chan struct{}) http.Handler {
-	value := "Basic " + base64.StdEncoding.EncodeToString([]byte(c.User+":"+c.Value))
-	g := newBodyGate(maxGitPacks, bodyTimeout, 0) // never full: a body is read with one of packs held
-	rp := &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(upstream)
-			for name := range pr.Out.Header {
-				if !slices.Contains(gitHeaders, strings.ToLower(name)) {
-					pr.Out.Header.Del(name)
-				}
+	fetch := NewGitFetch(GitFetch{
+		Program: "emu-keyproxy", Host: c.Host, Upstream: upstream, Transport: rt, Packs: packs,
+		Authorization: "Basic " + base64.StdEncoding.EncodeToString([]byte(c.User+":"+c.Value)),
+		Refuses: func(repo string) string {
+			if c.allowsRepo(repo) {
+				return ""
 			}
-			pr.Out.Trailer = nil // filled by the body read, and no header filter sees it
-			pr.Out.Header.Set("Authorization", value)
+			return "the repository is not one the paths of credential " + c.Name + " declare"
 		},
-		Transport:      rt,
-		FlushInterval:  -1,
-		ErrorLog:       log.New(io.Discard, "", 0),
-		ModifyResponse: c.gitReply,
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			why := "upstream unreachable"
-			if a, ok := errors.AsType[gitAnswer](err); ok {
-				why = string(a)
-			}
-			http.Error(w, "emu-keyproxy: "+why, http.StatusBadGateway)
-		},
-	}
-	serve := func(w http.ResponseWriter, req *http.Request) {
-		rest := strings.TrimPrefix(req.URL.EscapedPath(), c.Path())
-		if strings.HasSuffix(rest, gitPackPath) {
-			select {
-			case packs <- struct{}{}:
-				defer func() { <-packs }()
-			default:
-				abandonBody(w)
-				w.Header().Set("Retry-After", "5")
-				http.Error(w, "emu-keyproxy: too many git fetches in flight; try again shortly", http.StatusServiceUnavailable)
-				return
-			}
-		}
-		if code, why := c.gitRefusal(w, req, rest, g); why != "" {
-			abandonBody(w)
-			http.Error(w, "emu-keyproxy: "+why, code)
-			return
-		}
-		rp.ServeHTTP(w, below(req, rest))
-	}
+		Push:   "pushes are not forwarded; credential " + c.Name + " only fetches",
+		Other:  "only git fetches are forwarded for credential " + c.Name,
+		Moved:  "declare the repository's current path",
+		Failed: "the token of credential " + c.Name + " may not read this repository",
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
-		serve(sw, req)
+		fetch.Serve(sw, req, strings.TrimPrefix(req.URL.EscapedPath(), c.Path()))
 		logRequest(logTo, req, sw.code())
 	})
 }

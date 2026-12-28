@@ -25,7 +25,12 @@ import (
 func TestVerifyNotRunOnAnUnsetUpMacOSVM(t *testing.T) {
 	t.Parallel()
 	job := importer.VerifyJob{Commit: strings.Repeat("a", 40), Command: "just check-repo"}
-	r := vm.New(&config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}).Verify(context.Background(), job)
+	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	// Without the key the driver would use the host's own images.
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), []byte("vm_dir = \""+t.TempDir()+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := vm.New(c).Verify(context.Background(), job)
 	if r.Ran || r.Flags() || r.Commit != job.Commit || r.Command != job.Command ||
 		!strings.Contains(r.Reason, "the macOS VM route is not set up") || !strings.Contains(r.Reason, "try: emu vm doctor") {
 		t.Errorf("%+v", r)
@@ -37,7 +42,7 @@ func TestVerifyNotRunOnAnUnsetUpMacOSVM(t *testing.T) {
 func TestImportVerification(t *testing.T) {
 	t.Parallel()
 	cfg := t.TempDir()
-	text := "cpus = 5\n[repo.\"/\"]\nverify = \"just check-repo\"\nimage = \"web-test\"\nmem = \"3g\"\nbase = \"trunk\"\n"
+	text := "cpus = 5\n[repo.\"/\"]\nverify = \"just check-repo\"\nimage = \"web-test\"\nmem = \"3g\"\nbase = \"trunk\"\nmin_free = \"30g\"\n"
 	if err := os.WriteFile(filepath.Join(cfg, policy.PolicyFile), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +57,7 @@ func TestImportVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Command != "just check-repo" || v.Image != "web-test" || v.CPUs != "5" || v.Mem.String() != "3g" ||
+	if v.Command != "just check-repo" || v.Image != "web-test" || v.CPUs != "5" || v.Mem.String() != "3g" || v.MinFree.String() != "30g" ||
 		v.Store != "/state/verify/r-1.json" || v.BaseStore != "/state/verify/base/r-1.json" || v.Trunk != "trunk" || v.Verifier != driver.Driver(d) {
 		t.Errorf("verification = %+v", v)
 	}

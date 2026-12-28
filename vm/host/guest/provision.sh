@@ -43,6 +43,8 @@
 #                          testmanagerd, which a macOS-destination `xcodebuild test` needs, runs only in a desktop
 #                          (Aqua) session (#174). The agent's first-login Setup Assistant screens are marked as seen
 #                          (~/.skipbuddy and its com.apple.SetupAssistant preferences), so no session opens them
+#   agent-caches           agent's Xcode DerivedData and SwiftPM shared cache moved out of ~/Library, which home.tar
+#                          leaves out, to ~/DerivedData and ~/.cache/swiftpm (#465)
 #   guest-pf               the guest's own inbound filter against guest-to-guest traffic (design 5.7, decision 9a): the
 #                          pf rules /etc/emu/guest-pf.conf, a LaunchDaemon that loads them at every boot, and a load
 #                          now. Inbound IPv4 passes only from the host, 192.168.64.1 (its ssh, which carries the
@@ -409,6 +411,20 @@ skip_setup_assistant() {
   chown "$AGENT:$AGENT" "$prefs/com.apple.SetupAssistant.plist" "$home/.skipbuddy"
 }
 
+# agent_caches: a session ends with its clone, and home.tar leaves ~/Library out, so the build caches Xcode and SwiftPM
+# keep there move to names emu keeps for a Swift repo. Xcode takes a setting; SwiftPM has none, so its directory is a
+# link. All of it as the agent: root follows nothing in the agent's home.
+agent_caches() {
+  root agent-caches
+  local home
+  home=$(home_of "$AGENT")
+  cd / # sudo keeps the cwd, the admin's 0700 home, which the agent cannot enter
+  sudo -u "$AGENT" -H mkdir -p "$home/DerivedData" "$home/.cache/swiftpm" "$home/Library/Caches"
+  sudo -u "$AGENT" -H rm -rf "$home/Library/Caches/org.swift.swiftpm"
+  sudo -u "$AGENT" -H ln -s "$home/.cache/swiftpm" "$home/Library/Caches/org.swift.swiftpm"
+  sudo -u "$AGENT" -H defaults write com.apple.dt.Xcode IDECustomDerivedDataLocation -string "$home/DerivedData"
+}
+
 # guest_pf_rules: the guest's pf rules. Loopback is the session's proxy tunnel and local tests. Inbound IPv4 passes only
 # from the host (a pass keeps state, so the host's ssh and its replies work); every other inbound packet is dropped,
 # IPv6 too. Outbound traffic passes with state, so the replies to what the guest starts are not dropped by the block.
@@ -519,8 +535,10 @@ record_simulator() {
   printf '%s\n' "$1" | write "$ETC/agent-simulator" 644
 }
 
-# safe WORD: an argument provisioning passes on to a path or a package manager; no "..", no leading / or -.
+# safe WORD: an argument provisioning passes on to a path or a package manager; no "..", no leading / or -. In the C
+# locale, since elsewhere a range such as A-Z can hold accented letters.
 safe() {
+  local LC_ALL=C
   case "$1" in '' | /* | -* | *..* | *[!A-Za-z0-9@/._+-]*) fail "unsafe argument: $1" ;; esac
 }
 
@@ -732,9 +750,9 @@ agent_bins() {
   done
 }
 
-# npm_ready: the checks every npm verb starts with; npm comes from Node, an archive entry of vm_tools.
+# npm_ready: the checks every npm verb starts with; npm comes from Node, the golden's own or a vm_tools one.
 npm_ready() {
-  [ -x "$BIN/npm" ] || fail "$1: $BIN/npm is missing (Node comes from an archive entry of vm_tools)"
+  [ -x "$BIN/npm" ] || fail "$1: $BIN/npm is missing"
   tool_dirs
   build_user
 }
@@ -927,6 +945,7 @@ main() {
     sshd-config:1) sshd_config "$1" ;;
     admin-lock:1) admin_lock "$1" ;;
     agent-login:0) agent_login ;;
+    agent-caches:0) agent_caches ;;
     xcode-build:0) xcode_build ;;
     xcode-install:0) xcode_install ;;
     xcode-setup:0) xcode_setup ;;

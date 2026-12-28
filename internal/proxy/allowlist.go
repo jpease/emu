@@ -137,10 +137,10 @@ func mergeAllowlist(base string, extras []Host) string {
 // extrasHeader introduces the policy's extra hosts in a rendered allowlist.
 const extrasHeader = "# Added from allow_dev / allow_llm in the user's policy.toml.\n"
 
-// registryHosts are the hosts D-117 took off the dev list: the read-only registry proxy serves them, so a session
+// registryHosts are the hosts D-117 took off the dev list, and Hex's API, which takes uploads (D-714): the read-only registry proxy serves them, so a session
 // installs from them without being able to publish there.
 var registryHosts = []Host{"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
-	"crates.io", "index.crates.io", "static.crates.io"}
+	"crates.io", "index.crates.io", "static.crates.io", "hex.pm"}
 
 // imageHosts are the image registry's hosts (D-430): emu's read-only image route serves them, so a Docker engine pulls
 // from them without being able to push there.
@@ -161,3 +161,14 @@ func RegistryHostError(h Host) error {
 	}
 	return fmt.Errorf("%s is a registry host; a repo table may not list it\n  sessions reach it through emu's read-only registry proxy", h)
 }
+
+// gitHubHosts are GitHub's hosts, which the registry proxy reads for dev sessions (D-710). Unlike a registry host, the
+// owner may list one: the tools that connect to it themselves then work, and a session can push there.
+var gitHubHosts = []Host{goproxy.GitHubHost, goproxy.GitHubArchiveHost, goproxy.GitHubRawHost, goproxy.GitHubObjectsHost,
+	goproxy.GitHubReleaseAssetsHost, goproxy.GitHubMediaHost, goproxy.GitHubCloudHost, goproxy.GitHubCloudS3Host}
+
+// IsGitHub reports whether h is one of GitHub's hosts that dev sessions read through the registry proxy.
+func IsGitHub(h Host) bool { return slices.Contains(gitHubHosts, h) }
+
+// GitHubNote is what a person who finds GitHub refused should know.
+const GitHubNote = "dev reads GitHub through emu's registry proxy, which forwards no push"
