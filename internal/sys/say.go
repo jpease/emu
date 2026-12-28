@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 )
 
 // LineKind is what a line of emu's own says about itself. The prefixes, their colours and when each is used are in
@@ -51,12 +52,29 @@ func Section(w io.Writer, format string, a ...any) {
 // terminal.
 func Interject(k LineKind, format string, a ...any) { InterjectTo(Stderr(), k, format, a...) }
 
+// through is InterjectThrough's func; nil without a relay.
+var through atomic.Pointer[func(plain, full string) bool]
+
+// InterjectThrough sends what Interject and InterjectTo would write to a terminal to say, until undo is called: the
+// session's tool draws on that terminal behind a relay, which knows where a line fits. full is the line in the
+// terminal's colours. When say reports false the line is written as without it.
+func InterjectThrough(say func(plain, full string) bool) (undo func()) {
+	through.Store(&say)
+	return func() { through.CompareAndSwap(&say, nil) }
+}
+
 // InterjectTo is Interject on w: "emu:" names the speaker, a step has no other prefix, and the CR LF on both sides
 // keep the line whole on a terminal in raw mode.
 func InterjectTo(w io.Writer, k LineKind, format string, a ...any) {
-	msg := fmt.Sprintf(format, a...)
+	plain := fmt.Sprintf(format, a...)
+	msg := plain
 	if k != StepLine {
-		msg = message(colourOn(w), k, msg)
+		plain, msg = message(false, k, msg), message(colourOn(w), k, msg)
+	}
+	if say := through.Load(); say != nil {
+		if f, ok := w.(*os.File); ok && IsTTY(f) && (*say)(Named(plain), Named(msg)) {
+			return
+		}
 	}
 	_, _ = io.WriteString(w, "\r\n"+Named(msg)+"\r\n")
 }

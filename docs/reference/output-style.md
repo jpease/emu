@@ -21,6 +21,7 @@ emu's own lines on its own terminal have no name. A line that lands inside anoth
 speaker's name, then the kind:
 
 - `emu: warning: …` while a session's tool owns the terminal (`sys.Interject`), in a guest script and in a git hook.
+  At a terminal the line shows on the last row between two redraws, and again below the session when the tool has ended.
 - `emu-vm: …`, `vm-pf: error: …`, `provision: warning: …` for a helper program or script.
 
 A step has no kind after the name: `emu: kept the changes as a stash entry`.

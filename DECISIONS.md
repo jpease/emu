@@ -10678,6 +10678,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - An incomplete sequence is held for 50 ms at most. All other output goes out as it comes.
   - At the end emu discards unread input before it restores the terminal. When a request the terminal answers went out
     within the last 200 ms, it first waits out that time.
+  - The relay tracks the alternate screen, mouse and focus reporting, bracketed paste and pushed keyboard flags. At the
+    end it switches off those the tool left on, and sends nothing for the others.
+  - `sys.Interject` goes through the relay when it would write to a terminal. The line shows like the warning, and is
+    printed after the tool's end, as leaving the alternate screen removes what was drawn there. The latest 20 are kept.
 - **Reason:** `docker` and `ssh` held the terminal themselves, so emu could not tell when a line would land inside a
   sequence or a redraw.
 - **Consequence:**
@@ -10693,8 +10697,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Decision (owner):** the relay drops OSC 52, OSC 1337, DCS strings and the requests a terminal answers on its input.
   It passes colours, cursor control, the alternate screen, mouse, bracketed paste and OSC 8. The repo key `raw_terminal`
   turns the filter off.
-- **Decision (owner):** the cursor position request, `CSI 6 n` and `CSI ? 6 n`, passes. codex needs it to draw, and the
-  reply is a row and a column, which a session cannot fill with text of its choice.
+- **Decision (owner):** the test for a request is its reply. It passes when the reply is numbers in a fixed form, which
+  leave a session no text of its choice. It is dropped when the reply can echo text a session set, or reveals more about
+  the terminal than a tool needs to draw. A new sequence is judged by the same test.
+  - Passed: the cursor position (`CSI 6 n`, `CSI ? 6 n`), device attributes (`CSI c`, `CSI > c`), mode reports
+    (`CSI $ p`, `CSI ? $ p`), the keyboard flags (`CSI ? u`), and the text and background colours (OSC 10 and 11 with
+    `?`). A session can set these colours, so it can choose the hexadecimal digits of that reply and nothing else in it.
+  - Dropped: title and icon reports, DECRQSS, XTGETTCAP, XTVERSION, the answerback, window position and size reports,
+    palette requests, and every request not listed as passed.
 - **Decision (implementer):**
   - `docs/reference/running.md` lists what is dropped. Beyond the owner's list these are OSC 5522 (kitty's clipboard),
     OSC 5113 (kitty's file transfer), APC, PM and SOS strings, the 8-bit C1 controls and `ESC %`. An APC string can be a
@@ -10707,15 +10717,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - claude 2.1.334: name and version, keyboard flags, mode 2026, cursor position, cell size, background colour, kitty
     graphics, OSC 7501. It writes the clipboard with OSC 52.
   - codex 0.173.0: text and background colour, keyboard flags, mode 1007, device attributes (both), cursor position, and
-    in some terminals kitty graphics. Without a cursor position it draws from the top left corner. It writes the
+    in some terminals kitty graphics. Without a cursor position it would draw from the top left corner. It writes the
     clipboard with OSC 52.
   - gemini 0.72.0: keyboard flags, background colour, name and version, modified keys, cursor position, device
-    attributes. It waits up to a second for the last one. It reads the clipboard with OSC 52.
+    attributes. It would wait up to a second without the last one. It reads the clipboard with OSC 52.
   - omp 19.4.1: keyboard flags, background colour, colour scheme, modes 1010, 1011, 2004, 2026, 2027, 2031 and 2048, name
     and version, cell size, graphics limits, notifications (OSC 99), its glyph and terminal protocols (APC), cursor
     position, device attributes. It waits 250 ms at the start and has a fallback for each.
-- **Consequence:** the dropped requests that could matter are the keyboard flags (Shift+Enter may act as Enter), mode 2026
-  (a redraw may flicker) and the background colour (a tool may pick the wrong theme).
+- **Consequence:** claude asks for the state of mode 2026 only after a reply with the terminal's name and version, which
+  is dropped. So it draws without synchronized updates, and may flicker, unless `TERM` names a terminal it knows.
 - **Rejected:**
   - Answering the requests in emu: the answers differ per terminal, and a wrong one is worse than none.
   - A list of what passes: every new drawing sequence would need a release of emu.

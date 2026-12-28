@@ -100,30 +100,39 @@ emu leaves these out:
 - clipboard access: OSC 52 and OSC 5522;
 - iTerm2's own commands (OSC 1337) and kitty's file transfer (OSC 5113);
 - DCS, APC, PM and SOS strings, which carry images among other things;
-- requests that your terminal answers as if you had typed the answer:
-  - device attributes and identity: `CSI c`, `CSI > c`, `CSI = c`, `CSI > q`, `CSI x`, `ESC Z` and ENQ;
-  - status: `CSI n` and `CSI ? n`, except the cursor position;
-  - modes and settings: `CSI $ p`, `CSI ? u`, `CSI ? m`, `CSI ? S`, `CSI $ w`, `CSI $ u`, `CSI & u`, `CSI " v`, `CSI * y`,
-    `CSI ' |`, `CSI # |` and `CSI # R`;
+- requests that your terminal answers as if you had typed the answer, except those below:
+  - identity: `CSI = c`, `CSI > q`, `CSI x`, `ESC Z` and ENQ;
+  - status: `CSI n` and `CSI ? n`;
+  - settings: `CSI ? m`, `CSI ? S`, `CSI $ w`, `CSI $ u`, `CSI & u`, `CSI " v`, `CSI * y`, `CSI ' |`, `CSI # |` and
+    `CSI # R`;
   - the window's state, position, sizes and titles: `CSI 11 t`, `CSI 13 t` to `CSI 16 t` and `CSI 18 t` to `CSI 21 t`;
-  - every OSC that asks for a value with `?`, such as the colours (OSC 4, 10, 11), and OSC 60;
+  - every OSC that asks for a value with `?`, such as the palette (OSC 4), and OSC 60;
 - the 8-bit forms of control codes, and the switch out of UTF-8 (`ESC %`).
 
-The cursor position request (`CSI 6 n`) passes, because codex needs it to draw. Its answer is a row and a column. When
-the session ends, emu discards input that has arrived and that nobody has read, so a late answer does not reach your
-shell.
+A tool may ask for these, because the answers are numbers in a fixed form:
+
+- the cursor position (`CSI 6 n`, `CSI ? 6 n`);
+- device attributes (`CSI c`, `CSI > c`);
+- the state of a mode (`CSI $ p`, `CSI ? $ p`);
+- the keyboard flags (`CSI ? u`);
+- the text and background colours (OSC 10 and 11 with `?`).
 
 What you may notice:
 
 - Copying inside a tool does not reach your clipboard. Select with the mouse instead (most terminals: hold Shift or
   Option).
-- A tool cannot find out your background colour or which key codes your terminal can send. Set the theme in the tool. A
-  key such as Shift+Enter may act as Enter.
-- gemini waits up to a second at its start for answers that do not come.
+- claude asks whether your terminal can show a redraw in one step only when it knows the terminal's name, which it does
+  not get. Its redraws may flicker.
 - Images are not shown.
 
 To pass everything unchanged for one repo, set `raw_terminal = true` in its `[repo]` table. A session can then read and
 write your clipboard as far as your terminal allows it.
+
+### How a session leaves your terminal
+
+When the tool ends, or emu ends it, emu switches off what the tool switched on and left on: the alternate screen, mouse
+and focus reporting, bracketed paste and pushed keyboard flags. It then prints again what it said during the session.
+It discards input that has arrived and that nobody has read, so a late answer does not reach your shell.
 
 ## Routes
 

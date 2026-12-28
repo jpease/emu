@@ -15,6 +15,7 @@ func TestFilterPasses(t *testing.T) {
 		"\x1b(0qqq\x1b(B", "\x1b[>1u\x1b[<u\x1b[=5;1u", "\x1b[>4;2m", "\x1b[22;2t\x1b[23;2t", "\x1b[?5c", "\x1b[>4n", "\x1bc", "\x1b=\x1b>",
 		"\x1b]8;id=1;https://example.com/?q=1\x1b\\link\x1b]8;;\x1b\\", "\x1b]0;\u2733 title?\a", "\x1b]2;t\x1b\\", "\x1b]9;4;3\a", "\x1b]11;#102030\a",
 		"\x1b]4;1;rgb:10/20/30\x1b\\", "\x1b]99;i=1:p=title;Ready?\x1b\\", "\x1b]133;A\a", "\x1b[6n", "\x1b[?6n",
+		"\x1b[c", "\x1b[0c", "\x1b[>c", "\x1b[?2026$p", "\x1b[4$p", "\x1b[?u", "\x1b]10;?\a", "\x1b]11;?\x1b\\",
 	} {
 		if got := filterAll("a" + seq + "z"); got != "a"+seq+"z" {
 			t.Errorf("%q became %q", seq, got)
@@ -27,9 +28,9 @@ func TestFilterDrops(t *testing.T) {
 		"\x1b]52;c;aGk=\a", "\x1b]52;c;aGk=\x1b\\", "\x1b]52;c;?\a", "\x1b]052;c;aGk=\a", "\x1b]5\n2;c;aGk=\a", "\x1b]4294967348;c;aGk=\a", "\x1b]5522;type=read\x1b\\",
 		"\x1b]1337;File=inline=1:AAAA\a", "\x1b]1337;ReportCellSize\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP$qm\x1b\\", "\x1bPq#0\a more\x1b\\",
 		"\x1b_Ga=q,i=1;AAAA\x1b\\", "\x1b^pm\x1b\\", "\x1bXsos\x1b\\",
-		"\x1b[c", "\x1b[0c", "\x1b[>c", "\x1b[=c", "\x1bZ", "\x05", "\x1b[5n", "\x1b[?996n", "\x1b[?6;1n", "\x1b[x", "\x1b[>0q", "\x1b[?u", "\x1b[?4m", "\x1b[?2;1;0S",
-		"\x1b[?2026$p", "\x1b[4$p", "\x1b[14t", "\x1b[14;2t", "\x1b[18t", "\x1b[21t", "\x1b[021t", "\x1b[1$w", "\x1b[1;1;1;1;2;2*y",
-		"\x1b]10;?\a", "\x1b]11;?\x1b\\", "\x1b]4;1;?\a", "\x1b]21;foreground=?\x1b\\", "\x1b]99;i=1:p=?;\x1b\\", "\x1b]50;?\a", "\x1b]60\x1b\\", "\x1b]7501;?\a", "\x1b[>4;?m",
+		"\x1b[=c", "\x1bZ", "\x05", "\x1b[5n", "\x1b[?996n", "\x1b[?6;1n", "\x1b[x", "\x1b[>0q", "\x1b[?4m", "\x1b[?2;1;0S",
+		"\x1b[14t", "\x1b[14;2t", "\x1b[18t", "\x1b[21t", "\x1b[021t", "\x1b[1$w", "\x1b[1;1;1;1;2;2*y",
+		"\x1b]10;?;?;?\a", "\x1b]12;?\a", "\x1b]4;1;?\a", "\x1b]21;foreground=?\x1b\\", "\x1b]99;i=1:p=?;\x1b\\", "\x1b]50;?\a", "\x1b]60\x1b\\", "\x1b]7501;?\a", "\x1b[>4;?m",
 		"\x1b%@", "\xc2\x9d", "\x9d", "\x9b", "\x1b[6?n", "\x1b[" + strings.Repeat("1;", maxSeq) + "m", "\x1b]11;" + strings.Repeat("x", 2*maxSeq) + "\a",
 		"\x1b[12\x18", "\x1b]11;\x1a", "\x1bPtmux;\x1b\x1b]52;c;aGk=\a",
 	} {
@@ -64,7 +65,7 @@ func TestFlush(t *testing.T) {
 		{"\x1b[3", "\x1b[3", "1mred", "1mred"},
 		{"\x1b", "\x1b", "]52;c;aGk=\ab", "\x18b"},
 		{"\x1b]5", "\x1b]5", "2;c;aGk=\ab", "\x18b"},
-		{"\x1b]11;", "\x1b]11;", "?\ab", "\x18b"},
+		{"\x1b]12;", "\x1b]12;", "?\ab", "\x18b"},
 		{"\x1b]0;t\x1b", "\x1b", "\\b", "\\b"},
 		{"\x1b]0;t\x1b", "\x1b", "[31mb", "\\\x1b[31mb"},
 		{"\x1b]52;c;aGk", "", "=\ab", "b"},
@@ -100,6 +101,29 @@ func TestCalm(t *testing.T) {
 	}
 }
 
+// The terminal gets back what the tool left on and nothing else.
+func TestReset(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"text\x1b[31m\x1b[?25l", ""},
+		{"\x1b[?1049h\x1b[?1000;1006h\x1b[?2004h\x1b[?1004h", "\x1b[?1049l\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[?1004l"},
+		{"\x1b[?1049h\x1b[?1000h\x1b[?2004h\x1b[?2004l\x1b[?1000l\x1b[?1049l", ""},
+		{"\x1b[?47h", "\x1b[?47l"},
+		{"\x1b[>1u\x1b[>5u\x1b[<u", "\x1b[<1u"},
+		{"\x1b[>1u\x1b[<9u\x1b[=5;1u", ""},
+		{"\x1b[>1u\x1b[?1049h\x1b[>5u\x1b[>5u", "\x1b[<2u\x1b[?1049l\x1b[<1u"},
+		{"\x1b[?1049h\x1b[?1003h\x1b[>1u\x1bc", ""},
+		{"\x1b[?2004h\x1b]0;tit", "\x18\x1b[?2004l"},
+	} {
+		for _, pass := range []bool{false, true} {
+			s := &stream{pass: pass}
+			s.write([]byte(tc.in))
+			if got := string(s.reset()); got != tc.want {
+				t.Errorf("after %q (unfiltered %v): %q, want %q", tc.in, pass, got, tc.want)
+			}
+		}
+	}
+}
+
 // The filter gives the same output however the input is cut, and finds nothing more to drop in its own output.
 func FuzzFilter(f *testing.F) {
 	for _, s := range []string{"\x1b]52;c;aGk=\a", "\x1b]0;\u2733\x1b]52;c\x1b\\", "\x1bP1$q\x1b\\x", "\x1b[5\nn\xe2\x9d\x9d", "\x1b]4;\x1b[31m"} {
@@ -118,7 +142,7 @@ func FuzzFilter(f *testing.F) {
 		if again := filterAll(whole); again != whole {
 			t.Errorf("%q: filtered %q, twice %q", in, whole, again)
 		}
-		for _, bad := range []string{"\x1b]52;", "\x1b]1337;", "\x1bP", "\x1b_", "\x1b[c", "\x1b[21t"} {
+		for _, bad := range []string{"\x1b]52;", "\x1b]1337;", "\x1bP", "\x1b_", "\x1b[>q", "\x1b[21t"} {
 			if bytes.Contains([]byte(whole), []byte(bad)) {
 				t.Errorf("%q: %q got through", in, bad)
 			}

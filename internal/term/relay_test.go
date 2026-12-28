@@ -120,8 +120,8 @@ func (o *owner) await(t *testing.T, want string) {
 
 func (o *owner) press(keys string) { _, _ = io.WriteString(o.keyboard, keys) }
 
-// modes are the terminal's, as stty prints them.
-func modes(t *testing.T, tty *os.File) string {
+// ttyModes are the terminal's, as stty prints them.
+func ttyModes(t *testing.T, tty *os.File) string {
 	t.Helper()
 	cmd := exec.Command("/bin/stty", "-g")
 	cmd.Stdin = tty
@@ -154,11 +154,11 @@ func (o *owner) run(t *testing.T, tm timing, script string) (*Relay, *exec.Cmd) 
 // Keys, signals from keys, the size and its changes, the exit status and the modes are as on the owner's own terminal.
 func TestRelay(t *testing.T) {
 	o := newOwner(t)
-	before := modes(t, o.tty)
+	before := ttyModes(t, o.tty)
 	r, cmd := o.run(t, defaultTiming, `trap 'echo interrupted' INT; trap 'echo now $(stty size)' WINCH
 echo at $(stty size); read line; echo "got $line"; while :; do read line && [ "$line" = quit ] && exit 7; done`)
 	o.await(t, "at 24 80")
-	if modes(t, o.tty) == before {
+	if ttyModes(t, o.tty) == before {
 		t.Error("the owner's terminal is not in raw mode")
 	}
 	o.press("hello\r")
@@ -175,7 +175,7 @@ echo at $(stty size); read line; echo "got $line"; while :; do read line && [ "$
 		t.Errorf("status %d, want 7", rc)
 	}
 	r.Close()
-	if after := modes(t, o.tty); after != before {
+	if after := ttyModes(t, o.tty); after != before {
 		t.Errorf("modes %q, want %q", after, before)
 	}
 }
@@ -261,6 +261,39 @@ func TestRelayWarns(t *testing.T) {
 	})
 }
 
+// A tool that is cut off leaves the terminal as it found it, and what emu said during the session is on the main screen,
+// once. A message to a file does not go through the relay.
+func TestRelayEnds(t *testing.T) {
+	tm := defaultTiming
+	tm.quiet = 50 * time.Millisecond
+	o := newOwner(t)
+	r, cmd := o.run(t, tm, `printf '\033[?1049h\033[?1000h\033[>1u\033[?2004hdrawn'; exec sleep 60`)
+	o.await(t, "drawn")
+	for range 2 {
+		sys.InterjectTo(o.tty, sys.StepLine, "no network\r\n%s", sys.TryLine("emu doctor"))
+	}
+	o.await(t, string(overlay("emu: no network", 80)))
+	log, err := os.Create(t.TempDir() + "/log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	sys.InterjectTo(log, sys.StepLine, "to the log")
+	if b, _ := os.ReadFile(log.Name()); string(b) != "\r\nemu: to the log\r\n" {
+		t.Errorf("the log got %q", b)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	r.Close()
+	sys.InterjectTo(o.tty, sys.StepLine, "after")
+	o.await(t, "emu: after")
+	_, end, _ := strings.Cut(o.screen(), string(overlay("emu: no network", 80)))
+	want := "\x1b[<1u\x1b[?1049l\x1b[?1000l\x1b[?2004l\r\nemu: no network\r\n" + sys.TryLine("emu doctor") + "\r\n\r"
+	if !strings.HasPrefix(end, want) {
+		t.Errorf("the session's end wrote %q, want %q", end, want)
+	}
+}
+
 // An emu that is killed, or panics in some goroutine, leaves the terminal's modes to the guard.
 func TestModesAfterAnAbruptEnd(t *testing.T) {
 	const env = "EMU_TEST_RELAY_END"
@@ -280,7 +313,7 @@ func TestModesAfterAnAbruptEnd(t *testing.T) {
 	for _, how := range []string{"panic", "kill"} {
 		t.Run(how, func(t *testing.T) {
 			o := newOwner(t)
-			before := modes(t, o.tty)
+			before := ttyModes(t, o.tty)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestModesAfterAnAbruptEnd$")
 			cmd.Env = append(os.Environ(), env+"="+how)
 			cmd.Stdin, cmd.Stdout = o.tty, o.tty
@@ -288,15 +321,15 @@ func TestModesAfterAnAbruptEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 			o.await(t, "raw")
-			if modes(t, o.tty) == before {
+			if ttyModes(t, o.tty) == before {
 				t.Error("the terminal is not in raw mode")
 			}
 			if cmd.Wait() == nil {
 				t.Error("the child ended well")
 			}
-			for end := time.Now().Add(10 * time.Second); modes(t, o.tty) != before; time.Sleep(20 * time.Millisecond) {
+			for end := time.Now().Add(10 * time.Second); ttyModes(t, o.tty) != before; time.Sleep(20 * time.Millisecond) {
 				if time.Now().After(end) {
-					t.Fatalf("modes %q, want %q", modes(t, o.tty), before)
+					t.Fatalf("modes %q, want %q", ttyModes(t, o.tty), before)
 				}
 			}
 		})

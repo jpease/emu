@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -43,6 +45,8 @@ type Relay struct {
 	release func() // guardModes'
 	sigs    chan os.Signal
 	warn    chan string
+	said    chan line
+	unhook  func()        // sys.Interject's way here
 	copied  chan struct{} // closed once all output is written
 	asked   atomic.Int64  // when a request the terminal answers last went through, in Unix nanoseconds
 	close   sync.Once
@@ -61,7 +65,7 @@ func start(in *os.File, out io.Writer, unfiltered bool, t timing) (r *Relay, err
 			err = fmt.Errorf("terminal relay: %w", err)
 		}
 	}()
-	r = &Relay{in: in, out: out, t: t, sigs: make(chan os.Signal, 4), warn: make(chan string), copied: make(chan struct{})}
+	r = &Relay{in: in, out: out, t: t, sigs: make(chan os.Signal, 4), warn: make(chan string), said: make(chan line), copied: make(chan struct{})}
 	if r.master, r.slave, err = Open(); err != nil {
 		return nil, err
 	}
@@ -94,6 +98,7 @@ func start(in *os.File, out io.Writer, unfiltered bool, t timing) (r *Relay, err
 	chunks := make(chan []byte)
 	go r.read(chunks)
 	go r.write(chunks, &stream{pass: unfiltered})
+	r.unhook = sys.InterjectThrough(r.say)
 	return r, nil
 }
 
@@ -116,12 +121,26 @@ func (r *Relay) Started() { _ = r.slave.Close() }
 // tool redraw a while later. It does not wait for that.
 func (r *Relay) Warn(text string) {
 	select {
-	case r.warn <- text:
+	case r.warn <- sys.Named(text):
 	case <-r.copied:
 	}
 }
 
-// Close writes the tool's last output, throws away input nobody has read, such as the terminal's answer to a request
+// line is a message of emu's own: plain, and as the owner's terminal shows it.
+type line struct{ plain, full string }
+
+// say draws a message as Warn does, and prints it once the tool has ended and its screen is gone. It reports false when
+// that is past.
+func (r *Relay) say(plain, full string) bool {
+	select {
+	case r.said <- line{plain, full}:
+		return true
+	case <-r.copied:
+		return false
+	}
+}
+
+// Close writes the tool's last output, switches off what the tool left on (modes), prints emu's messages, throws away input nobody has read, such as the terminal's answer to a request
 // of the tool's, and restores the terminal. Call it once the tool has exited. A second call does nothing.
 func (r *Relay) Close() {
 	r.close.Do(func() {
@@ -133,6 +152,7 @@ func (r *Relay) Close() {
 		r.output.stop()
 		r.keys.stop()
 		<-r.copied
+		r.unhook()
 		signal.Stop(r.sigs)
 		time.Sleep(time.Until(time.Unix(0, r.asked.Load()).Add(r.t.reply)))
 		discardInput(r.in)
@@ -177,11 +197,12 @@ func (r *Relay) write(chunks <-chan []byte, s *stream) {
 	flush, redraw := stopped(), stopped()
 	n := notice{r: r, s: s, timer: stopped(), redraw: redraw}
 	shrunk := false
+	var said messages
 	for {
 		select {
 		case b, ok := <-chunks:
 			if !ok {
-				_, _ = r.out.Write(s.flush())
+				_, _ = r.out.Write(slices.Concat(s.flush(), s.reset(), said.bytes()))
 				return
 			}
 			_, _ = r.out.Write(s.filtered(b))
@@ -197,6 +218,9 @@ func (r *Relay) write(chunks <-chan []byte, s *stream) {
 			_, _ = r.out.Write(s.flush())
 		case text := <-r.warn:
 			n.add(text)
+		case l := <-r.said:
+			said.add(l.full)
+			n.add(l.plain)
 		case <-n.timer.C:
 			n.quiet()
 		case <-redraw.C: // a tool draws everything anew when its terminal changes size
@@ -260,16 +284,49 @@ func (n *notice) quiet() {
 
 func (n *notice) draw() {
 	size, _ := SizeOf(n.r.in)
-	_, _ = n.r.out.Write(overlay(sys.Named(n.text), int(size.Cols)))
+	_, _ = n.r.out.Write(overlay(n.text, int(size.Cols)))
 	n.text = ""
 	n.timer.Stop()
 	n.redraw.Reset(n.r.t.show)
 }
 
-// overlay is what draws text, in ASCII, in reverse on the last row of a terminal of cols columns, and leaves the
+// maxMessages bounds what messages keeps: a session may run for hours after the first.
+const maxMessages = 20
+
+// messages are emu's own of a session, the latest maxMessages, each once.
+type messages []string
+
+func (m *messages) add(text string) {
+	*m = append(slices.DeleteFunc(*m, func(o string) bool { return o == text }), text)
+	if len(*m) > maxMessages {
+		*m = slices.Delete(*m, 0, 1)
+	}
+}
+
+// bytes is the messages for a terminal in raw mode, below what is on it.
+func (m messages) bytes() []byte {
+	var b []byte
+	for _, text := range m {
+		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")
+		b = append(b, "\r\n"+text+"\r\n"...)
+	}
+	return b
+}
+
+// overlay is what draws text's first line in reverse on the last row of a terminal of cols columns, and leaves the
 // cursor, its colours and its character set as they were. The text stays short of the last column, where a terminal
-// would wrap. The tool's next redraw of the row replaces it.
+// would wrap, so any character that is not ASCII, whose width a terminal decides, becomes a "?". The tool's next redraw
+// of the row replaces it.
 func overlay(text string, cols int) []byte {
+	if i := strings.IndexAny(text, "\r\n"); i >= 0 {
+		text = text[:i]
+	}
+	text = strings.Map(func(r rune) rune {
+		if r < 0x20 || r >= del {
+			return '?'
+		}
+		return r
+	}, text)
 	if cols > 0 && len(text) > cols-1 {
 		text = text[:cols-1]
 	}

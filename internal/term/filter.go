@@ -55,6 +55,7 @@ type stream struct {
 	saved bool // the tool saved the cursor and has not restored it
 	sync  bool // the tool is inside a synchronized update
 	asked bool // a request the terminal answers went through; the reader clears it
+	modes modes
 }
 
 // write takes the tool's next output and returns what goes to the terminal, valid until the next call.
@@ -104,6 +105,16 @@ func (s *stream) between() bool {
 		return s.state == ground && len(s.char) == 0
 	}
 	return s.state != strPass && s.sent == 0
+}
+
+// reset returns what ends a tool's hold on the terminal once its output has ended: the modes it left on, switched off.
+// It is empty when there are none.
+func (s *stream) reset() []byte {
+	off := s.modes.off()
+	if len(off) > 0 && !s.between() { // the tool was cut off inside a sequence
+		off = append([]byte{can}, off...)
+	}
+	return off
 }
 
 // calm reports whether the tool is between two drawings as well: no saved cursor waits to be restored, which another
@@ -229,6 +240,9 @@ func (s *stream) introduce(b byte) {
 		s.drop()
 	default:
 		s.saved = b == '7' || s.saved && b != '8' && b != 'c'
+		if b == 'c' { // the terminal starts over
+			s.modes = modes{}
+		}
 		s.finish(b)
 	}
 }
@@ -274,9 +288,17 @@ func (s *stream) judgeCSI(final byte) {
 		s.saved = true
 	case c.is("", 'u'):
 		s.saved = false
-	case (c.is("?", 'h') || c.is("?", 'l')) && slices.Contains(strings.Split(string(c.params), ";"), "2026"):
-		s.sync = final == 'h'
-	case c.cursorQuery():
+	case c.is("?", 'h'), c.is("?", 'l'):
+		ns := c.numbers()
+		if slices.Contains(ns, 2026) {
+			s.sync = final == 'h'
+		}
+		s.modes.private(ns, final == 'h')
+	case c.is(">", 'u'):
+		*s.modes.stack()++
+	case c.is("<", 'u'):
+		s.modes.pop(max(c.numbers()[0], 1))
+	case c.answered():
 		s.asked = true
 	}
 	s.finish(final)
@@ -352,9 +374,14 @@ func (s *stream) endString(b byte) {
 		}
 	}
 	s.strEsc = false
-	if s.state == strHold && oscAsks(s.seq[2:]) {
-		s.drop()
-		return
+	if s.state == strHold {
+		switch body := s.seq[2:]; {
+		case oscColourQuery(body):
+			s.asked = true
+		case oscAsks(body):
+			s.drop()
+			return
+		}
 	}
 	if s.state == strSkip {
 		s.state = ground
@@ -422,25 +449,41 @@ func (c csiSeq) is(private string, final byte) bool {
 	return c.private == private && c.inter == "" && c.final == final
 }
 
-// cursorQuery reports whether c asks for the cursor's position, CSI 6 n or CSI ? 6 n. The filter passes it: codex
-// needs it to draw, and the reply is a row and a column (DECISIONS D-701).
-func (c csiSeq) cursorQuery() bool {
-	return (c.is("", 'n') || c.is("?", 'n')) && string(bytes.TrimLeft(c.params, "0")) == "6"
+// numbers are c's parameters, 0 for one left out; there is at least one.
+func (c csiSeq) numbers() []int {
+	var ns []int
+	for _, p := range strings.Split(string(c.params), ";") {
+		n, _ := strconv.Atoi(p)
+		ns = append(ns, n)
+	}
+	return ns
+}
+
+// answered reports whether c is a request that the filter passes. The replies are numbers in a fixed form, so they
+// carry no text of the session's choice (DECISIONS D-701).
+func (c csiSeq) answered() bool {
+	switch c.private + c.inter + string(c.final) {
+	case "c", ">c", // device attributes
+		"$p", "?$p", // a mode's state
+		"?u": // the keyboard protocol's flags
+		return true
+	case "n", "?n": // the cursor's position; any other status request is dropped
+		return string(bytes.TrimLeft(c.params, "0")) == "6"
+	}
+	return false
 }
 
 // windowReports are the CSI t requests the terminal answers: the window's state, position, sizes and titles.
 var windowReports = []int{11, 13, 14, 15, 16, 18, 19, 20, 21}
 
-// dropped reports whether c is a request the terminal answers on the tool's input, or malformed.
+// dropped reports whether c is any other request the terminal answers on the tool's input, or malformed.
 func (c csiSeq) dropped() bool {
 	if c.bad {
 		return true
 	}
 	switch c.private + c.inter + string(c.final) {
-	case "c", ">c", "=c", // device attributes
-		">q",        // the terminal's name and version
-		"$p", "?$p", // a mode's state
-		"?u",                    // the keyboard protocol's flags
+	case "=c", // the terminal's unit number
+		">q",                    // its name and version
 		"?m",                    // the modified-keys setting
 		"?S",                    // graphics limits
 		"x",                     // terminal parameters
@@ -448,7 +491,7 @@ func (c csiSeq) dropped() bool {
 		"*y", "'|", "#|", "#R": // area checksum, locator position, SGR stack, colour stack
 		return true
 	case "n", "?n":
-		return !c.cursorQuery()
+		return !c.answered()
 	case "t":
 		first, _, _ := bytes.Cut(bytes.ReplaceAll(c.params, []byte(":"), []byte(";")), []byte(";"))
 		n, err := strconv.Atoi(string(first))
@@ -482,6 +525,13 @@ func oscVerdict(digits []byte) state {
 		return strPass
 	}
 	return strHold
+}
+
+// oscColourQuery reports whether an OSC string asks for the text or the background colour, which the filter passes: the
+// reply is three hexadecimal numbers. body may end in the ESC of the string's end.
+func oscColourQuery(body []byte) bool {
+	body = bytes.TrimSuffix(bytes.TrimLeft(body, "0"), []byte{esc})
+	return string(body) == "10;?" || string(body) == "11;?"
 }
 
 // oscAsks reports whether an OSC string that oscVerdict held, from its number on, has the terminal answer: a "?" stands
