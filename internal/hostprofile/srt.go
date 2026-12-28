@@ -139,8 +139,8 @@ func (f *srtFilesystem) addPattern(list *[]string, dir, glob string) error {
 
 // srtBase is the part every tool's settings share (design section 12.1): everything under the home directory, the
 // external volumes, emu's own directories, the owner's temporary directories and /Users/Shared unreadable, then the
-// repo, the profile, the tool's scratch directory and the front readable again; the repo's untracked and ignored
-// files unreadable by name; no write under $EMU_STATE; the provider's domain and the one control socket reachable.
+// repo, the profile, the tool's scratch directory and the front readable again; the repo's git data (remote URLs with a
+// token, ref names, reflogs) and its untracked and ignored files unreadable by name; no write under $EMU_STATE; the provider's domain and the one control socket reachable.
 func srtBase(t Tool, e Env, o Options, provider string) srtSettings {
 	s := srtSettings{
 		Network: srtNetwork{
@@ -150,6 +150,7 @@ func srtBase(t Tool, e Env, o Options, provider string) srtSettings {
 		},
 	}
 	deny := []string{e.Home, "/Volumes", e.StateDir, e.TmpDir, e.OwnerTmp, "/private/tmp", "/Users/Shared"}
+	deny = append(deny, e.GitDirs...)
 	for _, u := range e.Untracked {
 		deny = append(deny, filepath.Join(e.Repo, strings.TrimSuffix(u, "/")))
 	}

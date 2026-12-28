@@ -25,6 +25,7 @@ func testEnv() Env {
 		SRT:     "/opt/node/bin/srt",
 		ToolBin: "/home/u/.local/bin/tool", ToolReal: "/home/u/.local/share/tool/versions/1",
 		Untracked: []string{"notes.txt", "build/", ".env"},
+		GitDirs:   []string{"/home/u/src/app/.git"},
 		OwnerTmp:  "/private/var/folders/xx/yy/T",
 	}
 }
@@ -382,7 +383,7 @@ func TestUntrackedCollapsesDirectoriesAndListsIgnored(t *testing.T) {
 	}
 	run("add", "README.md", ".gitignore", "src/a.txt")
 	run("commit", "-qm", "init")
-	got, err := Untracked(dir)
+	got, err := Untracked(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +423,7 @@ func TestUntrackedLeavesSymlinksOut(t *testing.T) {
 	}
 	run("add", "AGENTS.md", "src/a.txt")
 	run("commit", "-qm", "init")
-	got, err := Untracked(dir)
+	got, err := Untracked(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +475,11 @@ func TestUntrackedListsSubmodulesRecursively(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := Untracked(repo)
+	subs, err := Submodules(repo)
+	if err != nil || !slices.Equal(subs, []string{"vendor/api", "vendor/api/deep"}) {
+		t.Fatalf("submodules = %v, %v", subs, err)
+	}
+	got, err := Untracked(repo, subs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,6 +503,59 @@ func TestUntrackedListsSubmodulesRecursively(t *testing.T) {
 	for _, want := range []string{"vendor/api/.env", "vendor/api/deep/scratch.txt"} {
 		if !slices.Contains(deny, filepath.Join(repo, want)) {
 			t.Errorf("denyRead = %v, missing %q", deny, want)
+		}
+	}
+}
+
+// The git data of a repo is its .git, and for a linked worktree or a submodule also the directory the .git file names
+// and the one that shares its config and refs. All of it ends up in the generated denyRead.
+func TestGitDirs(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) {
+		t.Helper()
+		full := append([]string{"-C", dir, "-c", "user.email=a@b", "-c", "user.name=n", "-c", "protocol.file.allow=always"}, args...)
+		if out, err := exec.Command("git", full...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+		}
+	}
+	sub, main, tree := filepath.Join(root, "sub"), filepath.Join(root, "main"), filepath.Join(root, "tree")
+	for _, d := range []string{sub, main} {
+		git(root, "init", "-q", d)
+		git(d, "commit", "-qm", "init", "--allow-empty")
+	}
+	git(main, "submodule", "add", "-q", sub, "dep")
+	git(main, "commit", "-qm", "add dep")
+	git(main, "worktree", "add", "-q", tree)
+	// A repository added as a gitlink keeps a .git directory of its own.
+	git(root, "clone", "-q", sub, filepath.Join(tree, "own"))
+	git(tree, "add", "own")
+
+	for _, tc := range []struct {
+		repo string
+		subs []string
+		want []string
+	}{
+		{main, []string{"dep"}, []string{"main/.git", "main/dep/.git", "main/.git/modules/dep"}},
+		{tree, []string{"own"}, []string{"tree/.git", "main/.git/worktrees/tree", "main/.git", "tree/own/.git"}},
+	} {
+		subs, err := Submodules(tc.repo)
+		if err != nil || !slices.Equal(subs, tc.subs) {
+			t.Fatalf("%s: submodules = %v, %v; want %v", tc.repo, subs, err, tc.subs)
+		}
+		got, err := GitDirs(tc.repo, subs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := testEnv()
+		e.Repo, e.GitDirs = tc.repo, got
+		deny := srtBase(Claude, e, Options{}, "api.anthropic.com").finish().Filesystem.DenyRead
+		for _, w := range tc.want {
+			if p := filepath.Join(root, w); !slices.Contains(got, p) || !slices.Contains(deny, p) {
+				t.Errorf("%s: git directories = %v, denyRead = %v; missing %s", tc.repo, got, deny, p)
+			}
 		}
 	}
 }

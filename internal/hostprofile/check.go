@@ -145,7 +145,7 @@ func checkTool(t Tool, in Input) ToolReport {
 			} else if want, err = Generate(t, env, o); err != nil {
 				add(Fail, "cannot rebuild the profile: %v", err)
 			} else {
-				rep.Findings = append(rep.Findings, checkFiles(want, in, o)...)
+				rep.Findings = append(rep.Findings, checkFiles(want, in, o, env.GitDirs)...)
 			}
 		} else {
 			add(Fail, "options.json: %v", err)
@@ -163,8 +163,8 @@ func checkTool(t Tool, in Input) ToolReport {
 
 // checkFiles compares each generated file with the one on disk. A file that differs is explained, where the
 // difference is one that matters (the shell back, another MCP server, a wider allowance), and otherwise said to
-// differ.
-func checkFiles(want Profile, in Input, o Options) []Finding {
+// differ. gitDirs are what a matching srt.json keeps unreadable of the repo's git data, which is reported.
+func checkFiles(want Profile, in Input, o Options, gitDirs []string) []Finding {
 	var out []Finding
 	var same []string
 	drift := false
@@ -181,6 +181,9 @@ func checkFiles(want Profile, in Input, o Options) []Finding {
 		}
 		if string(got) == f.Content {
 			same = append(same, name)
+			if f.Path == want.SRTPath() {
+				out = append(out, Finding{Info, "the repo's git data is unreadable: " + strings.Join(gitDirs, ", ")})
+			}
 			continue
 		}
 		why := explain(want, f, string(got), o)
@@ -457,7 +460,7 @@ func Limits(t Tool) []string {
 		"the provider: everything the tool can read it can send to " + provider + " (and to the hosts --domain adds); srt allows that domain",
 		"server-side web search: it runs at the provider, beyond srt, so only the tool's own settings turn it off (the profile does, unless --web)",
 		"a tool started without `emu lead`: srt confines a tool only when it starts it, and check sees such a tool only while it runs",
-		"the repo's .git: its history, other branches and .git/config stay readable, and a file created in the repo or a submodule after the launch stays readable until the next launch [INFERENCE from srt's path rules; not tested]",
+		"what appears after the launch: a file created in the repo or a submodule stays readable until the next launch [INFERENCE from srt's path rules; not tested]",
 		"the rest of the machine: what lies outside the home directory, /Volumes, the owner's temporary directories ($TMPDIR, /private/tmp) and /Users/Shared stays readable, such as /etc, /usr, /opt (Homebrew's data under /opt/homebrew), /Library, /Applications and the rest of /private/var, the owner's cache directory beside $TMPDIR included",
 	}
 	switch t {
