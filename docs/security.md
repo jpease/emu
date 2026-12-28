@@ -69,6 +69,13 @@ config, or a secret finding, blocks the import unless you pass `--accept-risky`.
 A repo's `accept_risky_paths` key, in your host policy file, names paths whose changes an import lets through.
 [How entries match](reference/import-controls.md#risky-path-acceptance).
 
+### Your terminal
+
+At a terminal, emu filters what the tool sends to it. A session cannot read or set the clipboard, and cannot have the
+terminal type an answer of the session's choice into your shell. Text and drawing pass, so a session can still show you
+anything, a false prompt included. The repo's `raw_terminal` policy key turns the filter off.
+See [What the tool cannot send to your terminal](reference/running.md#what-the-tool-cannot-send-to-your-terminal).
+
 ## What persists in HOME
 
 A repo's HOME is not reset between sessions, or by `--fresh` on the same repository. Shell startup files, CLI settings

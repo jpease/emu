@@ -58,8 +58,11 @@ func InterjectTo(w io.Writer, k LineKind, format string, a ...any) {
 	if k != StepLine {
 		msg = message(colourOn(w), k, msg)
 	}
-	_, _ = io.WriteString(w, "\r\nemu: "+msg+"\r\n")
+	_, _ = io.WriteString(w, "\r\n"+Named(msg)+"\r\n")
 }
+
+// Named is msg as emu says it inside another program's output.
+func Named(msg string) string { return "emu: " + msg }
 
 // RunJoint joins a message and its command in the one-line form a program reads (--json, a stored record).
 const RunJoint = "; run: "

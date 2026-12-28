@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/term"
 	"github.com/jpease/emu/internal/wsscript"
 )
 
@@ -76,6 +78,19 @@ const exitDiskFloor = 137
 // client's start ends session.start, its exit session.run.
 func superviseContainer(ctx context.Context, p containerPlan, env []string, disk sys.DiskProbe, o *driver.RunOptions, notes *driver.SessionNotes) (rc int, gone bool) {
 	cname := p.id.String()
+	cmd := reapable(dockercli.Docker(p.args...))
+	cmd.Env = append(os.Environ(), env...)
+	idle := driver.NewIdleWatch(o.IdleTimeout, p.tty, time.Now)
+	cmd.Stdout, cmd.Stderr = idle.Writer(o.StdoutOr(os.Stdout)), idle.Writer(os.Stderr)
+	started, ended := func() {}, func() {}
+	if p.tty {
+		var err error
+		if started, ended, err = onTerminal(cmd, o, time.Unix(int64(p.deadline), 0)); err != nil {
+			sys.Say(os.Stderr, sys.ErrorLine, "%v", err)
+			return 127, true
+		}
+		defer ended() // also when a panic ends the session
+	}
 	stop := make(chan struct{})
 	var watchers sync.WaitGroup
 	// The moment the deadline label names, which emu reap and emu watch read. The reason is recorded before anything
@@ -83,7 +98,7 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	timer := time.AfterFunc(p.deadline.until(time.Now()), func() {
 		notes.End(driver.EndDeadline)
 		if tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
-			sys.InterjectTo(tty, sys.StepLine, "timeout reached, stopping %s", cname)
+			sys.InterjectTo(tty, sys.StepLine, "timeout reached (--timeout %s), stopping %s", o.Timeout, cname)
 			_ = tty.Close()
 		}
 		// A short timeout can fire before docker has created the container, so keep trying until the session ends.
@@ -91,23 +106,20 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	})
 	guard := newFloorGuard(disk, o.MinFree, cname, func() error { return killContainer(cname) })
 	watchers.Go(func() { enforceFloor(guard, time.Second, stop) })
-	idle := driver.NewIdleWatch(o.IdleTimeout, p.tty, time.Now)
 	if idle != nil {
 		is := idleStop{watch: idle, after: time.After, notes: notes, name: cname, stop: stopContainer, out: os.Stderr}
 		watchers.Go(func() { is.run(stop) })
 	}
-	cmd := reapable(dockercli.Docker(p.args...))
-	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdout, cmd.Stderr = idle.Writer(o.StdoutOr(os.Stdout)), idle.Writer(os.Stderr)
 	onStop := stopOnSignal(cname, stopContainer)
 	runCtx := ctx
-	rc = sys.Passthrough(cmd, func() { runCtx = driver.ToolSpawned(ctx) }, func() { notes.End(driver.EndSignal); onStop() })
+	rc = sys.Passthrough(cmd, func() { started(); runCtx = driver.ToolSpawned(ctx) }, func() { notes.End(driver.EndSignal); onStop() })
+	ended()
 	endCtx := driver.ToolExited(ctx)
 	// Read the OOM flag before removal; a killed docker client also leaves its container running with nothing attached.
 	// The same inspect gives the daemon's start time, which splits its create and start from the tool's run.
 	out, _ := sys.OutputCmd(endCtx, dockercli.Docker("inspect", "--format", stateInspectFormat, cname))
-	oom, started := parseStateInspect(string(out))
-	sys.Event(runCtx, spanContainerUp, started)
+	oom, up := parseStateInspect(string(out))
+	sys.Event(runCtx, spanContainerUp, up)
 	gone = removeSessionContainer(endCtx, p.id)
 	if memKilled(rc, oom) {
 		notes.EndOOM(driver.MemCap{Size: o.MemOr(containerMem), Default: o.Mem == nil})
@@ -120,6 +132,20 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 		notes.End(driver.EndDiskFloor)
 	}
 	return floorStatus(rc, guard.breached, os.Stderr), gone
+}
+
+// onTerminal puts cmd, the docker client of a session at the owner's terminal, behind a terminal relay, which warns
+// before deadline. The caller calls started once cmd runs and ended once it has exited.
+func onTerminal(cmd *exec.Cmd, o *driver.RunOptions, deadline time.Time) (started, ended func(), err error) {
+	relay, err := term.Start(os.Stdin, o.StdoutOr(os.Stdout), o.RawTerminal)
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = relay.Stdio()
+	cmd.SysProcAttr = term.Leader()
+	at, text := driver.DeadlineWarning(o.Timeout, deadline)
+	timer := time.AfterFunc(time.Until(at), func() { relay.Warn(text) })
+	return relay.Started, func() { timer.Stop(); relay.Close() }, nil
 }
 
 // removeSessionContainer removes id's session container and reports whether it is gone. An rm that fails is checked

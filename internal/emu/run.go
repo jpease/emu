@@ -507,6 +507,9 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 		return 0, "", err
 	}
 	if land != nil && !driver.SessionStartFailed(rc) {
+		if reason == driver.EndDeadline {
+			sys.Note("%s", deadlineNote(o, root))
+		}
 		endRun(driver.ToolExited(ctx), c, d, w, root, lock, land)
 	}
 	return rc, reason, nil

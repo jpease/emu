@@ -57,6 +57,7 @@ allow_betas = ["name-2026-01-01"]        # extra anthropic-beta values the key f
 base = "main"                            # trunk as refs/remotes/origin/main; repo only, container route
 host_git_identity = true                 # a new clone commits with your git identity; default false; repo only
 llm_registry = true                      # llm sessions reach the registry proxy, a slow channel out; default false; repo only
+raw_terminal = true                      # the tool's terminal output unfiltered, clipboard copy included; default false; repo only
 build_output = ["/output/", "/.venv/"]   # more build output; repo only
 accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through; repo only
 unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky, outbox --file --yes without a terminal
@@ -135,6 +136,7 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
   - Without it a session commits as `agent <agent@localhost>`, and imported commits carry that author ([Commit author](session-contents.md#commit-author)).
   - It applies at the first seed and with `--fresh`. An existing workspace keeps its identity.
 - `llm_registry` (default `false`) gives the repo's `llm` sessions and tasks the read-only registry proxy and nothing else. It opens a channel out: see [Registries for llm sessions](allowlist.md#registries-for-llm-sessions).
+- `raw_terminal` (default `false`) turns off the filter on what a tool sends to your terminal, for a tool that needs clipboard copy: see [What the tool cannot send to your terminal](running.md#what-the-tool-cannot-send-to-your-terminal).
 - `accept_risky_paths` names paths whose changes `emu import` accepts although they would block it: git hooks, git checkout config (`.gitattributes`, `.lfsconfig`, `.gitmodules`), agent config, `.env` files and editor config (see [Reviewing imported work](review.md)).
   - Entries are literal repo-relative paths: no `*`, `?`, `[`, `\`, leading `/`, empty, `.` or `..` component, nothing under `.git`. A trailing `/` is optional.
   - They compare case-insensitively and cover the path and everything below. Another Unicode spelling (a ligature, a decomposed accent) is not accepted by the plain entry, although `block_paths` and `context` match it.
@@ -219,7 +221,7 @@ Each is an error inside a `[repo]` table.
 
 `emu policy show [repo]` prints the settings `emu run` applies without flags, each with its source: `default`, `policy` (global) or `policy [repo]`. It lists:
 
-- the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `host_git_identity`, `llm_registry`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set; path lists print as TOML arrays (`include ["My Dir", "vendor"]`), so a path with a space stays one entry;
+- the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `host_git_identity`, `llm_registry`, `raw_terminal`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set; path lists print as TOML arrays (`include ["My Dir", "vendor"]`), so a path with a space stays one entry;
 - the global `home_seed`, when set (`home_seed ~/.claude/CLAUDE.md, /opt/team/AGENTS.md -> .omp/agent/AGENTS.md # policy`);
 - detected build-output patterns (`build_output [...] # default`);
 - `accept_risky_paths` and `verify`, when set;

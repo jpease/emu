@@ -3,6 +3,9 @@ package docker
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +14,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/term"
 	"github.com/jpease/emu/internal/tool"
 )
 
@@ -86,6 +90,57 @@ esac
 	rc, _ := superviseContainer(context.Background(), p, nil, sys.DiskProbe{}, o, notes)
 	if rc != 143 || notes.Reason() != driver.EndDeadline {
 		t.Errorf("status %d, end reason %q; want 143 and %q", rc, notes.Reason(), driver.EndDeadline)
+	}
+}
+
+// A session at a terminal runs behind the relay: the docker client has a terminal of the same size, its output is
+// filtered, the warning comes before the deadline, and the terminal's modes are back at the end.
+func TestSuperviseWarnsAtATerminal(t *testing.T) {
+	_, child := inFakeDocker(t, `case "$1" in
+run) printf 'size %s\033]52;c;aGk=\007|' "$(stty size)"; while [ ! -e "$dir/stopped" ]; do sleep 0.1; done; exit 143 ;;
+stop) : > "$dir/stopped" ;;
+esac
+`)
+	if !child {
+		return
+	}
+	master, slave, err := term.Open()
+	if err != nil {
+		t.Skipf("no pseudo-terminal: %v", err)
+	}
+	defer func() { _ = master.Close() }()
+	if err := term.Resize(slave, term.Size{Rows: 24, Cols: 80}); err != nil {
+		t.Fatal(err)
+	}
+	shown := make(chan string)
+	go func() {
+		var b strings.Builder
+		_, _ = io.Copy(&b, master) // ends once every slave is closed
+		shown <- b.String()
+	}()
+	modes := func() string {
+		cmd := exec.Command("/bin/stty", "-g")
+		cmd.Stdin = slave
+		out, _ := cmd.Output()
+		return string(out)
+	}
+	before := modes()
+	stdin, stdout := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = slave, slave
+	o := &driver.RunOptions{Tool: tool.ToolClaude, Timeout: sys.Timeout(6 * time.Second)}
+	p := containerPlan{id: newSessionID(o.Tool, repo.SlugFor("/r/s"), 7), args: []string{"run"}, deadline: Deadline(time.Now().Unix() + 6), tty: true}
+	notes := &driver.SessionNotes{}
+	rc, _ := superviseContainer(context.Background(), p, nil, sys.DiskProbe{}, o, notes)
+	os.Stdin, os.Stdout = stdin, stdout
+	if rc != 143 || notes.Reason() != driver.EndDeadline {
+		t.Errorf("status %d, end reason %q; want 143 and %q", rc, notes.Reason(), driver.EndDeadline)
+	}
+	if after := modes(); before == "" || after != before {
+		t.Errorf("modes %q, want %q", after, before)
+	}
+	_ = slave.Close()
+	if s := <-shown; !strings.HasPrefix(s, "size 24 80|") || !strings.Contains(s, "emu: this session ends at ") {
+		t.Errorf("the terminal got %q", s)
 	}
 }
 

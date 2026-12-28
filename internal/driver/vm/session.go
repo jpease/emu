@@ -111,6 +111,7 @@ type sessionPlan struct {
 	maxHome     sys.Size   // --max-home; 0 warns of nothing
 	homeExclude []string   // the policy home_exclude: HOME directories the export leaves out of home.tar besides the built-in ones
 	tty         bool
+	rawTerminal bool             // the policy raw_terminal: the terminal relay filters nothing
 	wait        bool             // --wait: queue for a slot while both are taken instead of refusing
 	waitFlag    bool             // the command takes --wait, so a refusal for a busy slot names it
 	held        *slotfile.Held   // the slot taken for the session before it (Room); nil: the boot takes one
@@ -274,7 +275,8 @@ func (d *Driver) planLimits(ctx context.Context, p *sessionPlan, o *driver.RunOp
 	p.build, p.maxBuild, p.maxHome = repo.BuildOf(ctx, root, o.BuildOutput), o.MaxBuild, o.MaxHome
 	p.homeExclude = o.HomeExclude
 	p.patterns = append(p.build.Patterns(), repo.ContextPatterns(o.Context)...)
-	p.tty, p.wait, p.waitFlag, p.held = d.fx.tty(), o.Wait, true, o.Held
+	p.tty, p.rawTerminal = d.fx.tty(), o.RawTerminal
+	p.wait, p.waitFlag, p.held = o.Wait, true, o.Held
 }
 
 // planInstalled sets what s installs root-owned outside the clone at session start beyond its hooks and login, each
@@ -1406,41 +1408,43 @@ func (s *session) sendFileAs(ctx context.Context, l login, file, remote string) 
 // runTool runs the tool as the agent over ssh, with a terminal when emu has one (ssh forwards resizes, and ^C
 // reaches the tool through it), and returns its exit status. On a Linux guest the agent's tool runs in the session
 // image's container, which only root may start, so its ssh is the admin's (D-411). The timeout, the idle timeout (no
-// output on ssh's stdout or stderr; never with a terminal), a disk-floor breach or the VM's exit end it early. The
+// output on ssh's stdout or stderr; never with a terminal), a disk-floor breach or the VM's exit end it early. A
+// session at a terminal is warned before the timeout. The
 // tool's spawn ends session.start (driver.ToolSpawned). The error is for a session cancelled before the tool's process
 // existed: no tool ran.
 func (s *session) runTool(ctx context.Context) (int, error) {
 	fx := s.d.fx
 	idle := driver.NewIdleWatch(s.p.idle, s.p.tty, fx.clk.now)
-	stdin := os.Stdin
-	if !s.p.tty && sys.IsTTY(os.Stdin) { // the tool's ssh is not in the terminal's foreground group then
-		pipe, stop, err := term.Feed(os.Stdin)
-		if err != nil {
-			return 0, err
-		}
-		defer stop()
-		defer func() { _ = pipe.Close() }()
-		stdin = pipe
+	tio, err := s.toolStdio(idle)
+	if err != nil {
+		return 0, err
 	}
-	t, err := s.enterTool(func() (proc, error) { return s.spawnTool(ctx, stdin, idle) })
+	defer tio.close()
+	t, err := s.enterTool(func() (proc, error) { return s.spawnTool(ctx, tio) })
 	if err != nil {
 		if s.ctx.Err() != nil {
 			return 0, s.ctx.Err()
 		}
+		tio.close()
 		sys.Say(sys.Stderr(), sys.ErrorLine, "cannot start ssh for the tool: %v", err)
 		s.endPhase()
 		return 127, nil
 	}
+	tio.started()
 	driver.ToolSpawned(ctx)
 	quit := make(chan struct{})
 	defer close(quit)
 	deadline, silent := fx.clk.after(s.p.deadline.Sub(fx.clk.now())), idle.Expired(fx.clk.after, quit)
+	warnAt, warning := tio.warning(s.p, fx.clk)
 	low, lost, vmDone := s.low, s.lost, s.vm.p.done()
 	for {
 		select {
 		case <-t.done():
 			s.endPhase()
 			return t.status(), nil
+		case <-warnAt:
+			warnAt = nil
+			tio.relay.Warn(warning)
 		case <-deadline:
 			deadline = nil
 			s.p.notes.End(driver.EndDeadline)
@@ -1467,15 +1471,77 @@ func (s *session) runTool(ctx context.Context) (int, error) {
 	}
 }
 
-// spawnTool starts the tool's ssh. Without a terminal it leads a process group of its own, so a ^C to emu's group
-// reaches emu alone, which ends the tool (handleSignals).
-func (s *session) spawnTool(ctx context.Context, stdin *os.File, idle *driver.IdleWatch) (proc, error) {
+// toolIO is what the tool's ssh reads and writes.
+type toolIO struct {
+	io    cmdIO
+	relay toolTerminal // nil without a terminal
+	pipe  *os.File     // what carries a terminal's input to a tool without one, else nil
+	stop  func()       // ends pipe's reading of the terminal
+}
+
+// toolStdio connects the tool to the owner's terminal through a relay (D-700). Without a terminal the tool gets emu's
+// own files; a terminal that is stdin alone goes through a pipe, as the tool's ssh is not in its foreground group.
+func (s *session) toolStdio(idle *driver.IdleWatch) (toolIO, error) {
+	stdout := s.p.stdoutOr(os.Stdout)
+	if s.p.tty {
+		r, err := s.d.fx.relay(stdout, s.p.rawTerminal)
+		if err != nil {
+			return toolIO{}, err
+		}
+		in, out, stderr := r.Stdio()
+		return toolIO{io: cmdIO{stdin: in, stdout: out, stderr: stderr}, relay: r}, nil
+	}
+	t := toolIO{io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(stdout), stderr: idle.Writer(os.Stderr)}}
+	if sys.IsTTY(os.Stdin) {
+		var err error
+		if t.pipe, t.stop, err = term.Feed(os.Stdin); err != nil {
+			return toolIO{}, err
+		}
+		t.io.stdin = t.pipe
+	}
+	return t, nil
+}
+
+// started closes emu's copies of what the tool's ssh has now.
+func (t *toolIO) started() {
+	if t.relay != nil {
+		t.relay.Started()
+	}
+	if t.pipe != nil {
+		_ = t.pipe.Close()
+	}
+}
+
+// close gives the terminal back. A second call does nothing.
+func (t *toolIO) close() {
+	if t.relay != nil {
+		t.relay.Close()
+	}
+	if t.pipe != nil {
+		_ = t.pipe.Close()
+		t.stop()
+		t.pipe = nil
+	}
+}
+
+// warning is when p's session is warned of its deadline, and the text; never without a terminal.
+func (t *toolIO) warning(p sessionPlan, clk clock) (at <-chan time.Time, text string) {
+	if t.relay == nil {
+		return nil, ""
+	}
+	when, text := driver.DeadlineWarning(p.timeout, p.deadline)
+	return clk.after(when.Sub(clk.now())), text
+}
+
+// spawnTool starts the tool's ssh. At a terminal it leads a session of its own on the relay's. Without one it leads a
+// process group, so a ^C to emu's group reaches emu alone, which ends the tool (handleSignals).
+func (s *session) spawnTool(ctx context.Context, tio toolIO) (proc, error) {
 	l, remote := s.d.agent(), s.lay().toolCommand(s.p.command)
 	if s.p.image != "" {
 		l, remote = s.p.admin, s.lay().containerToolCommand(s.p.container(), s.p.command)
 	}
 	return s.d.fx.start.start(procSpec{ctx: ctx, name: sshPath, args: s.g.args(l, sshMode{tty: s.p.tty}, remote),
-		io: cmdIO{stdin: stdin, stdout: idle.Writer(s.p.stdoutOr(os.Stdout)), stderr: idle.Writer(os.Stderr)}, setpgid: !s.p.tty})
+		io: tio.io, setpgid: !s.p.tty, leader: s.p.tty})
 }
 
 // noteVMExit records why emu-vm ended during the tool, and says so.

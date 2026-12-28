@@ -172,6 +172,20 @@ type rig struct {
 	verifyHangs     bool              // the guest's verify script runs until the agent's processes are ended
 	verifyKill      chan struct{}     // closed when the agent's processes are ended
 	killOnce        sync.Once
+	relays          []bool   // each terminal relay started: whether it filters nothing
+	warnings        []string // what the terminal relay was given to draw
+}
+
+// fakeTerminal is a terminal relay that relays nothing.
+type fakeTerminal struct{ r *rig }
+
+func (f fakeTerminal) Stdio() (stdin, stdout, stderr *os.File) { return os.Stdin, os.Stdout, os.Stderr }
+func (f fakeTerminal) Started()                                {}
+func (f fakeTerminal) Close()                                  { f.r.event("terminal restored") }
+func (f fakeTerminal) Warn(text string) {
+	f.r.mu.Lock()
+	defer f.r.mu.Unlock()
+	f.r.warnings = append(f.r.warnings, text)
 }
 
 func (r *rig) event(format string, a ...any) {
@@ -231,6 +245,10 @@ func newRig(t *testing.T) *rig {
 		},
 		vmTool: func(context.Context, string) []string { return nil },
 		fx: effects{r: r, start: r, clk: r.clk, tty: func() bool { return false },
+			relay: func(_ io.Writer, unfiltered bool) (toolTerminal, error) {
+				r.relays = append(r.relays, unfiltered)
+				return fakeTerminal{r}, nil
+			},
 			leases: func() ([]byte, error) {
 				return []byte("{\n\tip_address=192.168.64.7\n\thw_address=1,2:65:6d:75:0:1\n\tlease=0x6a000000\n}\n" +
 					"{\n\tip_address=192.168.64.8\n\thw_address=1,02:65:6d:75:00:02\n\tlease=0x6a000000\n}\n"), nil

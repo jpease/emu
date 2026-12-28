@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/importer"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
@@ -18,6 +19,23 @@ var latestConversation = map[tool.Tool][]string{
 	tool.ToolClaude: {"--continue"},
 	tool.ToolCodex:  {"resume", "--last"},
 	tool.ToolOmp:    {"-c"},
+}
+
+// deadlineNote is what emu run says once --timeout ended o's session on the repo at root: how to go on, in the tool's
+// latest conversation where it has one.
+func deadlineNote(o *driver.RunOptions, root repopkg.Path) string {
+	cmd := "emu run "
+	if o.ForceLinux {
+		cmd += "--force-linux "
+	}
+	if o.Given["--net"] {
+		cmd += "--net " + string(o.Net) + " "
+	}
+	cmd += string(o.Tool) + " " + sys.ShellQuote(root.String())
+	if args, ok := latestConversation[o.Tool]; ok {
+		cmd += " -- " + strings.Join(args, " ")
+	}
+	return "the session reached its time limit (--timeout " + o.Timeout.String() + ")\n  its work is kept; to go on with it:\n" + sys.TryLine(cmd)
 }
 
 // resumeCommand is the emu run that resumes, on text, the latest conversation in the workspace slug of the repo at
