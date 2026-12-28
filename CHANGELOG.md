@@ -84,6 +84,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- Up to eight Linux VM sessions run at once on macOS, up from four, as far as `vm_mem` allows (#435).
 - **Breaking:** a `[repo]` table can no longer list `ghcr.io` or `pkg-containers.githubusercontent.com`: the image route
   serves their public images.
 - **Breaking:** a `[repo]` table can no longer list `plugins.gradle.org`, `rubygems.org`, `www.nuget.org`,
