@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,7 +102,7 @@ func TestVMComposeEnv(t *testing.T) {
 	}
 	o := VMComposeOverride("emu-proxyvm/squid:loaded")
 	for _, want := range []string{"image: emu-proxyvm/squid:loaded", "pull_policy: never", "- " + VMEgressGateway.String(),
-		"ipv4_address: " + VMSquidAddress.String(), "subnet: " + VMEgressSubnet.String(),
+		"ipv4_address: " + VMSquidAddresses[0].String(), "subnet: " + VMEgressSubnet.String(),
 		`"127.0.0.1:` + strconv.Itoa(goproxy.ImagePort) + ":" + strconv.Itoa(goproxy.ImagePort) + `"`,
 		`"127.0.0.1:` + strconv.Itoa(goproxy.GitHubPort) + ":" + strconv.Itoa(goproxy.GitHubPort) + `"`,
 		`command: ["--github-port", "` + strconv.Itoa(goproxy.GitHubPort) + `"]`} {
@@ -108,8 +110,52 @@ func TestVMComposeEnv(t *testing.T) {
 			t.Errorf("the override lacks %q:\n%s", want, o)
 		}
 	}
-	if !VMEgressSubnet.Contains(VMEgressGateway) || !VMEgressSubnet.Contains(VMSquidAddress) {
-		t.Error("the gateway or Squid's address is outside the egress network")
+	// Docker gives every other container of the network an address of vmEgressOthers, so no Squid finds its own taken.
+	for _, a := range append([]netip.Addr{VMEgressGateway}, VMSquidAddresses...) {
+		if !VMEgressSubnet.Contains(a) || vmEgressOthers.Contains(a) {
+			t.Errorf("%s is outside the egress network or among the addresses of other containers", a)
+		}
+	}
+	if !VMEgressSubnet.Overlaps(vmEgressOthers) || !strings.Contains(o, "ip_range: "+vmEgressOthers.String()+"\n") {
+		t.Errorf("the override does not keep other containers in %s:\n%s", vmEgressOthers, o)
+	}
+}
+
+// The proxy VM's second Squid is compose.yaml's proxy service with its own configuration, log, address and ports, all
+// of its listeners published for the relay, and its last listener probed.
+func TestVMComposeSecondSquid(t *testing.T) {
+	_, second, ok := strings.Cut(VMComposeOverride("emu-proxyvm/squid:loaded"), "\n  proxy-2:\n")
+	second, _, _ = strings.Cut(second, "\n  goproxy:\n")
+	if !ok {
+		t.Fatal("the override has no proxy-2 service")
+	}
+	ls := secondSquidListeners()
+	first, last := ls[0].Port, ls[len(ls)-1].Port
+	if len(ls) != last-first+1 {
+		t.Errorf("%d listeners in the ports %d-%d", len(ls), first, last)
+	}
+	for _, want := range []string{"      file: compose.yaml\n      service: proxy\n", "image: emu-proxyvm/squid:loaded\n",
+		"    networks: !override\n      egress:\n        ipv4_address: " + VMSquidAddresses[1].String() + "\n",
+		fmt.Sprintf("    ports: !override\n      - \"127.0.0.1:%d-%d:%d-%d\"\n", first, last, first, last),
+		fmt.Sprintf("EMU_PROBE_PORT: %q\n", strconv.Itoa(last)), "- proxy-2-log:" + AccessLogDir} {
+		if !strings.Contains(second+"\n", want) {
+			t.Errorf("proxy-2 lacks %q:\n%s", want, second)
+		}
+	}
+	if name := "container_name: ${EMU_OBJECT_PREFIX:-emu-}" + strings.TrimPrefix(VMSquidContainers[1], "emu-") + "\n"; !strings.Contains(second, name) {
+		t.Errorf("proxy-2 lacks %q", name)
+	}
+}
+
+// Every Squid parses the per-session files before the first rereads them: one that is down or refuses them leaves the
+// other on the rules it had.
+func TestVMReconfigureParsesInEveryLast(t *testing.T) {
+	var got []string
+	for _, args := range VMReconfigureArgs([]string{"a", "b"}) {
+		got = append(got, strings.Join(args, " "))
+	}
+	if want := []string{"exec a squid -k parse", "exec b squid -k parse", "exec a squid -k reconfigure", "exec b squid -k reconfigure"}; !slices.Equal(got, want) {
+		t.Errorf("commands %q, want %q", got, want)
 	}
 }
 

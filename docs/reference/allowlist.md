@@ -483,8 +483,8 @@ traffic), result and url. The time is `HH:MM:SS` for requests of today and `YYYY
 Squid's access.log is rotated (`squid -k rotate`) to a single `access.log.0` once it is above 8 MiB. The proxy
 container's health check looks at the size every 5 s, so the two files hold about 16 MiB plus what Squid writes between
 two checks. `emu denied` and `emu allowed` read `access.log.0` and then `access.log`, so recent entries survive a
-rotation. They read the proxy VM's log the same way, over its admin's ssh
-([The proxy VM](linux-vm-route.md#linux-vm-route)).
+rotation. They read the logs of the proxy VM's two Squids the same way, over its admin's ssh, and print the entries of
+both in time order ([The proxy VM](linux-vm-route.md#the-proxy-vm)). Each Squid rotates its own log.
 
 `emu denied [--session NAME] [--repo PATH] [--all] [N]` shows the last N denied requests that pass its filters. The
 filters apply before the cut.
@@ -516,7 +516,8 @@ instead ([The proxy VM](linux-vm-route.md#the-proxy-vm)), which stops again afte
 `emu reload` applies an edit of the global `allow_dev` or `allow_llm`. A `[repo]` table's hosts need no reload.
 
 `emu up`, `emu run` and `emu reload` render `squid.conf` and the allowlists into `$EMU_STATE/proxy/` (default
-`~/.local/state/emu/proxy/`), which `compose.yaml` mounts. The allowlists are the shipped vendor, dev and Swift lists,
+`~/.local/state/emu/proxy/`), which `compose.yaml` mounts. `squid-2.conf` beside them is for the proxy VM's second
+Squid. It differs in its listeners alone. The allowlists are the shipped vendor, dev and Swift lists,
 `allow-llm-extra.txt` holding `allow_llm`, `allow-dev.txt` with `allow_dev` merged in, `allow-keys.txt`,
 `allow-goproxy.txt`, and `allow-mcp.txt` holding the hosts of the `[mcp_server]` urls.
 
@@ -631,7 +632,11 @@ For the macOS VM route and the host, the proxy publishes these listeners on `127
 | 3132-3149 | VM slot 0, one listener per profile and class (`vm0-llm-claude` 3132, `vm0-llm-claude-held` 3133, ... `vm0-llm-omp-codex` 3138, `vm0-llm-omp-claude-codex` 3139, `vm0-llm-shell` 3140, `vm0-dev-claude` 3141, ... `vm0-dev-shell` 3149). |
 | 3152-3169 | VM slot 1 (`vm1-llm-claude` 3152, ... `vm1-dev-shell` 3169). |
 | 3170, 3171 | `vm0-verify`, `vm1-verify`: a macOS VM verify run with `verify_allow` reaches its slot's, which allows those hosts alone. |
-| 3172-3247 | The Linux VM route's four slots (VM slots 2 to 5), each with 18 `vmN-<profile>-<tool>` listeners and then `vmN-verify`. Their dev listeners serve what a container's dev profile reaches, without the Swift list. |
+| 3172-3247 | The Linux VM route's first four slots (VM slots 2 to 5), each with 18 `vmN-<profile>-<tool>` listeners and then `vmN-verify`. Their dev listeners serve what a container's dev profile reaches, without the Swift list. |
+
+The Linux VM route's other four slots (VM slots 6 to 9) have the same listeners at 3250-3325, on the
+[second Squid](linux-vm-route.md#the-proxy-vm). These ports exist inside the proxy VM alone, so `EMU_PORT_BASE` does not
+move them and no named instance has to keep clear of them.
 
 A session's tunnel reaches the listener for its slot, profile, tool and key state. At most two macOS VMs run at once,
 counting sessions, verify runs and [`emu vm open`](../apple.md#opening-a-vm-by-hand), which uses its slot's `dev`

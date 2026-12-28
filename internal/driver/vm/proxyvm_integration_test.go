@@ -160,14 +160,14 @@ exit $bad`))
 }
 
 // proxyVMNoDirectEgress checks, inside the running proxy VM, that a TCP connection to a public HTTPS port (1.1.1.1:443)
-// that bypasses Squid fails (D-466): from the Squid container's network namespace, the one address the guest's filter
+// that bypasses Squid fails (D-466): from each Squid container's network namespace, the addresses the guest's filter
 // ever let out; and from the guest itself with its filter removed, as root in the proxy VM could, which then only the
 // missing network device stops (D-565). The filter is put back.
 func (x *vmIT) proxyVMNoDirectEgress() {
 	x.t.Helper()
 	g, admin := x.proxyGuest()
 	script := `try() { if timeout 5 "$@" bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; then echo connected; else echo failed; fi; }
-echo "squid: $(try nsenter -t "$(docker inspect -f '{{.State.Pid}}' emu-proxy)" -n)"
+for c in emu-proxy emu-proxy-2; do echo "$c: $(try nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$c")" -n)"; done
 nft list table inet emu_guest >/run/emu-guest.nft
 nft delete table inet emu_guest
 r=$(try)
@@ -181,8 +181,10 @@ echo "network devices: $(ls -d /sys/class/net/*/device 2>/dev/null | wc -l)"
 	if err != nil {
 		x.t.Fatalf("checking the proxy VM's direct egress: %v", err)
 	}
-	if !strings.Contains(out, "squid: failed") {
-		x.t.Error("the Squid container connected to 1.1.1.1:443 directly")
+	for _, c := range proxy.VMSquidContainers {
+		if !strings.Contains(out, c+": failed") {
+			x.t.Errorf("%s connected to 1.1.1.1:443 directly", c)
+		}
 	}
 	if !strings.Contains(out, "guest without its filter: failed") {
 		x.t.Error("the proxy VM, its filter removed, connected to 1.1.1.1:443 directly")

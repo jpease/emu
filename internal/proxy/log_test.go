@@ -206,6 +206,31 @@ func TestProxyLogCrossDay(t *testing.T) {
 	}
 }
 
+// Two Squids' logs come one after the other: the entries print in time order, and the last ones asked for are the
+// latest of both.
+func TestProxyLogMergesTwoSquids(t *testing.T) {
+	line := func(at int, url string) string {
+		return fmt.Sprintf("%d.500 1 172.29.254.1 TCP_DENIED/403 0 GET %s - - -\n", 1700000000+at, url)
+	}
+	log := line(1, "http://a1/") + line(5, "http://a5/") + line(2, "http://b2/") + line(4, "http://b4/")
+	read := func() ([]byte, error) { return []byte(log), nil }
+	var b bytes.Buffer
+	if _, err := printOne(&b, read, nil, LogQuery{Count: 3, JSON: true}, logNow); err != nil {
+		t.Fatal(err)
+	}
+	var es []LogEntry
+	if err := json.Unmarshal(b.Bytes(), &es); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range es {
+		got = append(got, e.URL)
+	}
+	if want := []string{"http://b2/", "http://b4/", "http://a5/"}; !slices.Equal(got, want) {
+		t.Errorf("the last 3 entries: %q, want %q", got, want)
+	}
+}
+
 const filterLog = "1700000000.0 1 172.30.1.5 TCP_DENIED/403 0 GET http://a1/ - - -\n" +
 	"1700000001.0 1 172.20.0.1 TCP_DENIED/403 0 CONNECT sylvan.apple.com:443 - - -\n" +
 	"1700000002.0 1 172.30.2.5 TCP_DENIED/403 0 GET http://b1/ - - -\n" +
@@ -375,9 +400,12 @@ func TestHealthCheckRotatesALargeLog(t *testing.T) {
 	defer func() { _ = l.Close() }()
 	check := proxyHealthCheck(t)
 	script := strings.ReplaceAll(check[2], AccessLogDir, dir)
-	script = strings.ReplaceAll(script, "127.0.0.1/3128", strings.ReplaceAll(l.Addr().String(), ":", "/"))
-	if !strings.Contains(script, dir) || strings.Contains(script, "3128") {
-		t.Fatalf("health check %q names neither the log directory nor the port", check)
+	if !strings.Contains(script, dir) {
+		t.Fatalf("health check %q does not name the log directory", check)
+	}
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(bin, "squid"), []byte("#!/bin/sh\necho \"$@\" > "+marker+"\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -392,7 +420,7 @@ func TestHealthCheckRotatesALargeLog(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := exec.Command(check[0], check[1], script)
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "EMU_PROBE_PORT="+port)
 		healthy = cmd.Run() == nil
 		_, err := os.Stat(marker)
 		return err == nil, healthy

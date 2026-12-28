@@ -33,9 +33,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
@@ -47,10 +47,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
-- **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
+- **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495, D-756
 
 ## Platform routing
 
@@ -7639,6 +7639,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Superseded in part (#112, D-512):** the switch is gone. On macOS the Linux route always runs in Linux VMs, and on a
   Linux host always in containers; `Registry.All` lists only the backends the host has.
 - **Amended (#112, D-512):** the images the goldens and the proxy VM load are no longer the host Docker's.
+- **Amended (#435, D-755):** the Linux slots are proxy slots 2 to 9. Slots 6 to 9 have container ports 3250-3325 in the
+  proxy VM alone, so the published span and `EMU_PORT_BASE` stay as they are.
 
 ### The Linux guest's layout, filter probe and self-check (#109) {#D-401}
 
@@ -7685,6 +7687,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   memory (D-601).
 - **Amended (#433, owner):** the cap covers macOS VMs too, and its key is `vm_mem` (D-650).
 - **Amended (#432, owner):** a task or tick takes its VM slot and memory together with its machine slot (D-651).
+- **Amended (#435, owner):** there are eight Linux slots, `linux-slots/{0..7}` (D-755).
 
 ### A Linux session VM's size defaults to the container route's (#109) {#D-403}
 
@@ -7929,6 +7932,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   unpublished on the host.
 - **Amended (#442):** a third port serves GitHub in the proxy VM (D-711).
 - **Amended (#473):** the route also serves public images of `ghcr.io`, which a client names in the `ns` query (D-746).
+- **Amended (#435):** the port follows the last published listener. Further Linux slots have ports after it (D-755).
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 
@@ -8220,6 +8224,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   self-signed certificate); a public resolver (another party learns the names, and the host's resolver settings no
   longer apply); editing `compose.yaml` (the Docker stack's file stays as it is; the override carries the
   differences).
+- **Amended (#435):** the override adds a second Squid at 172.29.254.3. The filter's rules name both addresses, and
+  Docker gives other containers of the egress network addresses out of 172.29.254.4/30 (D-755).
 
 ### A Linux VM session reaches the proxy VM through the host's sockets; its key forwarder and MCP gateway run there (#110) {#D-463}
 
@@ -8297,6 +8303,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   loaded.
 - **Amended (#433):** a macOS VM session, verify run, `emu vm open` or golden provisioning counts its proxy VM's 2 GB
   too (D-650).
+- **Amended (#435):** the health probe asks both Squids, and one that does not answer counts as a miss (D-757). The
+  supervisor raises its open file limit for the relay (D-758).
 
 ### Per-session hosts reach the proxy VM's Squid by copying the files in, then parse and reconfigure (#110) {#D-465}
 
@@ -8314,6 +8322,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   tunnel opens, or the proxy VM's next boot.
 - **Amended (ready state):** the boot publishes it under the sessions lock, after sending what changed since its copy.
   A change made before that is applied by the boot, a later one by the session that makes it.
+- **Amended (#435):** both Squids parse the files before the first rereads them (D-757).
 
 ### The proxy VM gets no pf rule: Squid's upstream leaves through emu's forward on the host, over the relay's ssh (#110) {#D-466}
 
@@ -8408,6 +8417,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   an address whose SYN is dropped held the whole 20 s and the name's other addresses were never tried, though one of
   them would have answered. The addresses are still dialled in order, one at a time, and a dial that fails sooner
   (refused, no route) moves on at once.
+- **Amended (#435):** the guest's filter lets two addresses reach port 3127, one for each Squid (D-755).
 
 ### `emu vm proxy status|stop`, doctor, down, reload and reap cover the proxy VM (#110) {#D-467}
 
@@ -8779,6 +8789,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** the host forwarders leaving through the proxy VM's `keys` and `mcp` listeners over relay sockets (the
   keys stay outside the VM boundary, and the relay would carry the listeners only the proxy VM's own sidecars should
   reach); a second proxy VM for the macOS route (a second Squid with the same rules, cache and boot cost).
+- **Amended (#435):** the proxy VM has two Squids, and `emu denied` and `emu allowed` read both logs (D-757).
 
 ### On macOS the Linux route runs in Linux VMs only, and emu needs no Docker there; a Linux host keeps containers (#112) {#D-512}
 
@@ -10663,6 +10674,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A rotation from `emu reap`. It would need a docker call, or an ssh into the proxy VM, every 10 s, and a host where
     the reaper is not scheduled would have none.
   - Keeping the host's rotation too. Two rotations at once would replace `access.log.0` with an almost empty log.
+- **Amended (#435):** the probe asks the last listener of the Squid's configuration (D-756), and each Squid of the proxy
+  VM has a log volume and a health check of its own (D-757).
 
 ### The key forwarder's request bodies share a memory budget {#D-663}
 
@@ -11428,3 +11441,62 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Downloading the release: it needs a way to verify the download, and the clone and the tarball differ.
   - Asking before the provisioning: `emu upgrade` was the request, and the run says how long it takes.
+
+### Eight Linux VM slots, with a second Squid in the proxy VM for the last four (#435; D-400, D-402 amended) {#D-755}
+
+- **Decision (owner):** eight Linux VM slots, with the memory admission of `vm_mem` as the real limit. A count derived
+  from the host comes later.
+- **Decision (coordinator, reversible):** a second Squid beside the first has the listeners of the slots above the
+  fourth. Each listener keeps meaning one slot, profile and class (D-186, D-188).
+- **Decision (implementer):**
+  - The second Squid is a container of its own, the service `proxy-2` of the proxy VM's override. It extends the `proxy`
+    service of `compose.yaml` and replaces the configuration, the log volume, the address and the ports.
+  - One generator renders both configurations. The rules name every slot's listeners, so only the `http_port` lines
+    differ.
+  - It runs in the proxy VM alone, which serves both VM routes (D-511). A Linux host has no VM slots to use (D-512).
+  - Its listeners take the container ports 3250-3325, after the image route's 3248 and the GitHub route's 3249. No
+    port moves.
+- **Reason:** Squid opens at most 128 listeners, a constant compiled in (`MAXTCPLISTENPORTS`, `src/anyp/PortCfg.h` of
+  Squid 6.14, the version in the pinned image; Ubuntu's packaging does not set it). The six slots had 119 already.
+- **Consequence:**
+  - The host publishes no new port. `EMU_PORT_BASE` still takes 1024 to 65416.
+  - The proxy VM keeps its 2 GB. The second Squid has the first one's limits, 256 MB and half a CPU. Its idle memory
+    was not measured before this change; the integration test prints it. Docker runs a small forwarding process for each
+    published port, so 76 more.
+- **Rejected:**
+  - Fewer listeners for each slot, with the class set by a rule for each session: a session's class would be decided at
+    run time.
+  - A Squid built with a higher constant: emu would publish and update a Squid image of its own.
+  - Both processes in one container: one health check and one restart policy would stand for two processes.
+
+### A listener that Squid skips fails its health check (#435) {#D-756}
+
+- **Decision (implementer):** a unit test refuses a rendered configuration with more than 120 listeners. The health
+  check of each Squid asks the last listener of its configuration. The integration test on the pinned image connects to
+  every listener and fails on Squid's warning.
+- **Reason:** Squid logs a warning for each listener above its limit and goes on without it. The skipped ones are the
+  last ones of the file, so the old probe of the first port would have passed.
+- **Rejected:** a health check that greps Squid's log for the warning: the log is rotated away.
+
+### The proxy VM's two Squids are read, reloaded and watched as one (#435; D-464, D-465, D-511, D-662 amended) {#D-757}
+
+- **Decision (implementer):**
+  - Each Squid has a log volume of its own and rotates its own log. `emu denied` and `emu allowed` read both and sort
+    the entries by time. If one log cannot be read, the command fails.
+  - A change of the per-session hosts is parsed by both Squids before the first rereads its configuration.
+  - The supervisor's probe asks one listener of each. Three rounds in a row that either leaves unanswered stop the VM.
+- **Reason:**
+  - With one shared log, a rotation by one Squid would leave the other writing to the renamed file, which its own
+    rotation then replaces.
+  - A reload that failed on the second Squid after the first had taken it would leave a refused session's hosts on the
+    first.
+- **Consequence:** while one Squid is down, no session with repo hosts starts, whichever Squid serves its slot.
+
+### The proxy VM's supervisor raises the open file limit for the relay's ssh (#435) {#D-758}
+
+- **Decision (implementer):** `emu vm proxy serve` sets its soft limit of open files to 10240, which its children
+  inherit.
+- **Reason:** the relay is one ssh with a listening socket for each port of `proxy.VMRelayPorts`, now 193, and one more
+  descriptor for each connection of every session. macOS starts processes with a soft limit of 256. Go raises the limit
+  of its own process and gives a child the original one.
+- **Rejected:** a second relay ssh for the second Squid: each would still have the limit of 256.

@@ -17,7 +17,7 @@ import (
 // answered nothing on the host this was built on; a listener of emu's on the host's network would meet the macOS
 // application firewall. So the supervisor answers the proxy VM's DNS itself, with the host's own resolver, on an
 // owner-only Unix socket that the relay's ssh forwards the guest's 127.0.0.1:3129 to (-R). In the guest a small relay
-// (proxyDNSRelay, run by the guest's Python, as a transient unit with a dynamic user) takes the Squid container's
+// (proxyDNSRelay, run by the guest's Python, as a transient unit with a dynamic user) takes the Squid containers'
 // UDP questions, which the guest's filter sends to it, and asks them over that TCP forward. The answers are A and AAAA
 // for host names only, which is all Squid asks: no other type, no zone transfer, no recursion of its own.
 

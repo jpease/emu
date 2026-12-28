@@ -65,7 +65,7 @@ Prompts, keys and draft text are never recorded. Fields that do not apply are le
 - for a VM, the next `start` or `slot` line with its `vm_slot`.
 - for a container, the next `start` or `slot` line whose subnet overlaps its own.
 
-A VM's requests reach the proxy VM's Squid through its relay, from the gateway address of the proxy VM's egress network. While a VM session in the slot whose listener a request came in on covers the time, the request is that session's. Otherwise it is the guest's own background traffic (see [Customising the allowlist](allowlist.md)).
+A VM's requests reach the proxy VM's Squids through its relay, from the gateway address of the proxy VM's egress network. While a VM session in the slot whose listener a request came in on covers the time, the request is that session's. Otherwise it is the guest's own background traffic (see [Customising the allowlist](allowlist.md)).
 
 ## Transcripts
 

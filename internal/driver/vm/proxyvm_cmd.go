@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -130,12 +131,12 @@ func (d *Driver) reapProxyVM() error {
 	return nil
 }
 
-// proxyLogLimit bounds what one read of the proxy VM's access log returns: two logs of 8 MiB, and what Squid writes
-// between two health checks, which rotate them (compose.yaml).
+// proxyLogLimit bounds what one read of the proxy VM's access logs returns: two logs of 8 MiB for each Squid, and what
+// the Squids write between two health checks, which rotate them (compose.yaml).
 const proxyLogLimit = 64 << 20
 
 // ProxyVMLog is the proxy VM's Squid access log of kind, for emu denied and emu allowed, its sessions named by who;
-// ok is false when no proxy VM is ready to be asked. It is read over the admin's ssh in the proxy container (D-511).
+// ok is false when no proxy VM is ready to be asked. It is read over the admin's ssh in the Squid containers (D-511).
 // The lines are the guest's, so an emu with no proxy VM running has none to show.
 func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSource, bool) {
 	pv := NewLinux(c).proxyVM()
@@ -147,8 +148,10 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 	if err != nil {
 		return proxy.LogSource{}, false
 	}
-	read := emptyOnNoMatch(remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker"},
-		proxy.ReadLogArgs(proxyContainer, proxy.AccessLogDir, kind)...)...))
+	read := readSquidLogs(func(container string) string {
+		return remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker"},
+			proxy.ReadLogArgs(container, proxy.AccessLogDir, kind)...)...)
+	})
 	return proxy.LogSource{Who: who, Fix: proxy.VMLogFix,
 		Read: func() ([]byte, error) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -166,6 +169,16 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 		}}, true
 }
 
+// readSquidLogs is the remote command that runs grep's command for each Squid container in turn, and fails with the
+// first that cannot read its log: a log without one Squid's lines would look whole.
+func readSquidLogs(grep func(container string) string) string {
+	var reads []string
+	for _, c := range proxy.VMSquidContainers {
+		reads = append(reads, "( "+emptyOnNoMatch(grep(c))+" )")
+	}
+	return strings.Join(reads, " && ")
+}
+
 // emptyOnNoMatch is the remote command that runs cmd, a docker exec of grep, and succeeds with no output when grep
 // matched nothing: exit 1 and nothing on stderr. docker exits 1 too when the container is missing or the daemon fails,
 // with the reason on stderr, which is passed on with the status.
@@ -175,13 +188,16 @@ func emptyOnNoMatch(cmd string) string {
 }
 
 // withoutProbes is the access log lines of log but the supervisor's health probes (squidAnswers), one every 10 s
-// while the proxy VM runs, which Squid denies and logs: a CONNECT to healthProbeHost on the listener the probe uses,
+// while the proxy VM runs, which each Squid denies and logs: a CONNECT to healthProbeHost on a listener the probe uses,
 // the method, URL and listener port being the 6th, 7th and 11th fields (proxy.ParseLog).
 func withoutProbes(log string) []byte {
-	port := strconv.Itoa(healthProbePort())
+	var ports []string
+	for _, p := range proxy.VMHealthPorts() {
+		ports = append(ports, strconv.Itoa(p))
+	}
 	var b []byte
 	for l := range strings.Lines(log) {
-		if f := strings.Fields(l); len(f) < 11 || f[5] != "CONNECT" || f[6] != healthProbeHost || f[10] != port {
+		if f := strings.Fields(l); len(f) < 11 || f[5] != "CONNECT" || f[6] != healthProbeHost || !slices.Contains(ports, f[10]) {
 			b = append(b, l...)
 		}
 	}

@@ -298,7 +298,7 @@ func TestSquidConfIncludesSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf, err := RenderSquidConf(read("proxy/squid.conf.in"), ps, true, true)
+	conf, err := RenderSquidConf(read("proxy/squid.conf.in"), ps, squidListeners(), true, true)
 	if err != nil {
 		t.Fatal(err)
 	}

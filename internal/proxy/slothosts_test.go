@@ -382,10 +382,10 @@ func TestReapSlotHosts(t *testing.T) {
 // An entry that cannot be rendered never reaches the proxy: a slot entry under another slot's name, a slot that does
 // not exist, or a container entry without a subnet.
 func TestCheckSessionEntries(t *testing.T) {
-	one, nine := 1, 9
+	one, none := 1, VMSlots
 	for _, st := range []sessionState{
 		{slotKey(0): {Slot: &one, Hosts: []Host{"a.example"}}},
-		{slotKey(9): {Slot: &nine, Hosts: []Host{"a.example"}}},
+		{slotKey(none): {Slot: &none, Hosts: []Host{"a.example"}}},
 		{"emu-a-net": {Hosts: []Host{"a.example"}}},
 	} {
 		if err := checkSessionEntries(st); err == nil {

@@ -28,8 +28,8 @@ func TestParsePortBase(t *testing.T) {
 
 // Each published port sits at the base plus its container port's distance from 3128, so the default base publishes
 // each on its own number: slot 0's VM listeners at 3132-3149, the Go module proxy at 3150, slot 1's VM listeners at
-// 3152-3169, the macOS slots' verify listeners at 3170-3171 (D-191) and the Linux slots' at 3172-3247 (D-400). The last
-// Linux slot's verify listener, the highest, is 65535 at the highest base.
+// 3152-3169, the macOS slots' verify listeners at 3170-3171 (D-191) and the first Squid's Linux slots' at 3172-3247
+// (D-400). The last of these, the highest, is 65535 at the highest base.
 func TestHostPortsFor(t *testing.T) {
 	shell := ClassOf("shell", false)
 	for _, tc := range []struct {
@@ -62,8 +62,8 @@ func TestHostPortsFor(t *testing.T) {
 			t.Errorf("base %q: keys, slot 0's first and last VM, Go module proxy, slot 1's first and last VM, the slots' verify = %v; want %v", tc.env, got, want)
 		}
 		if tc.env == strconv.Itoa(maxPortBase) {
-			if top := h.Of(VMVerifyListener(VMSlots - 1)); top != 65535 {
-				t.Errorf("the last Linux slot's verify listener at the highest base is %d, want 65535", top)
+			if top := h.Of(VMVerifyListener(firstSquidSlots - 1)); top != 65535 {
+				t.Errorf("the highest published listener at the highest base is %d, want 65535", top)
 			}
 		}
 	}

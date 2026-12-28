@@ -50,8 +50,8 @@ uploads, is on no session's list ([Go modules](allowlist.md#go-modules)).
 
 #### How Squid tells sessions apart
 
-It uses the source address: each tool, with and without a held key, has its own slice of the pool. On the macOS VM route
-it uses the listener: each of the two VM slots has its own set of published ports.
+It uses the source address: each tool, with and without a held key, has its own slice of the pool. On the VM routes it
+uses the listener: each VM slot has listeners of its own.
 
 #### Other refusals
 
