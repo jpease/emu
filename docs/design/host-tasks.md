@@ -386,18 +386,15 @@ id (pid). emu writes it under the repo's tasks lock (#264, D-137).
 
 ### 4.7 The machine cap
 
-Implemented by #264. One cap for the whole machine counts tasks, schedule ticks and macOS VM slots; at most two VMs
-run at once (D-003). A start beyond the cap is refused at once (owner, #264; D-127), unless the caller asks to queue it
-(`--wait`, #40, D-192).
+Implemented by #264. One cap for the whole machine counts tasks and schedule ticks (D-600). A start beyond the cap is
+refused at once (owner, #264; D-127), unless the caller asks to queue it (`--wait`, #40, D-192).
 
 Disk keeps the global floor: when free space drops below it, every session is ended, so one runaway task ends the
 others. The user docs say so (owner, #264).
 
 Built (D-136): the cap is the global policy key `machine_cap` (default 2). Each task runner and schedule tick holds a
-locked slot file under `$EMU_HOST_STATE/machine/slots/` while it runs, shared by every emu instance (D-189). A macOS
-VM slot in use counts too, unless its session's workspace is one a slot already counts. A tick on a full machine
-skips. The cap does not refuse an
-interactive `emu run`, but that run's VM counts.
+locked slot file under `$EMU_HOST_STATE/machine/slots/` while it runs, shared by every emu instance (D-189). A tick on
+a full machine skips. The cap does not refuse an interactive `emu run`, and that run's VM does not count (D-600).
 
 Queue (#40, D-192, amending D-127): `emu task start --wait` and `task_start` with `wait` `"true"` record a start on a
 full cap as `queued` and return at once. The task's runner starts detached as for any start, but holds no slot: it

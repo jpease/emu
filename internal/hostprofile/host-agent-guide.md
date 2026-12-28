@@ -91,8 +91,8 @@ emu runs each task in a sandboxed session on its own copy of the repo and gives 
 
 - Call `task_info` before you plan. It returns, from the owner's policy as it is now: `tool` (what a start without
   `tool` runs: the policy tool, else your own), `task_tools` (the only `tool` and `model` values a start accepts;
-  null when the owner set none, so both are refused), `machine_cap` and `slots_in_use` (how many tasks, schedule ticks
-  and VMs of any repo run now), `task_net`, `task_yolo`, `caps` (`mem`, `cpus`, `timeout`, `idle_timeout`,
+  null when the owner set none, so both are refused), `machine_cap` and `slots_in_use` (how many tasks and schedule
+  ticks of any repo run now), `task_net`, `task_yolo`, `caps` (`mem`, `cpus`, `timeout`, `idle_timeout`,
   `min_free`), and whether `issues_repo`, `verify` and commit hooks are set. Plan with it: no more tasks at once than
   `machine_cap` minus `slots_in_use` start; the rest are refused or, with `wait`, queued. Call it again before a new
   batch: the owner may have changed the policy, and only `task_info` shows that at once.

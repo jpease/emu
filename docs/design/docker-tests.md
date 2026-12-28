@@ -606,7 +606,7 @@ keeps its refusal.
   refused on Linux unless `emu doctor`'s reaper check finds a scheduled `emu reap`, so a sidecar whose watcher died is
   still stopped at its deadline. Under option (B) of section 8, Linux needs its own isolated engine as well (section
   8, decision 2).
-- The machine cap counts tasks, ticks and VM slots (D-136); a docker-enabled session is still one task.
+- The machine cap counts tasks and ticks (D-136, D-600); a docker-enabled session is still one task.
 - The free-space floor covers the sidecar's volumes, since they are on the engine's disk (D-015).
 - The deadline, watcher and reaper apply to the sidecar as to every `emu.session` container (D-013, D-014).
 - Nested resource limits are not enforced; the sidecar's caps are the bound (T6). The session guide says so, so an

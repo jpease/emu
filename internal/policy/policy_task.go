@@ -13,15 +13,15 @@ import (
 	"github.com/jpease/emu/internal/tool"
 )
 
-// DefaultMachineCap is machine_cap when the policy sets none: two of the task sessions, schedule ticks and macOS VMs
-// the machine cap counts (docs/design/host-tasks.md section 4.7), on a workstation that may also run CI.
+// DefaultMachineCap is machine_cap when the policy sets none: two of the task sessions and schedule ticks the machine
+// cap counts (docs/design/host-tasks.md section 4.7), on a workstation that may also run CI.
 const DefaultMachineCap = 2
 
 // maxMachineCap bounds machine_cap: each counted unit is a whole session with its own CPU and memory caps.
 const maxMachineCap = 16
 
-// parseMachineCap checks the global machine_cap key: how many task sessions, schedule ticks and macOS VMs run at once
-// (D-127, D-136). nil is unset.
+// parseMachineCap checks the global machine_cap key: how many task sessions and schedule ticks run at once (D-127,
+// D-136). nil is unset.
 func (p *Policy) parseMachineCap(name string, v *int) []error {
 	if v == nil {
 		return nil

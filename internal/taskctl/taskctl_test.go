@@ -157,7 +157,6 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 	f.h = task.Host{
 		C: f.c, Out: io.Discard, Exe: os.Args[0], LogDir: filepath.Join(base, "logs"),
 		Policy:  func() (*policy.Policy, error) { return policy.LoadPolicy(f.c.ConfigDir) },
-		VMSlots: func() ([]string, error) { return nil, nil },
 		Scan:    func(string) importer.TextScan { return importer.TextScan{} },
 		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
 		Spawn:   func(d sys.Detached) (int, error) { return f.spawn(t, d) },

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -121,11 +122,10 @@ func fakeStart() int {
 func testHost(c *config.Config) Host {
 	return Host{
 		C: c, Out: io.Discard, Exe: os.Args[0], LogDir: c.TmpDir,
-		Policy:  func() (*policy.Policy, error) { return policy.LoadPolicy(c.ConfigDir) },
-		VMSlots: func() ([]string, error) { return nil, nil },
-		Scan:    func(string) importer.TextScan { return importer.TextScan{} },
-		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
-		Spawn:   func(sys.Detached) (int, error) { return 0, errors.New("no spawn in this test") },
+		Policy: func() (*policy.Policy, error) { return policy.LoadPolicy(c.ConfigDir) },
+		Scan:   func(string) importer.TextScan { return importer.TextScan{} },
+		Dirty:  func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
+		Spawn:  func(sys.Detached) (int, error) { return 0, errors.New("no spawn in this test") },
 		Session: func(context.Context, workspace.Task, *driver.RunOptions) (int, string, error) {
 			return 0, "", errors.New("no session in this test")
 		},
@@ -268,7 +268,7 @@ func TestStartReturnsAtOnceAndTheTaskFinishesAfterTheCallerExits(t *testing.T) {
 	if !tk.Status.Live() {
 		t.Fatalf("after the caller exited the task is %+v; want its runner running", tk.Status)
 	}
-	if _, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x", nil); !errors.As(err, &machinecap.Full{}) {
+	if _, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x"); !errors.As(err, &machinecap.Full{}) {
 		t.Fatalf("the runner does not hold the machine slot start took: %v", err)
 	}
 	waitFor(t, "the session to start", func() bool {
@@ -286,7 +286,7 @@ func TestStartReturnsAtOnceAndTheTaskFinishesAfterTheCallerExits(t *testing.T) {
 		t.Errorf("the runner recorded imported without importing: %v", err)
 	}
 	waitFor(t, "the runner to free its slot", func() bool {
-		s, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x", nil)
+		s, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other task x")
 		s.Release()
 		return err == nil
 	})
@@ -349,7 +349,7 @@ func TestCancelStopsTheSessionAndKeepsTheWorkspace(t *testing.T) {
 func TestStartRefusesAFullMachine(t *testing.T) {
 	// Serial: a slot it releases looks held to a new take while a parallel test forks.
 	f := newFixture(t, 1)
-	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly", nil)
+	held, err := machinecap.Take(f.c.HostStateDir, 1, "emu-other schedule nightly")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,6 +384,22 @@ func TestStartRefusesAFullMachine(t *testing.T) {
 	}
 }
 
+// A start with the default cap runs while two interactive VM sessions hold their slots: the cap counts tasks and ticks.
+func TestStartBesideTwoVMSessions(t *testing.T) {
+	// Serial: a slot it releases looks held to a new take while a parallel test forks.
+	f := newFixture(t, policy.DefaultMachineCap)
+	for n, holder := range []string{"emu-a session, 6 GiB, pid 1", "emu-b session, 6 GiB, pid 2"} {
+		testinstance.HoldSlot(t, f.c.HostStateDir, "vm/linux-slots", strconv.Itoa(n), holder)
+	}
+	h := testHost(f.c)
+	spawned := false
+	h.Spawn = func(sys.Detached) (int, error) { spawned = true; return 0, errors.New("no spawn in this test") }
+	err := Start(h, StartOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "fix the login"})
+	if !spawned {
+		t.Fatalf("start beside two VM sessions: %v; want its runner spawned", err)
+	}
+}
+
 // emu task start in a repo whose history was rewritten after its own workspace was seeded is refused before a runner
 // starts, and the refusal's try is the step that unblocks it: emu rm of that old workspace, not emu run --fresh.
 func TestStartAfterRewrittenHistoryNamesEmuRmOfTheOldWorkspace(t *testing.T) {
@@ -407,7 +423,7 @@ func TestStartAfterRewrittenHistoryNamesEmuRmOfTheOldWorkspace(t *testing.T) {
 	if spawned || f.hasTask(t, "fix-login") {
 		t.Fatal("a refused start started or opened something")
 	}
-	if slot, err := machinecap.Take(f.c.HostStateDir, 1, "next", nil); err != nil {
+	if slot, err := machinecap.Take(f.c.HostStateDir, 1, "next"); err != nil {
 		t.Errorf("the refused start kept its slot: %v", err)
 	} else {
 		slot.Release()

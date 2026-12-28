@@ -109,7 +109,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `task_verify_retries` | integer (0-5) | `0` | repo | Sessions a task may resume to fix a failed `verify`; needs `verify`. | [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back) |
 | `task_tools` | table of lists (`[repo."PATH".task_tools]`, `TOOL = ["model"]`) | none | repo | Tools and models a task start may pick; none without it. `[]` means the default model. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_notify` | bool | `false` | both | macOS notification when a task waits, imports, is refused or ends. | [Notifications](delegated-tasks.md#notifications) |
-| `machine_cap` | integer (1-16) | `2` | global | Concurrent task sessions, ticks and VMs. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
+| `machine_cap` | integer (1-16) | `2` | global | Concurrent task sessions and schedule ticks. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `unattended_overrides` | list of strings | none (every override needs a terminal) | both | Overrides allowed without a terminal: `allow` (global), `accept-risky` and `outbox` (repo). | [Unattended use](../guides/unattended-use.md#unattended-use) |
 | `quiet` | string (`HH:MM-HH:MM`) | none | global | Daily local-time window (may wrap) in which scheduled runs skip. | [Scheduled runs](../guides/scheduled-runs.md#scheduled-runs) |
 

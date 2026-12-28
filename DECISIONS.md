@@ -35,16 +35,16 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-620, D-621, D-624, D-631
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-621, D-622, D-623
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-624, D-630
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-624, D-630
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590
@@ -3855,6 +3855,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#111):** a task of a repo with `docker = true` gets the engine on `llm` too (D-470), with no image source
   there: the image route is the engine's mirror on `dev` only, so a pull on `llm` fails unless the repo's `allow_llm`
   names the registry's hosts (D-471). A repo whose tasks pull images sets `task_net = "dev"`.
+- **Amended (#434):** the cap counts only tasks and schedule ticks (D-600).
 
 ### D-045 stands: no `emu push`, and pushing stays the owner's (#259) {#D-128}
 
@@ -4050,6 +4051,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A count file: it needs repair after a crash.
   - Refusing an interactive `emu run` on a full cap: the cap guards unattended work, not a person at a terminal.
   - A fixed constant.
+- **Amended (#434):** the count is the held slots alone. A VM slot no longer counts, so an interactive session's VM
+  neither refuses a task nor skips a tick (D-600). The default stays 2.
 
 ### A task runs in a detached emu runner, and its caller chooses only the name, base and prompt (#259, #264) {#D-137}
 
@@ -6005,6 +6008,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#41):** the command's limit is the repo's `verify_timeout` when set, from 5 minutes to 4 hours, which this
   entry rejected as a policy key; the boot's 15 minutes stay fixed. With `verify_allow` the tunnel also forwards the
   guest's 3128 to the slot's verify listener (D-191).
+- **Amended (#434):** a verify run's VM slot does not count against `machine_cap` (D-600).
 
 ### `EMU_INSTANCE` runs a second, isolated emu on the same Docker daemon (#27) {#D-187}
 
@@ -6213,6 +6217,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     documenting a per-instance cap (a test or second instance could double the unattended load on a shared machine).
   - Upgrading: a task or tick that an older emu started holds a slot in the old directory, which this emu does not
     count; upgrade with none running.
+- **Amended (#434):** the machine cap counts no VM, of any instance (D-600).
 
 ### `emu task ls` and `task_list` list a repo's tasks, and `task_list` waits on several (#39) {#D-190}
 
@@ -7600,6 +7605,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   more under load). D-381 measured that inflating the balloon made the VM process hold more host memory, not less.
 - **Rejected:** a count cap alone (a 16 GB session counts like a 2 GB one); the balloon (D-381).
 - **Amended (#266, D-565):** these slots have no MACs, and Linux VMs neither load the vm-pf rules nor keep them loaded.
+- **Amended (#434):** the machine cap counts neither pool (D-600). The slots and `linux_vm_mem` are what limits VMs.
 
 ### A Linux session VM's size defaults to the container route's (#109) {#D-403}
 
@@ -9568,6 +9574,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     the issue asks for names and settings only.
   - Counting slots from task records: the cap also counts schedule ticks, VMs and other repos' tasks, which the bound
     surface does not read.
+- **Amended (#434):** `slots_in_use` counts the held machine slots, tasks and ticks, and no VM slot (D-600).
 
 ### The lead agent reads an issue of the repo's tracker when an owner, member or collaborator wrote all of it (#251; D-522 amended) {#D-558}
 
@@ -10190,6 +10197,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Administrator by default: the common use needs no change to the guest.
   - A read-write share: the guest would write to the host outside `emu import`'s review.
   - Opening the tunnel again after a guest restart: a second path through the confinement for a rare case.
+
+### The machine cap counts tasks and schedule ticks; VM slots and `linux_vm_mem` limit VMs (#434; D-127 and D-136 amended) {#D-600}
+
+- **Decision (owner):** `machine_cap` counts the task runners and schedule ticks that hold a machine slot, and nothing
+  else. The default stays 2.
+- **Reason:** with the default cap, two interactive VM sessions refused every task and skipped every tick on a host with
+  room for them. The VM slots and the Linux VMs' memory cap already limit how many VMs run, over every instance.
+- **Consequence:** unattended work may take a VM slot or memory that the next interactive session then waits for.
+- **Rejected:** keeping one count over tasks, ticks and VMs, with a default derived from the host's memory and cores: an
+  interactive session would still refuse unattended work on a host with room.
 
 ### The clone records the tags the host sent, and export leaves those out (#470) {#D-610}
 

@@ -27,9 +27,6 @@ func TestLinuxSlotsApartFromMacOS(t *testing.T) {
 	if idle, err := othersIdle(host, ""); err != nil || !idle {
 		t.Errorf("othersIdle with a Linux VM running: %v, %v; want idle, so vm-pf goes down", idle, err)
 	}
-	if held, err := HeldSlots(host); err != nil || len(held) != 1 || !strings.HasPrefix(held[0], "app session") {
-		t.Errorf("HeldSlots %q, %v; want the Linux slot for the machine cap", held, err)
-	}
 	if held, _ := macSlots.held(host); len(held) != 0 {
 		t.Errorf("a Linux VM took a macOS slot: %q", held)
 	}

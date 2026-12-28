@@ -1672,8 +1672,7 @@ so a recovery boot pins the clone's own `known_hosts`, never the golden's.
 
 - The vm-pf anchor is the macOS route's alone: `othersIdle` probes the macOS slots, so the rules are unloaded with the
   last macOS VM while Linux VMs run on.
-- `HeldSlots` lists both pools for the machine cap; `LiveSessions` counts both routes' clones for the proxy's restart
-  check.
+- `LiveSessions` counts both routes' clones for the proxy's restart check.
 - The macOS driver's reap does vm_dir's and the host's part (the scratch sweep, vm-pf, stale slot hosts) once for
   both; the Linux driver's reaps its own clones.
 - `emu vm golden ls` lists both kinds of golden; `emu vm golden rm` deletes an older Linux golden with its pin.

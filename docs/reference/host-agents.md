@@ -57,7 +57,7 @@ What a worker gets per ecosystem (the session HOME starts empty, so nothing is c
 A Go repo's policy, with `/abs/path/to/app` the repo's path:
 
 ```toml
-machine_cap = 3                    # global: tasks, ticks and macOS VMs at once
+machine_cap = 3                    # global: tasks and schedule ticks at once
 
 [repo."/abs/path/to/app"]
 tool = "claude"                    # what every task runs, whichever tool leads
@@ -126,8 +126,8 @@ What the tools return:
   "issues_repo_set", "verify_set", "commit_hooks_set", "note"}`, read from the policy at each call (the list in
   `task_start`'s description only at `tools/list`).
   - `tool` is the policy tool, else the lead's own; null under `emu host serve` with no policy tool. `task_tools` is each tool with its models, or null.
-  - `slots_in_use` counts cap units held by any repo's tasks, ticks and VMs (null when uncountable); counting probes each
-    slot with a lock it drops at once.
+  - `slots_in_use` counts the cap's slots held by any repo's tasks and ticks (null when uncountable); counting probes
+    each slot with a lock it drops at once.
   - `caps` holds `mem`, `cpus`, `timeout`, `idle_timeout` and `min_free` as `{"value", "source"}` (`repo`, `global` or
     the route's `default`).
   - The `_set` fields are booleans; tracker, verify command and hooks are not named.

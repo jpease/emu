@@ -41,7 +41,7 @@ var (
 // proxyVMSlots is how many proxy VMs may run at once on the host, one per instance.
 const proxyVMSlots = 4
 
-// sessionPools are the slot pools of the VMs that run sessions, which the machine cap counts.
+// sessionPools are the slot pools of the VMs that run sessions.
 var sessionPools = []*slotPool{&macSlots, &linuxSlots}
 
 // memPools are the pools whose VMs share the Linux VMs' memory cap (D-402, D-464).
@@ -106,23 +106,7 @@ func (p *slotPool) busy(holders []string) string {
 	return fmt.Sprintf("all %d %s slots are in use (%s)", p.count, p.what, strings.Join(holders, "; "))
 }
 
-// HeldSlots is what the holders of the session VMs' slots in use wrote ("<slug> <purpose>, pid N" for a session), over
-// both session pools, for the machine cap (docs/design/host-tasks.md section 4.7): a proxy VM runs no session and is
-// not counted. Like othersIdle it takes each free slot for a moment. hostState is config.HostStateDir, so a VM of any
-// instance counts.
-func HeldSlots(hostState string) ([]string, error) {
-	var held []string
-	for _, p := range sessionPools {
-		h, err := p.held(hostState)
-		if err != nil {
-			return nil, err
-		}
-		held = append(held, h...)
-	}
-	return held, nil
-}
-
-// held is what the holders of the pool's slots in use wrote.
+// held is what the holders of the pool's slots in use wrote. It takes each free slot for a moment.
 func (p *slotPool) held(hostState string) ([]string, error) {
 	if err := os.MkdirAll(p.dir(hostState), 0o700); err != nil {
 		return nil, err

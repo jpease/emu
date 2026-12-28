@@ -106,8 +106,8 @@ egress (GitHub's Actions service instead of the registry proxy alone).
 - emu's slots are `flock`ed files at `$EMU_HOST_STATE/vm/slots/{0,1}`, shared by every emu instance (D-189). The
   open file is handed to `emu-vm --slot-fd`, so a slot stays held until the VM process exits.
 - Provisioning, doctor, recovery and verify each take a slot. Verify never waits for one (D-186).
-- `machine_cap` (D-136, default 2) counts held machine slots plus macOS VM slots in use (`HeldSlots`,
-  `golden_slot.go`). D-136 chose its default of 2 because it "suits a workstation that also runs CI runners (#264)".
+- `machine_cap` (D-136, D-600, default 2) counts held machine slots: tasks and schedule ticks, no VM. D-136 chose its
+  default of 2 because it "suits a workstation that also runs CI runners (#264)".
 - `emu-vm run` takes `--cpus`, `--mem-gb`, `--deadline` and `--min-free`. It stops the VM when its parent exits
   (exit status 6), at the deadline (3) or below the disk floor (4) (`Arguments.swift`).
 - A macOS guest with nobody logged in to its desktop ignores a stop request, so that stop ends forced (status 5).
@@ -519,7 +519,7 @@ Each decision lists numbered options and a recommendation. None is decided.
      `blob.core.windows.net` lets a job reach any Azure storage account, which is the same leak T4 already accepts
      for `api.github.com`. Option 3 drops the host-name confinement every other emu guest has.
 5. **Does a runner VM count against `machine_cap`?**
-   1. Yes: unattended tasks and schedule ticks see it as one more slot in use.
+   1. Yes: the runner takes a machine slot, so unattended tasks and schedule ticks see one more in use.
    2. No: it counts only against `runner_vms` and the VM slots.
    - **Recommendation: 1.** D-136 exists to keep unattended load bounded on a shared machine, and D-136 itself
      expected CI runners on it. With the default cap of 2 and one runner VM, one task can still run.

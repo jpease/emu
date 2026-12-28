@@ -141,8 +141,9 @@ One session with `docker = true`, the Docker workload, at three sizes. No run ha
 
 - **`linux_vm_mem`.** At `10g`, with two 4 GiB sessions and the proxy VM running, a third was refused in 0.8 s, naming
   the three holders and sizes. With `--wait` it queued, and its tool started 9 s after the two ended.
-- **`machine_cap`.** At the default of 2, with those two running, `emu task start` was refused in 0.1 s, naming them.
-  With `--wait` the task queued, and `emu task cancel` took it off the queue before a session started.
+- **`machine_cap`.** At the default of 2, with the cap full, `emu task start` was refused in 0.1 s, naming the holders.
+  With `--wait` the task queued, and `emu task cancel` took it off the queue before a session started. The holders in
+  this run were those two sessions; the cap now counts tasks and schedule ticks only.
 - **`--min-free`.** A floor above `vm_dir`'s volume's free space was refused in 0.4 s, above the state volume's in
   0.1 s. Neither booted a VM. A breach during a session was not run.
 

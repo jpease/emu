@@ -46,15 +46,14 @@ import (
 // Host is everything start, the runner and cancel reach outside the process. StdHost is the real one; tests replace
 // the session, the import and the scan with fakes.
 type Host struct {
-	C       *config.Config
-	Out     io.Writer
-	Exe     string // the emu binary start leaves running as the runner
-	LogDir  string // where each task's runner log goes
-	Policy  func() (*policy.Policy, error)
-	VMSlots func() ([]string, error) // what the holders of the macOS VM slots in use wrote
-	Scan    func(text string) importer.TextScan
-	Dirty   func(root string) bool // the host tree has uncommitted changes
-	Spawn   func(d sys.Detached) (int, error)
+	C      *config.Config
+	Out    io.Writer
+	Exe    string // the emu binary start leaves running as the runner
+	LogDir string // where each task's runner log goes
+	Policy func() (*policy.Policy, error)
+	Scan   func(text string) importer.TextScan
+	Dirty  func(root string) bool // the host tree has uncommitted changes
+	Spawn  func(d sys.Detached) (int, error)
 	// Session runs the task's session under ctx, the session's context: the exit status and the backend's end reason.
 	Session func(ctx context.Context, t workspace.Task, o *driver.RunOptions) (int, string, error)
 	Import  func(t workspace.Task) error
@@ -93,15 +92,9 @@ type Host struct {
 	ReadIssue func(p *policy.Policy, root string, n int) (string, error)
 }
 
-// SlotsInUse is how many units of the machine cap are held now: task sessions, schedule ticks and VM slots in use
-// (machinecap.InUse). It takes no slot.
-func (h Host) SlotsInUse() (int, error) {
-	vms, err := h.VMSlots()
-	if err != nil {
-		return 0, fmt.Errorf("cannot count the macOS VM slots in use: %w", err)
-	}
-	return machinecap.InUse(h.C.HostStateDir, vms)
-}
+// SlotsInUse is how many slots of the machine cap task sessions and schedule ticks hold now (machinecap.InUse). It
+// takes no slot.
+func (h Host) SlotsInUse() (int, error) { return machinecap.InUse(h.C.HostStateDir) }
 
 // StdHost is this process's host.
 func StdHost(c *config.Config) (Host, error) {
@@ -115,11 +108,10 @@ func StdHost(c *config.Config) (Host, error) {
 	}
 	return Host{
 		C: c, Out: os.Stdout, Exe: exe, LogDir: sys.LogDir(home),
-		Policy:  func() (*policy.Policy, error) { return policy.Load(c) },
-		VMSlots: func() ([]string, error) { return vm.HeldSlots(c.HostStateDir) },
-		Scan:    importer.ScanText,
-		Dirty:   func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
-		Spawn:   sys.Detached.Start,
+		Policy: func() (*policy.Policy, error) { return policy.Load(c) },
+		Scan:   importer.ScanText,
+		Dirty:  func(root string) bool { return repo.HasUncommitted(context.Background(), root) },
+		Spawn:  sys.Detached.Start,
 		Session: func(ctx context.Context, t workspace.Task, o *driver.RunOptions) (int, string, error) {
 			return emu.RunTask(ctx, c, t, o)
 		},
@@ -400,11 +392,7 @@ func (h Host) takeSlot(holder string, p *policy.Policy, try string) (machinecap.
 
 // take takes a slot of the machine cap for holder without waiting, or returns machinecap.Full.
 func (h Host) take(holder string, p *policy.Policy) (machinecap.Slot, error) {
-	vms, err := h.VMSlots()
-	if err != nil {
-		return machinecap.Slot{}, fmt.Errorf("cannot count the macOS VM slots in use: %w", err)
-	}
-	return machinecap.Take(h.C.HostStateDir, p.MachineCap(), holder, vms)
+	return machinecap.Take(h.C.HostStateDir, p.MachineCap(), holder)
 }
 
 // launch starts task t's runner on start options o, notes what the start should know (noteStart), and reports the

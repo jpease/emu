@@ -56,7 +56,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   cli_match = "keep"                  # emu run does not compare the host's agent CLI version with the session's; default "ask"; global only
   task_notify = true                  # notify (macOS) when a task waits, imports, is refused or ends; global, or [repo], which wins; default false
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
-  machine_cap = 2                     # task sessions, schedule ticks and VMs running at once (1-16); global only
+  machine_cap = 2                     # task sessions and schedule ticks running at once (1-16); global only
   linux_vm_mem = "24g"                # memory the Linux session VMs get at once, every instance's; global only; default half the host's
   unattended_overrides = ["allow"]    # emu denied --allow --yes may run without a terminal; global only
   vm_runtimes = ["27.2", "27.1"]      # simulator runtimes the golden carries ("watchOS 27.2" for watch); global only; default: the newest iOS

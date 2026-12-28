@@ -45,7 +45,7 @@ func TestTaskInfoReadsThePolicyAtEachCall(t *testing.T) {
 		t.Errorf("task_tools = %v", got)
 	}
 
-	slot, err := machinecap.Take(f.c.HostStateDir, 4, "emu-zzzzzz schedule nightly", nil)
+	slot, err := machinecap.Take(f.c.HostStateDir, 4, "emu-zzzzzz schedule nightly")
 	if err != nil {
 		t.Fatal(err)
 	}

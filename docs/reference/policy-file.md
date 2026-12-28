@@ -31,7 +31,7 @@ tool = "claude"         # lets 'emu run' omit the tool; no default
 allow_dev = ["deb.debian.org"]   # extra hosts for every dev session, the macOS VM route's included; global or [repo]
 allow_llm = []              # extra hosts for every session of both profiles, every tool; global or [repo]
 quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily window; global only
-machine_cap = 2                 # task sessions, schedule ticks and VMs at once; global only
+machine_cap = 2                 # task sessions and schedule ticks at once; global only
 task_notify = true              # notify (macOS) when a task waits, imports, is refused or ends; global or [repo]
 linux_vm_mem = "24g"            # memory the Linux VMs (sessions, builds) get at once, every instance's; global only
 unattended_overrides = ["allow"]   # emu denied --allow --yes may run without a terminal; global only
@@ -173,7 +173,7 @@ Each is an error inside a `[repo]` table.
 
 ## Tasks and unattended runs
 
-- `machine_cap` (global, 1 to 16, default 2): see [Machine cap](delegated-tasks.md#machine-cap). VMs in use (macOS and Linux) count.
+- `machine_cap` (global, 1 to 16, default 2): limits tasks and schedule ticks running at once ([Machine cap](delegated-tasks.md#machine-cap)). Interactive sessions and VMs do not count.
 - `linux_vm_mem` (global, at least `1g`, default half the host's memory) caps all Linux VMs' memory at once ([Linux VM route](linux-vm-route.md#slots-and-the-memory-cap)).
 - `task_net` (repo, `llm` or `dev`, default `llm`), `task_yolo` (repo, boolean, **default true**) and `task_tools` (repo): see [What a session runs](delegated-tasks.md#what-a-session-runs) and [Tool and model](delegated-tasks.md#tool-and-model). `net` does not apply to tasks, and no caller can set any of these.
 - `task_verify_retries` (repo, 0 to 5, default 0, needs `verify`): see [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back). No caller of a task can set it.

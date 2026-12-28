@@ -1,5 +1,5 @@
-// Package machinecap is the machine cap (docs/design/host-tasks.md section 4.7, D-127, D-136): one limit on how much
-// unattended work the host runs at once, counting task sessions, schedule ticks and the macOS VM slots in use. A task
+// Package machinecap is the machine cap (docs/design/host-tasks.md section 4.7, D-127, D-136, D-600): one limit on how
+// much unattended work the host runs at once, counting task sessions and schedule ticks. A task
 // or a tick holds one slot, an flock on a file under $EMU_HOST_STATE/machine/slots/, for as long as it runs; the
 // kernel drops the lock when the last process holding the file exits, so a crash never leaks a slot. Take refuses a
 // full cap at once; a task start queued with --wait (D-192) waits by calling Take again, holding nothing meanwhile, so
@@ -45,11 +45,8 @@ func (e Full) Error() string {
 }
 
 // Take takes a slot for holder without waiting, or returns Full. holder's first word is the workspace slug the work
-// runs in; vm is what the holders of the VM slots in use wrote (vm.HeldSlots, macOS and Linux), whose first word is a
-// session's slug. A VM slot counts against the cap unless its slug and instance are those of a slot here, so a task on
-// a VM route counts once. Two Takes racing each count the other, so they may both refuse but never both pass a full
-// cap.
-func Take(hostState string, limit int, holder string, vm []string) (Slot, error) {
+// runs in. Two Takes racing each count the other, so they may both refuse but never both pass a full cap.
+func Take(hostState string, limit int, holder string) (Slot, error) {
 	dir := slotsDir(hostState)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Slot{}, err
@@ -76,10 +73,9 @@ func Take(hostState string, limit int, holder string, vm []string) (Slot, error)
 			_ = f.Close()
 		}
 	}
-	busy := append(held, extraVMs(held, holder+instance.HolderSuffix(), vm)...)
-	if mine == nil || len(busy)+1 > limit {
+	if mine == nil || len(held)+1 > limit {
 		Slot{f: mine}.Release()
-		return Slot{}, Full{Limit: limit, Holders: busy}
+		return Slot{}, Full{Limit: limit, Holders: held}
 	}
 	s := Slot{f: mine}
 	if err := s.Label(holder); err != nil {
@@ -123,17 +119,16 @@ func Adopt(hostState string, f *os.File) (Slot, error) {
 	return Slot{}, errors.New("the handed-down file is not a machine slot")
 }
 
-// InUse is how many units of the machine cap are held now: the slot files another process holds, and the VM slots in
-// use (vm, as Take reads them) that no such slot already counts. It holds nothing afterwards and creates no file. It
-// probes each slot with a shared lock it drops at once, so a Take at that very instant may count the probe as a holder
-// and refuse; a start with wait queues instead and takes the slot when it tries again (D-557).
-func InUse(hostState string, vm []string) (int, error) {
+// InUse is how many slots of the machine cap other processes hold now. It holds nothing afterwards and creates no file.
+// It probes each slot with a shared lock it drops at once, so a Take at that very instant may count the probe as a
+// holder and refuse; a start with wait queues instead and takes the slot when it tries again (D-557).
+func InUse(hostState string) (int, error) {
 	dir := slotsDir(hostState)
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
-	var held []string
+	held := 0
 	for _, e := range entries {
 		if _, err := strconv.Atoi(e.Name()); err != nil || !e.Type().IsRegular() {
 			continue
@@ -148,15 +143,14 @@ func InUse(hostState string, vm []string) (int, error) {
 		}
 		err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			b, _ := os.ReadFile(path) // best effort: the holder's slug, so its VM is not counted twice
-			held = append(held, strings.TrimSpace(string(b)))
+			held++
 		}
 		_ = f.Close()
 		if err != nil && !errors.Is(err, syscall.EWOULDBLOCK) {
 			return 0, fmt.Errorf("lock %s: %w", path, err)
 		}
 	}
-	return len(held) + len(extraVMs(held, "", vm)), nil
+	return held, nil
 }
 
 // slotFiles is how many slot files to look at: the limit, or more when a slot past it exists (the limit was lowered
@@ -173,29 +167,6 @@ func slotFiles(dir string, limit int) (int, error) {
 		}
 	}
 	return n, nil
-}
-
-// extraVMs are the VM slot holders that no machine slot already counts: neither one of held nor holder itself. A
-// holder is its workspace slug in its instance: two instances' work on one repo is two holders.
-func extraVMs(held []string, holder string, vm []string) []string {
-	counted := map[string]bool{key(holder): true}
-	for _, h := range held {
-		counted[key(h)] = true
-	}
-	var out []string
-	for _, v := range vm {
-		if firstWord(v) == "" || !counted[key(v)] {
-			out = append(out, "VM: "+v)
-		}
-	}
-	return out
-}
-
-func key(holder string) string { return firstWord(holder) + " " + instance.OfHolder(holder) }
-
-func firstWord(s string) string {
-	w, _, _ := strings.Cut(strings.TrimSpace(s), " ")
-	return w
 }
 
 // tryLock takes an exclusive flock on path, creating it, without waiting; ok is false while another holds it.
