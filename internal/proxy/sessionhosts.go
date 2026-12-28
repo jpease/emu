@@ -22,7 +22,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Per-session hosts (D-182): the allow_llm and allow_dev of a repo's [repo] table reach that repo's sessions alone.
+// Per-session hosts (D-182): the allow_llm, allow_dev and allow_presets of a repo's [repo] table reach that repo's sessions alone.
 // Squid tells container sessions apart by source address, so each live container session that has such hosts gets an
 // allow rule for its own subnet and a host list of its own; a macOS VM session gets them on its VM slot's listeners
 // (slothosts.go, D-188). They live in the sessions directory beside the rendered files, which compose.yaml mounts whole

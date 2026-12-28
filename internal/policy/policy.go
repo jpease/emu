@@ -28,6 +28,7 @@ import (
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -59,6 +60,8 @@ type policySettings struct {
 	// that repo's sessions alone (D-182, D-188).
 	AllowDev []string `toml:"allow_dev"`
 	AllowLLM []string `toml:"allow_llm"`
+	// AllowPresets are the shipped host lists the repo's dev sessions reach (policy_presets.go); per repo only.
+	AllowPresets []string `toml:"allow_presets"`
 	// The rest are per repo only. Env: literal non-secret NAME = "value" pairs for that repo's container sessions.
 	Env         map[string]string `toml:"env"`
 	Include     []string          `toml:"include"`      // copied into the workspace like --include
@@ -109,6 +112,8 @@ type policySettings struct {
 	Docker       *bool   `toml:"docker"`
 	VerifyDocker *bool   `toml:"verify_docker"`
 	DockerMem    *string `toml:"docker_mem"`
+	// Services are the containers emu starts in that engine before the tool or the verify command (policy_services.go).
+	Services map[string]serviceDoc `toml:"services"`
 
 	Siblings []string `toml:"siblings"` // host directories beside the repo, copied read-only into the session (policy_siblings.go)
 
@@ -144,13 +149,14 @@ func repoOnlyKeys(s policySettings) []string {
 		name string
 		set  bool
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
+		{"allow_presets", s.AllowPresets != nil},
 		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"apt", s.Apt != nil}, {"publish", s.Publish != nil},
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
 		{"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
 		{"route", s.Route != nil}, {"siblings", s.Siblings != nil},
-		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil},
+		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil}, {"services", s.Services != nil},
 		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
 		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
 		{"task_yolo", s.TaskYolo != nil}, {"task_verify_retries", s.TaskVerifyRetries != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
@@ -251,6 +257,7 @@ type settings struct {
 	docker        bool                           // docker = true (policy_docker.go)
 	verifyDocker  bool                           // verify_docker = true
 	dockerMem     *sys.Mem                       // docker_mem; nil when unset
+	services      []service.Service              // services, checked, by name
 	siblings      []string                       // cleaned, relative to the repo root
 	unattended    []string                       // unattended_overrides, checked for the level
 	tools         []keyproxy.ProviderTool        // provider_tools, in vocabulary order
@@ -268,6 +275,7 @@ type settings struct {
 	taskTools     map[string][]string            // task_tools, checked; nil: unset
 	allowLLM      []proxy.Host                   // a [repo] table's allow_llm, checked (D-182); the global one is Policy.AllowLLM
 	allowDev      []proxy.Host                   // a [repo] table's allow_dev, checked (D-182); the global one is Policy.AllowDev
+	presets       []proxy.Preset                 // allow_presets, checked
 	pushRemote    string                         // push_remote, checked; "" when unset
 	pushRepo      ghctx.Repo                     // push_repo; zero when unset
 	pushAllowCI   bool                           // push_allow_ci_changes
@@ -562,6 +570,7 @@ func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
 	r.hostIdentity = s.HostGitIdentity != nil && *s.HostGitIdentity
 	r.llmRegistry = s.LLMRegistry != nil && *s.LLMRegistry
+	r.presets = resolvePresets(s.AllowPresets, check)
 	r.rawTerminal = s.RawTerminal != nil && *s.RawTerminal
 	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
 	r.block = resolveRiskyPaths("block_paths", s.BlockPaths, check)
@@ -967,6 +976,7 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	list(PathList, "build_output", o.BuildOutput, FromRepo)
 	list(hostList, "allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
 	list(hostList, "allow_dev", hostNames(o.RepoAllowDev), FromRepo)
+	out = append(out, presetEffective(o.RepoPresets)...)
 	out = append(append(append(append(out, switchEffective(o)...), p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
@@ -1010,10 +1020,13 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.RepoPublish = table.publish
 	o.Siblings = table.siblings
 	o.Docker, o.DockerMem = table.docker, table.dockerMem
+	if table.docker {
+		o.Services = table.services
+	}
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
 	o.Verify, o.VerifyTimeout, o.VerifyAllow = table.verify, table.verifyTimeout.Duration(), table.verifyAllow
-	o.RepoAllowLLM, o.RepoAllowDev = table.allowLLM, table.allowDev
+	o.RepoAllowLLM, o.RepoAllowDev, o.RepoPresets = table.allowLLM, table.allowDev, table.presets
 	return applyEnv(o, table.env)
 }
 
@@ -1064,13 +1077,19 @@ type RepoKeys struct {
 	CIPaths          []string     // ci_paths: CI configuration besides .github/workflows and .github/actions
 	VerifyDocker     bool         // verify_docker: the verify command asks for a Docker engine (the Linux VM route only, D-470)
 	DockerMem        *sys.Mem     // docker_mem: that engine's memory; nil when unset (the repo's mem)
+	// VerifyServices are services, when verify_docker gives the verify runs an engine to start them in.
+	VerifyServices []service.Service
 }
 
 // Repo is root's repo-only keys; root is the repo's resolved root.
 func (p *Policy) Repo(root string) RepoKeys {
 	t := p.table(root)
+	var services []service.Service
+	if t.verifyDocker {
+		services = t.services
+	}
 	return RepoKeys{Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
-		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem,
+		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem, VerifyServices: services,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
 

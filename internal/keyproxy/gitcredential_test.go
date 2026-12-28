@@ -201,7 +201,7 @@ func TestParseGitCredential(t *testing.T) {
 		t.Fatalf("round trip %+v from %s: %v", got, c.Spec(), err)
 	}
 	for name, mut := range map[string]func(*Credential){
-		"other kind":     func(c *Credential) { c.Kind = "npm" },
+		"other kind":     func(c *Credential) { c.Kind = "cargo" },
 		"header":         func(c *Credential) { c.Header = "Authorization" },
 		"headers":        func(c *Credential) { c.Headers = []string{"X-Y"} },
 		"no user":        func(c *Credential) { c.User = "" },

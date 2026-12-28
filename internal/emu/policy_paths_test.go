@@ -519,7 +519,8 @@ func TestDockerSessionRefused(t *testing.T) {
 	for _, tc := range []struct {
 		table   string
 		refused bool
-	}{{"docker = true", true}, {"docker = true\ndocker_mem = \"4g\"", true}, {"docker = false", false}} {
+	}{{"docker = true", true}, {"docker = true\ndocker_mem = \"4g\"", true}, {"docker = false", false},
+		{"docker = true\n[repo.\"" + root.String() + "\".services.redis]\nimage = \"redis:7\"\nport = 6379", true}} {
 		c := policyFor(t, root, tc.table)
 		o, err := ParseRun([]string{root.String()})
 		if err != nil {
@@ -527,7 +528,7 @@ func TestDockerSessionRefused(t *testing.T) {
 		}
 		d := docker.Driver{Config: c}
 		_, err = resolveRun(context.Background(), c, o, root, d)
-		want := policy.DockerRefusal("docker", d.Kind())
+		want := policy.DockerRefusal("docker", strings.Contains(tc.table, "services"), d.Kind())
 		switch {
 		case tc.refused && (err == nil || err.Error() != want.Error()):
 			t.Errorf("%q: %v, want %v", tc.table, err, want)

@@ -3,7 +3,7 @@
 // Docker in a Linux session VM (D-470 to D-476) against real VMs, as the Linux VM tests run (linux_integration_test.go:
 // the instance's vm_dir holds a Linux golden made from this checkout's
 // vm/host/guest/linux, whose sshd lets the tunnel forward the image route's port). The dev sessions and the verify run
-// pull public images of the default registry through the image route in the instance's proxy VM (D-463, D-471), so
+// pull public images of Docker Hub and ghcr.io through the image route in the instance's proxy VM (D-463, D-471), so
 // the host needs the internet. A session's VM is 2 GiB (1 GiB each for the session and the engine); the verify run's
 // is the instance's mem plus 1 GiB; the proxy VM beside them 2 GiB.
 //
@@ -20,16 +20,18 @@ import (
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// dockerITImage is the small public image the tests pull through the image route, dockerITRyuk the Testcontainers
-// reaper, and dockerITOther an image of another registry, which the route does not serve.
+// dockerITImage and dockerITGHCR are small public images of the two registries the image route serves, dockerITRyuk the
+// Testcontainers reaper, and dockerITOther an image of another registry, which the route does not serve.
 const (
 	dockerITImage = "busybox:1.37"
 	dockerITRyuk  = "testcontainers/ryuk:0.14.0"
-	dockerITOther = "ghcr.io/jpease/emu-keyproxy:latest"
+	dockerITGHCR  = "ghcr.io/containerd/busybox:1.36"
+	dockerITOther = "quay.io/prometheus/busybox:latest"
 )
 
 // dockerRepo is a committed Linux repo whose sessions get the guest's Docker engine, holding a compose file (a web
@@ -115,6 +117,8 @@ docker compose run --rm writer
 test "$(cat out/written.txt)" = from-compose
 docker compose down
 if docker pull -q ` + dockerITOther + ` >/dev/null 2>&1; then echo "pulled an image of another registry"; exit 1; fi
+docker pull -q ` + dockerITGHCR + `
+if docker push ` + dockerITGHCR + ` >/dev/null 2>&1; then echo "pushed to ghcr.io"; exit 1; fi
 if docker pull -q registry-1.docker.io/library/` + dockerITImage + ` >/dev/null 2>&1; then echo "pulled from the registry past the image route"; exit 1; fi
 if curl -s --noproxy '*' --max-time 5 -o /dev/null https://registry-1.docker.io/v2/; then echo "reached the registry directly"; exit 1; fi
 c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://registry-1.docker.io/v2/ || true)
@@ -191,8 +195,11 @@ func TestLinuxVMDocker(t *testing.T) {
 	} else {
 		t.Logf("the proxy VM's image route:\n%s", log)
 	}
-	if log := x.imageRouteLog("/v2/jpease/emu-keyproxy/"); log != "" {
-		t.Errorf("the engine asked the image route, which serves the default registry only, for %s:\n%s", dockerITOther, log)
+	if log := x.imageRouteLog("/v2/containerd/busybox/"); log == "" {
+		t.Errorf("the proxy VM's image route logged no pull of %s", dockerITGHCR)
+	}
+	if log := x.imageRouteLog("/v2/prometheus/busybox/"); log != "" {
+		t.Errorf("the engine asked the image route, which does not serve its registry, for %s:\n%s", dockerITOther, log)
 	}
 	if err := x.importWork(root); err != nil {
 		t.Fatalf("import after compose wrote into the workspace as root: %v", err)
@@ -247,6 +254,18 @@ func TestLinuxVMDockerImageRoute(t *testing.T) {
 if curl -s -o /dev/null --noproxy '*' --max-time 5 http://`+guestImageMirror+`/v2/; then echo "llm: the image route answers"; exit 1; fi
 c=$(curl -s -o /dev/null -w '%{http_connect}' --max-time 30 https://github.com/ || true)
 test "$c" = 403 || { echo "llm: CONNECT github.com: $c"; exit 1; }`))
+	x.noVMLeft(slug)
+}
+
+// A repo's declared Redis answers on 127.0.0.1 when the session's tool starts (D-747), and runs in the agent's engine.
+func TestLinuxVMDockerServices(t *testing.T) {
+	x := newLinuxIT(t)
+	root, slug := x.dockerRepo("docker-services")
+	o := shell(proxy.NetDev, `set -eu
+test "$(bash -c 'exec 3<>/dev/tcp/127.0.0.1/6379; printf "PING\r\n" >&3; read -r -t 5 l <&3; echo "$l"' | tr -d '\r')" = +PONG
+test "$(docker inspect -f '{{.State.Running}}' emu-service-redis)" = true`)
+	o.Services = []service.Service{{Name: "redis", Image: "redis:8", Port: 6379, Ready: "redis-cli ping"}}
+	x.mustRun(root, o)
 	x.noVMLeft(slug)
 }
 

@@ -25,7 +25,7 @@ On top of its vendor hosts:
 | every | `allow_llm` |
 | `dev` | `proxy/allow-dev.txt` and `allow_dev` |
 | macOS VM `dev` | `proxy/allow-swift.txt` |
-| container | its repo's `[repo]` table `allow_llm`, and on `dev` that table's `allow_dev` ([Hosts for one repo](#hosts-for-one-repo)) |
+| container | its repo's `[repo]` table `allow_llm`, and on `dev` that table's `allow_dev` ([Hosts for one repo](#hosts-for-one-repo)) and `allow_presets` ([Documentation hosts](#documentation-hosts-allow_presets)) |
 
 `www.googleapis.com` fronts many Google APIs, so a gemini session without a held key can reach those too, uploads
 included (see
@@ -91,9 +91,10 @@ allow_llm = ["huggingface.co"]
   `plugins.gradle.org`, `rubygems.org`, and the hosts that only take uploads: `central.sonatype.com`,
   `ossrh-staging-api.central.sonatype.com` and `www.nuget.org`. A session that reached one directly could also publish
   there.
-- The image registry's hosts, which emu's read-only image route serves ([Container images](#container-images)), are
+- The hosts of the image registries that emu's read-only image route serves ([Container images](#container-images)) are
   refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
-  `production.cloudfront.docker.com` and `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`.
+  `production.cloudfront.docker.com`, `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`,
+  `ghcr.io` and `pkg-containers.githubusercontent.com`.
   A session that reached one directly could push images there. The error names the image route and the `docker` key,
   whose engine pulls through that route.
 - `github.com` is accepted. It lets the tools that connect to GitHub themselves work ([GitHub](#github)). It also lets
@@ -108,6 +109,35 @@ allow_llm = ["huggingface.co"]
 - A verify run does not get them. The table's `verify_allow` is its own list
   ([Verifying imported branches](verify.md#verifying-imported-branches)).
 
+## Documentation hosts (`allow_presets`)
+
+`allow_presets = ["docs"]` in a `[repo."PATH"]` table lets that repo's `dev` sessions read the documentation hosts below.
+It is off by default and has no global form. No reload is needed, as for [`allow_dev`](#hosts-for-one-repo).
+
+```toml
+[repo."/abs/path/to/repo"]
+allow_presets = ["docs"]
+```
+
+The proxy cannot see the method or the path of a request inside TLS. So a host is on the list only when its operator's
+published configuration shows two things: it takes no uploads, and it serves nothing its users wrote. Checked on
+2026-12-28, by reading that configuration and with `GET` requests that carried no credentials:
+
+| Host | How it was checked |
+|---|---|
+| `doc.rust-lang.org` | [`rust-lang/simpleinfra`](https://github.com/rust-lang/simpleinfra), `terragrunt/modules/release-distribution/cloudfront-doc.tf`: the CloudFront distribution accepts `GET`, `HEAD` and `OPTIONS` alone, over the bucket Rust's releases are published to. The host's answers name CloudFront and S3. |
+| `docs.python.org` | [`python/psf-salt`](https://github.com/python/psf-salt), `salt/docs/config/nginx.docs-backend.conf`: nginx serves one directory of static files and has no handler that takes an upload. The documentation is built from CPython's own source. |
+
+These documentation hosts are left out:
+
+| Host | Why |
+|---|---|
+| `docs.rs`, `hexdocs.pm` | They show the documentation of every published package, which anyone can publish. |
+| `pkg.go.dev` | It shows every public module's text. It also passes `POST /play/share` on to the Go playground, which stores the program sent ([`golang/pkgsite`](https://github.com/golang/pkgsite), `internal/frontend`). |
+| `developer.mozilla.org` | Its playground stores what a signed-in user saves and serves it by address ([`mdn/rumba`](https://github.com/mdn/rumba), `src/api/play.rs`). |
+
+A host left out can still be listed in `allow_dev`.
+
 ## Checking a host
 
 `emu policy check [--json] HOST [--net llm|dev] [--tool TOOL] [--repo PATH]` reports, without a session, whether each
@@ -119,8 +149,9 @@ tool's sessions on each profile (or the profile and tool named) reach HOST. It a
 
 - `--tool` takes `claude`, `codex`, `gemini`, `omp` or `shell`. Without it, every tool is checked; without `--net`,
   both profiles.
-- With `--repo`, the check is for that repo's sessions and its table's `allow_llm` and `allow_dev` count too (on both
-  routes). Such a line names `[repo."PATH"] allow_dev` (or `allow_llm`) as the source.
+- With `--repo`, the check is for that repo's sessions and its table's `allow_llm`, `allow_dev` and
+  `allow_presets` count too (on both routes). Such a line names the key as the source: `[repo."PATH"] allow_dev`,
+  `allow_llm`, or `allow_presets "docs"` for a preset's host.
 - Without `--net` and `--tool`, a last line reports the `mcp` listener, which only the MCP gateways and the host use.
   HOST is allowed there when the `url` of a `[mcp_server]` table in `policy.toml` names it.
 - `--json` prints one object instead of the lines: `{"host", "results": [{"profile", "tool", "allowed", "source",
@@ -255,14 +286,16 @@ proxy therefore sets
 `core.attributesFile=/etc/emu-registry.gitattributes` (via `GIT_CONFIG_COUNT`/`KEY`/`VALUE`) with a clean filter that
 maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while the work tree holds the proxy's, and
 `git status` may list `uv.lock` as modified until it is added. `emu import`'s secret scan has the rule
-`emu-registry-proxy-url`, which stops an import whose commits hold either route's proxy URL in any file.
+`emu-registry-proxy-url`, which stops an import whose commits hold either route's proxy URL, or a credential's address
+at the key forwarder. gitleaks skips `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`, so a URL there passes.
 
 **Limits.**
 
 - A lockfile that pins another host's URL (yarn 1's `registry.yarnpkg.com`) fails until it is re-locked against the
   proxy.
-- Private registries and tokens are not supported. A private git dependency can be fetched with a git
-  [`[credential]`](logging-in.md#private-git-repositories-kind--git).
+- The proxy sends no token. A private npm or Python registry needs a
+  [`[credential]`](logging-in.md#private-npm-and-python-registries-kind--npm-kind--pypi) of its kind, and a private git
+  dependency a [git one](logging-in.md#private-git-repositories-kind--git). Other private registries are not supported.
 - poetry and other tools that ignore these settings need their own configuration.
 
 **Load.** The proxy bounds what one session can make it do:
@@ -408,11 +441,13 @@ port is not published on the host. The Linux VM route's proxy VM publishes it on
 session or verify run with Docker on `dev` uses it as its engine's registry mirror
 ([Linux VM route](linux-vm-route.md#linux-vm-route)).
 
+- Two registries: Docker Hub and `ghcr.io`. A client names the registry in the `ns` query, as containerd does for a
+  mirror. Without one it is Docker Hub, and any other name is 404. The session's engine is set up for both.
 - GET and HEAD only, for `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and `/v2/NAME/blobs/DIGEST`.
   NAME, TAG and DIGEST (`sha256` or `sha512`) follow the distribution specification's grammar. Any other method is 405
   and any other path 404, so push, the catalog, tag lists and logins fail.
-- The public default registry only, anonymously. The proxy gets a pull-only token per repository from `auth.docker.io`
-  and keeps it until it expires. It sends nothing of the client's request upstream, credentials included. A missing or
+- Public images only, anonymously. The proxy itself gets a pull-only token per repository, from `auth.docker.io` or
+  `ghcr.io/token`, and keeps it until it expires. It sends nothing of the client's request upstream, credentials included. A missing or
   private repository is 404.
 - Manifests and blobs named by digest are cached under `$EMU_STATE/gomod/oci/` (the same 10 GiB bound), filed by
   digest, and stored only once their bytes match it. A tag passes through uncached: a GET is served only when its bytes
@@ -422,8 +457,9 @@ session or verify run with Docker on `dev` uses it as its engine's registry mirr
   Docker schema 2 index or manifest, or content that does not match its digest is 502 and never cached.
 - Downloads share the 8 slots above. Each request is logged as for the other routes.
 
-The registry's hosts (listed in [Hosts for one repo](#hosts-for-one-repo), where they are refused) are on
-`allow-goproxy.txt` and on no session's list. An image of any other registry is not served: an engine sends its pull to
+The registries' hosts (listed in [Hosts for one repo](#hosts-for-one-repo), where they are refused) are on
+`allow-goproxy.txt` and on no session's list. A push goes to the registry's own host and is refused there. An image of
+any other registry is not served: an engine sends its pull to
 the registry itself, through its own proxy, where the session's list refuses it.
 
 ## Reading the proxy log
@@ -537,9 +573,10 @@ deadline and holds only emu's own containers.
 
 ### Per-session hosts
 
-A repo table's `allow_dev` and `allow_llm` ([Hosts for one repo](#hosts-for-one-repo)) need no digest change and no
-restart. emu writes a rule per live session, keyed to a container session's subnet or a macOS VM slot's listeners, and
-a host list of its own, under `$EMU_STATE/proxy/sessions/`. `squid.conf` includes them after the held-key refusals.
+A repo table's `allow_dev`, `allow_llm` and `allow_presets` ([Hosts for one repo](#hosts-for-one-repo)) need no digest
+change and no restart. emu writes a rule per live session, keyed to a container session's subnet or a macOS VM slot's
+listeners, and a host list of its own, under `$EMU_STATE/proxy/sessions/`. `squid.conf` includes them after the held-key
+refusals.
 
 `emu run` changes them once the session's network exists and before its container starts, or once a VM session's clone
 has booted and before its tunnel opens, and again when the session ends. It then runs `squid -k parse` and

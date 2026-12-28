@@ -54,6 +54,28 @@ func TestDockerDaemonConfig(t *testing.T) {
 	}
 }
 
+// The engine's registry configuration is in a directory of root's, which its script fills only when the session has the
+// image route: a hosts.toml for each registry registry-mirrors does not cover (D-746).
+func TestDockerEngineMirrorsOtherRegistries(t *testing.T) {
+	hosts := goproxy.MirrorHosts("http://127.0.0.1:3132")["ghcr.io"]
+	if with := dockerEngineCommand("img", true, true); hosts == "" || !strings.Contains(with, "ghcr.io "+sys.ShellQuote(hosts)) {
+		t.Errorf("the engine gets no hosts.toml for ghcr.io: %s", with)
+	}
+	if without := dockerEngineCommand("img", false, true); strings.Contains(without, "[host.") {
+		t.Errorf("an engine without the image route gets a hosts.toml: %s", without)
+	}
+	// The script's own step, over a directory of the test's.
+	dir := t.TempDir()
+	script := strings.ReplaceAll(dockerHostsScript, dockerConfigHome, dir)
+	script = strings.ReplaceAll(strings.ReplaceAll(script, " -o root -g root", ""), "/usr/bin/install", "install")
+	if out, err := exec.Command("bash", "-c", "set -e\n"+script, "emu", "ghcr.io", hosts).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "docker", "certs.d", "ghcr.io", "hosts.toml")); err != nil || string(b) != hosts {
+		t.Errorf("hosts.toml %q, %v", b, err)
+	}
+}
+
 // A session with Docker forwards the guest's mirror port to the proxy VM relay's socket for the image route (D-471), a
 // dev session and a verify run alike, so its engine's pulls leave through the proxy VM; one without forwards no such
 // port, and none forwards it to a host TCP port.

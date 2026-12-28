@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 )
@@ -143,19 +144,20 @@ func SessionVerifyEnv(o *RunOptions, url string) []string {
 // applies after every config file, so an edit to the repo's .git/config does not replace them: with the registry proxy
 // (HasRegistry) the uv.lock attributes file and clean filter for it at url (D-118), then core.hooksPath at hooks, the
 // route's read-only directory of CommitHooks, when the repo's policy sets commit_hook or commit_msg_hook (D-133), then
-// creds, the settings that send git to the held git credentials (GitCredentialConfig), then on dev those that send every
+// the settings that send git to the git credentials among creds, held by the forwarder at credsURL
+// (gitCredentialConfig), then on dev those that send every
 // other GitHub address to the proxy (gitHubConfig). git takes the longest match, and the first of two as long, so a
 // credential wins for its declared paths. As with RegistryEnv, a variable
 // the repo's policy env sets wins. None when none applies.
-func GitConfigEnv(o *RunOptions, url, hooks string, creds [][2]string) []string {
+func GitConfigEnv(o *RunOptions, url, hooks string, creds []Credential, credsURL string) []string {
 	var kv [][2]string
 	if o.HasRegistry() {
-		kv = append(kv, [2]string{"core.attributesFile", RegistryAttributes}, [2]string{"filter.emu-registry.clean", registryCleanFilter(url)})
+		kv = append(kv, [2]string{"core.attributesFile", RegistryAttributes}, [2]string{"filter.emu-registry.clean", registryCleanFilter(url, creds, credsURL)})
 	}
 	if hasCommitHooks(o) {
 		kv = append(kv, [2]string{"core.hooksPath", hooks})
 	}
-	kv = append(kv, creds...)
+	kv = append(kv, gitCredentialConfig(creds, credsURL)...)
 	if o.Net == proxy.NetDev {
 		kv = append(kv, gitHubConfig(url)...)
 	}
@@ -185,11 +187,18 @@ func unlessPolicyEnv(o *RunOptions, env []string) []string {
 const RegistryAttributes = "/etc/emu-registry.gitattributes"
 
 // registryCleanFilter is a sed command that turns the proxy at url's PyPI URLs in a uv.lock back into PyPI's: the
-// index (uv writes it with the trailing slash UV_DEFAULT_INDEX has, the lock PyPI's without) and the files host.
-func registryCleanFilter(url string) string {
+// index (uv writes it with the trailing slash UV_DEFAULT_INDEX has, the lock PyPI's without) and the files host. The
+// URLs of each pypi credential of creds, at the forwarder's credsURL, become its registry's.
+func registryCleanFilter(url string, creds []Credential, credsURL string) string {
+	var private strings.Builder
+	for _, c := range creds {
+		if c.Kind == keyproxy.KindPyPI {
+			private.WriteString(` -e 's|` + strings.ReplaceAll(credsURL+c.Path(), ".", `\.`) + `/|https://` + c.Host + `/|g'`)
+		}
+	}
 	u := strings.ReplaceAll(url, ".", `\.`)
 	return `sed -e 's|` + u + `/pypi/simple/\{0,1\}"|https://pypi.org/simple"|g' -e 's|` + u +
-		`/pypi/files/|https://files.pythonhosted.org/|g'`
+		`/pypi/files/|https://files.pythonhosted.org/|g'` + private.String()
 }
 
 // registryVars are RegistryEnv's variables for the proxy at url (http://HOST:PORT).

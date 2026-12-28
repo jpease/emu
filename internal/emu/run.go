@@ -854,7 +854,7 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	noteSmallMem(o, def)
 	o.ColorTerm = driver.HostColorTerm(os.Getenv("COLORTERM"))
 	if o.Docker {
-		if err := policy.DockerRefusal("docker", d.Kind()); err != nil {
+		if err := policy.DockerRefusal("docker", len(o.Services) > 0, d.Kind()); err != nil {
 			return resolvedRun{}, err
 		}
 	}

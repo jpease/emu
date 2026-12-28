@@ -3,10 +3,12 @@ package vm
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -28,7 +30,8 @@ import (
 
 const (
 	// guestImageMirror is the guest's end of the tunnel's forward to the image route, through the proxy VM relay's
-	// socket for its port: the engine's registry mirror.
+	// socket for its port: the engine's registry mirror, and its host for the
+	// other registries of the route.
 	guestImageMirror = "127.0.0.1:3132"
 	// guestImageMirrorPort is guestImageMirror's port, which --publish refuses (checkTunnelPorts).
 	guestImageMirrorPort = 3132
@@ -47,11 +50,14 @@ const (
 	// engine by (the Testcontainers reaper does), and the engine resolves it in the guest.
 	dockerSockDir = "/run/emu-docker"
 	dockerSock    = dockerSockDir + "/docker.sock"
-	// dockerDataDir holds the agent's engine's data (images, containers, build cache) and its XDG data and config
-	// homes, outside HOME, which the export keeps; the clone takes it away. dockerConfigFile is its configuration,
+	// dockerDataDir holds the agent's engine's data (images, containers, build cache) and its XDG data home,
+	// outside HOME, which the export keeps; the clone takes it away. dockerConfigFile is its configuration,
 	// root-owned, so nothing of the agent's chooses where the engine sends its traffic.
 	dockerDataDir    = "/var/lib/emu-docker"
 	dockerConfigFile = "/etc/emu-docker/daemon.json"
+	// dockerConfigHome is the engine's XDG_CONFIG_HOME, root-owned for the same reason: the engine reads the hosts.toml
+	// of a registry below it (dockerHostsScript).
+	dockerConfigHome = "/etc/emu-docker/config"
 	// rootlessUnit is the system unit the agent's engine runs in, as the agent's uid, with its cgroup delegated.
 	rootlessUnit = "emu-docker"
 	// dockerCLI and dockerPlugins are the guest's docker CLI and its plugins (compose, buildx), the versions image.env
@@ -102,24 +108,34 @@ func dockerDaemonConfig(mirror bool) string {
 	return string(b) + "\n"
 }
 
+// dockerHostsScript writes, for each pair of arguments NAME HOSTS, the hosts.toml that says where the engine pulls the
+// images of the registry NAME from, root-owned (D-746).
+const dockerHostsScript = `while [ $# -gt 1 ]; do
+  /usr/bin/install -d -o root -g root -m 755 ` + dockerConfigHome + `/docker/certs.d/"$1"
+  printf '%s' "$2" > ` + dockerConfigHome + `/docker/certs.d/"$1"/hosts.toml
+  shift 2
+done
+`
+
 // dockerEngineScript runs as root (the admin's sudo) in place of dockerReadyCommand's for a session or verify run
-// with Docker: $1 the session image's guest ID, $2 the agent's engine's configuration, $3 reach or none. It starts
-// root's engine for the session's container and checks the image is there (D-411), writes the agent's engine's
-// configuration root-owned, makes its runtime and data directories the agent's, starts it as the agent's uid in
-// rootlessUnit (slirp4netns, the guest's loopback reachable at rootlessHost from its containers) and waits for its
-// socket. Then, from a container on that engine's default bridge, made of the guest's own bash, timeout and getent, it
+// with Docker: $1 the session image's guest ID, $2 the agent's engine's configuration, $3 reach or none, then
+// dockerHostsScript's pairs. It starts root's engine for the session's container and checks the image is there (D-411),
+// writes the agent's engine's configuration root-owned, makes its runtime and data directories the agent's, starts it
+// as the agent's uid in rootlessUnit (slirp4netns, the guest's loopback reachable at rootlessHost from its containers)
+// and waits for its socket. Then, from a container on that engine's default bridge, made of the guest's own bash, timeout and getent, it
 // checks what a nested container reaches: no direct connection and no DNS, and with reach the session's proxy at
 // nestedProxy (any status: the proxy's lists decide the rest). One ok: or FAIL: line each; exit 1 on a failure.
 const dockerEngineScript = `set -e
-img=$1
+img=$1 config=$2 reach=$3
+shift 3
 /usr/bin/systemctl start docker.service
 [ "$(/usr/bin/docker image inspect --format '{{.Id}}' "$img")" = "$img" ]
 /usr/bin/install -d -o root -g root -m 755 ` + "$(dirname " + dockerConfigFile + ")" + `
-printf '%s' "$2" > ` + dockerConfigFile + `
-/usr/bin/install -d -o ` + agentUser + ` -g ` + agentUser + ` -m 700 ` + dockerSockDir + ` ` + dockerDataDir + `
+printf '%s' "$config" > ` + dockerConfigFile + `
+` + dockerHostsScript + `/usr/bin/install -d -o ` + agentUser + ` -g ` + agentUser + ` -m 700 ` + dockerSockDir + ` ` + dockerDataDir + `
 /usr/bin/systemd-run --quiet --unit ` + rootlessUnit + ` --uid ` + agentUser + ` --gid ` + agentUser + ` -p Delegate=yes \
   --setenv=HOME=/home/` + agentUser + ` --setenv=PATH=/usr/bin:/usr/sbin:/bin:/sbin --setenv=XDG_RUNTIME_DIR=` + dockerSockDir + ` \
-  --setenv=XDG_DATA_HOME=` + dockerDataDir + `/data --setenv=XDG_CONFIG_HOME=` + dockerDataDir + `/config \
+  --setenv=XDG_DATA_HOME=` + dockerDataDir + `/data --setenv=XDG_CONFIG_HOME=` + dockerConfigHome + ` \
   --setenv=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns --setenv=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false \
   /usr/bin/dockerd-rootless.sh --config-file ` + dockerConfigFile + ` --data-root ` + dockerDataDir + `/engine
 d() { /usr/bin/docker -H unix://` + dockerSock + ` "$@"; }
@@ -157,7 +173,7 @@ if [ "$1" = reach ]; then
     *) echo "FAIL: a nested container gets no answer from the session'"'"'s proxy at ` + nestedProxy + `"; fail=1 ;;
   esac
 fi
-exit $fail' emu "$3"
+exit $fail' emu "$reach"
 rc=$?
 d image rm -f emu-nested-check:local >/dev/null 2>&1
 exit "$rc"`
@@ -170,7 +186,14 @@ func dockerEngineCommand(image string, mirror, reach bool) string {
 	if reach {
 		r = "reach"
 	}
-	return "cd / && " + remoteCommand("/usr/bin/sudo", "-n", "/bin/bash", "-c", dockerEngineScript, "emu", image, dockerDaemonConfig(mirror), r)
+	args := []string{"/usr/bin/sudo", "-n", "/bin/bash", "-c", dockerEngineScript, "emu", image, dockerDaemonConfig(mirror), r}
+	if mirror {
+		hosts := goproxy.MirrorHosts("http://" + guestImageMirror)
+		for _, name := range slices.Sorted(maps.Keys(hosts)) {
+			args = append(args, name, hosts[name])
+		}
+	}
+	return "cd / && " + remoteCommand(args...)
 }
 
 // dockerGoldenProbe prints ok when the guest can run a Docker session: its sshd lets the tunnel listen on the image

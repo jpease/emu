@@ -13,13 +13,22 @@ import (
 
 // Credential is one host credential a repo's policy gives its dev sessions: what the key forwarder holds
 // (Value empty until HoldCredentials reads Source from the env file), and the session variables that receive its base
-// URL and the placeholder, none for a git credential (GitCredentialConfig).
+// URL and the placeholder, none for a git credential (gitCredentialConfig).
 type Credential struct {
 	keyproxy.Credential
 	Source   string   // the env-file variable that holds the value
 	URLEnv   []string // the session variables set to the credential's base URL at the forwarder
 	TokenEnv []string // the session variables set to the placeholder
+	Index    string   // a registry credential: the path of its index on the host, ending in /; "" for another kind
+	Scopes   []string // an npm credential: the scopes the session installs from it, such as @acme
 }
+
+// baseURL is what a session's clients reach c by at the forwarder's url: a registry's index, else the host's root.
+func (c Credential) baseURL(url string) string { return url + c.Path() + c.Index }
+
+// ScopeVar is the variable that sends npm and pnpm to a registry for scope, whatever the repo's .npmrc says. It is no
+// shell identifier: bash passes it on to what it starts, and a plain sh drops it.
+func ScopeVar(scope string) string { return "npm_config_" + scope + ":registry" }
 
 // SessionCredentials are the credentials o's session gets: the policy's, on --net dev only. An llm session stays
 // provider-only.
@@ -63,23 +72,36 @@ func HoldCredentials(ctx context.Context, c *config.Config, cs []Credential) ([]
 }
 
 // CredentialEnv is what a session receives for cs at the forwarder's url: each URLEnv set to the credential's base
-// URL, each TokenEnv to the placeholder.
-func CredentialEnv(cs []Credential, url string) []string {
+// URL, each TokenEnv to the placeholder, and each npm scope sent to its registry. With an npm credential npm leaves
+// the addresses of registry packages out of package-lock.json, which would name the forwarder. With a pypi one pip
+// trusts the forwarder's plain HTTP beside the registry proxy's, at registryURL.
+func CredentialEnv(cs []Credential, url, registryURL string) []string {
 	var env []string
+	npm, pypi := false, false
 	for _, c := range cs {
+		npm, pypi = npm || c.Kind == keyproxy.KindNPM, pypi || c.Kind == keyproxy.KindPyPI
 		for _, n := range c.URLEnv {
-			env = append(env, n+"="+url+c.Path())
+			env = append(env, n+"="+c.baseURL(url))
+		}
+		for _, s := range c.Scopes {
+			env = append(env, ScopeVar(s)+"="+c.baseURL(url))
 		}
 		for _, n := range c.TokenEnv {
 			env = append(env, n+"="+tool.PlaceholderKey)
 		}
 	}
+	if npm {
+		env = append(env, "npm_config_omit_lockfile_registry_resolved=true")
+	}
+	if pypi {
+		env = append(env, "PIP_TRUSTED_HOST="+strings.TrimPrefix(registryURL, "http://")+" "+strings.TrimPrefix(url, "http://"))
+	}
 	return env
 }
 
-// GitCredentialConfig is the git configuration that sends a session's git to the git credentials among cs at the
+// gitCredentialConfig is the git configuration that sends a session's git to the git credentials among cs at the
 // forwarder's url (GitConfigEnv).
-func GitCredentialConfig(cs []Credential, url string) [][2]string {
+func gitCredentialConfig(cs []Credential, url string) [][2]string {
 	var kv [][2]string
 	for _, c := range cs {
 		kv = append(kv, c.GitConfig(url)...)

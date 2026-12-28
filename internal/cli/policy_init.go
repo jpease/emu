@@ -72,6 +72,7 @@ func starterPolicy() (string, error) {
 	b.WriteString("\n# Per-repo values; the repo's table wins over the keys above, and the repo path is absolute:\n")
 	b.WriteString("# [repo.\"/abs/path/to/repo\"]\n# tool = \"codex\"\n")
 	b.WriteString("# allow_dev = []        # extra hosts for this repo's container dev sessions alone; 'emu denied --allow HOST --repo PATH' adds one\n")
+	b.WriteString("# allow_presets = [\"docs\"] # documentation hosts for this repo's dev sessions\n")
 	b.WriteString("# allow_dev = [\"semgrep.dev\"] # for a repo that runs 'semgrep mcp', which contacts semgrep.dev at startup\n")
 	return b.String(), nil
 }

@@ -380,7 +380,8 @@ func TestRepoAllowHosts(t *testing.T) {
 // allow_llm and verify_allow like the package registry hosts (D-182, #127), with a message naming the image route
 // and the docker key; the global allow_dev may still list them.
 func TestRepoAllowRefusesImageHosts(t *testing.T) {
-	hosts := []string{goproxy.ImageHost, goproxy.ImageTokenHost, goproxy.ImageCDNHost, goproxy.ImageCloudFrontHost, goproxy.ImageR2Host}
+	hosts := []string{goproxy.ImageHost, goproxy.ImageTokenHost, goproxy.ImageCDNHost, goproxy.ImageCloudFrontHost, goproxy.ImageR2Host,
+		goproxy.GHCRHost, goproxy.GHCRBlobHost}
 	for _, h := range hosts {
 		for _, text := range []string{
 			"[repo.\"/r\"]\nallow_dev = [\"" + h + "\"]",

@@ -8,6 +8,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- A repo can declare services such as Redis (`[repo."PATH".services.NAME]`). They start in the session's Docker engine
+  before the tool, on the Linux VM route with `docker = true`. `dev` Docker sessions pull public `ghcr.io` images (#473).
+- `allow_presets = ["docs"]` lets a repo's `dev` sessions read the Rust and Python documentation sites (#478).
+- A `[credential]` of kind `npm` or `pypi` installs from a private registry. The session does not hold the token (#472).
 - `apt = ["NAME"]` in a `[repo]` table adds Debian packages to that repo's sessions. `emu run` offers to build the image,
   and `emu build --print NAME` shows its Dockerfile (#466).
 - Image extension templates for Java (Maven, Gradle), Ruby and .NET. Their packages come through emu's read-only registry
@@ -68,6 +72,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- **Breaking:** a `[repo]` table can no longer list `ghcr.io` or `pkg-containers.githubusercontent.com`: the image route
+  serves their public images.
 - **Breaking:** a `[repo]` table can no longer list `plugins.gradle.org`, `rubygems.org`, `www.nuget.org`,
   `central.sonatype.com` or `ossrh-staging-api.central.sonatype.com`: the registry proxy serves their packages.
 - `emu down --purge` names the instance's `vm_dir` among the directories it leaves.

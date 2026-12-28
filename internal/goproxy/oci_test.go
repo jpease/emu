@@ -5,15 +5,19 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
 
 // imageRegistry is a fake image registry with its token service and the host it redirects blob downloads to. The
@@ -149,13 +153,18 @@ func (g *imageRegistry) count(k string) int {
 	return g.hits[k]
 }
 
+// registry is g as the image route's registry of the image names under name.
+func (g *imageRegistry) registry(t *testing.T, name, service string) ImageRegistry {
+	return ImageRegistry{Name: name, API: mustURL(t, g.api.URL), Token: mustURL(t, g.auth.URL+"/token"), Service: service,
+		Redirects: []string{g.cdn.URL}}
+}
+
 // imageProxy is the image route in front of g, caching in a fresh directory.
 func imageProxy(t *testing.T, g *imageRegistry) (http.Handler, string) {
 	t.Helper()
 	dir := t.TempDir()
 	return New(Config{Modules: mustURL(t, "http://modules.invalid"), SumDB: mustURL(t, "http://sum.invalid"),
-		Images: mustURL(t, g.api.URL), ImageToken: mustURL(t, g.auth.URL+"/token"), ImageService: "registry.test",
-		ImageRedirects: []string{g.cdn.URL}, CacheDir: dir, CacheCap: DefaultCap, Log: io.Discard}).Images(), dir
+		Images: []ImageRegistry{g.registry(t, "docker.io", "registry.test")}, CacheDir: dir, CacheCap: DefaultCap, Log: io.Discard}).Images(), dir
 }
 
 // cachedFiles are the files under dir, temporary ones included.
@@ -412,7 +421,7 @@ func TestImageOff(t *testing.T) {
 // A client in NoImages gets 403 from the image route, its root included, and the package registries still serve it.
 func TestImageRefusesItsNoImagesClients(t *testing.T) {
 	s := New(Config{Modules: mustURL(t, "http://modules.invalid"), SumDB: mustURL(t, "http://sum.invalid"),
-		NoImages: netip.MustParsePrefix("172.30.64.0/18"), Images: mustURL(t, "http://images.invalid"), CacheDir: t.TempDir(), Log: io.Discard})
+		NoImages: netip.MustParsePrefix("172.30.64.0/18"), Images: []ImageRegistry{{Name: "docker.io", API: mustURL(t, "http://images.invalid")}}, CacheDir: t.TempDir(), Log: io.Discard})
 	code := func(h http.Handler, client, path string) int {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.RemoteAddr = client
@@ -427,6 +436,78 @@ func TestImageRefusesItsNoImagesClients(t *testing.T) {
 	}
 	if got := code(s, "172.30.64.18:40000", "/sumdb/sum.golang.org/supported"); got != 200 {
 		t.Errorf("the module proxy for a client without images = %d", got)
+	}
+}
+
+// A containerd client names the registry it wants in the ns query. The route asks that registry with that registry's
+// own token, scoped to a pull, and never the other's: one repository name at two registries is two repositories. A name
+// of no registry it serves, or two names, is 404 and reaches neither.
+func TestImageRegistries(t *testing.T) {
+	hub, other := newImageRegistry(t), newImageRegistry(t)
+	otherIndex := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[]}`)
+	other.manifests["latest"], other.claims["latest"] = otherIndex, sha(otherIndex)
+	h := New(Config{Modules: mustURL(t, "http://modules.invalid"), CacheDir: t.TempDir(), CacheCap: DefaultCap, Log: io.Discard,
+		Images: []ImageRegistry{hub.registry(t, "docker.io", "hub.test"), other.registry(t, "other.example", "other.test")}}).Images()
+	const path = "/v2/team/app/manifests/latest"
+	for query, want := range map[string]string{"": string(testIndex), "?ns=docker.io": string(testIndex), "?ns=other.example": string(otherIndex)} {
+		if w := get(t, h, http.MethodGet, path+query); w.Code != http.StatusOK || w.Body.String() != want {
+			t.Errorf("GET %s = %d %q, want %q", path+query, w.Code, w.Body, want)
+		}
+	}
+	for g, want := range map[*imageRegistry]string{hub: "hub.test repository:team/app:pull", other: "other.test repository:team/app:pull"} {
+		if g.tokens != 1 || g.scopes[0] != want {
+			t.Errorf("token requests %d %v, want one for %q", g.tokens, g.scopes, want)
+		}
+	}
+	before := hub.count("GET "+path) + other.count("GET "+path)
+	for _, query := range []string{"?ns=third.example", "?ns=", "?ns=other.example&ns=docker.io", "?ns=OTHER.example"} {
+		if w := get(t, h, http.MethodGet, path+query); w.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path+query, w.Code)
+		}
+	}
+	if after := hub.count("GET "+path) + other.count("GET "+path); after != before {
+		t.Errorf("a refused registry name reached a registry: %d requests, then %d", before, after)
+	}
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		if w := get(t, h, m, "/v2/team/app/blobs/uploads/?ns=other.example"); w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s to the second registry = %d, want 405", m, w.Code)
+		}
+	}
+}
+
+// The production route serves Docker Hub and ghcr.io, and every host either needs is on the proxy's own list.
+func TestDefaultImageRegistries(t *testing.T) {
+	cfg := Default(t.TempDir(), mustURL(t, "http://egress.invalid"))
+	var names []string
+	for _, reg := range cfg.Images {
+		names = append(names, reg.Name)
+		for _, u := range append([]string{reg.API.String(), reg.Token.String()}, reg.Redirects...) {
+			if h := mustURL(t, u); h.Scheme != "https" || !slices.Contains(Hosts(), h.Host) {
+				t.Errorf("%s: %s is not an https host of Hosts()", reg.Name, u)
+			}
+		}
+	}
+	if !slices.Equal(names, []string{"docker.io", "ghcr.io"}) {
+		t.Errorf("registries %v", names)
+	}
+}
+
+// An engine takes registry-mirrors for Docker Hub alone, so every other registry of the route has a hosts.toml that
+// sends its pulls to the route, and nothing else: no push, and no server line, which would name another host.
+func TestMirrorHosts(t *testing.T) {
+	files := MirrorHosts("http://127.0.0.1:3132")
+	if names := slices.Sorted(maps.Keys(files)); !slices.Equal(names, []string{"ghcr.io"}) {
+		t.Fatalf("registries %v", names)
+	}
+	var c struct {
+		Server string
+		Host   map[string]struct{ Capabilities []string }
+	}
+	if _, err := toml.Decode(files["ghcr.io"], &c); err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := c.Host["http://127.0.0.1:3132"]; !ok || len(c.Host) != 1 || c.Server != "" || !slices.Equal(h.Capabilities, []string{"pull", "resolve"}) {
+		t.Errorf("hosts.toml gives %+v", c)
 	}
 }
 

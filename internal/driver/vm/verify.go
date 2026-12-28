@@ -170,7 +170,7 @@ func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
-	p.hosts = driver.VerifyHosts(job)
+	p.hosts, p.services = driver.VerifyHosts(job), job.Services
 	p.registryOnly, p.floor = true, job.MinFree
 	p.deadline = d.fx.clk.now().Add(verifyStartLimit + d.verifyLimitOr(job))
 	return p, nil
@@ -290,10 +290,14 @@ func writeCopyTars(ctx context.Context, job importer.VerifyJob, lfs []repo.LFSPo
 	return nil
 }
 
-// verify brings the guest up within verifyStartLimit and runs job in it.
+// verify brings the guest and the repo's services up within verifyStartLimit and runs job in it.
 func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.VerifyResult {
 	ctx, cancel := context.WithTimeout(s.ctx, verifyStartLimit)
 	err := s.startVerify(ctx, in)
+	var notReady []string
+	if err == nil {
+		notReady = s.startServices(ctx)
+	}
 	late := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	cancel()
 	if err != nil {
@@ -304,6 +308,12 @@ func (s *session) verify(job importer.VerifyJob, in verifyInputs) importer.Verif
 			err = sys.Errorf("it did not come up within %s", verifyStartLimit)
 		}
 		return verifyNotRun(job, "the verify run's "+s.p.vmName+" VM did not start: ", err)
+	}
+	if len(notReady) > 0 {
+		if why := s.verifyLost(); why != "" {
+			return job.NotRun(why)
+		}
+		return job.NotRun("the verify run's services are not ready: " + strings.Join(notReady, "; "))
 	}
 	job.Starting("a throwaway clone of " + filepath.Base(s.p.golden) + " whose only network reaches " + driver.VerifyReach(job))
 	l, remote := s.d.agent(), bashScript(verifyEnv(job), s.lay().verifyScript(), driver.VerifyScriptArgs(job)[1:]...) // bashScript gives $0

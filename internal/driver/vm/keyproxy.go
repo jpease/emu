@@ -78,7 +78,7 @@ func keyArgs(ks tool.HeldKeys, creds []driver.Credential, sock string) []string 
 // for the credentials: the forwarder's URLs and the placeholders. Any of their names env already sets (policy env) is
 // dropped, so the guest's env file defines each once.
 func withKeyEnv(env []string, ks tool.HeldKeys, creds []driver.Credential) []string {
-	add := append(ks.SessionEnv(keyURL), driver.CredentialEnv(creds, keyURL)...)
+	add := append(ks.SessionEnv(keyURL), driver.CredentialEnv(creds, keyURL, goproxyURL)...)
 	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.ContainsFunc(add, func(a string) bool { return strings.HasPrefix(a, name+"=") })

@@ -5,6 +5,7 @@ package docker
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -50,13 +51,43 @@ const (
 )
 
 // upstreamScript is the test upstream: it records one JSON line per request (method, target, lower-cased headers),
-// waits DELAY seconds and answers 401 in the provider error shape, so a tool gives up quickly when DELAY is 0.
+// waits DELAY seconds and answers 401 in the provider error shape, so a tool gives up quickly when DELAY is 0. It is
+// also a package registry with one npm and one Python package, whose documents name their files at packages.example.com.
 const upstreamScript = `
-import json, os, sys, time
+import io, json, os, sys, tarfile, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DELAY = float(os.environ.get("DELAY", "0"))
 open("/tmp/requests", "w").close()
+
+def tgz():
+    b, data = io.BytesIO(), json.dumps({"name": "@acme/x", "version": "1.0.0"}).encode()
+    with tarfile.open(fileobj=b, mode="w:gz") as t:
+        i = tarfile.TarInfo("package/package.json")
+        i.size = len(data)
+        t.addfile(i, io.BytesIO(data))
+    return b.getvalue()
+
+WHEEL = "acme_lib-1.0-py3-none-any.whl"
+
+def wheel():
+    b, info = io.BytesIO(), "acme_lib-1.0.dist-info/"
+    files = {"acme_lib.py": "VERSION = '1.0'\n", info + "METADATA": "Metadata-Version: 2.1\nName: acme-lib\nVersion: 1.0\n",
+             info + "WHEEL": "Wheel-Version: 1.0\nGenerator: t\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+    files[info + "RECORD"] = "".join(n + ",,\n" for n in [*files, info + "RECORD"])
+    with zipfile.ZipFile(b, "w") as z:
+        for n, text in files.items():
+            z.writestr(n, text)
+    return b.getvalue()
+
+HOST = "https://packages.example.com"
+PACKAGES = {
+    "/@acme%2fx": ("application/json", json.dumps({"name": "@acme/x", "dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": {
+        "name": "@acme/x", "version": "1.0.0", "dist": {"tarball": HOST + "/download/@acme/x/1.0.0/ab"}}}}).encode()),
+    "/download/@acme/x/1.0.0/ab": ("application/octet-stream", tgz()),
+    "/simple/acme-lib/": ("text/html", ('<!DOCTYPE html><a href="%s/files/%s">%s</a>' % (HOST, WHEEL, WHEEL)).encode()),
+    "/files/" + WHEEL: ("application/octet-stream", wheel()),
+}
 
 class H(BaseHTTPRequestHandler):
     def any(self):
@@ -67,9 +98,12 @@ class H(BaseHTTPRequestHandler):
         with open("/tmp/requests", "a") as f:
             f.write(json.dumps(rec) + "\n")
         time.sleep(DELAY)
+        status, kind = 401, "application/json"
         body = b'{"type":"error","error":{"type":"authentication_error","message":"emu key test upstream"}}'
-        self.send_response(401)
-        self.send_header("Content-Type", "application/json")
+        if self.path in PACKAGES:
+            status, (kind, body) = 200, PACKAGES[self.path]
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -492,7 +526,18 @@ type keySession struct {
 // creates it, ahead of the forwarder and the tool, so the tool's first request finds the upstream.
 func startKeySession(t *testing.T, up *keyUpstream, repo, envLine, timeout, toolName string, args ...string) *keySession {
 	t.Helper()
+	return startKeySessionPolicy(t, up, repo, envLine, "", timeout, toolName, args...)
+}
+
+// startKeySessionPolicy is startKeySession with the policy file's text; "" is none.
+func startKeySessionPolicy(t *testing.T, up *keyUpstream, repo, envLine, policyText, timeout, toolName string, args ...string) *keySession {
+	t.Helper()
 	cfg := t.TempDir()
+	if policyText != "" {
+		if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policyText), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(cfg, "env"), []byte(envLine+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -655,6 +700,72 @@ func requireTraceKeyless(t *testing.T, path, key, envLine string) {
 	}
 	requireNoKey(t, "the trace", trace, key)
 	requireNoKey(t, "the trace", trace, envLine)
+}
+
+// A dev session installs from a private npm and a private Python registry through its forwarder (D-748): npm by scope,
+// though the repo's .npmrc names the registry itself, and pip by the index variable. The registry gets the token, the
+// session holds none, npm's lockfile does not name the forwarder, and a publish is refused before it leaves.
+func TestKeyProxyPackageRegistries(t *testing.T) {
+	needContainerRoute(t)
+	up := startKeyUpstream(t, 0)
+	key, repo := keyTestKey(t, "pkg-"), newRepo(t, "go.mod")
+	policyText := fmt.Sprintf(`
+[credential.acme]
+kind = "npm"
+host = "packages.example.com"
+source = "EMU_PKG_TOKEN"
+paths = ["/@acme/", "/download/@acme/"]
+scopes = ["@acme"]
+url_env = ["ACME_NPM_URL"]
+token_env = ["NPM_TOKEN"]
+[credential.wheels]
+kind = "pypi"
+host = "packages.example.com"
+source = "EMU_PKG_TOKEN2"
+paths = ["/simple/", "/files/"]
+url_env = ["ACME_PYPI_URL"]
+[repo.%q]
+credentials = ["acme", "wheels"]
+`, repo)
+	const script = `
+cd "$(mktemp -d)"
+echo '{"name":"t","version":"1.0.0"}' > package.json
+echo '@acme:registry=https://packages.example.com' > .npmrc
+npm install --fetch-retries=0 @acme/x
+echo "npm=$(node -p 'require("@acme/x/package.json").version')"
+echo "lock=$(grep -c /cred/ package-lock.json)"
+pip install --no-cache-dir --disable-pip-version-check --target py --index-url "$ACME_PYPI_URL" acme-lib
+echo "pip=$(PYTHONPATH=py python3 -c 'import acme_lib; print(acme_lib.VERSION)')"
+mkdir p && echo '{"name":"@acme/x","version":"2.0.0"}' > p/package.json
+echo "publish=$(npm publish ./p --registry "$ACME_NPM_URL" "--${ACME_NPM_URL#http:}:_authToken=x" 2>&1 | grep -o 'publishing is refused' | head -1)"
+sleep 600`
+	envLines := "EMU_PKG_TOKEN=" + key + "\nEMU_PKG_TOKEN2=" + key
+	s := startKeySessionPolicy(t, up, repo, envLines, policyText, "10m", "shell", "bash", "-c", script)
+	var out string
+	for start := time.Now(); !strings.Contains(out, "publish="); time.Sleep(500 * time.Millisecond) {
+		s.requireRunning(start, 3*time.Minute, "the end of the script")
+		b, err := os.ReadFile(s.logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = string(b)
+	}
+	for k, want := range map[string]string{"npm=": "1.0.0", "lock=": "0", "pip=": "1.0", "publish=": "publishing is refused"} {
+		if got := line(out, k); got != want {
+			t.Errorf("%s%s, want %q\n%s", k, got, want, s.diagnostics())
+		}
+	}
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(keyproxy.PyPIUser+":"+key))
+	for _, r := range up.records(t) {
+		want := "Bearer " + key
+		if strings.HasPrefix(r.path(), "/simple/") || strings.HasPrefix(r.path(), "/files/") {
+			want = basic
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || r.Headers["authorization"] != want {
+			t.Errorf("the registry got %s %s with %q", r.Method, r.Target, r.Headers["authorization"])
+		}
+	}
+	s.checkKeyless(key)
 }
 
 func containerExists(name string) bool {

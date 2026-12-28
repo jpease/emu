@@ -59,8 +59,8 @@ func stageVerify(dir, registry string, o *driver.RunOptions) error {
 
 // verificationOf is root's verify command for emu review: the host policy's verify and image keys, the policy inputs a
 // session of the repo gets (include, env, siblings, base, shm: they key the stored results), its verify_timeout,
-// verify_allow (D-191) and verify_docker (D-360) with the engine's sources (D-473), keyed too, docker_mem, and the
-// results file. Nothing is read from the repo.
+// verify_allow (D-191) and verify_docker (D-360) with the engine's sources (D-473) and its services (D-747), keyed too,
+// docker_mem, and the results file. Nothing is read from the repo.
 func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopkg.Slug) importer.Verification {
 	keys := p.Repo(root)
 	v := importer.Verification{Command: keys.Verify, Image: p.RepoImage(root), Store: importer.VerifyStore(c.StateDir, slug),
@@ -74,6 +74,7 @@ func verificationOf(c *config.Config, p *policy.Policy, root string, slug repopk
 		if keys.DockerMem != nil {
 			v.DockerMem = *keys.DockerMem
 		}
+		v.Services = keys.VerifyServices
 		// The engine is the Linux image's Docker Engine, pinned by that image's sources (D-473); an unreadable digest
 		// keys as none, which only makes a stored result miss.
 		v.Engine, _ = linuximage.Assets(shipped.Assets)
@@ -110,7 +111,7 @@ func importVerification(c *config.Config, p *policy.Policy, root string, slug re
 	v.CPUs, v.Mem, v.MinFree, v.Verifier = opts.CPUs, opts.MemOr(d.Defaults().Mem), opts.MinFree, d
 	path := repopkg.Path{Root: root}
 	opts.Include = nil // the --include flag is a session's own
-	if err := policy.DockerRefusal("verify_docker", d.Kind()); v.Docker && err != nil {
+	if err := policy.DockerRefusal("verify_docker", len(v.Services) > 0, d.Kind()); v.Docker && err != nil {
 		v.Unready = err.Error()
 	} else if v.Include, err = checkedIncludes(path, &opts, repopkg.BuildOf(context.Background(), root, opts.BuildOutput)); err != nil {
 		v.Unready = err.Error()

@@ -56,6 +56,7 @@ provider_tools = ["web_search"]          # provider-side tools the key forwarder
 allow_betas = ["name-2026-01-01"]        # extra anthropic-beta values the key forwarder lets through; repo only, both routes
 base = "main"                            # trunk as refs/remotes/origin/main; repo only, container route
 host_git_identity = true                 # a new clone commits with your git identity; default false; repo only
+allow_presets = ["docs"]                 # documentation hosts emu ships, for this repo's dev sessions; default none; repo only
 llm_registry = true                      # llm sessions reach the registry proxy, a slow channel out; default false; repo only
 raw_terminal = true                      # the tool's terminal output unfiltered, clipboard copy included; default false; repo only
 build_output = ["/output/", "/.venv/"]   # more build output; repo only
@@ -77,6 +78,7 @@ route = "container"                      # container | macos: replaces Apple-rep
 docker = true                            # a Docker engine for the repo's sessions and tasks; repo only; Linux VM route only
 verify_docker = true                     # a Docker engine for its verify runs; repo only, needs verify (not docker); likewise
 docker_mem = "4g"                        # that engine's memory, default the sessions' mem; repo only, needs docker or verify_docker
+services.redis = { image = "redis:8", port = 6379, ready = "redis-cli ping" }   # runs in that engine before the tool starts; repo only, needs docker or verify_docker
 allow_dev = ["repo.spring.io"]           # extra hosts for this repo's dev sessions alone; no reload needed
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
@@ -136,6 +138,7 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `host_git_identity` (default `false`) gives the clone your `user.name` and `user.email`, as git reads them in the host repo.
   - Without it a session commits as `agent <agent@localhost>`, and imported commits carry that author ([Commit author](session-contents.md#commit-author)).
   - It applies at the first seed and with `--fresh`. An existing workspace keeps its identity.
+- `allow_presets` lists the host lists emu ships that the repo's `dev` sessions reach. The one preset is `docs`: see [Documentation hosts](allowlist.md#documentation-hosts-allow_presets).
 - `llm_registry` (default `false`) gives the repo's `llm` sessions and tasks the read-only registry proxy and nothing else. It opens a channel out: see [Registries for llm sessions](allowlist.md#registries-for-llm-sessions).
 - `raw_terminal` (default `false`) turns off the filter on what a tool sends to your terminal, for a tool that needs clipboard copy: see [What the tool cannot send to your terminal](running.md#what-the-tool-cannot-send-to-your-terminal).
 - `accept_risky_paths` names paths whose changes `emu import` accepts although they would block it: git hooks, git checkout config (`.gitattributes`, `.lfsconfig`, `.gitmodules`), agent config, `.env` files and editor config (see [Reviewing imported work](review.md)).
@@ -160,6 +163,8 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
   - Neither switch goes with `route = "macos"`.
   - Only the Linux VM route (the Linux route on macOS) serves them ([Docker in a session](linux-vm-route.md#docker-in-a-session)). Elsewhere a run with a switch on is refused: `emu run`, tasks and schedules stop before anything is copied, and `emu import` and `emu verify` report verify as not run with the refusal as the reason. A Linux host has no isolated engine (the engine would share the host kernel) and no reaper to stop it at its deadline; the macOS VM route has none at all. Remove the key to run without Docker.
   - `emu policy show` lists a switch that is on as `true`, or `true (refused: only the Linux VM route has an engine)`, and `docker_mem` when set or its default (`6g (as mem)`) when a switch is on.
+- `services` declares containers that emu starts in that Docker engine, before the tool and before the verify command. It needs `docker` or `verify_docker`. See [Services a repo declares](linux-vm-route.md#services-a-repo-declares).
+  - The environment values are policy text. They are no place for a secret: every session of the repo can read them, and `emu policy show` prints them. A value that looks like a token is refused.
 - `verify` and the `verify_report`, `verify_timeout` and `verify_allow` keys (all need `verify`): see [Verifying imported branches](verify.md#verifying-imported-branches) and [Comparing with the base's report](verify.md#comparing-with-the-bases-report).
   - `verify` is one non-empty `bash -c` line with no NUL, newline or control character other than tab, read only from the host's policy file, so a branch can't choose its judge.
   - `verify_timeout` is `5m` to `4h` (`90m`, `2h`, or seconds), default 30m, for `emu import`, `emu verify` and the session's `emu-verify` on both routes. `emu policy show` lists the default when unset.
@@ -231,7 +236,8 @@ Each is an error inside a `[repo]` table.
 - `accept_risky_paths` and `verify`, when set;
 - `push_remote` and `push_repo` (with a note when only one is set), `push_allow_ci_changes` when true and `ci_paths`;
 - the route (`route container # policy [repo]`, `# flag` under `--force-linux`, `# default` when detected);
-- the repo's `allow_llm` and `allow_dev` (`allow_dev repo.spring.io # policy [repo]`), then the global extra hosts.
+- `docker`, `verify_docker` and `docker_mem`, and a `service.NAME` line for each of `services`;
+- the repo's `allow_llm`, `allow_dev` (`allow_dev repo.spring.io # policy [repo]`) and `allow_presets` with its hosts (`allow_presets docs (doc.rust-lang.org docs.python.org) # policy [repo]`), then the global extra hosts.
 
 `--json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 

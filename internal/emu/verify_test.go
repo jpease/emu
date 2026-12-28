@@ -200,7 +200,7 @@ func TestImportVerificationDockerRefused(t *testing.T) {
 	plain, withDocker := load(""), load("verify_docker = true\n")
 	for _, d := range []driver.Driver{dockerdriver.Driver{Config: c}, vm.New(c)} {
 		v, err := importVerification(c, withDocker, "/", slug, d)
-		want := policy.DockerRefusal("verify_docker", d.Kind()).Error()
+		want := policy.DockerRefusal("verify_docker", false, d.Kind()).Error()
 		if err != nil || !v.Docker || v.Unready != want || !strings.Contains(v.Unready, "remove verify_docker") {
 			t.Errorf("%s: unready %q, docker %v, err %v; want %q", d.Kind(), v.Unready, v.Docker, err, want)
 		}
@@ -213,6 +213,10 @@ func TestImportVerificationDockerRefused(t *testing.T) {
 	}
 	if v, err := importVerification(c, withDocker, "/", slug, vm.NewLinux(c)); err != nil || v.Unready != "" || !v.Docker || v.Engine == "" {
 		t.Errorf("the Linux VM route: unready %q, docker %v, engine %q, err %v", v.Unready, v.Docker, v.Engine, err)
+	}
+	withRedis := load("verify_docker = true\n[repo.\"/\".services.redis]\nimage = \"redis:7\"\nport = 6379\n")
+	if v := verificationOf(c, withRedis, "/", slug); len(v.Services) != 1 || v.Key() == verificationOf(c, withDocker, "/", slug).Key() {
+		t.Errorf("services %+v: a declared service must reach the run and change the key", v.Services)
 	}
 	other := verificationOf(c, withDocker, "/", slug)
 	other.Engine = "0000000000000000"

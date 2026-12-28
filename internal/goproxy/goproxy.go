@@ -51,7 +51,7 @@ const (
 // Hosts are the hosts the proxy reaches: the goproxy listener's allowlist.
 func Hosts() []string {
 	return []string{ModuleHost, SumDBHost, ZipHost, NPMHost, PyPIHost, PyPIFilesHost, CratesIndexHost, CratesStaticHost,
-		HexHost, HexBuildsHost, RustupHost, MavenHost, GradlePluginsHost, GradlePluginFilesHost, RubyGemsHost, NuGetHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageCloudFrontHost, ImageR2Host,
+		HexHost, HexBuildsHost, RustupHost, MavenHost, GradlePluginsHost, GradlePluginFilesHost, RubyGemsHost, NuGetHost, ImageHost, ImageTokenHost, ImageCDNHost, ImageCloudFrontHost, ImageR2Host, GHCRHost, GHCRBlobHost,
 		GitHubHost, GitHubArchiveHost, GitHubRawHost, GitHubObjectsHost, GitHubReleaseAssetsHost, GitHubMediaHost,
 		GitHubCloudHost, GitHubCloudS3Host}
 }
@@ -70,26 +70,24 @@ const maxRedirects = 3
 
 // Config is where the proxy fetches from and caches to. A nil registry URL turns that registry off (404).
 type Config struct {
-	Modules        *url.URL // the module proxy: https://proxy.golang.org
-	SumDB          *url.URL // the checksum database: https://sum.golang.org
-	Redirects      []string // the origins (scheme://host) Modules may redirect to besides its own
-	NPM            *url.URL // https://registry.npmjs.org
-	PyPI           *url.URL // https://pypi.org
-	PyPIFiles      *url.URL // https://files.pythonhosted.org
-	CratesIndex    *url.URL // https://index.crates.io
-	CratesStatic   *url.URL // https://static.crates.io
-	Hex            *url.URL // https://repo.hex.pm
-	HexBuilds      *url.URL // https://builds.hex.pm
-	Rustup         *url.URL // https://static.rust-lang.org
-	Maven          *url.URL // https://repo.maven.apache.org
-	GradlePlugins  *url.URL // https://plugins.gradle.org
-	RubyGems       *url.URL // https://rubygems.org
-	NuGet          *url.URL // https://api.nuget.org
-	Images         *url.URL // the image registry's API, served by Images(): https://registry-1.docker.io
-	ImageToken     *url.URL // its anonymous token service: https://auth.docker.io/token
-	ImageService   string   // the service a token is asked for: registry.docker.io
-	ImageRedirects []string // the origins Images may redirect a blob download to
-	GitHub         *url.URL // https://github.com
+	Modules       *url.URL // the module proxy: https://proxy.golang.org
+	SumDB         *url.URL // the checksum database: https://sum.golang.org
+	Redirects     []string // the origins (scheme://host) Modules may redirect to besides its own
+	NPM           *url.URL // https://registry.npmjs.org
+	PyPI          *url.URL // https://pypi.org
+	PyPIFiles     *url.URL // https://files.pythonhosted.org
+	CratesIndex   *url.URL // https://index.crates.io
+	CratesStatic  *url.URL // https://static.crates.io
+	Hex           *url.URL // https://repo.hex.pm
+	HexBuilds     *url.URL // https://builds.hex.pm
+	Rustup        *url.URL // https://static.rust-lang.org
+	Maven         *url.URL // https://repo.maven.apache.org
+	GradlePlugins *url.URL // https://plugins.gradle.org
+	RubyGems      *url.URL // https://rubygems.org
+	NuGet         *url.URL // https://api.nuget.org
+	GitHub        *url.URL // https://github.com
+	// Images are the image registries Images() serves; a request without an ns query is the first's.
+	Images []ImageRegistry
 	// GradlePluginRedirects are the origins GradlePlugins may redirect a file to besides its own and Maven's.
 	GradlePluginRedirects []string
 	// GitHubRedirects are the origins GitHub may redirect a download to besides its own, GitHubLFS those it may name as
@@ -123,10 +121,7 @@ func Default(dir string, egress *url.URL) Config {
 		GradlePlugins:         &url.URL{Scheme: "https", Host: GradlePluginsHost},
 		RubyGems:              &url.URL{Scheme: "https", Host: RubyGemsHost},
 		NuGet:                 &url.URL{Scheme: "https", Host: NuGetHost},
-		Images:                &url.URL{Scheme: "https", Host: ImageHost},
-		ImageToken:            &url.URL{Scheme: "https", Host: ImageTokenHost, Path: "/token"},
-		ImageService:          ImageService,
-		ImageRedirects:        []string{"https://" + ImageCDNHost, "https://" + ImageCloudFrontHost, "https://" + ImageR2Host},
+		Images:                defaultImageRegistries(),
 		GitHub:                &url.URL{Scheme: "https", Host: GitHubHost},
 		GradlePluginRedirects: []string{"https://" + GradlePluginFilesHost},
 		GitHubRedirects: []string{"https://" + GitHubArchiveHost, "https://" + GitHubRawHost, "https://" + GitHubObjectsHost,
@@ -160,7 +155,7 @@ type Server struct {
 	// flights are the downloads in progress by cache path: requests for one uncached file share one fetch.
 	fmu     sync.Mutex
 	flights map[string]*flight
-	// tokens are the image registry's anonymous pull tokens by repository name, kept until they expire.
+	// tokens are the image registries' anonymous pull tokens by repository (tokenKey), kept until they expire.
 	tmu    sync.Mutex
 	tokens map[string]pullToken
 	// The GitHub route's side: its fetches, the client of its downloads, and the slots those take (github.go).
@@ -189,7 +184,7 @@ func New(cfg Config) *Server {
 		tokens: map[string]pullToken{}}
 	allowed := append([]string{origin(cfg.Modules)}, cfg.Redirects...)
 	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic, cfg.Hex, cfg.HexBuilds, cfg.Rustup,
-		cfg.Maven, cfg.GradlePlugins, cfg.RubyGems, cfg.NuGet, cfg.Images} {
+		cfg.Maven, cfg.GradlePlugins, cfg.RubyGems, cfg.NuGet} {
 		if u != nil {
 			allowed = append(allowed, origin(u)) // a registry may redirect within itself (PyPI's name normalization)
 		}
@@ -197,8 +192,8 @@ func New(cfg Config) *Server {
 	if cfg.GradlePlugins != nil {
 		allowed = append(allowed, cfg.GradlePluginRedirects...)
 	}
-	if cfg.Images != nil {
-		allowed = append(allowed, cfg.ImageRedirects...)
+	for _, reg := range cfg.Images {
+		allowed = append(append(allowed, origin(reg.API)), reg.Redirects...)
 	}
 	s.client = &http.Client{
 		Transport: cfg.Transport,

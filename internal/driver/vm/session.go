@@ -24,6 +24,7 @@ import (
 	"github.com/jpease/emu/internal/mcprun"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/term"
@@ -79,6 +80,7 @@ type sessionPlan struct {
 	// which have the registry proxy; D-471). dockerGB is the engine's share of the VM's memory (docker_mem, D-474).
 	docker   bool
 	mirror   bool
+	services []service.Service // what the engine runs before the tool or the verify command (D-747)
 	dockerGB uint64
 	// image is the guest's image ID a Linux VM session's tool runs in (D-411): the session image's, or the policy
 	// extension's (imageName); "" on the macOS VM route and for a recovery boot. shm is its container's /dev/shm.
@@ -196,13 +198,14 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	}
 	d.planEgress(&p, o.Tool)
 	p.env = slices.Concat(driver.SessionEnv(o, driver.RouteVM, strconv.Itoa(p.size.cpus), int64(p.size.memGB)*int64(sys.GiB)),
-		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks, driver.GitCredentialConfig(p.creds, keyURL)), prov)
+		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks, p.creds, keyURL), prov)
 	if len(p.keys) > 0 || len(p.creds) > 0 {
 		p.env = withKeyEnv(p.env, p.keys, p.creds)
 	}
 	if o.Docker { // after the env: EMU_MEM_BYTES is the session's own memory, not the VM's (D-474)
 		p.planDocker(o.DockerMem, o.Net == proxy.NetDev)
 	}
+	p.services = o.Services
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
@@ -1164,11 +1167,14 @@ type pushStep struct {
 // sudo (the GitHub context, the commit hooks, the import pre-check, a tool's MCP file): each reads only its own stdin
 // and writes only its own path, outside HOME and the clone, so none waits for the agent's files or leaves anything for
 // them, and the agent's home.tar cannot reach what they write. A Linux guest starts its Docker first, for the
-// session's container (dockerIn).
+// session's container (dockerIn), and last starts the repo's services (servicesIn), which may take a while to pull.
 func (s *session) rootInstalls() []pushStep {
 	steps := []pushStep{{"github.context.in", s.githubContextIn}, {"hooks", s.hooksIn}, {"precheck", s.precheckIn}, {"mcp.file", s.mcpFileIn}}
 	if s.p.image != "" {
 		steps = append([]pushStep{{"docker.start", s.dockerIn}}, steps...)
+	}
+	if len(s.p.services) > 0 {
+		steps = append(steps, pushStep{"services.start", s.servicesIn})
 	}
 	return steps
 }
