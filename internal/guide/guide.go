@@ -77,7 +77,7 @@ const lfsNote = `- Git LFS files have their content when the owner's repo had th
 const linuxMachine = `- /proc/meminfo reports the machine under the sandbox, not your memory cap. ` + "`nproc`" + ` reports your CPU cap
   rounded up, but Python's os.cpu_count() and psutil (pytest-xdist's -n auto) report the whole machine. Read
   $EMU_CPUS and $EMU_MEM_BYTES to size parallel work (` + "`make -j`" + `, test runners). Unless the owner changed them, a
-  session has 3 CPUs, 6 GiB of memory and 8 hours of wall time. A command that dies with "Killed" or exit status 137
+  session has 3 CPUs, at most 6 GiB of memory and 8 hours of wall time. A command that dies with "Killed" or exit status 137
   usually hit the memory cap: run less in parallel.
 `
 

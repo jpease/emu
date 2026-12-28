@@ -65,7 +65,7 @@ func (d *Driver) Kind() workspace.Kind { return d.plat.kind }
 // container route's memory (D-403) and, for the session's container in it, the container route's /dev/shm (D-411).
 func (d *Driver) Defaults() driver.Defaults {
 	if d.plat.linux {
-		return driver.Defaults{Mem: linuxDefaultMem, Shm: dockerdriver.Driver{}.Defaults().Shm}
+		return d.linuxDefaults(dockerdriver.Driver{}.Defaults().Shm)
 	}
 	return driver.Defaults{}
 }

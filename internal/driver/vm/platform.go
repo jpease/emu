@@ -167,7 +167,7 @@ func (d *Driver) notSetUp(vmDir string) string {
 }
 
 // The Linux VM route's sizes (D-403): a session VM gets the container route's defaults unless the flags or policy say
-// otherwise, and no less than linuxMinMemGB.
+// otherwise, less memory where the cap is small (linuxDefaults), and no less than linuxMinMemGB.
 const (
 	linuxDefaultMem  = sys.Mem(6 * sys.GiB)
 	linuxDefaultCPUs = "3"
@@ -184,8 +184,9 @@ func (d *Driver) sizeFor(o driver.RunOptions, repoRoot string) (vmSize, error) {
 	if err != nil {
 		return vmSize{}, err
 	}
-	p.Apply(&o, repoRoot, d.Defaults())
-	mem := linuxDefaultMem
+	def := d.Defaults()
+	p.Apply(&o, repoRoot, def)
+	mem := def.Mem
 	if o.Mem != nil {
 		mem = *o.Mem
 	}
@@ -195,9 +196,32 @@ func (d *Driver) sizeFor(o driver.RunOptions, repoRoot string) (vmSize, error) {
 	return sizeOf(&mem, o.CPUs, linuxMinMemGB, "a Linux VM")
 }
 
+// linuxDefaults are a Linux VM session's defaults, with the container route's shm. Its mem is linuxDefaultMem, or what
+// the memory cap leaves beside the proxy VM where that is less, so that one default session always fits (D-706). A cap
+// that cannot be read changes nothing here: the session's start reports it (memCap).
+func (d *Driver) linuxDefaults(shm sys.Mem) driver.Defaults {
+	def := driver.Defaults{Mem: linuxDefaultMem, Shm: shm}
+	limit, _, err := vmMemCapGB(d.c.ConfigDir, d.fx.hostMem)
+	if err != nil {
+		return def
+	}
+	mem := sys.Mem(max(limit, proxyVMMemGB+linuxMinMemGB)-proxyVMMemGB) * sys.Mem(sys.GiB)
+	if mem < def.Mem {
+		def.Mem = mem
+		def.MemNote = fmt.Sprintf("mem defaults to %s on this host, not %s\n  emu's VMs may use %d GiB in all (vm_mem), and the proxy VM takes %d\n  a build that needs more may run out of memory",
+			mem, linuxDefaultMem, limit, proxyVMMemGB)
+	}
+	return def
+}
+
 // VMMemCapGB is the memory in GiB all VMs may hold at once (D-402): the policy's vm_mem, else half the host's memory
 // (fromPolicy false).
 func VMMemCapGB(configDir string) (limit uint64, fromPolicy bool, err error) {
+	return vmMemCapGB(configDir, hostMemory)
+}
+
+// vmMemCapGB is VMMemCapGB on a host of hostMem bytes of memory.
+func vmMemCapGB(configDir string, hostMem func() (uint64, error)) (limit uint64, fromPolicy bool, err error) {
 	p, err := policy.LoadGlobalPolicy(configDir)
 	if err != nil {
 		return 0, false, err
@@ -205,11 +229,36 @@ func VMMemCapGB(configDir string) (limit uint64, fromPolicy bool, err error) {
 	if limit = uint64(p.VMMem / sys.Mem(sys.GiB)); limit != 0 {
 		return limit, true, nil
 	}
-	host, err := hostMemory()
+	host, err := hostMem()
 	if err != nil {
 		return 0, false, sys.Errorf("cannot read the host's memory (%v); set vm_mem in policy.toml", err)
 	}
 	return host / uint64(sys.GiB) / 2, false, nil
+}
+
+// SessionRoom is emu doctor's look at the VMs' memory cap: the cap and how many Linux VM sessions of the global mem, or
+// its default, fit at once beside the proxy VM, or the problem when none does.
+func SessionRoom(c *config.Config) (detail, problem string) { return NewLinux(c).sessionRoom() }
+
+func (d *Driver) sessionRoom() (detail, problem string) {
+	limit, fromPolicy, err := vmMemCapGB(d.c.ConfigDir, d.fx.hostMem)
+	if err != nil {
+		return "", err.Error()
+	}
+	size, err := d.sizeFor(driver.RunOptions{}, "")
+	if err != nil {
+		return "", err.Error()
+	}
+	source := "half the host's memory"
+	if fromPolicy {
+		source = "vm_mem"
+	}
+	room := fmt.Sprintf("%d GiB (%s)", limit, source)
+	if size.memGB+proxyVMMemGB > limit {
+		return "", fmt.Sprintf("no session with a mem of %d GiB fits beside the %d GiB proxy VM: the VMs may use %s", size.memGB, proxyVMMemGB, room)
+	}
+	n := min((limit-proxyVMMemGB)/size.memGB, uint64(d.plat.slots.count))
+	return fmt.Sprintf("%s: room for %d Linux VM session(s) with a mem of %d GiB", room, n, size.memGB), ""
 }
 
 // memOverHost warns of a policy vm_mem above the host's memory (hostMem, in bytes), which then caps nothing;
@@ -230,7 +279,7 @@ func memOverHost(configDir string, hostMem func() (uint64, error)) string {
 // memCap is the memory cap (VMMemCapGB) for a VM of size. One that uses the instance's proxy VM (proxied) also counts
 // that VM (D-464): in what can ever fit, and reserved while it holds no slot.
 func (d *Driver) memCap(size vmSize, proxied bool) (*memCap, error) {
-	limit, _, err := VMMemCapGB(d.c.ConfigDir)
+	limit, _, err := vmMemCapGB(d.c.ConfigDir, d.fx.hostMem)
 	if err != nil {
 		return nil, err
 	}

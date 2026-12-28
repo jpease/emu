@@ -32,7 +32,7 @@ Each takes the same value as the `emu run` flag of the same name, checked the sa
 | Key | Type | Default | Scope | What it does | Details |
 |---|---|---|---|---|---|
 | `net` | string | `dev` | both | Egress profile: `llm` or `dev`. | [Options](running.md#options) |
-| `mem` | size string | `6g` | both | Session memory cap (m, g or t; bare is MiB). The macOS VM needs at least 4g. | [Options](running.md#options) |
+| `mem` | size string | `6g`; on macOS less when [`vm_mem`](linux-vm-route.md#slots-and-the-memory-cap) is below 8 GiB | both | Session memory cap (m, g or t; bare is MiB). The macOS VM needs at least 4g. | [Options](running.md#options) |
 | `shm` | size string | `1g` | both | `/dev/shm` size; not the macOS VM route. | [Resources](environment.md#session-environment-and-resources) |
 | `cpus` | number | `3` | both | Session CPUs, above zero. | [Options](running.md#options) |
 | `timeout` | duration string | `8h` | both | Session time limit (s, m or h; bare is seconds), above zero. | [Options](running.md#options) |

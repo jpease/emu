@@ -63,7 +63,8 @@ Arguments after -- go to the tool; for shell they are the command to run instead
   tool             optional when policy.toml sets tool; a lone argument that is not a tool name is the repo
   repo             the git repository (default: the one containing the current directory)
   --net llm|dev    egress profile: llm = model APIs only; dev = + registries and GitHub (default dev)
-  --mem SIZE       memory (and swap) cap            (default 6g; a macOS VM takes the policy's mem, at least 4g)
+  --mem SIZE       memory (and swap) cap            (default 6g, less under a vm_mem below 8g;
+                   a macOS VM takes the policy's mem, at least 4g)
   --shm SIZE       /dev/shm size                    (default 1g; not used on the macOS VM route)
   --cpus N         CPU cap                          (default 3; a macOS VM takes the policy's cpus)
   --timeout DUR    stop the session after DUR       (default 8h; e.g. 90m)
@@ -698,9 +699,11 @@ func refuseShellFlags(o *driver.RunOptions) error {
 // entry stops the run before anything is seeded or copied.
 func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, root repopkg.Path, d driver.Driver) (resolvedRun, error) {
 	repo := root.String()
-	if err := policy.ApplyPolicy(c, o, repo, d.Defaults()); err != nil {
+	def := d.Defaults()
+	if err := policy.ApplyPolicy(c, o, repo, def); err != nil {
 		return resolvedRun{}, err
 	}
+	noteSmallMem(o, def)
 	o.ColorTerm = driver.HostColorTerm(os.Getenv("COLORTERM"))
 	if o.Docker {
 		if err := policy.DockerRefusal("docker", d.Kind()); err != nil {
@@ -741,6 +744,13 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	}
 	r.siblings, err = checkSiblings(c, repo, o.Siblings)
 	return r, err
+}
+
+// noteSmallMem notes a default mem that the host made smaller, when o's session gets it.
+func noteSmallMem(o *driver.RunOptions, def driver.Defaults) {
+	if o.Mem == nil && def.MemNote != "" {
+		sys.Note("%s", def.MemNote)
+	}
 }
 
 // checkedIncludes are the include paths of a session of root (the policy's, then --include), checked against the

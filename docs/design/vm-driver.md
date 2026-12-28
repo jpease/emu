@@ -1641,7 +1641,7 @@ changes:
 | identity | `emu-id` share read by root (#187) | `guest.sh session-id` on the admin's stdin (D-393) |
 | guest filter wait | the LaunchDaemon's record | `emu-guest-filter.service` active |
 | layout | `/Users/agent`, root installs in `/private/var`, bsdtar | `/home/agent`, root installs in `/var/lib`, GNU tar |
-| size | policy only, at least 4 GiB (D-043) | container defaults (6 GiB, 3 CPUs), at least 1 GiB |
+| size | policy only, at least 4 GiB (D-043) | container defaults (6 GiB, 3 CPUs), less memory under a small `vm_mem` (D-706), at least 1 GiB |
 
 Everything else is shared: the session's order (section 6 step 6), the store and recovery (4.4, 4.7), the tunnel and
 the key forwarder and MCP gateway on the host, the egress and floor watches, verify (a Linux run's

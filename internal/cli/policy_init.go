@@ -36,7 +36,7 @@ func starterScalars() ([]struct{ key, literal, note string }, error) {
 	def := dockerdriver.Driver{}.Defaults()
 	return []struct{ key, literal, note string }{
 		{"net", fmt.Sprintf("%q", o.Net), "llm | dev"},
-		{"mem", fmt.Sprintf("%q", o.MemOr(def.Mem).String()), "memory and swap cap"},
+		{"mem", fmt.Sprintf("%q", o.MemOr(def.Mem).String()), "memory and swap cap; the default is less on a Mac with under 16 GB"},
 		{"shm", fmt.Sprintf("%q", o.ShmOr(def.Shm).String()), "/dev/shm size"},
 		{"cpus", o.CPUs, "a number"},
 		{"timeout", fmt.Sprintf("%q", o.Timeout.String()), "stop a session after this long"},

@@ -45,6 +45,7 @@ func healthy(goos string) doctorEnv {
 		Source:            func() (string, string) { return "", "" },
 		CommitsBehind:     func(context.Context, string, string) (int, error) { return 0, errGone },
 		ProxyVM:           func() (string, string) { return "ready at 192.168.64.9", "" },
+		SessionRoom:       func() (string, string) { return "32 GiB (half the host's memory): room for 5", "" },
 		LinuxGolden:       func() []string { return nil },
 		ProxyHelpers:      func() []string { return nil },
 		LeftoverVolumes:   func(context.Context) ([]string, error) { return nil, nil },
@@ -104,6 +105,9 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 		{"proxy VM failed", "darwin", func(e *doctorEnv) {
 			e.ProxyVM = func() (string, string) { return "not running", "it failed: no Linux golden" }
 		}, "proxy VM", "emu vm proxy status", nil, false},
+		{"mem over the cap", "darwin", func(e *doctorEnv) {
+			e.SessionRoom = func() (string, string) { return "", "no session with a mem of 16 GiB fits" }
+		}, "VM memory cap", "raise vm_mem", nil, false},
 		{"loaded reaper runs another program", "darwin", func(e *doctorEnv) {
 			e.ReapLoadedProgram = func(context.Context) (string, error) { return "/old/build/bin/emu", nil }
 		}, "program of loaded com.emu.reap", "just install", nil, false},

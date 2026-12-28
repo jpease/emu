@@ -88,7 +88,11 @@ mem = "%s"
 // A session with docker = true gets the engine's memory in its VM too (D-474), so the memory line counts it.
 func TestDoctorTaskMemoryCountsDocker(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app")
-	def := vm.NewLinux(&config.Config{}).Defaults()
+	cfg := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cfg, policy.PolicyFile), []byte("vm_mem = \"16g\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	def := vm.NewLinux(&config.Config{ConfigDir: cfg}).Defaults()
 	with := func(table string, gb uint64) (doctorCheck, bool) {
 		d := taskDoctorFor(t, root, "machine_cap = 2\n[repo.%[1]q]\ntool = \"claude\"\n"+table, repo.LangGo)
 		opts, _, err := emu.ScanRunArgs(nil)

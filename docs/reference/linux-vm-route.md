@@ -94,8 +94,8 @@ and one VM, and that ssh's tunnel to the proxy is the session's only way out. So
 A session ([design](../design/vm-driver.md), section 11):
 
 - takes a [slot](#slots-and-the-memory-cap) and clones the golden into `vm_dir/linux-sessions/<slug>-<pid>.bundle`;
-- runs the VM with `--mem` and `--cpus` (default 6 GiB and 3 CPUs, at least 1 GiB), its deadline and disk floor, the
-  console going to the clone's `console.log`;
+- runs the VM with `--mem` and `--cpus` (default 3 CPUs and [at most 6 GiB](#slots-and-the-memory-cap), at least 1 GiB),
+  its deadline and disk floor, the console going to the clone's `console.log`;
 - connects through the VM's own owner-only socket (`$EMU_TMP/vm-sock-PID.*/ssh.sock`) with the golden's pinned host key,
   then pins a fresh host key for every later connection;
 - opens the tunnel to its slot's listeners in the [proxy VM](#the-proxy-vm), then runs the self-check;
@@ -214,8 +214,31 @@ macOS VMs, Linux VMs and [proxy VMs](#the-proxy-vm), of every instance.
   recovery of a killed session, verify runs, build VMs, `emu vm open`, `emu vm doctor`'s clone and golden commands.
 - With no slot free or the budget used up, the start is refused, naming the holders. `emu run --wait` queues it.
 - `vm_mem` must be at least a session's `mem` plus the proxy VM's 2 GB. A larger VM is refused at once, never queued.
-- On a host with 16 GB of memory the default is 8 GiB, so a session can have at most 6 GiB. Raise `vm_mem` for a larger
-  one.
+- Without `mem` in the policy or `--mem`, a Linux VM session gets 6 GiB, or what `vm_mem` leaves beside the proxy VM when
+  that is less. `emu run` then prints a note with the size. An explicit `mem` is never lowered.
+- `emu doctor` prints the budget and how many sessions of the global `mem`, or its default, fit at once.
+
+| Host memory | Default `vm_mem` | Default `mem` | Default sessions at once |
+|---|---|---|---|
+| 8 GB | 4 GiB | 2 GiB | 1 |
+| 16 GB | 8 GiB | 6 GiB | 1 |
+| 32 GB | 16 GiB | 6 GiB | 2 |
+| 64 GB | 32 GiB | 6 GiB | 4 |
+
+A Docker session or `verify_docker` run needs `docker_mem` on top of `mem`, by default as much again. The default does
+not make room for it, so on a host with less than 32 GB set both keys.
+
+#### What the host needs
+
+- **Memory: 8 GB.** The default session then has 2 GiB. A Go module's build, tests and race tests passed in a 2 GiB VM,
+  and 1 GiB was too little ([measurements](../linux-vm-load.md)). A build that needs more may run out of memory.
+- **Disk: 25 GB free** before the first `emu vm golden linux`, as the sum of:
+  - 7.7 GiB for the golden and 1.7 GB for the pinned images in the host's cache, both measured with a 7 GB session
+    image;
+  - 14 GiB that a first session's start asks for: `--min-free` (10 GiB) and
+    [4 GiB for the session](resource-limits.md#enforcement).
+
+  Each further live session needs 4 GiB more. Workspaces, the proxy VM's own disk and image extensions come on top.
 
 A policy that sets the key's old name, `linux_vm_mem`, is refused with an error naming `vm_mem`.
 
