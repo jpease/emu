@@ -177,6 +177,7 @@ jobs:
 
           emu setup takes this Mac to a first session. It installs emu, makes the VM image sessions need, asks for a
           Claude token or Anthropic API key and checks the host. After a failure, run it again: it skips what is done.
+          On a host that has an older emu, run ./emu upgrade instead.
 
           Its first step is emu install, which you can run alone. It copies emu and the binaries beside it into
           ~/.local/bin (they must stay together: emu finds emu-vm, emu-confirm, emu-taskctl and the emu-precheck-*
@@ -259,6 +260,7 @@ jobs:
 
           emu setup takes this host to a first session. It installs emu, makes the images sessions need, asks for a
           Claude token or Anthropic API key and checks the host. After a failure, run it again: it skips what is done.
+          On a host that has an older emu, run ./emu upgrade instead.
 
           Its first step is emu install, which you can run alone. It copies emu and the binaries beside it into
           ~/.local/bin (they must stay together: emu finds emu-taskctl and the emu-precheck-* helpers beside itself). It

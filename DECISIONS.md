@@ -46,7 +46,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
-- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751
+- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-746, D-747
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
@@ -11359,3 +11359,22 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `vm_dir` as a question: its default works on an APFS home volume, and `emu vm golden linux` says when it does not.
   - Running the steps inside the process: the proxy VM's supervisor would run from the unpacked directory, which the
     owner may delete.
+
+### `emu upgrade` runs from the new build and takes the steps whose inputs changed (#426) {#D-752}
+
+- **Decision (owner):** one command, run from the new build, does what an upgrade needs on this host. It looks for live
+  sessions and unexported work first and stops there. The step that uses sudo asks. It shares its steps and its checks
+  with `emu setup` and `emu doctor`. Fetching the new build stays manual.
+- **Decision (implementer):**
+  - The check for work comes before the install, so the emu that made a clone is still the installed one and can export
+    it. A clone with no record of its session's start stops the upgrade as well: an emu from before that record made such
+    clones, and the new reaper deletes them.
+  - The macOS golden is out of date when `emu vm golden provision` would make another (`MacGoldenStale`). That includes a
+    change of the host's Xcode. A host that cannot answer keeps its golden, with a warning.
+  - A no to sudo leaves out the pf helper and the provisioning that needs it. The rest of the upgrade runs.
+  - On macOS the proxy VM is stopped after any other step, because a running one keeps the images it booted with.
+  - Profiles of lead agents are left alone: `emu lead` writes them again at each launch.
+- **Reason:** the owner had to match the release to a list of steps, or run two more checks per repo to learn which apply.
+- **Rejected:**
+  - Downloading the release: it needs a way to verify the download, and the clone and the tarball differ.
+  - Asking before the provisioning: `emu upgrade` was the request, and the run says how long it takes.

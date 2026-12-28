@@ -174,22 +174,40 @@ workspaces kept in Docker volumes. **Before upgrading, bring your work back with
 
 ## Upgrading
 
+Fetch the new emu, then run its `emu upgrade`. From a release tarball, unpack the new one and run this in the unpacked
+directory:
+
 ```sh
-git pull && just install && emu doctor
-emu build refresh
+./emu upgrade
 ```
 
-On Linux, build with `git pull && just go-bins && bin/emu install`. With a release tarball, unpack the new one and run
-`./emu install` in it.
+From a clone:
+
+```sh
+git pull && just build && bin/emu upgrade      # on Linux, just go-bins instead of just build
+```
+
+`emu upgrade` first looks for live sessions and for VM sessions that ended before their work was exported. It stops there
+and names them, with nothing changed. Then it takes each step whose inputs changed, in this order:
+
+1. copy the binaries into `~/.local/bin` and, on macOS, reload the reaper (`emu install`);
+2. replace the macOS VM route's pf helper (`emu vm install`), after asking, since it uses sudo;
+3. rebuild the session image, the helper images and the outdated image extensions (`emu build refresh`), and on macOS the
+   Linux golden (`emu vm golden linux`);
+4. provision the macOS golden again (`emu vm golden provision`), which takes an hour or more;
+5. restart the proxy (`emu reload`) when it serves an older allowlist, and on macOS after any step above;
+6. check the host (`emu doctor`).
+
+Steps 2 and 4 apply only to a host that set up the macOS VM route. The macOS golden also counts as out of date after you
+update Xcode or change `vm_tools`. With nothing out of date, `emu upgrade` changes nothing. After a failure, fix what it
+reports and run it again. With `--no-input` it stops at step 2 when that step is needed.
+
+[reference/upgrading.md](reference/upgrading.md) lists what a release may need beyond this, and how to recover a VM
+session killed before it exported.
 
 `just install` replaces the binaries in `~/.local/bin` and reloads the reaper, which runs that installed copy and not the
-one in your clone. `emu doctor` reports
-`binary of com.emu.reap` as MISSING when the installed copy differs from the `emu` asking; `just install` fixes it.
-
-Some upgrades also need `emu vm golden linux`, `emu vm install`, `emu vm golden provision` or `emu host setup` (if you
-set options) again.
-[reference/upgrading.md](reference/upgrading.md) lists which, and how to recover a VM session killed before it exported.
-`emu vm doctor` and `emu host check` tell you when they apply.
+one in your clone. `emu doctor` reports `binary of com.emu.reap` as MISSING when the installed copy differs from the `emu`
+asking; `just install` fixes it.
 
 ## Uninstalling
 

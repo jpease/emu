@@ -63,6 +63,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   secrets set NAME set one secret in the encrypted env file from standard input
   reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
   setup            take this host from an unpacked release to a first session: install, PATH, images, model key, doctor; skips what is done
+  upgrade          run from the new build: every step an upgrade needs on this host; stops first at live sessions and unexported VM work
   install [--dry-run]   copy emu and the binaries beside it into ~/.local/bin; on macOS also load the reap LaunchAgent (just install runs this after building), on Linux print how to schedule emu reap
   doctor [--json] [--task REPO [--hooks]] [--legacy]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also emu-vm, vm-pf, srt, the reap LaunchAgent, and Xcode and Swift, which are optional: only a build from source needs them) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches, and --hooks tries its commit hooks in a session; exits 1 when a required check is missing
   completion <zsh|fish>   print a completion script (see emu completion --help)

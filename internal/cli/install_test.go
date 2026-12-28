@@ -130,6 +130,20 @@ func TestInstallFromTheInstalledDirectoryCopiesNothingButReloadsTheReaper(t *tes
 	}
 }
 
+// The next command after an install depends on whether an emu was there before it.
+func TestInstallNamesTheNextCommand(t *testing.T) {
+	src, dst := binDir(t), filepath.Join(t.TempDir(), "bin")
+	for _, want := range []string{"emu setup", "emu upgrade"} {
+		var out bytes.Buffer
+		if err := runInstall(&out, &recordingAgents{}, src, dst, dst, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(out.String(), "try: "+want+"\n") {
+			t.Errorf("the output does not end by naming %s:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestInstallDryRunChangesNothingAndShowsTheAgent(t *testing.T) {
 	src, dst := binDir(t), filepath.Join(t.TempDir(), "bin")
 	a := &recordingAgents{}

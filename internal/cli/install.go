@@ -129,13 +129,17 @@ func (i installer) run(dry bool) error {
 		i.plan(job)
 		return nil
 	}
+	next := "make the images sessions need and store a key\n" + sys.TryLine("emu setup")
+	if fileExists(filepath.Join(i.dstDir, "emu")) {
+		next = "bring the images and the rest of this host up to date\n" + sys.TryLine("emu upgrade")
+	}
 	if err := i.apply(job); err != nil {
 		return err
 	}
 	if !onPath(i.dstDir, i.path) {
 		sys.Say(i.w, sys.NoteLine, "add %s to PATH first (put this line in your shell's startup file)\n%s", i.dstDir, sys.TryLine(pathLine(i.dstDir)))
 	}
-	sys.Say(i.w, sys.NoteLine, "next: make the images sessions need and store a key\n%s", sys.TryLine("emu setup"))
+	sys.Say(i.w, sys.NoteLine, "next: %s", next)
 	return nil
 }
 

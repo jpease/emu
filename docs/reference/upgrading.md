@@ -1,16 +1,18 @@
 # Upgrading
 
-[install.md](../install.md#upgrading) has the upgrade commands: `git pull && just install && emu doctor`, then `emu build
-refresh`. On Linux `just go-bins && bin/emu install` replaces `just install`. With a release tarball, unpack the new one
-and run `./emu install` in it instead of the first two. This section lists what else an existing install may have to
-redo, and what to do about a VM session that was killed.
+[`emu upgrade`](../install.md#upgrading), run from the new build, takes every step an upgrade needs on this host. This
+section says what each step is for, what `emu upgrade` leaves to you, and what to do about a VM session that was killed.
 
 **Before you upgrade, with the old build still installed.** If a macOS VM session was killed before it exported, its
 clone is in `vm_dir/sessions/`. Running `emu import` in that repo boots the clone and exports it into the store. A clone
 made by an older build has no `Started` record, so the new build treats it as one that never started. It deletes the
-clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`.
+clone, with a note, on the next `emu run`, `emu rm`, `emu reap` or `--fresh`. `emu upgrade` finds such clones and stops
+before it installs the new build.
 
-**What to redo after some upgrades:**
+`emu upgrade` renews what is out of date of these: the container image and the image extensions, the Linux golden, the
+proxy, and on a host with the macOS VM route the host helper and the macOS golden. The rest of this list is yours to do.
+
+**What some upgrades need:**
 
 - **Container image.** When `image/` changes, the first session is refused until `emu build refresh`
   ([Stale images](images.md#stale-images)). At a terminal, `emu run` of an agent tool offers to run that rebuild (and, on
