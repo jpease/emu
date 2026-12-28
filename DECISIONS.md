@@ -10348,6 +10348,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   the conversation on a flagged branch, with the command, how it ended and the kept output, then imports and verifies
   again. For `emu run`, `emu import` only prints the command that resumes.
   - It stops at the limit, on a pass, when verify could not start and when a dependency fetch failed.
+  - **Amended (#520):** a flag on an export snapshot (`emu-wip-export`, `emu-wip-worktree/*`, `emu-stash/*`) is not
+    sent back.
 - **Decision (implementer):**
   - The limit is 5, and it counts per runner: each start and each send has its own. The key needs `verify`.
   - The runner keeps its machine slot between the sessions, and the task stays `running`. A reader never sees it

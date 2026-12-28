@@ -105,6 +105,27 @@ func TestNoVerifyRetry(t *testing.T) {
 	}
 }
 
+// A flagged snapshot of uncommitted or stashed changes is not sent back, as the export makes it again from what the
+// session leaves. The log says so.
+func TestNoVerifyRetryForASnapshot(t *testing.T) {
+	t.Parallel()
+	// The last has a reason of its own, which does not stand in for the snapshot's.
+	for name, fetchErrs := range map[string]int{"emu-stash/0": 0, "emu-wip-export": 0, "emu-wip-worktree/w": 1} {
+		snapshot := verdict(importer.VerifyFlagged, "failed", 1, "x")
+		snapshot.Branch, snapshot.Ref = name, name
+		snapshot.Verify.FetchErrors = fetchErrs
+		f := retryFlow(t, tool.ToolClaude, 2, snapshot)
+		f.h.Report = func(workspace.Task) (importer.ReviewDoc, error) {
+			return importer.ReviewDoc{Branches: []importer.BranchDoc{verdict("passed", "passed", 0, ""), snapshot}}, nil
+		}
+		f.start(t)
+		want := "branch " + name + ": its failed verify is not sent back, as it is a snapshot of uncommitted or stashed changes"
+		if f.imports != 1 || len(f.cv.turns) != 1 || !strings.Contains(f.out.String(), want) {
+			t.Errorf("%s: %d imports, %d sessions, log %s", name, f.imports, len(f.cv.turns), f.out.String())
+		}
+	}
+}
+
 // A cancel that arrives during the gate stops the retry: the task stays imported.
 func TestCancelDuringTheGateStopsTheRetry(t *testing.T) {
 	t.Parallel()

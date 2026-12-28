@@ -31,7 +31,7 @@ const (
 	LeftConflict    = "conflict"             // it conflicts with the checked-out branch or a branch planned before it
 	LeftNothing     = "changes_nothing"      // it changes nothing once the branches planned before it land
 	LeftUnread      = "unreadable"           // its task's branches could not be read
-	LeftSnapshot    = "uncommitted_snapshot" // the export made it from uncommitted or stashed changes (isSnapshot)
+	LeftSnapshot    = "uncommitted_snapshot" // the export made it from uncommitted or stashed changes (IsSnapshot)
 )
 
 // leftWords is each reason as the nothing-to-land count names it, in the order the count lists them.
@@ -82,15 +82,15 @@ func (l *Landables) Leave(task string, s BranchStatus, reason, detail string) {
 	l.LeftOut = append(l.LeftOut, LeftOutDoc{Task: task, Branch: s.Branch, Commit: s.Commit, Reason: reason, Detail: detail, Paths: []string{}, Untrusted: true})
 }
 
-// isSnapshot reports whether branch (its raw name) is one the export makes from uncommitted or stashed changes rather
+// IsSnapshot reports whether branch (its raw name) is one the export makes from uncommitted or stashed changes rather
 // than from commits of the session.
-func isSnapshot(branch string) bool {
+func IsSnapshot(branch string) bool {
 	return branch == workspace.WipBranch || strings.HasPrefix(branch, wsscript.WorktreeBranchPrefix) ||
 		strings.HasPrefix(branch, wsscript.StashBranchPrefix)
 }
 
 // Take adds c, whose status is s, to l: left out unless its state is imported or reviewed, when it is a snapshot of
-// uncommitted or stashed changes (isSnapshot), and when verify flagged it while its base passed (the failure is its
+// uncommitted or stashed changes (IsSnapshot), and when verify flagged it while its base passed (the failure is its
 // own); otherwise a candidate. A flagged branch whose base failed too, or
 // has no base result, is a candidate: the window shows the flag beside its base, and the flag stays (D-148).
 func (l *Landables) Take(c LandCandidate, s BranchStatus) {
@@ -103,7 +103,7 @@ func (l *Landables) Take(c LandCandidate, s BranchStatus) {
 		l.Leave(c.Task, s, LeftPublished, "emu land --push pushed this tip; it lands through its pull request")
 	case s.State != StateImported && s.State != StateReviewed:
 		l.Leave(c.Task, s, s.State, "its state is "+s.State)
-	case isSnapshot(c.Branch):
+	case IsSnapshot(c.Branch):
 		l.Leave(c.Task, s, LeftSnapshot, "it is emu's snapshot of uncommitted or stashed changes; review it, and land it with --branch if you want it")
 	case s.Verify == VerifyFlagged && s.VerifyBase == "passed":
 		l.Leave(c.Task, s, LeftBasePassed, "verify flagged it and its base passed: the failure is its own")
@@ -117,7 +117,7 @@ func (l *Landables) Take(c LandCandidate, s BranchStatus) {
 // over. repoArg is the repo as given, for the command the refusal names.
 func RefuseFlagged(own []BranchStatus, repoArg string) error {
 	for _, s := range own {
-		if (s.State == StateImported || s.State == StateReviewed) && s.Verify == VerifyFlagged && !isSnapshot(s.Ref) {
+		if (s.State == StateImported || s.State == StateReviewed) && s.Verify == VerifyFlagged && !IsSnapshot(s.Ref) {
 			return sys.Refuse(fmt.Sprintf("verify flagged %s (%s); nothing landed", s.Branch, short12(s.Commit)),
 				LandTarget{Branch: s.Ref, RepoArg: repoArg}.reviewTry())
 		}
