@@ -133,6 +133,38 @@ func startTestSquidAt(t *testing.T, vendors map[tool.Tool]string, mcp []Host, pu
 	return name, dir, ports
 }
 
+// The shipped health check makes a real Squid move a large access log to access.log.0 and go on logging to a new one.
+func TestHealthCheckRotatesSquidsLog(t *testing.T) {
+	name, _, ports := startTestSquidAt(t, nil, nil, VMListener(0, NetLLM, ClassOf(tool.ToolClaude, false)).Port)
+	inSquid := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("docker", append([]string{"exec", name}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%q: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	inSquid("sh", "-c", "head -c 9437184 /dev/zero >> /var/log/squid/access.log")
+	inSquid(proxyHealthCheck(t)...)
+	size := func(f string) string {
+		return inSquid("sh", "-c", "stat -c %s /var/log/squid/"+f+" 2>/dev/null || echo none")
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for size("access.log.0") == "none" && time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+	}
+	if n, err := strconv.Atoi(size("access.log.0")); err != nil || n < 9<<20 {
+		t.Fatalf("access.log.0 has size %s, want the rotated log", size("access.log.0"))
+	}
+	curlCode(ports[0], "http://after-rotation.example/")
+	for !strings.Contains(inSquid("cat", "/var/log/squid/access.log"), "after-rotation.example") {
+		if time.Now().After(deadline) {
+			t.Fatal("Squid does not log to the new access.log")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 // The mcp listener (#110) reaches the MCP servers' hosts and nothing else, and those hosts are on no other listener:
 // enabling an MCP server adds nothing to any session's egress.
 func TestMCPListener(t *testing.T) {

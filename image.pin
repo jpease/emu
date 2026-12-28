@@ -8,7 +8,7 @@
 # image's line here, commit it on main, and tag that commit. A line naming other assets than the binary's is ignored,
 # so a build from main after an edit to image/ or a helper's sources builds that image locally until the next release
 # pins it. A release tag always pins its own sources: release-binaries.yml refuses one that does not.
-879a39fd9a6d3ee5 ghcr.io/jpease/emu@sha256:a07df5dfeda8e065d46e6afc25835d4dd95cb04cea3e110409431216da710e6b
-3ebb1211680051c0 ghcr.io/jpease/emu-keyproxy@sha256:0062a0f23c23e9199c2420e68783878ae4348b3928280a832edbeebe7ae7bd11
-5d6ee2392a62cd30 ghcr.io/jpease/emu-mcpgw@sha256:24e57602689d612472e361946e9d79d8a9f80a9713471fce034c5e5ce109d223
-d7bab11b68da8a39 ghcr.io/jpease/emu-goproxy@sha256:c4f81f51a5eaa94665ffe83eb5a16f1ab501c965518c032adb54f6af6a119e2e
+85d701e4f113091e ghcr.io/jpease/emu@sha256:a94a067906fda3bd17bbadaf9c7323e9b8328a784950c846c7d2b1c91df1308c
+0fb796b139c85791 ghcr.io/jpease/emu-keyproxy@sha256:0c3cb763a4d7c766e64854cfa4df21678c3e06be670297ca5bdf6e692a8fe6e3
+1e205bff973e641e ghcr.io/jpease/emu-mcpgw@sha256:6b9cc4360f35756e46178c5a9363100a492d0a59eff9bbeb8aed625a1f025601
+f71102a791e9facd ghcr.io/jpease/emu-goproxy@sha256:8428f99cf1089fe6ca82bd28327d49908bbca68566bde028678d0df01f857c24

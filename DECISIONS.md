@@ -35,7 +35,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661
@@ -10551,3 +10551,18 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** a new user's agent behaved unlike the one on their host, and nothing pointed at the key.
 - **Consequence:** a user who accepts for one tool adds the paths of the next one by hand.
 - **Rejected:** a question per tool. It would return after a no.
+
+### The proxy container's health check rotates Squid's logs {#D-662}
+
+- **Decision (implementer):** the `healthcheck` of the proxy in `compose.yaml` runs `squid -k rotate` when a log in
+  `/var/log/squid` is above 8 MiB, then probes the port as before. The host no longer rotates the log.
+- **Reason:** the host looked at the size only when it started or replaced the proxy, at `emu reload`, and after `emu
+  denied` or `emu allowed`. A session could grow the log without limit between those. Squid has no size limit of its own.
+- **Consequence:**
+  - Both routes are covered, since the proxy VM runs the same `compose.yaml`, and no emu process has to run.
+  - The log can pass the limit by what Squid writes in the 5 s between two checks.
+  - A session that floods the proxy pushes older entries out of the log.
+- **Rejected:**
+  - A rotation from `emu reap`. It would need a docker call, or an ssh into the proxy VM, every 10 s, and a host where
+    the reaper is not scheduled would have none.
+  - Keeping the host's rotation too. Two rotations at once would replace `access.log.0` with an almost empty log.

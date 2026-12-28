@@ -307,11 +307,11 @@ has no match:
 The text mode prints the same entries as time, client, session (`-` when unknown, `vm-background` for the background
 traffic), result and url. The time is `HH:MM:SS` for requests of today and `YYYY-MM-DD HH:MM:SS` for earlier days.
 
-Squid's access.log is rotated (`squid -k rotate` once it is above 8 MiB) to a single `access.log.0`, so the log holds
-at most about 16 MiB. The size is checked when `emu up` or a session start had to start or replace the proxy (never when
-it found it up), at `emu reload`, and after `emu denied` / `emu allowed` read the log. Both commands read
-`access.log.0` and then `access.log`, so recent entries survive a rotation. They read the proxy VM's log the same way,
-over its admin's ssh, and rotate it after the read ([The proxy VM](linux-vm-route.md#linux-vm-route)).
+Squid's access.log is rotated (`squid -k rotate`) to a single `access.log.0` once it is above 8 MiB. The proxy
+container's health check looks at the size every 5 s, so the two files hold about 16 MiB plus what Squid writes between
+two checks. `emu denied` and `emu allowed` read `access.log.0` and then `access.log`, so recent entries survive a
+rotation. They read the proxy VM's log the same way, over its admin's ssh
+([The proxy VM](linux-vm-route.md#linux-vm-route)).
 
 `emu denied [--session NAME] [--repo PATH] [--all] [N]` shows the last N denied requests that pass its filters. The
 filters apply before the cut.

@@ -104,34 +104,29 @@ func TestPlanUp(t *testing.T) {
 	}
 }
 
-// A session start that finds the proxy up and healthy (the quick path) runs nothing more, and so does not look at the
-// log; a start that had to do work rotates once, after it succeeded.
-func TestComposeUpRotatesOnlyAfterRealWork(t *testing.T) {
+// A session start that finds the proxy up and healthy (the quick path) runs nothing more; one that had to do work says
+// so, since a proxy compose replaced must be rejoined to live sessions.
+func TestComposeUpReportsRealWork(t *testing.T) {
 	runs := [][]string{{"up", "--wait", "proxy"}, {"up", "--wait", "goproxy"}}
 	for _, tc := range []struct {
-		name            string
-		quick           func([]string) bool
-		runErr          error // always nil: a failing run asks docker for the reason
-		wantRuns, wantR int
-		wantWorked      bool
+		name       string
+		quick      func([]string) bool
+		wantRuns   int
+		wantWorked bool
 	}{
-		{"all quick", func([]string) bool { return true }, nil, 0, 0, false},
-		{"one needs work", func(up []string) bool { return up[2] == "goproxy" }, nil, 1, 1, true},
+		{"all quick", func([]string) bool { return true }, 0, false},
+		{"one needs work", func(up []string) bool { return up[2] == "goproxy" }, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ran, rotated := 0, 0
+			ran := 0
 			worked, err := composeUp(context.Background(), config.Lock{}, runs,
 				func(_ context.Context, _ config.Lock, up []string) bool { return tc.quick(up) },
-				func(context.Context, config.Lock, []string) error { ran++; return tc.runErr },
-				func() { rotated++ })
+				func(context.Context, config.Lock, []string) error { ran++; return nil })
 			if err != nil {
 				t.Fatal(err)
 			}
-			if worked != tc.wantWorked {
-				t.Errorf("worked = %v, want %v: a proxy compose replaced must be rejoined to live sessions", worked, tc.wantWorked)
-			}
-			if ran != tc.wantRuns || rotated != tc.wantR {
-				t.Errorf("runs %d rotations %d, want %d and %d", ran, rotated, tc.wantRuns, tc.wantR)
+			if worked != tc.wantWorked || ran != tc.wantRuns {
+				t.Errorf("worked = %v after %d runs, want %v after %d", worked, ran, tc.wantWorked, tc.wantRuns)
 			}
 		})
 	}
@@ -191,7 +186,6 @@ func (f *fakeProject) steps(want string) upSteps {
 			}
 			return nil
 		},
-		rotate: func(context.Context) {},
 	}
 }
 

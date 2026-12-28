@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"strconv"
@@ -131,14 +130,13 @@ func (d *Driver) reapProxyVM() error {
 	return nil
 }
 
-// proxyLogLimit bounds what one read of the proxy VM's access log returns: two logs of proxy.AccessLogCapKiB, and what
-// a long-lived proxy writes between rotations.
+// proxyLogLimit bounds what one read of the proxy VM's access log returns: two logs of 8 MiB, and what Squid writes
+// between two health checks, which rotate them (compose.yaml).
 const proxyLogLimit = 64 << 20
 
 // ProxyVMLog is the proxy VM's Squid access log of kind, for emu denied and emu allowed, its sessions named by who;
-// ok is false when no proxy VM is ready to be asked. It is read, and rotated after the read as the Docker stack's is,
-// over the admin's ssh in the proxy container (D-511). The lines are the guest's, so an emu with no proxy VM running
-// has none to show.
+// ok is false when no proxy VM is ready to be asked. It is read over the admin's ssh in the proxy container (D-511).
+// The lines are the guest's, so an emu with no proxy VM running has none to show.
 func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSource, bool) {
 	pv := NewLinux(c).proxyVM()
 	st, up, err := pv.status()
@@ -149,10 +147,8 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 	if err != nil {
 		return proxy.LogSource{}, false
 	}
-	docker := func(args []string) string {
-		return remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker"}, args...)...)
-	}
-	read := emptyOnNoMatch(docker(proxy.ReadLogArgs(proxyContainer, proxy.AccessLogDir, kind)))
+	read := emptyOnNoMatch(remoteCommand(append([]string{"/usr/bin/sudo", "-n", "/usr/bin/docker"},
+		proxy.ReadLogArgs(proxyContainer, proxy.AccessLogDir, kind)...)...))
 	return proxy.LogSource{Who: who, Fix: proxy.VMLogFix,
 		Read: func() ([]byte, error) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -167,10 +163,6 @@ func ProxyVMLog(c *config.Config, kind string, who proxy.SessionOf) (proxy.LogSo
 				return nil, errors.New(cmp.Or(sys.Sanitize(strings.TrimSpace(string(errOut.Bytes()))), err.Error()))
 			}
 			return withoutProbes(string(out.Bytes())), nil
-		},
-		Rotate: func() {
-			_ = g.ssh(context.Background(), admin, docker(proxy.RotateLogArgs(proxyContainer, proxy.AccessLogDir, proxy.AccessLogCapKiB)),
-				cmdIO{stdout: io.Discard, stderr: io.Discard})
 		}}, true
 }
 

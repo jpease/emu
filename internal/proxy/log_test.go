@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -330,38 +331,68 @@ func TestProxyLogReadsAcrossRotation(t *testing.T) {
 	}
 }
 
-func TestRotateLogArgs(t *testing.T) {
-	args := rotateLogArgs("/var/log/squid", 8192)
-	if got := strings.Join(args[:4], " "); got != "exec emu-proxy sh -c" {
-		t.Errorf("command %q", got)
+// proxyHealthCheck is the command of the proxy's health check in the shipped compose.yaml, as compose runs it.
+func proxyHealthCheck(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if want := `find /var/log/squid/access.log -size +8192k`; !strings.Contains(args[4], want) || !strings.Contains(args[4], "squid -k rotate") {
-		t.Errorf("script %q lacks %q or the rotation", args[4], want)
+	_, rest, _ := strings.Cut(string(b), "\n  proxy:\n")
+	_, rest, _ = strings.Cut(rest, "\n      test: ")
+	line, _, _ := strings.Cut(rest, "\n")
+	var cmd []string
+	if err := json.Unmarshal([]byte(line), &cmd); err != nil || len(cmd) != 4 || cmd[0] != "CMD" {
+		t.Fatalf("the proxy's health check %q: %v", line, err)
 	}
-	// The same script, run over a directory whose log is under or over the cap, with a squid that records its call.
+	cmd[3] = strings.ReplaceAll(cmd[3], "$$", "$")
+	return cmd[1:]
+}
+
+// The proxy's health check rotates a log above 8 MiB, and its status is the probe's whether or not it rotated. It runs
+// here over a directory of its own, with a squid that records its call.
+func TestHealthCheckRotatesALargeLog(t *testing.T) {
 	bin, dir := t.TempDir(), t.TempDir()
 	marker := filepath.Join(dir, "rotated")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	check := proxyHealthCheck(t)
+	script := strings.ReplaceAll(check[2], AccessLogDir, dir)
+	script = strings.ReplaceAll(script, "127.0.0.1/3128", strings.ReplaceAll(l.Addr().String(), ":", "/"))
+	if !strings.Contains(script, dir) || strings.Contains(script, "3128") {
+		t.Fatalf("health check %q names neither the log directory nor the port", check)
+	}
 	if err := os.WriteFile(filepath.Join(bin, "squid"), []byte("#!/bin/sh\necho \"$@\" > "+marker+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run := func(size int) bool {
+	run := func(size int64) (rotated, healthy bool) {
 		_ = os.Remove(marker)
-		if err := os.WriteFile(filepath.Join(dir, "access.log"), make([]byte, size), 0o644); err != nil {
+		log := filepath.Join(dir, "access.log")
+		if err := os.WriteFile(log, nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		a := rotateLogArgs(dir, 4)
-		cmd := exec.Command(a[2], a[3:]...)
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
+		if err := os.Truncate(log, size); err != nil {
+			t.Fatal(err)
 		}
+		cmd := exec.Command(check[0], check[1], script)
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+		healthy = cmd.Run() == nil
 		_, err := os.Stat(marker)
-		return err == nil
+		return err == nil, healthy
 	}
-	if run(3 << 10) {
-		t.Error("a log under the cap was rotated")
+	if rotated, healthy := run(7 << 20); rotated || !healthy {
+		t.Errorf("a log under the cap: rotated %v, healthy %v", rotated, healthy)
 	}
-	if !run(5 << 10) {
-		t.Error("a log over the cap was not rotated")
+	if rotated, healthy := run(9 << 20); !rotated || !healthy {
+		t.Errorf("a log over the cap: rotated %v, healthy %v", rotated, healthy)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if rotated, healthy := run(9 << 20); !rotated || healthy {
+		t.Errorf("a log over the cap with no Squid listening: rotated %v, healthy %v", rotated, healthy)
 	}
 }

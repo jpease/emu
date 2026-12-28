@@ -273,7 +273,7 @@ func TestSquidConfDstOnlyAfterAllowlist(t *testing.T) {
 	}
 }
 
-// The rendered config keeps one rotated access log: RotateAccessLog's `squid -k rotate` renames access.log to
+// The rendered config keeps one rotated access log: the health check's `squid -k rotate` renames access.log to
 // access.log.0, which readLogArgs reads; Squid's default of ten would leave files the readers never look at.
 func TestSquidConfRotatesToOneLog(t *testing.T) {
 	tmpl, err := os.ReadFile("../../proxy/squid.conf.in")
