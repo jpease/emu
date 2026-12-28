@@ -118,6 +118,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   credentials = ["github"]             # the [credential] tables this repo's sessions get (default none); credential_paths narrows paths
   task_net = "dev"                     # the profile the repo's tasks (emu task start) run on; default llm
   task_yolo = false                    # the repo's tasks run the tool without its no-prompt mode; default true
+  task_verify_retries = 1              # sessions a task may resume to fix a failed verify (0 to 5; default 0; needs verify)
   push_remote = "origin"               # the remote emu land --push pushes to (with push_repo; --push is off unless both are set)
   push_repo = "owner/name"             # the GitHub repository (on gh_host) that remote's effective fetch and push URLs must name
   push_allow_ci_changes = true         # emu land --push may push changes to .github/workflows, .github/actions and ci_paths
@@ -130,7 +131,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
 
 env, include, context, base, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image, publish, verify,
 verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
-provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_tools, push_remote,
+provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:
 repo-only; must come before a [repo."PATH".env] table.
 

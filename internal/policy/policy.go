@@ -121,6 +121,8 @@ type policySettings struct {
 
 	TaskNet  *string `toml:"task_net"`  // the profile the repo's tasks start on (policy_task.go)
 	TaskYolo *bool   `toml:"task_yolo"` // whether the repo's tasks run the tool's no-prompt mode (policy_task.go)
+	// TaskVerifyRetries is how many sessions a task's runner may resume on a failed verify (policy_task.go).
+	TaskVerifyRetries *int `toml:"task_verify_retries"`
 	// TaskTools lists, per tool, the models a task of the repo may pick with emu task start --tool/--model (policy_task.go);
 	// any so a value that is not a table of lists is an error, not an empty table.
 	TaskTools any `toml:"task_tools"`
@@ -142,7 +144,7 @@ func repoOnlyKeys(s policySettings) []string {
 		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil},
 		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
 		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
-		{"task_yolo", s.TaskYolo != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
+		{"task_yolo", s.TaskYolo != nil}, {"task_verify_retries", s.TaskVerifyRetries != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
 		{"push_allow_ci_changes", s.PushAllowCI != nil}, {"ci_paths", s.CIPaths != nil}} {
 		if k.set {
 			out = append(out, k.name)
@@ -247,6 +249,7 @@ type settings struct {
 	credPaths     map[string][]string            // credential_paths
 	taskNet       *proxy.NetProfile              // task_net; nil: llm
 	taskYolo      *bool                          // task_yolo; nil: true
+	taskRetries   int                            // task_verify_retries, checked
 	taskNotify    *bool                          // task_notify; nil: not set at this level
 	taskTools     map[string][]string            // task_tools, checked; nil: unset
 	allowLLM      []proxy.Host                   // a [repo] table's allow_llm, checked (D-182); the global one is Policy.AllowLLM
@@ -553,6 +556,7 @@ func resolveRepoOnly(s policySettings, r *settings, check func(key string, err e
 	resolveCredentialRepo(s, r, check)
 	r.taskNet = resolveTaskNet(s.TaskNet, check)
 	r.taskYolo = s.TaskYolo
+	r.taskRetries = resolveTaskVerifyRetries(s.TaskVerifyRetries, s.Verify != nil, check)
 	r.taskNotify = s.TaskNotify
 	r.taskTools = resolveTaskTools(s.TaskTools, check)
 	resolvePush(s, r, check)

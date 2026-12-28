@@ -105,6 +105,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 |---|---|---|---|---|---|
 | `task_net` | string | `llm` | repo | Task egress profile (`llm` or `dev`); `net` does not apply. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_yolo` | bool | `true` | repo | Tasks run in no-prompt mode; no caller can set it. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
+| `task_verify_retries` | integer (0-5) | `0` | repo | Sessions a task may resume to fix a failed `verify`; needs `verify`. | [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back) |
 | `task_tools` | table of lists (`[repo."PATH".task_tools]`, `TOOL = ["model"]`) | none | repo | Tools and models a task start may pick; none without it. `[]` means the default model. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_notify` | bool | `false` | both | macOS notification when a task waits, imports, is refused or ends. | [Notifications](delegated-tasks.md#notifications) |
 | `machine_cap` | integer (1-16) | `2` | global | Concurrent task sessions, ticks and VMs. | [Tasks](policy-file.md#tasks-and-unattended-runs) |

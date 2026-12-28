@@ -152,6 +152,12 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - Text reports show the base's exit status and duration. `emu review --json` carries its output too (`verify.base`).
 - Beside a flagged branch, `emu task ls`, `status` and `result` (and `task_list`, `task_status`, `task_result`), `emu review`'s `state:` line, `emu ls` and the land window show `flagged (base fails too)`, `(base passed)`, `(base timed out)`, `(base could not start)` or `(base not run)`. JSON carries `verify_base` (the base's `verify.state`) beside the branch's `verify` (`verify_result` in `emu task result` and `emu review --json`), and `verify_tail` (the last lines of the branch's output, at most 5, blank lines left out, session text).
 
+**Sending a failure back.** emu can hand a flagged branch back to the agent that wrote it.
+
+- For a task, the policy key `task_verify_retries` has the runner resume the conversation by itself ([Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back)).
+- For your own sessions, `emu import` prints an `emu run` command under `to send the failure back to the agent:`. It resumes the latest conversation of the tool the repo ran last (claude, codex or omp), names the command and its exit status, and points the agent at `emu-verify` for the output. emu starts nothing itself.
+- Neither happens when the command could not start or a dependency fetch failed.
+
 **A series' combined tree.** `emu land` with several `--branch` runs `verify` once more on the tree the whole series leaves ([Landing a commit](landing.md#landing-a-commit)).
 
 **When it does not run**, the report says so and why, and import never says it is running it: no `verify` key; image not built (`emu build refresh`, `emu build NAME`); on a Linux host, Docker not running; on the VM routes, route not set up, VM slots in use or VM not coming up. The import asks the backend it exported from.

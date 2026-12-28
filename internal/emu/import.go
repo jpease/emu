@@ -157,7 +157,7 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 	if err != nil {
 		return err
 	}
-	v = withTask(c, slug, v)
+	v = withOwner(c, root, slug, v)
 	a := importAcceptance(p, repo, slug, acceptRisky, job.Limit, doc, d)
 	rec := &importRecord{c: c, e: workspace.SessionEvent{Event: workspace.EventImport, Repo: repo, Slug: slug.String(), AcceptRisky: acceptRisky}}
 	a.Record = rec.branches
@@ -171,11 +171,14 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 	return err
 }
 
-// withTask is v naming the task slug is the workspace of, when it is one.
-func withTask(c *config.Config, slug repopkg.Slug, v importer.Verification) importer.Verification {
+// withOwner is v for whose workspace slug is: a task's, which it names, or that of the repo at root itself, whose
+// conversation the owner resumes.
+func withOwner(c *config.Config, root repopkg.Path, slug repopkg.Slug, v importer.Verification) importer.Verification {
 	if t, ok := workspace.TaskOf(c, slug); ok {
 		v.Task = t.Name.String()
+		return v
 	}
+	v.Resume = func(text string) string { return resumeCommand(c, root, slug, text) }
 	return v
 }
 

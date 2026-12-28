@@ -77,6 +77,7 @@ allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's dev sessi
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
 task_yolo = false                        # the repo's tasks run the tool without its no-prompt mode; default true; repo only
+task_verify_retries = 1                  # sessions a task may resume to fix a failed verify; default 0; repo only
 push_remote = "origin"                   # the remote emu land --push pushes to; needs push_repo too; repo only
 push_repo = "owner/app"                  # the GitHub repository that remote's effective URLs must name, on gh_host; repo only
 push_allow_ci_changes = true             # emu land --push may push CI configuration changes; default false; repo only
@@ -171,8 +172,9 @@ Each is an error inside a `[repo]` table.
 - `machine_cap` (global, 1 to 16, default 2): see [Machine cap](delegated-tasks.md#machine-cap). VMs in use (macOS and Linux) count.
 - `linux_vm_mem` (global, at least `1g`, default half the host's memory) caps all Linux VMs' memory at once ([Linux VM route](linux-vm-route.md#slots-and-the-memory-cap)).
 - `task_net` (repo, `llm` or `dev`, default `llm`), `task_yolo` (repo, boolean, **default true**) and `task_tools` (repo): see [What a session runs](delegated-tasks.md#what-a-session-runs) and [Tool and model](delegated-tasks.md#tool-and-model). `net` does not apply to tasks, and no caller can set any of these.
+- `task_verify_retries` (repo, 0 to 5, default 0, needs `verify`): see [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back). No caller of a task can set it.
 - `task_notify` (global or repo, default `false`; the repo wins, so it can turn the global one off): see [Notifications](delegated-tasks.md#notifications). On Linux `emu policy show` marks it `true (unsupported: notifications need macOS)`.
-- `emu policy show` prints `task_net llm # default`, `task_yolo true # default`, `machine_cap 2 # default`, `task_notify false # default`.
+- `emu policy show` prints `task_net llm # default`, `task_yolo true # default`, `task_verify_retries 0 # default`, `machine_cap 2 # default`, `task_notify false # default`.
 - `emu doctor --task REPO` checks a repo's task setup ([Running tasks for a repo](host-agents.md#running-tasks-for-a-repo)).
 - `unattended_overrides` lists overrides that may run with no person at a terminal (stdin or stdout not a terminal, or `--no-input`). Unset, all need one.
   - Global: `allow` (`emu denied --allow --yes`). `[repo]`: `accept-risky` (`emu import --accept-risky`) and `outbox` (`emu outbox --file --yes`). Other values or levels are errors.

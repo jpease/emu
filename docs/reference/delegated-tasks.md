@@ -228,6 +228,7 @@ printing `task NAME: queued` and a line naming the cap's holders and the `emu ta
 | Session end | Task state |
 |---|---|
 | Exit 0 | Imported as `emu import --task NAME` would, with no override: `imported`, branches under `refs/agent/<task workspace>/`. |
+| Exit 0, and `verify` flags an imported branch, with `task_verify_retries` left | `running` again (see [Sending a failed verify back](#sending-a-failed-verify-back)). |
 | Exit 0 with a `## Questions` section in the handoff note | `waiting`, nothing imported yet (see [Answering a waiting task](#answering-a-waiting-task)). |
 | Import refused | `refused`, with the refusal in the record and the log naming `emu import --task NAME REPO`, until it succeeds. At a terminal the owner may add `--accept-risky`. |
 | Non-zero exit, or runner died unrecorded | `ended`, nothing imported. |
@@ -239,6 +240,25 @@ for example `the session exited 1 (rate-limit: the model provider refused reques
 after 2026-12-14T17:24:00Z); nothing imported`. Continue such a task with `send` once the window has passed. Docker's
 125 or 127 is not such an exit: the session never started (`start_failed`; see
 [When the name already exists](#when-the-name-already-exists)).
+
+### Sending a failed verify back
+
+With the policy key `task_verify_retries = N` (repo, 0 to 5, default 0), a task whose import flags a branch goes on
+instead of ending. The runner resumes the task's conversation with the `verify` command, how it ended and the last 8 KiB
+of its output, then imports and verifies again. It does this up to N times for each `start` or `send`.
+
+- The task stays `running` meanwhile, and `detail` names the retry. It is `imported` once, after the last import.
+- A branch still flagged after the last retry stays flagged. A retry never lowers a flag by itself.
+- Each retry is a session with the repo's caps and time limit of its own, then a verify run. It costs model tokens and
+  holds the task's machine slot for longer.
+- Nothing is sent back when `verify` could not start or was not run, or when a dependency fetch failed during it. The
+  same goes for a branch that landed or holds none of the task's work, and for a gemini task.
+- A retry session that asks questions leaves the task `waiting`. One that fails, or a cancel, leaves it `ended`. The
+  branches imported before it stay.
+- The output is what the branch's code printed in the verify run, which reaches emu's registry proxy and the
+  `verify_allow` hosts. An `llm` task can read what that code fetched there.
+
+The runner's log says why a failed verify was not sent back.
 
 ### cancel
 
