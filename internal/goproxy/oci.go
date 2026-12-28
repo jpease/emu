@@ -27,15 +27,15 @@ import (
 // The read-only image route (DECISIONS D-430 to D-432; docs/design/docker-tests.md section 6): a listener of its own,
 // on ImagePort, whose root is the registry API's /v2/, so a Docker daemon can name it as its registry mirror (a
 // mirror is a scheme, host and port; it takes no path). It serves GET and HEAD of /v2/, /v2/NAME/manifests/REF and
-// /v2/NAME/blobs/DIGEST from the default image registry, anonymously, and nothing else: no push, no catalog, no tag
-// list, no login. Manifests and blobs named by digest are cached once their bytes match the digest; a tag passes
+// /v2/NAME/blobs/DIGEST from the public registries of Config.Images, anonymously, and nothing else: no push, no
+// catalog, no tag list, no login. A client names the registry in the ns query, as containerd does for a mirror (D-746). Manifests and blobs named by digest are cached once their bytes match the digest; a tag passes
 // through uncached, its manifest checked against its digest before it is served.
 
 // ImagePort is the image route's TCP port in the proxy's container: the port after the last Linux VM slot's
 // listeners (D-400), so a host port derived from the port base, as for Port, would not collide with them.
 const ImagePort = 3248
 
-// The image registry's hosts (D-430): its API, its token service, and where its API redirects blob downloads. Squid's
+// Docker Hub's hosts (D-430): its API, its token service, and where its API redirects blob downloads. Squid's
 // goproxy listener allows them; no session's listener allows any of them, so nothing reaches the registry but this
 // read-only route.
 const (
@@ -44,9 +44,60 @@ const (
 	ImageCDNHost        = "production.cloudflare.docker.com"
 	ImageCloudFrontHost = "production.cloudfront.docker.com"
 	ImageR2Host         = "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"
-	// ImageService is the service an anonymous pull token is asked for.
-	ImageService = "registry.docker.io"
 )
+
+// GitHub's container registry (D-746): its API with its token service, and where the API redirects blob downloads.
+const (
+	GHCRHost     = "ghcr.io"
+	GHCRBlobHost = "pkg-containers.githubusercontent.com"
+)
+
+// ImageRegistry is one public registry the image route reads.
+type ImageRegistry struct {
+	Name      string   // the domain of its image references, which a client's ns query names
+	API       *url.URL // the registry's API
+	Token     *url.URL // its anonymous token service; nil for a registry that asks for no token
+	Service   string   // the service a token is asked for
+	Redirects []string // the origins API may redirect a blob download to
+}
+
+// defaultImageRegistries are the registries of the production route. The first serves a request without an ns query.
+func defaultImageRegistries() []ImageRegistry {
+	return []ImageRegistry{
+		{Name: "docker.io", API: &url.URL{Scheme: "https", Host: ImageHost}, Token: &url.URL{Scheme: "https", Host: ImageTokenHost, Path: "/token"},
+			Service: "registry.docker.io", Redirects: []string{"https://" + ImageCDNHost, "https://" + ImageCloudFrontHost, "https://" + ImageR2Host}},
+		{Name: GHCRHost, API: &url.URL{Scheme: "https", Host: GHCRHost}, Token: &url.URL{Scheme: "https", Host: GHCRHost, Path: "/token"},
+			Service: GHCRHost, Redirects: []string{"https://" + GHCRBlobHost}},
+	}
+}
+
+// MirrorHosts are the hosts.toml files, by registry name, that send an engine's pulls to the image route at the URL
+// mirror: one for each registry but Docker Hub, the only one registry-mirrors covers. containerd names the registry in
+// the ns query. A push has no entry, so it goes to the registry's own host, which no session's list allows.
+func MirrorHosts(mirror string) map[string]string {
+	files := map[string]string{}
+	for _, reg := range defaultImageRegistries()[1:] {
+		files[reg.Name] = fmt.Sprintf("[host.%q]\n  capabilities = [\"pull\", \"resolve\"]\n", mirror)
+	}
+	return files
+}
+
+// imageRegistry is the registry r asks: the one its ns query names, or the first without one. false when the query
+// names no registry of the route's, or more than one.
+func (s *Server) imageRegistry(r *http.Request) (*ImageRegistry, bool) {
+	if len(s.cfg.Images) == 0 {
+		return nil, false
+	}
+	names, given := r.URL.Query()["ns"]
+	if !given {
+		return &s.cfg.Images[0], true
+	}
+	i := slices.IndexFunc(s.cfg.Images, func(reg ImageRegistry) bool { return reg.Name == names[0] })
+	if i < 0 || len(names) > 1 {
+		return nil, false
+	}
+	return &s.cfg.Images[i], true
+}
 
 // Bounds of the image route (D-432): a manifest (the distribution specification's limit a registry must accept), a
 // blob (a layer; the largest package file the registry routes take, which the upstream client's 15 minutes can
@@ -132,6 +183,7 @@ const (
 // imageRequest is a validated image route request: the API root, or a repository's manifest (by tag or by digest)
 // or blob (by digest).
 type imageRequest struct {
+	reg    *ImageRegistry // set by serveImage, not by parseImagePath
 	kind   imageKind
 	name   string
 	tag    string // a manifest's tag; empty when the request names a digest
@@ -211,8 +263,10 @@ func (s *Server) serveImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q, ok := parseImagePath(r.URL.EscapedPath())
+	reg, served := s.imageRegistry(r)
+	q.reg = reg
 	switch {
-	case !ok || s.cfg.Images == nil:
+	case !ok || !served:
 		http.NotFound(w, r)
 	case q.kind == imageRoot:
 		w.Header().Set("Content-Type", "application/json")
@@ -226,16 +280,16 @@ func (s *Server) serveImage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// imageCachePath is the cache file of the manifest or blob (kind) with digest d. Content is filed by digest alone, not
-// by repository: bytes that match a digest are the same whichever repository served them.
-func (s *Server) imageCachePath(kind string, d digest) string {
-	return filepath.Join("oci", strings.ReplaceAll(s.cfg.Images.Host, ":", "_"), kind, d.alg, d.hex)
+// cachePath is the cache file of the registry's manifest or blob (kind) with digest d. Content is filed by digest, not by
+// repository: bytes that match a digest are the same whichever repository served them.
+func (reg *ImageRegistry) cachePath(kind string, d digest) string {
+	return filepath.Join("oci", strings.ReplaceAll(reg.API.Host, ":", "_"), kind, d.alg, d.hex)
 }
 
 // imageBlob serves a blob from the cache, filling it on a GET that misses. A HEAD that misses asks the registry's HEAD
 // instead, so a client's check of a layer it may not fetch does not download the layer.
 func (s *Server) imageBlob(w http.ResponseWriter, r *http.Request, q imageRequest) {
-	p := s.imageCachePath("blobs", q.digest)
+	p := q.reg.cachePath("blobs", q.digest)
 	if r.Method == http.MethodHead {
 		if f, ok := s.cache.open(p); ok {
 			serveBlob(w, r, q.digest, f)
@@ -300,7 +354,7 @@ func storeFailure(err error) *failure {
 // imageManifest serves a manifest named by digest from the cache, filling it on a miss (a HEAD too: a manifest is
 // small, and the client fetches it next).
 func (s *Server) imageManifest(w http.ResponseWriter, r *http.Request, q imageRequest) {
-	p := s.imageCachePath("manifests", q.digest)
+	p := q.reg.cachePath("manifests", q.digest)
 	f, ok := s.openFilled(w, r, p, func(ctx context.Context) *failure { return s.fillManifest(ctx, q, p) })
 	if !ok {
 		return
@@ -487,9 +541,9 @@ func (s *Server) imageGet(ctx context.Context, method string, q imageRequest) (*
 // imageFetch asks the registry for q with the repository's pull token, when one is kept; on a 401 it gets a new
 // token and asks once more. Nothing of the client's request is sent: not its credentials, not its headers.
 func (s *Server) imageFetch(ctx context.Context, method string, q imageRequest) (*http.Response, error) {
-	tok := s.keptToken(q.name)
+	tok := s.keptToken(q.tokenKey())
 	for retried := false; ; retried = true {
-		req, err := http.NewRequestWithContext(ctx, method, at(s.cfg.Images, q.path()).String(), nil)
+		req, err := http.NewRequestWithContext(ctx, method, at(q.reg.API, q.path()).String(), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -505,7 +559,7 @@ func (s *Server) imageFetch(ctx context.Context, method string, q imageRequest) 
 			return resp, err
 		}
 		_ = resp.Body.Close()
-		if tok, err = s.newPullToken(ctx, q.name); err != nil {
+		if tok, err = s.newPullToken(ctx, q); err != nil {
 			return nil, err
 		}
 	}
@@ -517,24 +571,27 @@ type pullToken struct {
 	until time.Time
 }
 
-// keptToken is the kept token for repository name, "" when none is kept or it expired.
-func (s *Server) keptToken(name string) string {
+// tokenKey names q's repository among the kept tokens: its registry and its name.
+func (q imageRequest) tokenKey() string { return q.reg.Name + "/" + q.name }
+
+// keptToken is the kept token of the repository key names (tokenKey), "" when none is kept or it expired.
+func (s *Server) keptToken(key string) string {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
-	if t, ok := s.tokens[name]; ok && time.Now().Before(t.until) {
+	if t, ok := s.tokens[key]; ok && time.Now().Before(t.until) {
 		return t.value
 	}
 	return ""
 }
 
-// newPullToken asks the configured token service, never one a registry's challenge names, for an anonymous token
-// that may pull repository name and nothing else, and keeps it.
-func (s *Server) newPullToken(ctx context.Context, name string) (string, error) {
-	if s.cfg.ImageToken == nil {
+// newPullToken asks the configured token service of q's registry, never one a registry's challenge names, for an
+// anonymous token that may pull q's repository and nothing else, and keeps it.
+func (s *Server) newPullToken(ctx context.Context, q imageRequest) (string, error) {
+	if q.reg.Token == nil {
 		return "", errors.New("no token service")
 	}
-	u := *s.cfg.ImageToken
-	u.RawQuery = url.Values{"service": {s.cfg.ImageService}, "scope": {"repository:" + name + ":pull"}}.Encode()
+	u := *q.reg.Token
+	u.RawQuery = url.Values{"service": {q.reg.Service}, "scope": {"repository:" + q.name + ":pull"}}.Encode()
 	resp, err := s.fetch(ctx, http.MethodGet, &u, "")
 	if err != nil {
 		return "", err
@@ -562,6 +619,6 @@ func (s *Server) newPullToken(ctx context.Context, name string) (string, error) 
 	if len(s.tokens) >= maxTokens {
 		clear(s.tokens)
 	}
-	s.tokens[name] = pullToken{tok, time.Now().Add(life)}
+	s.tokens[q.tokenKey()] = pullToken{tok, time.Now().Add(life)}
 	return tok, nil
 }

@@ -162,8 +162,9 @@ one ([Policy file](policy-file.md)).
 
   | Profile | Pulls |
   |---|---|
-  | `dev` | The engine's registry mirror is emu's read-only image route ([Container images](allowlist.md#container-images)). Public images of the default registry pull anonymously; private ones and pushes do not; the registry's hosts stay off every list. |
-  | `dev`, other registry or the registry's own host (`registry-1.docker.io/...`) | Refused unless the repo's `allow_dev` names its hosts. |
+  | `dev` | The engine's registry mirror is emu's read-only image route ([Container images](allowlist.md#container-images)). Public images of Docker Hub and `ghcr.io` pull anonymously; private ones and pushes do not; the registries' hosts stay off every list. |
+  | `dev`, any other registry | Refused unless the repo's `allow_dev` names its hosts. |
+  | `dev`, `registry-1.docker.io/...` | Refused. The global `allow_dev` can name the host, which also opens a push. |
   | `llm` | No mirror: a pull fails unless `allow_llm` names the registry's hosts. |
   | verify run | The image route, plus `verify_allow` hosts. |
 

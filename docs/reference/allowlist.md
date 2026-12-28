@@ -91,9 +91,10 @@ allow_llm = ["huggingface.co"]
   `plugins.gradle.org`, `rubygems.org`, and the hosts that only take uploads: `central.sonatype.com`,
   `ossrh-staging-api.central.sonatype.com` and `www.nuget.org`. A session that reached one directly could also publish
   there.
-- The image registry's hosts, which emu's read-only image route serves ([Container images](#container-images)), are
+- The hosts of the image registries that emu's read-only image route serves ([Container images](#container-images)) are
   refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
-  `production.cloudfront.docker.com` and `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`.
+  `production.cloudfront.docker.com`, `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`,
+  `ghcr.io` and `pkg-containers.githubusercontent.com`.
   A session that reached one directly could push images there. The error names the image route and the `docker` key,
   whose engine pulls through that route.
 - `github.com` is accepted. It lets the tools that connect to GitHub themselves work ([GitHub](#github)). It also lets
@@ -438,11 +439,13 @@ port is not published on the host. The Linux VM route's proxy VM publishes it on
 session or verify run with Docker on `dev` uses it as its engine's registry mirror
 ([Linux VM route](linux-vm-route.md#linux-vm-route)).
 
+- Two registries: Docker Hub and `ghcr.io`. A client names the registry in the `ns` query, as containerd does for a
+  mirror. Without one it is Docker Hub, and any other name is 404. The session's engine is set up for both.
 - GET and HEAD only, for `/v2/`, `/v2/NAME/manifests/TAG`, `/v2/NAME/manifests/DIGEST` and `/v2/NAME/blobs/DIGEST`.
   NAME, TAG and DIGEST (`sha256` or `sha512`) follow the distribution specification's grammar. Any other method is 405
   and any other path 404, so push, the catalog, tag lists and logins fail.
-- The public default registry only, anonymously. The proxy gets a pull-only token per repository from `auth.docker.io`
-  and keeps it until it expires. It sends nothing of the client's request upstream, credentials included. A missing or
+- Public images only, anonymously. The proxy itself gets a pull-only token per repository, from `auth.docker.io` or
+  `ghcr.io/token`, and keeps it until it expires. It sends nothing of the client's request upstream, credentials included. A missing or
   private repository is 404.
 - Manifests and blobs named by digest are cached under `$EMU_STATE/gomod/oci/` (the same 10 GiB bound), filed by
   digest, and stored only once their bytes match it. A tag passes through uncached: a GET is served only when its bytes
@@ -452,8 +455,9 @@ session or verify run with Docker on `dev` uses it as its engine's registry mirr
   Docker schema 2 index or manifest, or content that does not match its digest is 502 and never cached.
 - Downloads share the 8 slots above. Each request is logged as for the other routes.
 
-The registry's hosts (listed in [Hosts for one repo](#hosts-for-one-repo), where they are refused) are on
-`allow-goproxy.txt` and on no session's list. An image of any other registry is not served: an engine sends its pull to
+The registries' hosts (listed in [Hosts for one repo](#hosts-for-one-repo), where they are refused) are on
+`allow-goproxy.txt` and on no session's list. A push goes to the registry's own host and is refused there. An image of
+any other registry is not served: an engine sends its pull to
 the registry itself, through its own proxy, where the session's list refuses it.
 
 ## Reading the proxy log

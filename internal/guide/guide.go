@@ -64,7 +64,7 @@ const linuxTools = `- There is no ` + "`gh`, `sudo`" + ` or apt (no root, no pac
 - When $DOCKER_HOST is set, this session has a Docker engine of its own: ` + "`docker`, `docker compose`" + `
   and ` + "`docker build`" + ` work, and ports you publish answer on 127.0.0.1. Containers you start reach the network only
   through the session's proxy, as you do; a stack whose services call each other by name lists those names in its own
-  NO_PROXY. On ` + "`dev`" + ` images come from emu's image route (public Docker Hub images only); on ` + "`llm`" + ` a pull fails
+  NO_PROXY. On ` + "`dev`" + ` images come from emu's image route (public Docker Hub and ghcr.io images only); on ` + "`llm`" + ` a pull fails
   unless the owner allowed the registry's hosts.
 `
 
