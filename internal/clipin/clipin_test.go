@@ -266,6 +266,31 @@ func TestSuspendedNoteNamesItsCause(t *testing.T) {
 	}
 }
 
+// A version manager's shim is a symlink to one program that answers by the name it was run as, so the probe runs the
+// name on PATH and remembers each tool's answer apart.
+func TestProberRunsAShimByItsOwnName(t *testing.T) {
+	bin := t.TempDir()
+	mise := filepath.Join(bin, "mise")
+	script := "#!/bin/sh\ncase ${0##*/} in claude) echo 2.1.352 ;; omp) echo 14.0.1 ;; *) echo 2026.12.20 ;; esac\n"
+	if err := os.WriteFile(mise, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"claude", "omp"} {
+		if err := os.Symlink(mise, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := NewProber(t.TempDir())
+	p.lookPath = func(name string) (string, error) { return filepath.Join(bin, name), nil }
+	for range 2 {
+		for tl, want := range map[tool.Tool]string{tool.ToolClaude: "2.1.352", tool.ToolOmp: "14.0.1"} {
+			if v, _ := p.HostVersion(context.Background(), tl); v != want {
+				t.Errorf("%s: version %q, want %q", tl, v, want)
+			}
+		}
+	}
+}
+
 // The probe never runs a binary inside the repo, and runs one outside it once per path, size and modification time.
 func TestProberSkipsTheRepoAndCaches(t *testing.T) {
 	repo, bin := t.TempDir(), t.TempDir()
