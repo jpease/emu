@@ -19,6 +19,7 @@ import (
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/imageext"
 	"github.com/jpease/emu/internal/instance"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/sys"
@@ -97,27 +98,92 @@ func BuildImages(ctx context.Context, c *config.Config, b ImageBuild) error {
 	return newImageBuilds(c).build(ctx, b)
 }
 
-// build runs b (D-512). The helper images go first, in the build VM before it has any network: the proxy VM runs
+// BuildApt builds the apt extension n on the macOS host as emu build n does, for a run that lacks it. When the base has
+// to be made anew, the golden's other extensions are rebuilt with it (linuxExtensions).
+func BuildApt(ctx context.Context, c *config.Config, n imageext.Name) error {
+	return newImageBuilds(c).buildApt(ctx, n)
+}
+
+func (ib *imageBuilds) buildApt(ctx context.Context, n imageext.Name) error {
+	exts := []imageext.Name{n}
+	return ib.build(ctx, ImageBuild{Base: true, Refresh: true,
+		Extensions: func(_ imageext.Images, baseChanges bool) ([]string, error) {
+			if baseChanges {
+				var err error
+				if exts, err = linuxExtensions(ib.c, n); err != nil {
+					return nil, err
+				}
+			}
+			return extensionNames(exts), nil
+		},
+		Each: func([]string, func(imageext.Name) error) error { return ib.rebuildExtensions(ctx, exts) }})
+}
+
+// extensionNames are exts as strings.
+func extensionNames(exts []imageext.Name) []string {
+	names := make([]string, len(exts))
+	for i, n := range exts {
+		names[i] = string(n)
+	}
+	return names
+}
+
+// build makes b's images (makeImages). When an apt extension is among them it makes the Linux golden with them too, so
+// one command brings a repo's packages to its sessions (D-740); else it names the command that does.
+func (ib *imageBuilds) build(ctx context.Context, b ImageBuild) error {
+	names, changed, err := ib.makeImages(ctx, b)
+	if err != nil || !slices.ContainsFunc(names, func(s string) bool { return imageext.Name(s).IsApt() }) {
+		if changed {
+			sys.Say(os.Stdout, sys.NoteLine, "the Linux golden holds the images it was made with until it is made again\n%s", sys.TryLine("emu vm golden linux"))
+		}
+		return err
+	}
+	if err := ib.golden(ctx, nil); err != nil {
+		return err
+	}
+	return ib.pruneApt()
+}
+
+// pruneApt untags the images of apt lists no repo has any more.
+func (ib *imageBuilds) pruneApt() error {
+	tags, err := ib.st.LocalTags()
+	if err != nil {
+		return err
+	}
+	defined, err := policy.DefinedExtensions(ib.c)
+	if err != nil {
+		return err
+	}
+	for _, tag := range imageext.StaleApt(tags, defined) {
+		if err := ib.st.Untag(tag); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// makeImages makes b's images (D-512), stops the build VM and returns the extensions b picked and whether the cache got
+// a new image or may have. The helper images go first, in the build VM before it has any network: the proxy VM runs
 // them, so a checkout whose helpers no pin names and emu build has not made yet has no proxy VM to build anything
 // through. Their Dockerfiles take only the pinned Go image, which the host pulls into its cache itself, and the
 // standard library. Once they are tagged, a proxy VM that runs is stopped, so it boots with them when the build VM
 // goes online for the base and the extensions. A run that does not make the base (emu build NAME) still makes a
 // helper whose tag the cache lacks, which its proxy VM needs.
-func (ib *imageBuilds) build(ctx context.Context, b ImageBuild) error {
+func (ib *imageBuilds) makeImages(ctx context.Context, b ImageBuild) (names []string, changed bool, err error) {
 	defer ib.close()
 	names, baseChanges, err := ib.plan(ctx, b)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	if len(ib.offline) > 0 && b.WarnRestart != nil {
 		b.WarnRestart()
 	}
 	if err := ib.runHelpers(ctx); err != nil {
-		return err
+		return nil, false, err
 	}
 	for _, j := range ib.jobs {
 		if err := ib.run(ctx, j); err != nil {
-			return err
+			return nil, false, err
 		}
 	}
 	err = b.Each(names, func(n imageext.Name) error {
@@ -126,10 +192,7 @@ func (ib *imageBuilds) build(ctx context.Context, b ImageBuild) error {
 		}
 		return ib.run(ctx, ib.exts[n])
 	})
-	if baseChanges || len(ib.offline)+len(ib.jobs) > 0 || len(names) > 0 {
-		sys.Say(os.Stdout, sys.NoteLine, "the Linux golden holds the images it was made with until it is made again\n%s", sys.TryLine("emu vm golden linux"))
-	}
-	return err
+	return names, baseChanges || len(ib.offline)+len(ib.jobs) > 0 || len(names) > 0, err
 }
 
 // plan plans b's jobs: the helpers, the base, then the extensions b.Extensions picks, which it returns, with whether
@@ -357,12 +420,7 @@ func (ib *imageBuilds) takeFroms(ctx context.Context, spec *BuildSpec, froms []i
 // planExtension plans n's build on the cache's base image, c.Image, or records why it cannot be built.
 func (ib *imageBuilds) planExtension(n imageext.Name) {
 	c := ib.c
-	e, err := imageext.Load(c.ConfigDir, n, imageext.TemplatesDir(c.Root))
-	if err != nil {
-		ib.plans[n] = err
-		return
-	}
-	df, err := os.ReadFile(filepath.Join(e.Dir, imageext.DockerfileName))
+	e, err := policy.LoadExtension(c, n)
 	if err != nil {
 		ib.plans[n] = err
 		return
@@ -371,19 +429,22 @@ func (ib *imageBuilds) planExtension(n imageext.Name) {
 	for _, p := range e.Pins {
 		args[p.Name] = p.Value
 	}
-	froms, err := imageext.FromImages(string(df), args, c.Image)
+	froms, err := imageext.FromImages(e.Dockerfile, args, c.Image)
 	if err != nil {
 		ib.plans[n] = fmt.Errorf("%s: %w", imageext.DockerfileName, err)
 		return
 	}
-	hosts, err := extensionHosts(e.Dir)
-	if err != nil {
+	files := func(w io.Writer) error { return tarFS(w, os.DirFS(e.Dir)) }
+	var hosts []proxy.Host
+	if e.Dir == "" {
+		files = func(w io.Writer) error { return tarDockerfile(w, e.Dockerfile) }
+	} else if hosts, err = extensionHosts(e.Dir); err != nil {
 		ib.plans[n] = err
 		return
 	}
 	ib.exts[n] = buildJob{
 		hosts: hosts,
-		spec:  BuildSpec{Tag: n.Tag(), Context: func(w io.Writer) error { return tarFS(w, os.DirFS(e.Dir)) }},
+		spec:  BuildSpec{Tag: n.Tag(), Context: files},
 		ext:   &e,
 		froms: froms,
 		done: func(im registry.Image) error {
@@ -532,6 +593,18 @@ func (ib *imageBuilds) close() {
 	if ib.vm != nil {
 		ib.vm.Close()
 	}
+}
+
+// tarDockerfile writes a build context that holds text as its Dockerfile alone.
+func tarDockerfile(w io.Writer, text string) error {
+	tw := tar.NewWriter(w)
+	if err := tw.WriteHeader(&tar.Header{Name: imageext.DockerfileName, Mode: 0o644, Size: int64(len(text))}); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(tw, text); err != nil {
+		return err
+	}
+	return tw.Close()
 }
 
 // tarFS writes fsys's regular files and directories as a tar stream: a build context.

@@ -477,6 +477,9 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 		if err := cliCheck(ctx, c, d, o, root); err != nil {
 			return 0, "", err
 		}
+		if err := offerApt(ctx, c, d.Kind(), root.String(), o.Image); err != nil {
+			return 0, "", err
+		}
 	}
 	_, span := sys.StartSpan(ctx, spanLock)
 	lock, err := workspace.LockWorkspace(c, slug)

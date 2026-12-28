@@ -37,7 +37,7 @@ A repo's `verify` policy key names a command that `emu import` runs against each
 verify = "just check-repo"
 ```
 
-**Where it runs (container route).** A container from the repo's session image: `emu-NAME:latest` when the repo's `image` key is set, else the base image.
+**Where it runs (container route).** A container from the repo's session image: `emu-NAME:latest` when the repo's `image` or `apt` key is set, else the base image.
 
 - `docker run --rm` with the export container's hardening (`--cap-drop ALL`, `no-new-privileges`, read-only root, `--user 1000:1000`), on a network of its own.
 - `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as for its sessions (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](environment.md#session-environment-and-resources)).
@@ -132,7 +132,7 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - So does a tip with the tree of a commit that has one, such as the same change signed again or committed after `emu land --apply`. The report says "kept from an earlier import of a commit with the same tree". `emu review` shows it as run `on <commit12> (same tree)`, and JSON names that commit in the verify object's `from`.
 - A moved branch, an earlier "not run" or "could not start", or a changed run key runs again.
 - An import that cannot run verify keeps the earlier result that ran for the same commit and run key, with its flag. The report shows that result and why this import could not run verify.
-- The run key is the `verify` value, the `image` key, the policy inputs above (`include`, `[repo.env]`, `siblings`, `base`, `shm`, `verify_timeout`, `verify_allow`) as the policy states them, and the run's network. The contents of an included path or sibling are not part of it. Rebuilding the image does not change it. Raising the time limit runs a timed-out commit again. A result stored by an emu whose verify had no network runs again once. A repo that sets neither `verify_timeout` nor `verify_allow` keeps its stored results. A branch or base result whose report was refused for a test name over 512 bytes runs again once.
+- The run key is the `verify` value, the `image` or `apt` key, the policy inputs above (`include`, `[repo.env]`, `siblings`, `base`, `shm`, `verify_timeout`, `verify_allow`) as the policy states them, and the run's network. The contents of an included path or sibling are not part of it. Rebuilding the image does not change it. Raising the time limit runs a timed-out commit again. A result stored by an emu whose verify had no network runs again once. A repo that sets neither `verify_timeout` nor `verify_allow` keeps its stored results. A branch or base result whose report was refused for a test name over 512 bytes runs again once.
 - Each import rewrites the file to hold only the current branch tips. `emu review` shows a result only for the branch's current commit, or one with its tree, under the current run key. Otherwise it says there is none.
 - The base commit's results are kept under the same key.
 

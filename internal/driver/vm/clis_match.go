@@ -133,7 +133,7 @@ func linuxExtensions(c *config.Config, ext imageext.Name) ([]imageext.Name, erro
 	if err != nil {
 		return out, err
 	}
-	defined, err := imageext.Defined(c.ConfigDir)
+	defined, err := policy.DefinedExtensions(c)
 	if err != nil {
 		return out, err
 	}
@@ -294,15 +294,9 @@ func (ib *imageBuilds) rebuildLinux(ctx context.Context, ext imageext.Name) erro
 	if err != nil {
 		return err
 	}
-	err = ib.build(ctx, ImageBuild{Base: true, Refresh: true,
-		Extensions: func(imageext.Images, bool) ([]string, error) {
-			names := make([]string, len(exts))
-			for i, n := range exts {
-				names[i] = string(n)
-			}
-			return names, nil
-		},
-		// build has planned them; rebuildExtensions builds them all and stops at the first failure.
+	_, _, err = ib.makeImages(ctx, ImageBuild{Base: true, Refresh: true,
+		Extensions: func(imageext.Images, bool) ([]string, error) { return extensionNames(exts), nil },
+		// makeImages has planned them; rebuildExtensions builds them all and stops at the first failure.
 		Each: func([]string, func(imageext.Name) error) error { return ib.rebuildExtensions(ctx, exts) }})
 	if err != nil {
 		return err

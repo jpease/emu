@@ -365,13 +365,7 @@ func TestMatchLinuxVMRebuildsTheGoldensExtensions(t *testing.T) {
 // The rebuild the Linux VM route offers for a golden behind the pins takes its other extensions with it too.
 func TestRebuildLinuxVMRebuildsTheGoldensExtensions(t *testing.T) {
 	c, ib, _ := twoExtensions(t)
-	for _, h := range dockerdriver.HelperImages {
-		ref, err := h.Ref(shipped.Assets)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = ib.st.Tag(ref, storeImage(t, ib.st, nil, "helper"))
-	}
+	tagHelpers(t, ib)
 	var got []string
 	ib.golden = func(context.Context, *clipin.Active) error { got = loadable(c, ib); return nil }
 	ib.start = func(context.Context) (imageBuilder, error) {
@@ -382,5 +376,75 @@ func TestRebuildLinuxVMRebuildsTheGoldensExtensions(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"rust", "web"}) {
 		t.Errorf("the new golden takes %q, want rust and web", got)
+	}
+}
+
+// tagHelpers gives ib's cache the helper images, so a build makes none.
+func tagHelpers(t *testing.T, ib *imageBuilds) {
+	t.Helper()
+	for _, h := range dockerdriver.HelperImages {
+		ref, err := h.Ref(shipped.Assets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = ib.st.Tag(ref, storeImage(t, ib.st, nil, "helper"))
+	}
+}
+
+// Building an apt extension makes the Linux golden with it, once the build VM is gone, and drops the image of a list no
+// repo has any more. The golden's other extensions are built again only with a new base. A failed build keeps the
+// golden, and an extension of the owner's does not make one.
+func TestAptBuildMakesTheGolden(t *testing.T) {
+	old, apt := imageext.Apt([]string{"fortune-mod"}).Name, imageext.Apt([]string{"cowsay"}).Name
+	setUp := func(t *testing.T) (*imageBuilds, *[]string) {
+		c, ib, _ := twoExtensions(t)
+		tagHelpers(t, ib)
+		text := "vm_dir = " + strconv.Quote(t.TempDir()) + "\n[repo." + strconv.Quote(t.TempDir()) + "]\napt = [\"cowsay\"]\n"
+		writeFile(t, filepath.Join(c.ConfigDir, policy.PolicyFile), text)
+		_ = ib.st.Tag(old.Tag(), storeImage(t, ib.st, nil, "matched base", "old"))
+		events := &[]string{}
+		ib.start = func(context.Context) (imageBuilder, error) {
+			return extBuilder{fakeBuilder{events: events, t: t}, ib.st}, nil
+		}
+		ib.golden = func(context.Context, *clipin.Active) error {
+			if s := imageext.StoreImages(ib.st).Check(t.Context(), c.ConfigDir, apt, c.Image); s != imageext.Current {
+				t.Errorf("the golden is made with an apt image %s", s.Reason())
+			}
+			*events = append(*events, "golden")
+			return nil
+		}
+		return ib, events
+	}
+
+	ib, events := setUp(t)
+	if err := ib.buildApt(t.Context(), apt); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*events)[len(*events)-2:]; !slices.Equal(got, []string{"close", "golden"}) {
+		t.Errorf("events %q: want the golden made once the build VM is gone", *events)
+	}
+	if im, err := ib.st.Local("emu-web:latest"); err != nil || im.Labels["emu.image"] != "" {
+		t.Errorf("web was built again: %v, %v", im.Labels, err)
+	}
+	if tags, _ := ib.st.LocalTags(); slices.Contains(tags, old.Tag()) || !slices.Contains(tags, apt.Tag()) {
+		t.Errorf("tags %q: want %s and not %s", tags, apt.Tag(), old.Tag())
+	}
+
+	for name, tc := range map[string]struct {
+		ext  imageext.Name
+		fail bool
+	}{"a failed build": {apt, true}, "an owner's extension": {"web", false}} {
+		ib, events := setUp(t)
+		err := ib.build(t.Context(), ImageBuild{Base: true, Refresh: true,
+			Extensions: func(imageext.Images, bool) ([]string, error) { return []string{string(tc.ext)}, nil },
+			Each: func(_ []string, build func(imageext.Name) error) error {
+				if tc.fail {
+					return errors.New("no such package")
+				}
+				return build(tc.ext)
+			}})
+		if (err != nil) != tc.fail || slices.Contains(*events, "golden") {
+			t.Errorf("%s: %v, events %q", name, err, *events)
+		}
 	}
 }

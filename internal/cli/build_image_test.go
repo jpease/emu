@@ -11,6 +11,7 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -26,6 +27,7 @@ func TestParseBuildCommand(t *testing.T) {
 		{[]string{"build", "--local", "refresh"}, buildCommand{refresh: true, local: true}},
 		{[]string{"build", "all", "--local"}, buildCommand{all: true, local: true}},
 		{[]string{"build", "--local", "base", "web-test"}, buildCommand{base: true, local: true, names: []string{"web-test"}}},
+		{[]string{"build", "--print", "web-test"}, buildCommand{print: true, names: []string{"web-test"}}},
 		{[]string{"build", "web-test", "base", "audio-rust"}, buildCommand{base: true, names: []string{"web-test", "audio-rust"}}},
 	} {
 		got, err := ParseCommand(tc.args)
@@ -41,6 +43,7 @@ func TestParseBuildCommand(t *testing.T) {
 		{"build", "web-test", "web-test"}, {"build", "base", "base"},
 		// --local builds the base image, so it needs a target that makes one; it is given once.
 		{"build", "--local"}, {"build", "--local", "web-test"}, {"build", "--local", "--local", "base"},
+		{"build", "--print"}, {"build", "--print", "base"}, {"build", "--print", "web-test", "audio-rust"}, {"build", "--print", "--local", "web-test"},
 	} {
 		_, err := ParseCommand(args)
 		var ue sys.UsageError
@@ -97,5 +100,29 @@ func TestBuildEachContinuesPastFailures(t *testing.T) {
 	}
 	if err := buildEach(nil, func(imageext.Name) error { t.Fatal("built with no names"); return nil }); err != nil {
 		t.Errorf("no extensions: %v", err)
+	}
+}
+
+// emu build --print shows what an apt list's image is built from. A bad package name in the policy stops emu build
+// before anything is built or Docker is asked.
+func TestBuildReadsAptLists(t *testing.T) {
+	c := &config.Config{ConfigDir: t.TempDir()}
+	write := func(list string) {
+		text := "[repo.'" + t.TempDir() + "']\napt = " + list + "\n"
+		if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`["cowsay"]`)
+	e := imageext.Apt([]string{"cowsay"})
+	var out strings.Builder
+	if err := (buildCommand{print: true, names: []string{string(e.Name)}}).printExtension(c, &out); err != nil || out.String() != e.Dockerfile {
+		t.Errorf("--print: %v\n%s", err, &out)
+	}
+	write(`["cowsay", "-y"]`)
+	for _, o := range []buildCommand{{all: true}, {refresh: true}, {names: []string{string(e.Name)}}} {
+		if err := o.Exec(c); err == nil || !strings.Contains(err.Error(), "not a Debian package name") {
+			t.Errorf("%+v: %v", o, err)
+		}
 	}
 }

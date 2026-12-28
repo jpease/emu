@@ -291,10 +291,12 @@ type syncCommand repo.SyncOptions
 type verifyCommand importer.VerifyOptions
 
 // buildCommand holds emu build's targets (DECISIONS D-120): all or refresh alone, or base and extension names. local
-// builds the base image from the embedded assets instead of pulling the published one (DECISIONS D-162).
+// builds the base image from the embedded assets instead of pulling the published one (DECISIONS D-162). print shows an
+// extension's Dockerfile instead of building it.
 type buildCommand struct {
-	all, refresh, base, local bool
-	names                     []string // extension names, in the order given
+	all, refresh, base, local, print bool
+
+	names []string // extension names, in the order given
 }
 
 type upCommand struct{}
@@ -422,22 +424,22 @@ func (o watchCommand) Exec(c *config.Config) error {
 
 // Exec builds o's targets: on macOS into emu's image store, in a build VM (D-512); on a Linux host in its Docker.
 func (o buildCommand) Exec(c *config.Config) error {
-	if !o.all && !o.refresh && !o.base && len(o.names) == 0 {
+	if !o.makesBase() && len(o.names) == 0 {
 		return noTarget(c)
 	}
-	var err error
-	if macOSHost {
-		err = vmdriver.BuildImages(context.Background(), c, vmdriver.ImageBuild{
-			Base: o.all || o.refresh || o.base, Refresh: o.refresh, Local: o.local,
-			Extensions: func(im imageext.Images, baseChanges bool) ([]string, error) { return o.extensions(c, im, baseChanges) },
-			Each:       buildEach,
-			WarnRestart: func() {
-				warnLiveSessions(os.Stderr, vmdriver.New(c).LiveSessions, "build", "restarts")
-			},
-		})
-	} else {
-		err = o.dockerBuild(c)
+	if o.print {
+		return o.printExtension(c, os.Stdout)
 	}
+	if o.all || o.refresh || o.buildsApt() { // a bad apt list stops the build before anything is built
+		if _, err := policy.Load(c); err != nil {
+			return err
+		}
+	}
+	build := o.dockerBuild
+	if macOSHost {
+		build = o.vmBuild
+	}
+	err := build(c)
 	if o.base {
 		if left, lerr := outdatedDefined(c, imageext.HostImages(c.HostStateDir), false); lerr == nil && len(left) > 0 {
 			sys.Note("image extensions on an earlier base until rebuilt: %s\n%s", strings.Join(left, ", "), sys.TryLine("emu build refresh"))
@@ -446,12 +448,25 @@ func (o buildCommand) Exec(c *config.Config) error {
 	return err
 }
 
+// vmBuild is Exec on a macOS host, in a build VM.
+func (o buildCommand) vmBuild(c *config.Config) error {
+	apt := o.buildsApt() // the golden it goes into needs a base from this binary's sources, which the host may lack
+	return vmdriver.BuildImages(context.Background(), c, vmdriver.ImageBuild{
+		Base: o.makesBase() || apt, Refresh: o.refresh || apt && !o.base, Local: o.local,
+		Extensions: func(im imageext.Images, baseChanges bool) ([]string, error) { return o.extensions(c, im, baseChanges) },
+		Each:       buildEach,
+		WarnRestart: func() {
+			warnLiveSessions(os.Stderr, vmdriver.New(c).LiveSessions, "build", "restarts")
+		},
+	})
+}
+
 // dockerBuild is Exec on a Linux host: the base, then the extensions, in the host's Docker.
 func (o buildCommand) dockerBuild(c *config.Config) error {
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return err
 	}
-	if o.all || o.refresh || o.base {
+	if o.makesBase() {
 		if err := buildBase(c, o.refresh, o.local); err != nil {
 			return err
 		}
@@ -468,7 +483,7 @@ func (o buildCommand) dockerBuild(c *config.Config) error {
 func (o buildCommand) extensions(c *config.Config, im imageext.Images, baseChanges bool) ([]string, error) {
 	switch {
 	case o.all:
-		return imageext.Defined(c.ConfigDir)
+		return policy.DefinedExtensions(c)
 	case o.refresh:
 		names, err := outdatedDefined(c, im, baseChanges)
 		if err == nil && len(names) == 0 {

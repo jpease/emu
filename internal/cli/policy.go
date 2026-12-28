@@ -108,6 +108,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   issues_repo = "owner/name"           # GitHub tracker of emu run --issue/--pr/--issues and emu outbox (host gh)
   allow_public_tracker = true          # a --yolo or scheduled run may stage a public issues_repo's text outside --net llm
   image = "web-test"                   # container sessions run emu-web-test:latest (emu build web-test)
+  # apt = ["libasound2-dev"]           # instead of image: Debian packages emu run offers to build into the sessions' image
   publish = [3000]                     # container and VM sessions publish these at 127.0.0.N like emu run --publish
   siblings = ["../../org/scripts"]     # directories beside the repo, copied read-only into sessions at the same relative place
   route = "container"                  # container | macos: replaces Apple-repo detection (a mixed repo); --force-linux still wins
@@ -139,7 +140,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
 env, include, context, base, host_git_identity, llm_registry, raw_terminal, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
-publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
+apt, publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
 provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:
 repo-only; must come before a [repo."PATH".env] table.
@@ -205,7 +206,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 	if ok && table != filepath.Clean(dir) {
 		v.worktreeOf = table
 	}
-	v = v.with(settingsItem(p.Apply(opts, dir, def)...), settingsItem(p.RouteSetting(dir, kind, opts.ForceLinux)), settingsItem(policy.ImageSetting(opts.Image, c.Image, kind.Linux())))
+	v = v.with(settingsItem(p.Apply(opts, dir, def)...), settingsItem(p.RouteSetting(dir, kind, opts.ForceLinux)), settingsItem(policy.ImageSetting(opts.Image, c.Image, kind.Linux())), settingsItem(p.AptSetting(dir)...))
 	if pats := repo.BuildOf(context.Background(), dir, nil).Patterns(); len(pats) > 0 {
 		v = v.with(settingsItem(policy.PathList("build_output", pats, policy.FromDefault)))
 	}

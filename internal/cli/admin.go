@@ -36,6 +36,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (registry proxy only), against HEAD or an imported branch; exits 1 when its result flags the commit
   verify --suggest [repo]   print the policy lines for a verify command, from the check or test recipe of the repo's justfile; runs and writes nothing
   build [--local] refresh | all | base [NAME ...] | NAME ...   rebuild what is out of date, or build the agent image (emu:latest) and its image extensions (see emu build --help)
+  build --print NAME   print an image extension's Dockerfile
   pins reset [TOOL...]   remove the agent CLI overrides emu run wrote when you matched a host version, and say what to rebuild
   up | down        start / stop the egress proxy
   down --purge     with EMU_INSTANCE=NAME: also delete that instance's containers, networks, volumes and images, after asking at a

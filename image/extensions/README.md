@@ -1,7 +1,9 @@
 # Image extensions
 
-Some repos need tools the base image doesn't have. An image extension adds them. It is a Dockerfile built on top of
-your local `emu:latest`.
+A repo that needs Debian packages alone lists them in the policy key `apt`, and emu writes the extension.
+
+Some repos need other tools the base image doesn't have. An image extension adds them. It is a Dockerfile built on top
+of your local `emu:latest`.
 
 The host's policy file picks the extension for a repo; the repo itself never does. Every other repo keeps using the
 same base image.
