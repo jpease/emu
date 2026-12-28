@@ -208,7 +208,7 @@ login, publish, yank and the PyPI root index are not served.
 
 It fetches them from `repo.hex.pm` and `static.rust-lang.org` (both on `allow-goproxy.txt`) and passes the bytes
 unchanged, so Hex still checks the registry's signature and each tarball's checksum, and rustup its hashes. Only a
-verify run gets `HEX_MIRROR` and `RUSTUP_DIST_SERVER` (see
+verify run and the command of a session's `emu-verify` get `HEX_MIRROR` and `RUSTUP_DIST_SERVER` (see
 [Verifying imported branches](verify.md#verifying-imported-branches)). A `dev` session reaches `repo.hex.pm` and
 `static.rust-lang.org` directly through the dev listener: `HEX_MIRROR` would also send `mix local.hex` and private Hex
 organizations to the proxy, which serves neither.

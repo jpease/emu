@@ -873,7 +873,7 @@ lowers a flag (D-130).
   emu mounts read-only at session start (owner, #281).
 - In-session verify (#249): `$EMU_CONTEXT/emu-verify`, which emu stages read-only when the repo sets `verify`. It runs
   the policy command on a clean clone of `HEAD` with an empty HOME, inside the session's caps, one run at a time. It
-  is advisory (owner, #249) and says that it is not the import-time run, which has no network (D-145).
+  is advisory (owner, #249) and says that the import-time run decides (D-145).
 
 ## 9. Reopened decisions
 

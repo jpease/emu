@@ -42,10 +42,13 @@ func (o *RunOptions) ShmOr(def sys.Mem) sys.Mem {
 	return *o.Shm
 }
 
+// webProxyEnv are the variables that point a session's programs at its web proxy.
+var webProxyEnv = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+	"NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"}
+
 // reservedEnv are the variables a container session sets itself. The EMU_ prefix is reserved as a whole.
-var reservedEnv = []string{"TERM", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
-	"all_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "CARGO_BUILD_JOBS", "DISABLE_AUTOUPDATER",
-	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", tool.TrustWorkspaceEnv, "PI_CONFIG_FILES", "PI_CODEX_WEBSOCKET"}
+var reservedEnv = append([]string{"TERM", "LANG", "CARGO_BUILD_JOBS", "DISABLE_AUTOUPDATER",
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", tool.TrustWorkspaceEnv, "PI_CONFIG_FILES", "PI_CODEX_WEBSOCKET"}, webProxyEnv...)
 
 // ReservedEnv reports whether name is one emu sets in every session, so policy env cannot set it.
 func ReservedEnv(name string) bool {
@@ -120,9 +123,10 @@ type RunOptions struct {
 	CommitMsgHook string
 	// Verify is the repo's policy verify command, which the session's emu-verify runs on a clean clone of HEAD
 	// (D-145); "" when unset. VerifyTimeout is its policy verify_timeout, the limit emu-verify stops it at (D-191);
-	// 0 when unset, which is VerifyTimeout's default.
+	// 0 when unset, which is VerifyTimeout's default. VerifyAllow is its policy verify_allow (SessionVerifyEnv).
 	Verify        string
 	VerifyTimeout time.Duration
+	VerifyAllow   []proxy.Host
 	// ClaudeSettings is the --settings JSON a claude session gets: the host's commit-attribution keys
 	// (tool.ClaudeAttribution, #214); "" when the host sets none, and for every other tool.
 	ClaudeSettings string

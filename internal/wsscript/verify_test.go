@@ -2,6 +2,9 @@ package wsscript
 
 import (
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +34,7 @@ func newVerifyFixture(t *testing.T, cmd string, extra map[string]string) verifyF
 	}
 	f := verifyFixture{ctx: t.TempDir(), work: work}
 	f.repo = filepath.Join(f.work, "repo")
-	files := map[string]string{VerifyCommandFile: cmd, VerifyTimeoutFile: "1800"}
+	files := map[string]string{VerifyCommandFile: cmd, VerifyTimeoutFile: "1800", VerifyEnvFile: "EMU_TEST_GATE=1\n"}
 	for k, v := range extra {
 		files[k] = v
 	}
@@ -165,6 +168,46 @@ func TestEmuVerifyCommandIsTheStagedOne(t *testing.T) {
 	}
 }
 
+// The command's environment is the session's with verify-env applied: a bare name is unset and NAME=value is set. A
+// fetch through the session's web proxy fails when verify-env drops the proxy variables, and works when it does not.
+func TestEmuVerifyAppliesTheStagedEnvironment(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "from-github") }))
+	defer proxy.Close()
+	const cmd = `echo "goproxy=$GOPROXY hex=$HEX_MIRROR kept=$KEPT"; curl -fsS -m 20 http://github.invalid/repo`
+	session := []string{"http_proxy=" + proxy.URL, "no_proxy=", "NO_PROXY=", "GOPROXY=http://registry,direct", "KEPT=a b"}
+	for _, tc := range []struct {
+		name, env string
+		passes    bool
+	}{
+		{"no web proxy", "http_proxy\nNEVER_SET\nGOPROXY=http://registry\nHEX_MIRROR=http://registry/hex\n", false},
+		{"web proxy kept", "GOPROXY=http://registry\nHEX_MIRROR=http://registry/hex\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newVerifyFixture(t, cmd, map[string]string{VerifyEnvFile: tc.env})
+			out, rc := f.run(t, session)
+			if !strings.Contains(out, "goproxy=http://registry hex=http://registry/hex kept=a b\n") {
+				t.Errorf("the command did not get the staged environment\n%s", out)
+			}
+			if (rc == 0) != tc.passes || strings.Contains(out, "from-github") != tc.passes {
+				t.Errorf("rc %d, want a pass %v\n%s", rc, tc.passes, out)
+			}
+		})
+	}
+}
+
+// On an llm session it says before the command that dependency installs will fail; a dev session gets no such line.
+func TestEmuVerifySaysAnLLMSessionCannotInstall(t *testing.T) {
+	f := newVerifyFixture(t, "echo COMMAND-$((1+1))", nil)
+	const note = "the command cannot install dependencies in this llm session"
+	out, _ := f.run(t, []string{"EMU_NET=llm"})
+	if before, _, ok := strings.Cut(out, "\nCOMMAND-2\n"); !ok || !strings.Contains(before, note) {
+		t.Errorf("no note before the command's output\n%s", out)
+	}
+	if out, _ := f.run(t, []string{"EMU_NET=dev"}); strings.Contains(out, note) {
+		t.Errorf("a dev session got the note\n%s", out)
+	}
+}
+
 // Its output says, before and after the command's, that it is advice and how it differs from emu import's run.
 func TestEmuVerifyOutputNamesTheDifferenceFromTheImportRun(t *testing.T) {
 	f := newVerifyFixture(t, "echo COMMAND-$((1+1))", nil) // its output is not its text
@@ -174,8 +217,8 @@ func TestEmuVerifyOutputNamesTheDifferenceFromTheImportRun(t *testing.T) {
 	}
 	before, after, ok := strings.Cut(out, "\nCOMMAND-2\n")
 	for _, part := range []string{before, after} {
-		for _, want := range []string{"advisory only", "not emu import's verify run, which alone decides",
-			"session's network stays reachable", "emu import runs verify with emu's registry proxy as its only network"} {
+		for _, want := range []string{"advisory only: emu import's verify run decides", "session's network stays reachable",
+			"emu import's run reaches emu's registry proxy and the policy's verify_allow hosts only"} {
 			if !ok || !strings.Contains(part, want) {
 				t.Errorf("%q missing around the command's output\n%s", want, out)
 			}
@@ -282,6 +325,17 @@ func TestEmuVerifyStopsAtTheTimeLimit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Without the staged environment it does not start the command (125).
+func TestEmuVerifyNeedsItsEnvironment(t *testing.T) {
+	f := newVerifyFixture(t, "echo owner-ran", nil)
+	if err := os.Remove(filepath.Join(f.ctx, VerifyEnvFile)); err != nil {
+		t.Fatal(err)
+	}
+	if out, rc := f.run(t, nil); rc != 125 || strings.Contains(out, "owner-ran") {
+		t.Errorf("rc %d\n%s", rc, out)
 	}
 }
 

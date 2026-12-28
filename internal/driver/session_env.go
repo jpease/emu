@@ -74,6 +74,25 @@ func VerifyRegistryEnv(policyEnv []string, url string) []string {
 	return unlessPolicyEnv(o, append(registryVars(url), "HEX_MIRROR="+url+"/hex", "RUSTUP_DIST_SERVER="+url+"/rustup"))
 }
 
+// SessionVerifyEnv is how the session's emu-verify changes the environment of the policy command (D-145), as the lines
+// of wsscript.VerifyEnvFile: NAME=value sets a variable and NAME unsets it. The command gets the import run's registry
+// settings for emu's proxy at url (VerifyRegistryEnv), on either profile. GOPROXY goes without direct, which reaches
+// GitHub in a session. Without verify_allow the import run has no web proxy, so the session's variables for it go. A
+// process can set them again: this is advice, and the session's network is unchanged.
+func SessionVerifyEnv(o *RunOptions, url string) []string {
+	var out []string
+	if len(o.VerifyAllow) == 0 {
+		out = slices.Clone(webProxyEnv)
+	}
+	for _, kv := range VerifyRegistryEnv(PolicyEnv(o.Env), url) {
+		if strings.HasPrefix(kv, "GOPROXY=") {
+			kv = strings.TrimSuffix(kv, ",direct")
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // GitConfigEnv is the session's git settings as GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n, which git
 // applies after every config file, so an edit to the repo's .git/config does not replace them: on dev the uv.lock
 // attributes file and clean filter for the proxy at url (D-118), then core.hooksPath at hooks, the route's read-only

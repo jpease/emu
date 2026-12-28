@@ -115,6 +115,8 @@ var ErrNoClone = errors.New("no clone")
 type Driver interface {
 	Kind() workspace.Kind
 	Defaults() Defaults
+	// RegistryURL is emu's registry proxy as this backend's sessions and verify runs name it.
+	RegistryURL() string
 
 	// Doctor refuses unless a session on repo can start now, including the --min-free floor on the disk the
 	// session writes to. It never falls back to another backend.

@@ -922,7 +922,7 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.Docker, o.DockerMem = table.docker, table.dockerMem
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
-	o.Verify, o.VerifyTimeout = table.verify, table.verifyTimeout.Duration()
+	o.Verify, o.VerifyTimeout, o.VerifyAllow = table.verify, table.verifyTimeout.Duration(), table.verifyAllow
 	o.RepoAllowLLM, o.RepoAllowDev = table.allowLLM, table.allowDev
 	return applyEnv(o, table.env)
 }

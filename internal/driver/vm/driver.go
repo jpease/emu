@@ -70,6 +70,8 @@ func (d *Driver) Defaults() driver.Defaults {
 	return driver.Defaults{}
 }
 
+func (d *Driver) RegistryURL() string { return goproxyURL }
+
 func (d *Driver) exe() string          { return filepath.Join(d.c.ExeDir, "emu-vm") }
 func (d *Driver) keys() keys           { return keys{dir: filepath.Join(d.c.ConfigDir, "vm")} }
 func (d *Driver) store() store         { return newStore(d.c.StateDir, d.plat.storeDir) }

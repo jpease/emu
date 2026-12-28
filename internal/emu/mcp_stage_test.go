@@ -22,6 +22,7 @@ type startDriver struct {
 }
 
 func (startDriver) Kind() workspace.Kind { return workspace.KindContainer }
+func (startDriver) RegistryURL() string  { return "http://registry.invalid" }
 
 func (d startDriver) Run(_ context.Context, _ workspace.Idle, s driver.Session) (int, error) {
 	if d.fail != nil {

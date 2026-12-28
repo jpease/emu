@@ -637,7 +637,7 @@ func runTool(c *config.Config, ctx context.Context, d driver.Driver, root repopk
 	}
 	defer unstageGuide()
 	_, span = sys.StartSpan(ctx, spanVerifyStage)
-	err = stageVerify(ghDir, o)
+	err = stageVerify(ghDir, d.RegistryURL(), o)
 	span.End(err)
 	if err != nil {
 		return 0, "", err

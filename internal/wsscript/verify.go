@@ -1,12 +1,13 @@
 package wsscript
 
 // The files emu stages in a session's $EMU_CONTEXT when the repo's policy sets verify (#249, DECISIONS D-145): the
-// script, the command it runs and its time limit, and the policy's include paths and base it gives the clone as emu
-// import's run has them.
+// script, the command it runs with its time limit and environment, and the policy's include paths and base it gives the
+// clone as emu import's run has them.
 const (
 	VerifyExe         = "emu-verify"
 	VerifyCommandFile = "verify-command" // the policy verify command line
 	VerifyTimeoutFile = "verify-timeout" // the command's time limit in whole seconds: verify_timeout or the default (D-191)
+	VerifyEnvFile     = "verify-env"     // changes to the command's environment, one a line: NAME=value sets, NAME unsets (#468)
 	VerifyIncludeFile = "verify-include" // the include paths, NUL-terminated; absent when there are none
 	VerifyBaseFile    = "verify-base"    // the policy base branch; absent when unset
 )
@@ -23,23 +24,31 @@ const (
 // refs/remotes/origin/<base> and the host's tags (hosttags.go), and copies the include paths from the working copy over
 // it, as VerifyScript does at import. When the repo has the Git LFS filter, the clone reads LFS objects from the repo's
 // own store (lfs.storage, D-185), as emu import's run gets the host's. It runs the command there with bash -c, stdin
-// closed, an empty HOME (.emu-verify-home) and EMU_VERIFY=1, under the session's own caps, and removes both directories
-// when it ends. A symlink lock (.emu-verify.lock, naming the holder's pid) allows one run at a time. The command runs in a process group of its own (job control), so that at
+// closed, an empty HOME (.emu-verify-home), EMU_VERIFY=1 and the session's environment as VerifyEnvFile changes it
+// (driver.SessionVerifyEnv: the import run's registry settings, and no web proxy without verify_allow), under the
+// session's own caps, and removes both directories when it ends. A symlink lock (.emu-verify.lock, naming the holder's
+// pid) allows one run at a time. The command runs in a process group of its own (job control), so that at
 // the time limit beside the script (VerifyTimeoutFile, D-191) the script stops all of it, with SIGTERM and SIGKILL ten
 // seconds later, as emu import's run is stopped at that limit. A watcher in a group of its own sleeps the limit, then
 // creates .emu-verify.stopped beside the lock just before the SIGTERM; that marker, not the time taken, is what reports
 // the run as stopped, so a command that ends just inside the limit keeps its own status. Whatever the command leaves
 // running in its group is killed when it ends, with the watcher, before the clone goes. Its status is the command's;
-// 124 means it was stopped at the time limit,
-// 2 is a usage error and 125 means it could not start the command (no staged command or limit, not in a repo, another
-// run holds the lock, a step of the clone failed). Before and after the command it says that it is advisory and how it
-// differs from emu import's run: the session's network stays reachable. It runs under the macOS guest's bash 3.2 too.
+// 124 means it was stopped at the time limit, 2 is a usage error and 125 means it could not start the command (no
+// staged command, limit or environment, not in a repo, another run holds the lock, a step of the clone failed). Before
+// and after the command it says that it is advisory and how it differs from emu import's run: the session's network
+// stays reachable to a process that uses its proxy. Before the command it also says on an llm session ($EMU_NET) that
+// the command cannot install dependencies. It runs under the macOS guest's bash 3.2 too.
 const VerifySessionScript = `#!/bin/bash -p
 set -u -o pipefail
 unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 say() { echo "emu-verify: $*" >&2; }
 nostart() { say "error: could not start the verify command: $*"; exit 125; }
-differs="advisory only: this is not emu import's verify run, which alone decides; here the session's network stays reachable (the proxy, the registry proxy and the key forwarder, whatever the environment says), while emu import runs verify with emu's registry proxy as its only network, so a pass here that needs anything else (GitHub, a git dependency, a download) fails at import"
+differs() {
+  say "note: advisory only: emu import's verify run decides"
+  say "  emu import's run reaches emu's registry proxy and the policy's verify_allow hosts only"
+  say "  the command starts with that run's registry settings, and with no web proxy unless verify_allow is set"
+  say "  the session's network stays reachable to a process that uses the session's proxy"
+}
 case $0 in */*) dir=${0%/*} ;; *) dir=. ;; esac
 if [ $# -ne 0 ]; then
   say "error: takes no arguments: it runs the host policy's verify command, which nothing in the session can change"
@@ -50,6 +59,7 @@ cmd=$(<"$dir/verify-command") || nostart "cannot read $dir/verify-command"
 [ -f "$dir/verify-timeout" ] || nostart "no time limit beside $0"
 limit=$(<"$dir/verify-timeout") || nostart "cannot read $dir/verify-timeout"
 case $limit in ''|0*|*[!0-9]*) nostart "the time limit beside $0 is not a number of seconds: $limit" ;; esac
+[ -f "$dir/verify-env" ] || nostart "no environment beside $0"
 top=$(git rev-parse --show-toplevel 2>/dev/null) || nostart "run it inside the repo's work tree"
 head=$(git -C "$top" rev-parse -q --verify 'HEAD^{commit}') || nostart "$top has no commit to verify"
 branch=$(git -C "$top" symbolic-ref -q HEAD) && branch=${branch#refs/heads/} || branch=
@@ -111,7 +121,14 @@ if [ -f "$dir/verify-include" ]; then
   done <"$dir/verify-include"
 fi
 say "running the host policy's verify command on a clean clone of HEAD $head (uncommitted changes are not in it) with an empty HOME, stopped after ${limit}s: $cmd"
-say "note: $differs"
+differs
+if [ "${EMU_NET:-}" = llm ]; then
+  say "note: the command cannot install dependencies in this llm session"
+  say "  the session reaches no package registry; emu import's run does"
+fi
+while IFS= read -r kv; do
+  case $kv in *=*) export "${kv?}" ;; *) unset "$kv" ;; esac
+done <"$dir/verify-env"
 set -m
 HOME=$home EMU_VERIFY=1 bash -c "$cmd" </dev/null &
 pid=$!
@@ -135,6 +152,6 @@ elif [ "$rc" -eq 0 ]; then
 else
   say "error: failed (exit $rc) on HEAD $head; a file the command needs that is not committed is not in the clone"
 fi
-say "note: $differs"
+differs
 exit "$rc"
 `

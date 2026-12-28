@@ -35,6 +35,7 @@ func (Driver) Kind() workspace.Kind { return workspace.KindContainer }
 func (Driver) Defaults() driver.Defaults {
 	return driver.Defaults{Mem: containerMem, Shm: containerShm}
 }
+func (Driver) RegistryURL() string { return proxy.GoProxyURL }
 
 // Span names of the container route's Doctor, Seed and Run steps.
 const (
