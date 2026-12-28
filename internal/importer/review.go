@@ -24,17 +24,31 @@ type ReviewOptions struct {
 	Task    *repopkg.TaskName   // --task: review the branches of this task's workspace instead of the repo's own
 	Branch  *repopkg.BranchName // nil: list the imported branches
 	JSON    bool                // print a ReviewDoc instead of text
+
+	Workspace repopkg.WorkspaceName // --workspace: review the branches of this named workspace
 }
 
-// ParseReview parses `emu review [--json] [--task NAME] [--branch NAME] [repo]`.
+// flag is the option that names o's workspace in a command line, with its leading space; "" for the repo's own.
+func (o ReviewOptions) flag() string {
+	if o.Task != nil {
+		return " --task " + o.Task.String()
+	}
+	return o.Workspace.Flag()
+}
+
+// ParseReview parses `emu review [--json] [--workspace NAME | --task NAME] [--branch NAME] [repo]`.
 func ParseReview(args []string) (ReviewOptions, error) {
 	rest, asJSON := sys.TakeFlag(args, "--json")
 	rest, task, err := takeTask(rest)
 	if err != nil {
 		return ReviewOptions{}, err
 	}
+	rest, name, err := repopkg.TakeWorkspace(rest, task)
+	if err != nil {
+		return ReviewOptions{}, err
+	}
 	s, err := repopkg.ParseSync(rest) // same shape: --branch NAME and an optional repo
-	return ReviewOptions{RepoArg: s.RepoArg, Task: task, Branch: s.Branch, JSON: asJSON}, err
+	return ReviewOptions{RepoArg: s.RepoArg, Task: task, Workspace: name, Branch: s.Branch, JSON: asJSON}, err
 }
 
 // takeTask removes --task NAME from args and returns the task, nil without one. A repeated option is refused.
@@ -62,14 +76,6 @@ func takeTask(args []string) ([]string, *repopkg.TaskName, error) {
 	return rest, task, nil
 }
 
-// taskFlag is the --task option that addresses task t in a command line, with its leading space; "" for the repo's own.
-func taskFlag(t *repopkg.TaskName) string {
-	if t == nil {
-		return ""
-	}
-	return " --task " + t.String()
-}
-
 // reviewArgv is the git command line for a read-only command on repo with everything that could run repo-controlled
 // code turned off. Diffs between commits read attributes from the host's work tree, not the agent's commits; the
 // flags still keep a driver configured anywhere from running.
@@ -90,24 +96,19 @@ func reviewOutput(repo string, args ...string) ([]byte, error) {
 }
 
 // Review prints the import report of each imported branch, or, for one branch, its report, commits and diff, of the
-// repo's own workspace or, with o.Task, of that task's. accept gives the host policy's Acceptance for the resolved
+// workspace o names. accept gives the host policy's Acceptance for the resolved
 // repo root, so accepted paths show as import showed them; verify gives the repo's verify command and results file,
-// whose result for each branch tip the report shows; taskSlug is the workspace slug of the task name of the repo whose
-// tasks the work tree at root names.
+// whose result for each branch tip the report shows; slugOf is the slug of o's workspace of the repo at
+// root.
 func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(root string, slug repopkg.Slug) Verification,
-	taskSlug func(root repopkg.Path, name repopkg.TaskName) (repopkg.Slug, error)) error {
+	slugOf func(root repopkg.Path, o ReviewOptions) (repopkg.Slug, error)) error {
 	root, err := repopkg.ResolveRepo(context.Background(), o.RepoArg)
 	if err != nil {
 		return err
 	}
-	slug, err := repopkg.SlugOf(root)
+	slug, err := slugOf(root, o)
 	if err != nil {
 		return err
-	}
-	if o.Task != nil {
-		if slug, err = taskSlug(root, *o.Task); err != nil {
-			return err
-		}
 	}
 	repo, ns := root.String(), "refs/agent/"+slug.String()
 	a := accept(repo)
@@ -116,7 +117,7 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 		return err
 	}
 	if len(heads) == 0 {
-		return sys.Refuse(fmt.Sprintf("nothing imported for %s yet (%s/* is empty)", repo, ns), "emu import"+taskFlag(o.Task)+repoSuffix(o.RepoArg))
+		return sys.Refuse(fmt.Sprintf("nothing imported for %s yet (%s/* is empty)", repo, ns), "emu import"+o.flag()+repoSuffix(o.RepoArg))
 	}
 	v := verify(repo, slug)
 	a.analyses = loadAnalyses(v.Analyses)
@@ -124,7 +125,7 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 	heads = withVerify(heads, v)
 	cur := currentBranch(repo)
 	rec := loadReviewed(v.Reviewed)
-	sc := taskScope(o.Task)
+	sc := scopeOf(repo, slug, o.Task)
 	sc.records(v)
 	heads = withStatus(repo, heads, rec, sc)
 	if o.Branch == nil {
@@ -138,7 +139,7 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 			}
 			fmt.Print(r.String() + rec.movedNotice(h.branch, h.sha))
 		}
-		fmt.Printf("\nShow one:\n%s\n", sys.TryLine("emu review"+taskFlag(o.Task)+" --branch "+sys.ShellQuote(heads[0].branch)+repoSuffix(o.RepoArg)))
+		fmt.Printf("\nShow one:\n%s\n", sys.TryLine("emu review"+o.flag()+" --branch "+sys.ShellQuote(heads[0].branch)+repoSuffix(o.RepoArg)))
 		return nil
 	}
 	want := o.Branch.String()
@@ -147,7 +148,7 @@ func Review(o ReviewOptions, accept func(root string) Acceptance, verify func(ro
 			return reviewBranch(o, repo, cur, h, a, v, rec, sc)
 		}
 	}
-	return sys.Refuse(fmt.Sprintf("no imported branch %s under %s/*", sys.SanitizeLine(want), ns), "emu review"+taskFlag(o.Task)+repoSuffix(o.RepoArg))
+	return sys.Refuse(fmt.Sprintf("no imported branch %s under %s/*", sys.SanitizeLine(want), ns), "emu review"+o.flag()+repoSuffix(o.RepoArg))
 }
 
 // currentBranch is the host's checked-out branch, or HEAD when detached or unreadable.
@@ -330,7 +331,7 @@ func WriteTaskBranch(w io.Writer, repo string, slug repopkg.Slug, task repopkg.T
 		return writePathDiff(w, repo, heads[i], path)
 	}
 	a.analyses = loadAnalyses(v.Analyses) // the caller's TaskReport has just kept this branch's
-	sc := taskScope(&task)
+	sc := scopeOf(repo, slug, &task)
 	sc.records(v)
 	// The status of every head, as in Review: saving the landed cache drops the pairs a run did not ask about.
 	h := withStatus(repo, withVerify(heads, v), loadReviewed(v.Reviewed), sc)[i]

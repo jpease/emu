@@ -62,6 +62,7 @@ type SharedFileDoc struct {
 type PRCommitDoc struct {
 	Commit                   string         `json:"commit"`
 	Task                     string         `json:"task"`
+	WorkspaceName            string         `json:"workspace_name"`
 	Branch                   string         `json:"branch"`
 	Issues                   []int          `json:"issues"`
 	Subjects                 []string       `json:"subjects"`
@@ -394,7 +395,7 @@ func buildPRDraft(p LandPlan, sets [][]ChangesetDoc, tree prTree, t prTarget, fi
 // prCommit is step s of a landed series as the draft lists it, with l what the window showed of it, sets the
 // changesets it adds and tree what the tree the series leaves holds.
 func prCommit(s LandStep, l ConfirmLanding, sets []ChangesetDoc, tree prTree) PRCommitDoc {
-	c := PRCommitDoc{Commit: s.Commit, Task: s.Target.Task, Branch: sys.SanitizeLine(s.Target.Branch), Issues: []int{}, Subjects: []string{},
+	c := PRCommitDoc{Commit: s.Commit, Task: s.Target.Task, WorkspaceName: s.Target.name().String(), Branch: sys.SanitizeLine(s.Target.Branch), Issues: []int{}, Subjects: []string{},
 		Changesets: []ChangesetDoc{}, PackagesWithoutChangeset: []string{}, Verify: l.Untrusted.Verify.Result, VerifyBase: l.Untrusted.Verify.Base}
 	c.Issues = append(c.Issues, s.Target.Issues...)
 	c.Changesets = append(c.Changesets, sets...)

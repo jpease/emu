@@ -9212,7 +9212,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   choice. The branches stay: the commit may be the last copy. `emu-detached-head`, `emu-rebasing-head` and
   `emu-tag/*` hold the session's commits and stay candidates.
 - **Amended (#454):** the branches of the repo's named workspaces are candidates too, under the rules of its own, and
-  `left_out` entries carry the `workspace` (D-726).
+  `left_out` entries carry `workspace_name` (D-726).
 
 ### A planned series lands the repo's own branches first, then each task's in the order the tasks finished, a stacked branch after its base (#215) {#D-536}
 
@@ -10949,7 +10949,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A name follows a task's rule (lowercase letters, digits, single hyphens, at most 32). The `_` before it keeps it
     apart from a task's slug, which goes on with `.`. A name never stands inside a ref namespace, so it cannot meet the
     `emu-<route>/` branches of D-680.
-  - No list of names is stored. A slug and the repo's path give the name, and the workspace records give the slugs.
+  - No list of names is stored. The workspace records and the imported refs give the slugs, and a slug with the
+    repo's path gives the name.
   - A directory called `app_two` could get the slug of the workspace `two` of `app`, since the hash has 24 bits. Every
     command that resolves a workspace compares the repo in its record, and refuses one of another path. Linked worktrees
     share their root commits, so the identity check of D-094 does not tell them apart.
@@ -10970,7 +10971,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `run`, `import`, `review`, `land`, `sync`, `verify --branch`, `outbox`, `mcp log|queue|show|file|drop`, `rm` and
     `clean` take `--workspace NAME`. Without it they mean the repo's own workspace. When the repo has others, a note
     names the one used and the others.
-  - The commands emu prints or lists as next steps carry the flag, and JSON documents carry the slug.
+  - The commands emu prints or lists as next steps carry the flag. JSON documents carry `workspace_name`, `""` for the
+    repo's own workspace, as `task` is.
   - `emu run` on a busy workspace offers the lowest number from 2 whose workspace is free (`--workspace 2`). Unattended,
     under `--no-input` and with `--fresh` it refuses. The first two refusals name the flag.
   - A schedule runs in the repo's own workspace and skips while it is busy. `emu schedule add` refuses `--workspace`.

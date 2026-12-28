@@ -1,7 +1,7 @@
 # Reviewing imported work
 
 ```sh
-emu review [--task NAME] [--branch NAME] [repo]
+emu review [--workspace NAME | --task NAME] [--branch NAME] [repo]
 ```
 
 Contents:
@@ -18,6 +18,7 @@ Contents:
 
 - Without `--branch`, it lists the branches `emu import` brought back (`refs/agent/<slug>/*`) with their import reports.
 - With `--branch NAME`, it shows that branch's import report, its commits and the diff from where it left `HEAD`, through git's pager.
+- With `--workspace NAME`, it reviews the branches of that [named workspace](workspaces.md#named-workspaces), and the commands it lists carry the flag.
 - With `--task NAME`, it reviews the branches of the repo's task NAME (`refs/agent/<task workspace>/*`, see [Delegated tasks](delegated-tasks.md)), with the reviewed-tip record and verify results of the task's workspace. The commands it lists carry `--task NAME`. A task with nothing imported is refused, naming `emu import --task NAME`.
 
 Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, in a repo with nothing imported yet:
@@ -127,7 +128,7 @@ emu keeps each branch's analysis (path assessment, hidden-character and large-fi
 
 ## Review JSON (`emu review --json`)
 
-`emu review --json` prints `{"repo", "current", "branches": [...]}` instead of the text. `branches` holds every imported branch, or only the `--branch` one. Each has:
+`emu review --json` prints `{"repo", "workspace_name", "current", "branches": [...]}` instead of the text. `workspace_name` is `""` for the repo's own workspace and a task's. `branches` holds every imported branch, or only the `--branch` one. Each has:
 
 | Field | Meaning |
 | --- | --- |

@@ -160,10 +160,15 @@ func base(c *config.Config) string { return filepath.Join(c.StateDir, "transcrip
 // Dir is where the snapshots of owner's repo are.
 func Dir(c *config.Config, owner repo.Slug) string { return filepath.Join(base(c), owner.String()) }
 
-// OwnerOf is the slug of the repo whose archive takes the snapshots of slug's workspace: a task's go to its repo's.
+// OwnerOf is the slug of the repo whose archive takes the snapshots of slug's workspace: a task's and a named
+// workspace's go to their repo's.
 func OwnerOf(c *config.Config, slug repo.Slug) repo.Slug {
 	if t, ok := workspace.TaskOf(c, slug); ok {
 		return t.Parent
+	}
+	parent := repo.SlugAt(workspace.LoadRecords(c)[slug].Repo)
+	if _, ok := repo.NameOfSlug(slug, parent); ok {
+		return parent
 	}
 	return slug
 }

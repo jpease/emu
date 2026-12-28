@@ -18,15 +18,21 @@ type VerifyOptions struct {
 	Branch  *repopkg.BranchName // nil: the repo's HEAD
 	Task    *repopkg.TaskName   // --task: the branch is one imported from this task's workspace
 	JSON    bool                // --json: print a VerifyRunDoc instead of text
-	Suggest bool                // --suggest: propose a verify command and run nothing
+
+	Workspace repopkg.WorkspaceName // --workspace: the branch is one imported from this named workspace
+	Suggest   bool                  // --suggest: propose a verify command and run nothing
 }
 
-// ParseVerify parses `emu verify [--json] [--task NAME] [--branch NAME] [repo]` and `emu verify --suggest [repo]`;
-// --task needs --branch, as a task has no HEAD of its own on the host.
+// ParseVerify parses `emu verify [--json] [--workspace NAME | --task NAME] [--branch NAME] [repo]` and `emu verify
+// --suggest [repo]`; --workspace and --task need --branch, as neither has a HEAD of its own on the host.
 func ParseVerify(args []string) (VerifyOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
 	args, suggest := sys.TakeFlag(args, "--suggest")
 	args, task, err := takeTask(args)
+	if err != nil {
+		return VerifyOptions{}, err
+	}
+	args, name, err := repopkg.TakeWorkspace(args, task)
 	if err != nil {
 		return VerifyOptions{}, err
 	}
@@ -37,10 +43,13 @@ func ParseVerify(args []string) (VerifyOptions, error) {
 	if task != nil && s.Branch == nil {
 		return VerifyOptions{}, sys.UsageError{Msg: "--task needs --branch NAME"}
 	}
+	if name != (repopkg.WorkspaceName{}) && s.Branch == nil {
+		return VerifyOptions{}, sys.UsageError{Msg: "--workspace needs --branch NAME"}
+	}
 	if suggest && (asJSON || s.Branch != nil) {
 		return VerifyOptions{}, sys.UsageError{Msg: "--suggest takes only a repo"}
 	}
-	return VerifyOptions{RepoArg: s.RepoArg, Branch: s.Branch, Task: task, JSON: asJSON, Suggest: suggest}, nil
+	return VerifyOptions{RepoArg: s.RepoArg, Branch: s.Branch, Task: task, Workspace: name, JSON: asJSON, Suggest: suggest}, nil
 }
 
 // VerifyRunDoc is `emu verify --json`: the one run of the policy verify command. Verify is the document `emu review
@@ -50,8 +59,9 @@ func ParseVerify(args []string) (VerifyOptions, error) {
 // HEAD. Branch is the session's name for an imported branch, so the document carries "untrusted": true.
 type VerifyRunDoc struct {
 	Repo           string       `json:"repo"`
-	Branch         string       `json:"branch"`   // sanitized (sys.SanitizeLine): the imported branch, or the host's branch ("detached" when HEAD is)
-	Imported       bool         `json:"imported"` // Branch is an imported branch (--branch), not the host's HEAD
+	WorkspaceName  string       `json:"workspace_name"` // the named workspace Branch was imported from; "" for the repo's own, a task's and HEAD
+	Branch         string       `json:"branch"`         // sanitized (sys.SanitizeLine): the imported branch, or the host's branch ("detached" when HEAD is)
+	Imported       bool         `json:"imported"`       // Branch is an imported branch (--branch), not the host's HEAD
 	Commit         string       `json:"commit"`
 	Flagged        bool         `json:"flagged"`
 	Verify         VerifyDoc    `json:"verify"`
@@ -93,7 +103,7 @@ func VerifyManualTo(w io.Writer, asJSON bool, repo string, slug repopkg.Slug, ta
 	}
 	recordManual(v.Store, r)
 	if asJSON {
-		doc := VerifyRunDoc{Repo: repo, Branch: sys.SanitizeLine(job.Branch), Imported: branch != nil, Commit: r.Commit, Flagged: r.Flags(),
+		doc := VerifyRunDoc{Repo: repo, WorkspaceName: repopkg.NameIn(repo, slug).String(), Branch: sys.SanitizeLine(job.Branch), Imported: branch != nil, Commit: r.Commit, Flagged: r.Flags(),
 			Verify: verifyDoc(&r), AllowedActions: []sys.Action{}, Untrusted: true}
 		if branch != nil {
 			if st, err := BranchStateOf(repo, slug, task, job.Branch, v); err == nil && st.AllowedActions != nil {
@@ -127,7 +137,7 @@ func manualJob(repo string, slug repopkg.Slug, task *repopkg.TaskName, branch *r
 				return v.job(repo, slug, ns+"/"+h.branch, h.branch, h.sha), headBase, nil
 			}
 		}
-		return VerifyJob{}, baseRef{}, sys.Refuse(fmt.Sprintf("no imported branch %s under %s/*", sys.SanitizeLine(want), ns), "emu review"+taskFlag(task)+repoSuffix(repoArg))
+		return VerifyJob{}, baseRef{}, sys.Refuse(fmt.Sprintf("no imported branch %s under %s/*", sys.SanitizeLine(want), ns), "emu review"+strings.Join(append([]string{""}, scopeOf(repo, slug, task).args()...), " ")+repoSuffix(repoArg))
 	}
 	out, err := repopkg.Git(context.Background(), repo, "rev-parse", "--verify", "-q", "HEAD^{commit}")
 	if err != nil {

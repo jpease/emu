@@ -136,9 +136,10 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - Each import rewrites the file to hold only the current branch tips. `emu review` shows a result only for the branch's current commit, or one with its tree, under the current run key. Otherwise it says there is none.
 - The base commit's results are kept under the same key.
 
-**Without an import.** `emu verify [--json] [--task NAME] [--branch NAME] [repo]` runs the same job (same image, caps, network and hosts, time limit).
+**Without an import.** `emu verify [--json] [--workspace NAME | --task NAME] [--branch NAME] [repo]` runs the same job (same image, caps, network and hosts, time limit).
 
 - It runs against the commit HEAD points at, or with `--branch` the imported branch `refs/agent/<slug>/NAME`. Uncommitted changes are not in it.
+- `--workspace NAME` (which needs `--branch`) runs against the branch of that [named workspace](workspaces.md#named-workspaces), and stores the result with it.
 - `--task NAME` (which needs `--branch`) runs against `refs/agent/<task slug>/NAME`. The result is stored under the task's slug, so `emu task result` and `emu review --task` show it.
 - It prints the result with all kept output. It exits 1 when the result flags the commit, whatever the command's own status was (`exit N` in the output and JSON). With `--json` it prints one document instead (see [Exit codes](running.md#exit-codes)).
 - The result goes to the same file, marked `"manual": true` (`emu review` says `manual run`). It replaces the earlier result for that commit only. An import never reuses it in place of a run.

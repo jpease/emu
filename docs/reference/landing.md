@@ -35,7 +35,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - Everything the session wrote is shown escaped, under a heading that marks it untrusted. None of it is used in the window's own words or in the authentication prompt.
   - The Confirm button asks LocalAuthentication for Touch ID, or the login password when Touch ID is unavailable or you pick the password.
   - Cancel, closing the window, or no answer within 15 minutes lands nothing.
-- **A series.** Give `--branch` more than once. Each `--task NAME` names the task of the `--branch` after it; with a single `--branch`, `--task` may also come after it.
+- **A series.** Give `--branch` more than once. Each `--task NAME` names the task of the `--branch` after it; with a single `--branch`, `--task` may also come after it. `--workspace NAME` does the same for a [named workspace](workspaces.md#named-workspaces). The window does not show that name, so emu prints it before the window opens: `From workspace two branch feat (<sha12>)`.
   - The one window lists the commits in order with their tasks, then shows each as above (with its diff stat from the tree the ones before it leave), so a flag is shown at its commit. It ends with the combined diff stat and verify.
   - emu works every merge out before the window opens, each on the ones before it. It refuses the series when one conflicts, changes nothing or adds a path the work tree holds.
   - **Combined verify.** Two branches that pass alone can fail together. So emu runs the repo's `verify` on the tree the whole series leaves, as `emu import` runs it on a branch: same backend, network (registry proxy and `verify_allow`), run key and time limit ([Verify](verify.md#verifying-imported-branches)).
@@ -99,7 +99,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 `emu land [--json] [--new-branch] [repo]`, with no `--branch`, plans the series itself from emu's own state and opens one window for it. The window, the checks under the lock, the journal and the record work as above, for exactly the planned list, in order.
 
 - **Upstream first.** When the checked-out branch has an upstream, emu fetches it as `--push` does (that branch alone, into its remote-tracking ref, no tags, hooks off). If the branch is behind, emu refuses and plans nothing, since on a stale base work a merged pull request already holds reads as landable or conflicting: `error: main in <repo> is 3 commit(s) behind its upstream origin/main; ...`, `try: git -C <repo> pull --ff-only`. An upstream on the repo itself (`remote = .`) is read without a fetch. One given as a URL or path is fetched by commit, writing no ref.
-- **What it takes.** Every branch imported from the repo's own workspace and its tasks whose state is `imported` or `reviewed`. It leaves out, each with a reason:
+- **What it takes.** Every branch imported from the repo's own workspace, its [named ones](workspaces.md#named-workspaces) and its tasks whose state is `imported` or `reviewed`. It leaves out, each with a reason:
 
   | Reason | Meaning |
   | --- | --- |
@@ -134,17 +134,17 @@ emu land --abort ~/src/app                          # undo a landing that was ki
   - The window names the new branch. It is made only once you confirm, under the lock, at the commit the window showed, with `git update-ref` and `git symbolic-ref`: no checkout, no hook, index and work tree unchanged. A cancelled window, or a refusal before it, changes nothing.
   - When the series lands nothing (first commit refused), emu switches back and deletes the branch. Once a commit landed, the new branch stays checked out, and the branch it was made from is unchanged.
   - If `emu land` is killed mid-landing, the journal is on the new branch: `emu land --abort` puts it back at the commit it was made from and leaves it checked out. `git switch <old branch>` and `git branch -d land/...` remove it.
-- **JSON.** `--json` prints the series document, with `left_out`: `[{"task", "branch", "commit", "reason", "detail", "paths", "fix"}]`, marked untrusted, since branch names and paths are the sessions'. `fix` is the `emu task send` action of a conflict (`"owner_step": true`), else `null`. With nothing to land the document has `"landed": []`. A refusal prints only its message. An explicit series carries `"left_out": []`.
+- **JSON.** `--json` prints the series document, with `left_out`: `[{"task", "workspace_name", "branch", "commit", "reason", "detail", "paths", "fix"}]`, marked untrusted, since branch names and paths are the sessions'. `fix` is the `emu task send` action of a conflict (`"owner_step": true`), else `null`. With nothing to land the document has `"landed": []`. A refusal prints only its message. An explicit series carries `"left_out": []`.
 - **What chooses.** Only refs and emu's records: branch states, task records (state, seed, finish time, issues), the reviewed, published and verify records, and the quarantine. Nothing a session wrote picks a branch, its order or the new branch's name.
 - `--apply` and `--push` take a single `--branch`. `emu land --push` with no `--branch` is a usage error.
 
 ## Importing and landing in one step
 
-`emu land --import [--new-branch] [repo]` takes a session's work from the workspace to the checked-out branch. A yes to
+`emu land --import [--workspace NAME] [--new-branch] [repo]` takes a session's work from the workspace to the checked-out branch. A yes to
 `Review and land now?` at the end of a session runs it too. It does the following, in order:
 
-1. It runs `emu import` for the repo's own workspace, with every check and no override.
-2. It plans the series as [above](#landing-what-is-ready), with the tasks' branches that are ready.
+1. It runs `emu import` for the repo's own workspace, or the one `--workspace` names, with every check and no override.
+2. It plans the series as [above](#landing-what-is-ready), with the ready branches of every workspace and task.
 3. It prints each planned branch as `emu review --branch` does, through your pager at a terminal. The window then says
    that those diffs were read. Without a terminal it says that they were not.
 4. It opens the one window for the series. The window is the only confirmation.
@@ -152,7 +152,7 @@ emu land --abort ~/src/app                          # undo a landing that was ki
 It stops, and no branch of yours changes, when:
 
 - the import is blocked. No ref is written;
-- verify flags a branch of the repo's own workspace, whatever its base did. A snapshot of uncommitted changes does not
+- verify flags a branch of the workspace it imported, whatever its base did. A snapshot of uncommitted changes does not
   count, since this command never lands one. To land a flagged branch, name it with `emu land --branch`;
 - the host tree has uncommitted changes, or anything else on the list of [refusals](#landing-a-commit) applies;
 - you cancel the window.
@@ -197,7 +197,7 @@ When the push remote is a fork, not the repository the base is in, the `gh pr cr
 
 ## Pushing a commit for a pull request
 
-`emu land --push [--task NAME] --branch B [repo]` ([design/pr-landing.md](../design/pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply` or `--new-branch`.
+`emu land --push [--workspace NAME | --task NAME] --branch B [repo]` ([design/pr-landing.md](../design/pr-landing.md) section 6) pushes one reviewed commit to a branch emu names on your remote, after the same kind of confirmation, so CI runs on it and you open the pull request. It changes nothing in the host tree. A series stays local, and `--push` takes no `--apply` or `--new-branch`.
 
 ```toml
 [repo."/Users/me/src/app"]
@@ -206,7 +206,7 @@ push_repo = "me/app"        # the GitHub repository it must reach, on gh_host (g
 ```
 
 - **Off unless set.** With `push_remote` or `push_repo` unset, `--push` refuses and names the policy file, and `task_land_request` returns only the local `owner_step`. With both, it also returns `owner_step_push`, `emu land --push --task NAME --branch B REPO`. You choose, and the window says which it is. `emu host serve` never pushes.
-- **Names.** The commit is pushed by its full object name to `refs/heads/emu/<task>/<sha12>` (`emu/land/<sha12>` for the repo's own workspace). The session's branch name reaches no argument, ref or URL.
+- **Names.** The commit is pushed by its full object name to `refs/heads/emu/<task>/<sha12>` (`emu/land/<sha12>` for the repo's own workspace and named ones). The session's branch name reaches no argument, ref or URL.
 - **The base** is the checked-out branch's upstream, which must be on `push_remote` (`branch.<name>.remote` and `.merge`). emu fetches it alone (`git fetch --no-tags <remote> +refs/heads/<base>:refs/remotes/<remote>/<base>`, hooks off) and measures the push against it.
 - **Refusals before the window.** Nothing is pushed and no window opens when:
   - the remote's effective fetch or push URL (`git remote get-url --all` and `--push --all`, after `insteadOf` and `pushInsteadOf`) is not exactly one URL, or does not name `push_repo` on `gh_host` as `https://<host>/<owner>/<name>[.git]`, `ssh://git@<host>/<owner>/<name>[.git]` or `git@<host>:<owner>/<name>[.git]`;

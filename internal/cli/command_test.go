@@ -176,9 +176,9 @@ func TestParseCommandRejectsExtraOperand(t *testing.T) {
 func TestUsageErrorIsBrief(t *testing.T) {
 	_, err := ParseCommand([]string{"land", "--push"})
 	ue, ok := err.(sys.UsageError)
-	want := "usage: emu land [--json] [--new-branch] [[--task NAME] --branch NAME ...] [--apply] [repo]\n" +
-		"       emu land --import [--new-branch] [repo]\n" +
-		"       emu land [--json] --push [--task NAME] --branch NAME [repo]\n" +
+	want := "usage: emu land [--json] [--new-branch] [[--workspace NAME | --task NAME] --branch NAME ...] [--apply] [repo]\n" +
+		"       emu land --import [--workspace NAME] [--new-branch] [repo]\n" +
+		"       emu land [--json] --push [--workspace NAME | --task NAME] --branch NAME [repo]\n" +
 		"       emu land --abort [repo]\n" +
 		"  try: emu land --help\n"
 	if !ok || ue.Help || ue.Msg != "--push takes a single --branch: a series lands locally" || ue.Usage != want {

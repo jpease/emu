@@ -262,7 +262,7 @@ func keptWorkspaces(c *config.Config, objects []dockerdriver.InstanceObject, wor
 	if len(ws) == 0 {
 		return kept
 	}
-	ws = workspace.WithTasks(workspace.WithRecords(ws, workspace.LoadRecords(c)), workspace.LoadTasks(c))
+	ws = workspace.WithOwners(workspace.WithRecords(ws, workspace.LoadRecords(c)), workspace.LoadTasks(c))
 	for i, st := range work(ws) {
 		from := ""
 		if ws[i].Repo != "" {

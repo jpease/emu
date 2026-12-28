@@ -78,6 +78,20 @@ func TestListDocWorkspaces(t *testing.T) {
 	}
 }
 
+// A named workspace shows what --workspace takes and the repo it belongs to, and its next steps carry the flag.
+func TestListDocNamesTheWorkspace(t *testing.T) {
+	t.Parallel()
+	own := repo.SlugFor("/r/app")
+	ws := workspace.WithOwners([]workspace.Info{{Slug: own, Repo: "/r/app"}, {Slug: repo.NamedSlug(own, wsName(t, "two")), Repo: "/r/app"}}, nil)
+	got := decodeList(t, buildListDoc(workspace.Inventory{WS: ws}, make([]workspace.WorkState, 2), nil, nil, nil)).Workspaces
+	if got[0].WorkspaceName != "" || got[0].Parent != "" || got[1].WorkspaceName != "two" || got[1].Parent != own.String() || got[1].Task != "" {
+		t.Errorf("workspaces %+v", got)
+	}
+	if a := got[1].AllowedActions; len(a) != 1 || a[0].Command != "emu review --workspace two /r/app" {
+		t.Errorf("actions %+v", a)
+	}
+}
+
 func TestParseContainers(t *testing.T) {
 	t.Parallel()
 	got := parseContainers("emu-proxy\tUp 2 hours\nemu-x\tExited (0) 1 minute ago\n")
@@ -123,7 +137,7 @@ func TestWorkspaceActions(t *testing.T) {
 		{"nested repository only", "/r/app", "", workspace.WorkState{Nested: 1}, []string{"review:emu review /r/app"}},
 		{"spaced path", "/r/my app", "", workspace.WorkState{Commits: 1}, []string{"import:emu import '/r/my app'", "review:emu review '/r/my app'"}},
 	} {
-		acts := workspaceActions(tt.repo, tt.task, tt.state)
+		acts := workspaceActions(workspace.Info{Repo: tt.repo, Task: tt.task}, tt.state)
 		if acts == nil {
 			t.Fatalf("%s: nil actions, want an empty list", tt.name)
 		}

@@ -31,6 +31,9 @@ func deadlineNote(o *driver.RunOptions, root repopkg.Path) string {
 	if o.Given["--net"] {
 		cmd += "--net " + string(o.Net) + " "
 	}
+	if o.Workspace != (repopkg.WorkspaceName{}) {
+		cmd += strings.TrimPrefix(o.Workspace.Flag(), " ") + " "
+	}
 	cmd += string(o.Tool) + " " + sys.ShellQuote(root.String())
 	if args, ok := latestConversation[o.Tool]; ok {
 		cmd += " -- " + strings.Join(args, " ")
@@ -61,7 +64,7 @@ func resumeCommand(c *config.Config, root repopkg.Path, slug repopkg.Slug, src i
 		if !ok {
 			return ""
 		}
-		return "emu run " + flag + e.Tool + " " + sys.ShellQuote(root.String()) + " -- " + strings.Join(args, " ") + " " + sys.ShellQuote(text)
+		return "emu run" + repopkg.NameIn(root.String(), slug).Flag() + " " + flag + e.Tool + " " + sys.ShellQuote(root.String()) + " -- " + strings.Join(args, " ") + " " + sys.ShellQuote(text)
 	}
 	return ""
 }

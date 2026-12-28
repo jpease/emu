@@ -156,8 +156,8 @@ func NoteControlCall(c *config.Config, a TaskAction, call ControlCall) {
 }
 
 // ReadRepoSessions is the session record of the repo whose slug is parent, oldest first: the events of its own
-// workspace and of its task workspaces (<parent>.<name>-<hex>). An event of a task workspace that does not name its
-// task gets the name parsed from its slug.
+// workspace, of its task workspaces (<parent>.<name>-<hex>) and of its named ones. An event of a task workspace that
+// does not name its task, and one of a named workspace or a landing from it, gets the name parsed from its slug.
 func ReadRepoSessions(c *config.Config, parent repo.Slug) ([]SessionEvent, error) {
 	all, err := ReadSessions(c, repo.Slug{})
 	if err != nil {
@@ -166,6 +166,11 @@ func ReadRepoSessions(c *config.Config, parent repo.Slug) ([]SessionEvent, error
 	var out []SessionEvent
 	for _, e := range all {
 		if e.Slug == parent.String() {
+			n, _ := repo.NameOfSlug(repo.Slug{S: e.Workspace}, parent)
+			e.WorkspaceName = n.String()
+			out = append(out, e)
+		} else if n, ok := repo.NameOfSlug(repo.Slug{S: e.Slug}, parent); ok {
+			e.WorkspaceName = n.String()
 			out = append(out, e)
 		} else if name, ok := repo.TaskOfSlug(e.Slug, parent); ok {
 			if e.Task == "" {

@@ -41,27 +41,28 @@ func listTree(ctx context.Context, args []string) *listing {
 // home_seed placed, and records what both hold now. made says that this start made the clone, so there is nothing to
 // compare it with. It only informs: a failure is a warning.
 func noteChanges(c *config.Config, ctx context.Context, slug repo.Slug, made bool) {
+	name := workspace.NameOf(c, slug)
 	home := listTree(ctx, treeArgs(c.Image, homewatch.Home, homeVolume(slug), "/home/agent", "/home/agent"))
 	clone := listTree(ctx, treeArgs(c.Image, homewatch.Clone, workspaceVolume(slug), "/work", "/work/repo"))
 
 	seeded, err := homeseed.ReadRecord(homeSeedRecord(c, slug))
-	home.report(homewatch.Home, "HOME's tool config", workspace.HomeManifestPath(c, slug), seeded, err)
+	home.report(name, homewatch.Home, "HOME's tool config", workspace.HomeManifestPath(c, slug), seeded, err)
 
 	manifest := workspace.CloneManifestPath(c, slug)
 	err = nil
 	if made {
 		err = homewatch.Forget(manifest, string(workspace.KindContainer))
 	}
-	clone.report(homewatch.Clone, "the workspace's git config and hooks", manifest, nil, err)
+	clone.report(name, homewatch.Clone, "the workspace's git config and hooks", manifest, nil, err)
 }
 
-// report waits for l, the listing of tree, and reports it against the manifest in file, without the paths own. err is
+// report waits for l, the listing of tree in the workspace name, and reports it against the manifest in file, without the paths own. err is
 // why that comparison cannot be made; nil when it can.
-func (l *listing) report(tree *homewatch.Tree, what, file string, own []string, err error) {
+func (l *listing) report(name repo.WorkspaceName, tree *homewatch.Tree, what, file string, own []string, err error) {
 	<-l.done
 	if l.err != nil {
 		// A session can cause this: long names overrun the output limit, a huge tree the time limit.
-		tree.Unchecked(os.Stderr, l.h.Fail("listing "+what))
+		tree.Unchecked(os.Stderr, name, l.h.Fail("listing "+what))
 		return
 	}
 	if err == nil {

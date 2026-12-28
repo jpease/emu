@@ -54,7 +54,13 @@ func TestContainerMemoryBudget(t *testing.T) {
 	if err != nil || why != "" {
 		t.Fatal(why, err)
 	}
-	_, err = session(3*sys.Mem(sys.GiB), false, nil)
+	// The third is one of the same repo in a workspace of its own (D-725), which counts like any other.
+	name, err := repo.ParseWorkspaceName("two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	three := 3 * sys.Mem(sys.GiB)
+	_, err = d.sessionMem(ctx, repo.NamedSlug(slug, name), &driver.RunOptions{Mem: &three})
 	for _, want := range []string{"container memory budget reached (14 GiB)", "12 GiB in use", slug.String() + " session, 6 GiB, pid ",
 		"web-4d5e6f task fix, 6 GiB, pid ", "needs 3 GiB", "--wait"} {
 		if err == nil || !strings.Contains(err.Error(), want) {

@@ -111,15 +111,15 @@ func newTaskOutbox(t *testing.T) taskOutbox {
 func TestOutboxOfATaskWhoseRepoNeverRanASession(t *testing.T) {
 	f := newTaskOutbox(t)
 	c, root, name, tk, parent, h := f.c, f.root, f.name, f.task, f.parent, f.h
-	if _, err := h.load(c, root, nil); err == nil || !strings.Contains(err.Error(), "no container HOME emu-home-"+parent.String()) {
+	if _, err := h.load(c, root, repo.WorkspaceName{}, nil); err == nil || !strings.Contains(err.Error(), "no container HOME emu-home-"+parent.String()) {
 		t.Fatalf("the repo's own outbox: %v; want its missing HOME", err)
 	}
 	other, _ := repo.ParseTaskName("other")
-	if _, err := h.load(c, root, &other); err == nil || !strings.Contains(err.Error(), "has no task other") {
+	if _, err := h.load(c, root, repo.WorkspaceName{}, &other); err == nil || !strings.Contains(err.Error(), "has no task other") {
 		t.Errorf("an unknown task: %v", err)
 	}
 
-	obs, err := h.load(c, root, &name)
+	obs, err := h.load(c, root, repo.WorkspaceName{}, &name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestOutboxOfATaskWhoseRepoNeverRanASession(t *testing.T) {
 	if _, err := os.Stat(workspace.OutboxRecordPath(c, parent)); !os.IsNotExist(err) {
 		t.Errorf("the repo's own record was written: %v", err)
 	}
-	again, err := h.load(c, root, &name)
+	again, err := h.load(c, root, repo.WorkspaceName{}, &name)
 	if err != nil {
 		t.Fatal(err)
 	}

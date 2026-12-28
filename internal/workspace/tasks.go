@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -572,8 +573,8 @@ func slugUsed(c *config.Config, slug repo.Slug) bool {
 	return false
 }
 
-// QuarantineRepo is emu quarantine's mark on the repo at root (slug parent) and on every task workspace it has
-// (docs/design/host-tasks.md section 4.3). It holds the repo's tasks lock, so a task OpenTask opens is either marked
+// QuarantineRepo is emu quarantine's mark on the repo at root (slug parent) and on every task workspace
+// (docs/design/host-tasks.md section 4.3) and named workspace it has. It holds the repo's tasks lock, so a task OpenTask opens is either marked
 // here or refused by the repo's mark. It returns the repo's mark and the tasks it covered; a task it could not mark
 // is in the error, after the others are marked.
 func QuarantineRepo(c *config.Config, parent repo.Slug, root repo.Path) (Quarantine, []Task, error) {
@@ -593,16 +594,18 @@ func QuarantineRepo(c *config.Config, parent repo.Slug, root repo.Path) (Quarant
 			errs = append(errs, sys.Errorf("cannot quarantine task %s (workspace %s): %v", t.Name, t.Slug, err))
 		}
 	}
+	for _, s := range NamedSlugs(c, parent) {
+		if _, err := SetQuarantine(c, s, root); err != nil {
+			errs = append(errs, sys.Errorf("cannot quarantine workspace %s: %v", s, err))
+		}
+	}
 	return q, tasks, errors.Join(errs...)
 }
 
 // RemoveUnquarantined runs destroy on w unless w is quarantined, and with drop then drops its records. It holds the
 // tasks lock of w's repo, under which QuarantineRepo marks, so no mark is set between the check and the deletion.
 func RemoveUnquarantined(c *config.Config, w Info, destroy func() error, drop bool) (quarantined bool, err error) {
-	parent := w.Slug
-	if w.Task != "" {
-		parent = w.Parent
-	}
+	parent := cmp.Or(w.Parent, w.Slug)
 	l, err := lockTasks(c, parent)
 	if err != nil {
 		return false, err
@@ -621,7 +624,7 @@ func RemoveUnquarantined(c *config.Config, w Info, destroy func() error, drop bo
 }
 
 // LiftRepoQuarantine removes the marks QuarantineRepo set: the repo's, refused as LiftQuarantine refuses when there is
-// none, then each task workspace's.
+// none, then each task workspace's and named workspace's.
 func LiftRepoQuarantine(c *config.Config, parent repo.Slug) error {
 	l, err := lockTasks(c, parent)
 	if err != nil {
@@ -635,6 +638,11 @@ func LiftRepoQuarantine(c *config.Config, parent repo.Slug) error {
 	for _, t := range TasksOf(c, parent) {
 		if _, ok := Quarantined(c, t.Slug); ok {
 			errs = append(errs, LiftQuarantine(c, t.Slug))
+		}
+	}
+	for _, s := range NamedSlugs(c, parent) {
+		if _, ok := Quarantined(c, s); ok {
+			errs = append(errs, LiftQuarantine(c, s))
 		}
 	}
 	return errors.Join(errs...)

@@ -29,19 +29,20 @@ const (
 // A clone the guest has yet to make has no repo.tar and is recorded as empty. It only informs: a failure is a warning.
 func (d *Driver) noteChanges(w wsDir, slug repo.Slug) {
 	seeded, err := homeseed.ReadRecord(w.path(homeSeedDone))
-	d.noteTree(homewatch.Home, w.path(homeTar), workspace.HomeManifestPath(d.c, slug), seeded, err)
-	d.noteTree(homewatch.Clone, w.path(repoTar), workspace.CloneManifestPath(d.c, slug), nil, nil)
+	name := workspace.NameOf(d.c, slug)
+	d.noteTree(name, homewatch.Home, w.path(homeTar), workspace.HomeManifestPath(d.c, slug), seeded, err)
+	d.noteTree(name, homewatch.Clone, w.path(repoTar), workspace.CloneManifestPath(d.c, slug), nil, nil)
 }
 
-// noteTree reports tree, archived in the tar archive, against the manifest in file, without the paths own. err is why
+// noteTree reports tree of the workspace name, archived in the tar archive, against the manifest in file, without the paths own. err is why
 // that cannot be done; nil when it can.
-func (d *Driver) noteTree(tree *homewatch.Tree, archive, file string, own []string, err error) {
+func (d *Driver) noteTree(name repo.WorkspaceName, tree *homewatch.Tree, archive, file string, own []string, err error) {
 	var m homewatch.Manifest
 	if err == nil {
 		m, err = tree.FromTar(archive, !d.plat.linux)
 	}
 	if err != nil {
-		tree.Unchecked(os.Stderr, err)
+		tree.Unchecked(os.Stderr, name, err)
 		return
 	}
 	if err := tree.Report(os.Stderr, file, string(d.plat.kind), m, own); err != nil {

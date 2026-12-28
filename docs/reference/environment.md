@@ -1,13 +1,13 @@
 # Environment, watchers and shell
 
-This page covers shell completion, the one-session-per-repo rule, session watchers and `emu reap`, how the
+This page covers shell completion, the one-session-per-workspace rule, session watchers and `emu reap`, how the
 binary is built and the variables that change it, the environment and resources a session gets, and previewing a
 session's port.
 
 Contents:
 
 - [Shell completion](#shell-completion)
-- [One session per repo](#one-session-per-repo)
+- [One session per workspace](#one-session-per-workspace)
 - [Session watchers](#session-watchers)
 - [Implementation and environment](#implementation-and-environment)
 - [Session environment and resources](#session-environment-and-resources)
@@ -24,11 +24,11 @@ emu completion zsh > ~/.zfunc/_emu                        # ~/.zfunc must be in 
 emu completion fish > ~/.config/fish/completions/emu.fish
 ```
 
-## One session per repo
+## One session per workspace
 
-One session runs per repo at a time. A second `emu run`, `emu run --fresh` or `emu rm` on a repo whose workspace is
-in use exits with an error and deletes nothing. In use means a running container labelled with the repo's slug, or a
-held per-repo lock (`$EMU_TMP/locks/<slug>.lock`, a `flock` the kernel drops when the `emu` process dies). Different repos run at the same time on the container route.
+One session runs in a workspace at a time. `emu run --fresh` or `emu rm` on a workspace in use exits with an error and
+deletes nothing. A second `emu run` offers [a workspace of its own](running.md#a-second-session-on-one-repo) at a
+terminal and refuses elsewhere. In use means a running container labelled with the workspace's slug, or a held lock (`$EMU_TMP/locks/<slug>.lock`, a `flock` the kernel drops when the `emu` process dies). Different repos run at the same time on the container route.
 
 ## Session watchers
 

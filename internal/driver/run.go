@@ -72,10 +72,11 @@ func DeadlineWarning(timeout sys.Timeout, deadline time.Time) (at time.Time, tex
 
 // RunOptions is the parsed emu run command line.
 type RunOptions struct {
-	Tool    tool.Tool // "" until the positional or the policy names one
-	RepoArg string
-	Net     proxy.NetProfile
-	Mem     *sys.Mem // nil: the route's default
+	Tool      tool.Tool          // "" until the positional or the policy names one
+	Workspace repo.WorkspaceName // --workspace: the named workspace to run in; zero for the repo's own
+	RepoArg   string
+	Net       proxy.NetProfile
+	Mem       *sys.Mem // nil: the route's default
 	// OOMCap is set when a session ended by its memory cap: the cap the backend applied. The caller reads it after the
 	// run to name the cap, as o.Mem alone cannot when it was unset.
 	OOMCap *MemCap

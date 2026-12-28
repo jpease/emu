@@ -54,4 +54,5 @@ The terms the README and the other docs use, each linked to its full definition.
   [Verifying imported branches](reference/verify.md#verifying-imported-branches).
 - **verify_report**: A repo policy key, `junit:PATH`, naming `verify`'s test report, so only new failures are flagged.
   See [Comparing with the base's report](reference/verify.md#comparing-with-the-bases-report).
-- **workspace**: The clone and HOME emu keeps for a repo between sessions. See [Workspaces](reference/workspaces.md).
+- **workspace**: The clone and HOME emu keeps for a repo between sessions. A repo can have
+  [several](reference/workspaces.md#named-workspaces). See [Workspaces](reference/workspaces.md).

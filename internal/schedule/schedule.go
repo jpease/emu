@@ -15,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -101,7 +102,7 @@ type AddOptions struct {
 
 // ParseAdd parses `emu schedule add NAME (--every DUR | --at HH:MM) [--repo DIR] [--yes] -- RUN_ARGS...`. It
 // checks emu run's arguments with emu run's own parser and refuses what an unattended run must not do: name the repo
-// apart from --repo, or --fresh (which would need --force, discarding unimported work). Without --net the stored
+// apart from --repo, a --workspace, or --fresh (which would need --force, discarding unimported work). Without --net the stored
 // line gets --net llm, so a schedule reaches model APIs only unless it says otherwise.
 func ParseAdd(args []string) (AddOptions, error) {
 	head, run, dashed := cutDash(args)
@@ -214,6 +215,8 @@ func checkRunArgs(run []string) ([]string, *driver.RunOptions, error) {
 	switch {
 	case len(pos) > 1, len(pos) == 1 && !ro.Given["tool"]:
 		return nil, ro, errors.New("name the repo with --repo, not among emu run's arguments")
+	case ro.Workspace != (repo.WorkspaceName{}):
+		return nil, ro, errors.New("--workspace is refused: a schedule runs in the repo's own workspace, which its emu import reads")
 	case ro.Fresh:
 		return nil, ro, errors.New("--fresh is refused: unattended, it would discard unimported work")
 	}

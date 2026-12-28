@@ -43,6 +43,8 @@ type SessionEvent struct {
 	Session string    `json:"session,omitempty"` // start, end: the backend's session id (container or VM clone name)
 	Repo    string    `json:"repo"`
 	Slug    string    `json:"slug"`
+	// WorkspaceName is the name of the repo's named workspace the event belongs to, which emu log adds; "" for its own.
+	WorkspaceName string `json:"workspace_name,omitempty"`
 
 	// start
 	Tool      string `json:"tool,omitempty"`
@@ -339,11 +341,14 @@ func sessionSpans(evs []SessionEvent) []sessionSpan {
 }
 
 // FilterSessions is the set of session ids that emu denied --session and --repo keep: the start lines of evs whose id
-// is session (when not "") and whose slug is slug (when byRepo). Never nil: no match is an empty set.
+// is session (when not "") and whose workspace is slug or a named one of the repo it belongs to (when byRepo). Never nil: no match is an empty set.
 func FilterSessions(evs []SessionEvent, session string, slug repo.Slug, byRepo bool) map[string]bool {
 	ids := map[string]bool{}
 	for _, e := range evs {
-		if e.Event != EventStart || e.Session == "" || session != "" && e.Session != session || byRepo && e.Slug != slug.String() {
+		if e.Event != EventStart || e.Session == "" || session != "" && e.Session != session {
+			continue
+		}
+		if _, named := repo.NameOfSlug(repo.Slug{S: e.Slug}, slug); byRepo && e.Slug != slug.String() && !named {
 			continue
 		}
 		ids[e.Session] = true

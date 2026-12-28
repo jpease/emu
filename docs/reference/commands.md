@@ -21,18 +21,18 @@ Contents:
 
 | Command | What it does | Section |
 | --- | --- | --- |
-| `run [tool] [repo]` | Runs an agent on a clone of the repo; the tool may come from `policy.toml`. | [Running sessions](running.md#options) |
-| `import [--json] [--accept-risky] [--task NAME] [repo]` | Brings the agent's or task NAME's work back as refs. | [The import report](review.md#the-import-report) |
-| `land [--json] [--new-branch] [repo]` | Lands all ready branches after confirmation; `--branch NAME [--task NAME]` (repeatable) picks commits, `--apply` stages one, `--push` pushes one for a pull request, `land --abort [repo]` undoes an interrupted landing. | [Landing a commit](landing.md#landing-a-commit) |
-| `land --import [--new-branch] [repo]` | Imports, prints each ready branch's diff, then lands them after confirmation. | [Importing and landing in one step](landing.md#importing-and-landing-in-one-step) |
-| `sync [--branch NAME] [repo]` | Fetches the host's branch into the workspace's `refs/host/`; refused while a session is live. | [Iterating on a repo](../guides/iterating-on-a-repo.md) |
+| `run [tool] [repo]` | Runs an agent on a clone of the repo; the tool may come from `policy.toml`. `--workspace NAME` runs a [second session](running.md#a-second-session-on-one-repo). | [Running sessions](running.md#options) |
+| `import [--json] [--accept-risky] [--workspace NAME \| --task NAME] [repo]` | Brings the agent's work back as refs, or that of a named workspace or a task. | [The import report](review.md#the-import-report) |
+| `land [--json] [--new-branch] [repo]` | Lands all ready branches after confirmation; `[--workspace NAME \| --task NAME] --branch NAME` (repeatable) picks commits, `--apply` stages one, `--push` pushes one for a pull request, `land --abort [repo]` undoes an interrupted landing. | [Landing a commit](landing.md#landing-a-commit) |
+| `land --import [--workspace NAME] [--new-branch] [repo]` | Imports, prints each ready branch's diff, then lands them after confirmation. | [Importing and landing in one step](landing.md#importing-and-landing-in-one-step) |
+| `sync [--workspace NAME] [--branch NAME] [repo]` | Fetches the host's branch into the workspace's `refs/host/`; refused while a session is live. | [Iterating on a repo](../guides/iterating-on-a-repo.md) |
 
 ## Inspect and review
 
 | Command | What it does | Section |
 | --- | --- | --- |
-| `review [--json] [--task NAME] [--branch NAME] [repo]` | Lists imported branches or shows one's commits and diff, running no repo code. | [Reviewing imported work](review.md#the-branch-view) |
-| `verify [--json] [--task NAME] [--branch NAME] [repo]` | Runs `verify` on `HEAD` or an imported branch; exits 1 when flagged. | [Verifying imported branches](verify.md#verifying-imported-branches) |
+| `review [--json] [--workspace NAME \| --task NAME] [--branch NAME] [repo]` | Lists imported branches or shows one's commits and diff, running no repo code. | [Reviewing imported work](review.md#the-branch-view) |
+| `verify [--json] [--workspace NAME \| --task NAME] [--branch NAME] [repo]` | Runs `verify` on `HEAD` or an imported branch; exits 1 when flagged. | [Verifying imported branches](verify.md#verifying-imported-branches) |
 | `verify --suggest [repo]` | Prints policy lines for a `verify` command from the repo's justfile; runs and writes nothing. | [Finding a command](verify.md#finding-a-command-emu-verify---suggest) |
 | `log [--json] [repo]` | Prints the repo's session record. | [Reading the record](session-record.md#reading-the-record) |
 
@@ -41,9 +41,9 @@ Contents:
 | Command | What it does | Section |
 | --- | --- | --- |
 | `ls [--json]` | Lists workspaces (size, last use, unimported work, source repo) and the use of each limit ([capacity](workspaces.md#capacity)). | [Listing workspaces](workspaces.md#listing-workspaces) |
-| `rm [--force] [--archive DIR] [repo\|workspace]` | Deletes workspaces and HOMEs after asking; refused while live or unimported, unless `--force`. | [Removing workspaces](workspaces.md#removing-workspaces) |
+| `rm [--force] [--archive DIR] [--workspace NAME] [repo\|workspace]` | Deletes workspaces and HOMEs after asking; refused while live or unimported, unless `--force`. | [Removing workspaces](workspaces.md#removing-workspaces) |
 | `gc [--json] (--older-than AGE \| --larger-than SIZE)... [--delete [--force]]` | Lists idle matching workspaces without unimported work; `--delete` removes them after asking. | [Removing old workspaces](workspaces.md#removing-old-workspaces-emu-gc) |
-| `clean [--home \| --caches \| --lang NAME[,NAME]...] [--force] [repo\|workspace]` | Deletes a repo's build output (`target/`, `node_modules/`, ...) after asking; `--caches` also its HOME dependency caches, and `--home` deletes the repo's HOME instead. | [Cleaning](build-output.md#cleaning-build-output-and-home) |
+| `clean [--home \| --caches \| --lang NAME[,NAME]...] [--force] [--workspace NAME] [repo\|workspace]` | Deletes a repo's build output (`target/`, `node_modules/`, ...) after asking; `--caches` also its HOME dependency caches, and `--home` deletes the repo's HOME instead. | [Cleaning](build-output.md#cleaning-build-output-and-home) |
 | `transcripts ls [--json] [repo\|workspace]` | Lists archived agent transcripts. | [Transcripts](session-record.md#transcripts) |
 | `transcripts rm [--force] REPO` | Deletes a repo's archived transcripts after asking. Nothing else deletes them, `emu rm` included. | [Transcripts](session-record.md#transcripts) |
 | `quarantine [--lift] [repo]` | Stops sessions and freezes workspaces for inspection; run, import, sync, clean and schedules refuse them. | [Quarantine](session-record.md#quarantine) |
@@ -109,7 +109,7 @@ MCP servers and issue drafts.
 
 | Command | What it does | Section |
 | --- | --- | --- |
-| `outbox [--task NAME \| --lead] [--json \| --show NAME \| --file [--yes (--sum NAME=SHA256 ... \| --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]` | Lists, shows or sends (host `gh`, after confirmation) session issue drafts, or the lead's with `--lead`. | [Listing drafts](github-outbox.md#listing-drafts-emu-outbox), [Sending drafts](github-outbox.md#sending-drafts-emu-outbox---file) |
+| `outbox [--workspace NAME \| --task NAME \| --lead] [--json \| --show NAME \| --file [--yes (--sum NAME=SHA256 ... \| --reviewed DIGEST)] [--accept-secret NAME ...]] [repo]` | Lists, shows or sends (host `gh`, after confirmation) session issue drafts, or the lead's with `--lead`. | [Listing drafts](github-outbox.md#listing-drafts-emu-outbox), [Sending drafts](github-outbox.md#sending-drafts-emu-outbox---file) |
 
 ### MCP servers
 
@@ -119,11 +119,11 @@ MCP servers and issue drafts.
 | `mcp logout NAME` | Revokes and deletes an MCP server's login. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 | `mcp status` | Lists the policy's MCP servers and their logins, never a token. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 | `mcp tools NAME [--approve [TOOL...]]` | Lists a server's tools, class and approval; `--approve` approves them. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp log [repo] [--task NAME] [--json]` | Prints the repo's MCP audit log, never arguments or tokens. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp queue [repo] [--task NAME] [--json]` | Lists queued MCP write calls. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp show ID [repo] [--task NAME]` | Prints one queued MCP call with its arguments exactly as stored. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp file [repo] [ID...] [--task NAME] [--yes]` | Runs queued MCP calls on the host after confirming each at a terminal. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
-| `mcp drop ID [repo] [--task NAME]` | Deletes one queued MCP call without running it. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp log [repo] [--workspace NAME \| --task NAME] [--json]` | Prints the repo's MCP audit log, never arguments or tokens. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp queue [repo] [--workspace NAME \| --task NAME] [--json]` | Lists queued MCP write calls. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp show ID [repo] [--workspace NAME \| --task NAME]` | Prints one queued MCP call with its arguments exactly as stored. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp file [repo] [ID...] [--workspace NAME \| --task NAME] [--yes]` | Runs queued MCP calls on the host after confirming each at a terminal. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
+| `mcp drop ID [repo] [--workspace NAME \| --task NAME]` | Deletes one queued MCP call without running it. | [MCP gateway](mcp-servers.md#remote-servers-through-the-mcp-gateway) |
 
 ### Lead agents and tasks
 
