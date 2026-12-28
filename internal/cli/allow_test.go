@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -230,6 +233,41 @@ func TestDeniedAllowRepo(t *testing.T) {
 	err = (deniedAllowCommand{host: "other.example", net: proxy.NetLLM, root: root}).run(c, testConsole(strings.NewReader("y\n"), false, &bytes.Buffer{}), &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "emu policy check other.example --net llm --repo ") {
 		t.Errorf("no terminal: %v", err)
+	}
+}
+
+// In a linked worktree with no table of its own the host goes to the main checkout's table, so the worktree keeps
+// reaching the main checkout's tasks (D-240); the question names that repo.
+func TestDeniedAllowInAWorktreeWritesTheMainTable(t *testing.T) {
+	base := resolvedTempDir(t)
+	main, wt := filepath.Join(base, "app"), filepath.Join(base, "app-feat")
+	for _, args := range [][]string{{"-C", base, "init", "-q", "-b", "main", main}, {"-C", main, "commit", "-q", "--allow-empty", "-m", "init"},
+		{"-C", main, "worktree", "add", "-q", "-b", "feat", wt}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	c := allowConfig(t)
+	var out bytes.Buffer
+	cmd := deniedAllowCommand{host: "cdn.example", net: proxy.NetDev, root: wt}
+	if err := cmd.run(c, testConsole(strings.NewReader("y\n"), true, &out), &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "of the [repo] table of " + main + " in "; !strings.Contains(out.String(), want) {
+		t.Errorf("the question lacks %q: %q", want, out.String())
+	}
+	p, err := policy.LoadPolicy(c.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if table, ok := p.RepoTable(wt); !ok || table != main {
+		t.Errorf("the worktree's table is %q, %v, want %q", table, ok, main)
+	}
+	if _, dev := p.RepoAllow(wt); len(dev) != 1 || dev[0] != "cdn.example" {
+		t.Errorf("the worktree's allow_dev is %v", dev)
+	}
+	if got := p.TaskRepo(context.Background(), repo.Path{Root: wt}); got.Root != main {
+		t.Errorf("TaskRepo of the worktree = %q, want %q", got.Root, main)
 	}
 }
 
