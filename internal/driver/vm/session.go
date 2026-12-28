@@ -141,9 +141,6 @@ func (d *Driver) basePlan(slug repo.Slug, repoRoot, trial string) (sessionPlan, 
 	if err != nil {
 		return sessionPlan{}, err
 	}
-	if vmDir == "" {
-		return sessionPlan{}, sys.Errorf("vm_dir is not set in policy.toml (the VM images' directory)")
-	}
 	g, err := d.golden(vmDir, trial)
 	if err != nil {
 		return sessionPlan{}, err
@@ -1361,7 +1358,7 @@ func (s *session) seeded(ctx context.Context) (bool, error) {
 func (s *session) seed(ctx context.Context) error {
 	w := s.w
 	if !w.has(w.pending(seedBundle)) {
-		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), "emu run --fresh")
+		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), "emu run --fresh"+workspace.NameOf(s.d.c, s.p.slug).Flag())
 	}
 	info, err := w.readSeed()
 	if err != nil {
@@ -1796,8 +1793,13 @@ type exporter struct {
 	limit, left sys.Size
 }
 
+// importTry is the line naming the command that recovers the session's clone.
+func (e *exporter) importTry() string {
+	return sys.TryLine("emu import" + workspace.NameOf(e.s.d.c, e.s.p.slug).Flag())
+}
+
 func (e *exporter) over() error {
-	return sys.Errorf("the export exceeds %s; free space, then recover the clone\n  limit: half the state volume's free space above %s\n"+sys.TryLine("emu import"),
+	return sys.Errorf("the export exceeds %s; free space, then recover the clone\n  limit: half the state volume's free space above %s\n"+e.importTry(),
 		e.limit, sys.DefaultMinFree)
 }
 
@@ -1806,7 +1808,7 @@ func (e *exporter) status(ctx context.Context, haves string) error {
 	s := e.s
 	out, err := e.g.capture(ctx, s.d.agent(), s.lay().statusCommand(s.p.patterns), strings.NewReader(haves), statusOutputLimit)
 	if errors.Is(err, errGuestOutputCap) {
-		return sys.Errorf("status probe: the guest printed over %s; the clone can be recovered\n"+sys.TryLine("emu import"),
+		return sys.Errorf("status probe: the guest printed over %s; the clone can be recovered\n"+e.importTry(),
 			sys.Size(statusOutputLimit))
 	}
 	if sys.Size(len(out)) > e.left {

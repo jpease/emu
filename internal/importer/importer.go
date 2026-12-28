@@ -16,7 +16,7 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-const ImportUsage = `usage: emu import [--json] [--accept-risky] [--task NAME] [repo]
+const ImportUsage = `usage: emu import [--json] [--accept-risky] [--workspace NAME | --task NAME] [repo]
 
 Brings the agent's branches back as refs/agent/<slug>/* after checking them for risky changes and secrets, and runs
 the repo's policy verify command, if set, on each. Nothing is checked out or merged; review before you land.
@@ -25,6 +25,7 @@ the repo's policy verify command, if set, on each. Nothing is checked out or mer
   --accept-risky   import even if a branch changes git hooks, agent or editor config, or gitleaks finds a secret in
                    its commits (review it first); all or nothing. A security override: it needs a terminal unless
                    the repo's unattended_overrides in policy.toml names accept-risky
+  --workspace NAME import the workspace emu run --workspace NAME made, instead of the repo's own
   --task NAME      import the workspace of the repo's task NAME (emu task start) instead of the repo's own
   --json           print one JSON object on stdout instead of the text report
 
@@ -36,17 +37,22 @@ type ImportOptions struct {
 	RepoArg     string
 	AcceptRisky bool
 	Task        *repo.TaskName // --task: the task workspace to import instead of the repo's own
-	JSON        bool           // --json: write an ImportDoc instead of the text report
+	Workspace   repo.WorkspaceName
+	JSON        bool // --json: write an ImportDoc instead of the text report
 }
 
-// ParseImport parses [--json] [--accept-risky] [--task NAME] [repo], flags in any position.
+// ParseImport parses [--json] [--accept-risky] [--workspace NAME | --task NAME] [repo], flags in any position.
 func ParseImport(args []string) (ImportOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
 	args, task, err := takeTask(args)
 	if err != nil {
 		return ImportOptions{}, err
 	}
-	o := ImportOptions{RepoArg: ".", Task: task, JSON: asJSON}
+	args, name, err := repo.TakeWorkspace(args, task)
+	if err != nil {
+		return ImportOptions{}, err
+	}
+	o := ImportOptions{RepoArg: ".", Task: task, Workspace: name, JSON: asJSON}
 	var pos []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]

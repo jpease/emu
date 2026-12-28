@@ -1,0 +1,30 @@
+// Gradle's init script in an emu session: a repository that is Maven Central or the Gradle plugin portal comes through
+// emu's read-only registry proxy, whose address a session has in EMU_REGISTRY_URL. Gradle asks any other directly.
+def proxy = System.getenv('EMU_REGISTRY_URL')
+if (proxy) {
+    def mirrors = [
+        'https://repo.maven.apache.org/maven2': "$proxy/maven/central/",
+        'https://repo1.maven.org/maven2'      : "$proxy/maven/central/",
+        'https://plugins.gradle.org/m2'       : "$proxy/maven/gradle-plugins/",
+    ]
+    def mirror = { repositories ->
+        repositories.withType(MavenArtifactRepository).configureEach { repository ->
+            def to = mirrors[repository.url.toString().replaceAll('/+$', '')]
+            if (to) {
+                repository.url = URI.create(to.toString())
+                repository.allowInsecureProtocol = true
+            }
+        }
+    }
+    beforeSettings { settings ->
+        mirror(settings.buildscript.repositories)
+        mirror(settings.pluginManagement.repositories)
+        mirror(settings.dependencyResolutionManagement.repositories)
+        // Gradle adds the portal by itself only to an empty list, and then outside this one.
+        settings.pluginManagement.repositories.gradlePluginPortal()
+    }
+    beforeProject { project ->
+        mirror(project.buildscript.repositories)
+        mirror(project.repositories)
+    }
+}

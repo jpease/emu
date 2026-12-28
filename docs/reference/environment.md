@@ -1,13 +1,13 @@
 # Environment, watchers and shell
 
-This page covers shell completion, the one-session-per-repo rule, session watchers and `emu reap`, how the
+This page covers shell completion, the one-session-per-workspace rule, session watchers and `emu reap`, how the
 binary is built and the variables that change it, the environment and resources a session gets, and previewing a
 session's port.
 
 Contents:
 
 - [Shell completion](#shell-completion)
-- [One session per repo](#one-session-per-repo)
+- [One session per workspace](#one-session-per-workspace)
 - [Session watchers](#session-watchers)
 - [Implementation and environment](#implementation-and-environment)
 - [Session environment and resources](#session-environment-and-resources)
@@ -24,11 +24,11 @@ emu completion zsh > ~/.zfunc/_emu                        # ~/.zfunc must be in 
 emu completion fish > ~/.config/fish/completions/emu.fish
 ```
 
-## One session per repo
+## One session per workspace
 
-One session runs per repo at a time. A second `emu run`, `emu run --fresh` or `emu rm` on a repo whose workspace is
-in use exits with an error and deletes nothing. In use means a running container labelled with the repo's slug, or a
-held per-repo lock (`$EMU_TMP/locks/<slug>.lock`, a `flock` the kernel drops when the `emu` process dies). Different repos run at the same time on the container route.
+One session runs in a workspace at a time. `emu run --fresh` or `emu rm` on a workspace in use exits with an error and
+deletes nothing. A second `emu run` offers [a workspace of its own](running.md#a-second-session-on-one-repo) at a
+terminal and refuses elsewhere. In use means a running container labelled with the workspace's slug, or a held lock (`$EMU_TMP/locks/<slug>.lock`, a `flock` the kernel drops when the `emu` process dies). Different repos run at the same time on the container route.
 
 ## Session watchers
 
@@ -133,8 +133,8 @@ of the port and pool settings above.
 - **What stays:** a workspace volume with unimported commits or changes, one whose work cannot be measured (repo moved, or
   the instance's image gone), and a quarantined one, each with its HOME volume and the image that reads it. The output
   names them with the reason and the `docker volume rm` that deletes them anyway.
-- **Directories:** `EMU_STATE`, `EMU_CONFIG` and `EMU_TMP` are named and left in place. They hold VM workspaces, session
-  records and transcripts. The VM images in `vm_dir` stay too.
+- **Directories:** `EMU_STATE`, `EMU_CONFIG`, `EMU_TMP` and the VM images' `vm_dir` are named and left in place.
+  `EMU_STATE` holds VM workspaces, session records and transcripts.
 - An unreadable policy (such as a key a newer emu dropped) does not stop the purge. The instance's VMs are then neither
   checked nor stopped, and the output says so.
 

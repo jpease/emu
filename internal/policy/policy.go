@@ -85,7 +85,8 @@ type policySettings struct {
 
 	RawTerminal *bool `toml:"raw_terminal"` // the terminal relay passes the tool's output unfiltered (D-701)
 
-	Image *string `toml:"image"` // the image extension the repo's container sessions run (policy_image.go)
+	Image *string  `toml:"image"` // the image extension the repo's container sessions run (policy_image.go)
+	Apt   []string `toml:"apt"`   // Debian packages emu builds into the image the repo's sessions run (policy_apt.go)
 
 	Publish []int `toml:"publish"` // ports the repo's sessions publish, like --publish (policy_publish.go)
 
@@ -145,7 +146,7 @@ func repoOnlyKeys(s policySettings) []string {
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
 		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
-		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"publish", s.Publish != nil},
+		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"apt", s.Apt != nil}, {"publish", s.Publish != nil},
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
 		{"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
 		{"route", s.Route != nil}, {"siblings", s.Siblings != nil},
@@ -238,6 +239,7 @@ type settings struct {
 	block         []string // block_paths, cleaned
 	issues        ghctx.Repo
 	image         imageext.Name                  // "" is the base image
+	apt           []string                       // apt, sorted; image is then the extension made of it
 	publish       []int                          // ports to publish, checked
 	verify        string                         // "" when unset
 	verifyReport  importer.ReportSpec            // verify_report; zero when unset
@@ -566,6 +568,7 @@ func resolveRepoOnly(s policySettings, r *settings, check func(key string, err e
 	r.issues = resolveIssuesRepo(s.IssuesRepo, check)
 	r.publicTracker = s.AllowPublicTracker != nil && *s.AllowPublicTracker
 	r.image = resolveImage(s.Image, check)
+	resolveApt(s, r, check)
 	r.publish = resolvePublish(s.Publish, check)
 	r.verify = resolveVerify(s.Verify, check)
 	r.verifyReport = resolveVerifyReport(s.VerifyReport, s.Verify != nil, check)

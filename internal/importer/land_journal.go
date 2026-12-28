@@ -38,7 +38,7 @@ type LandJournal struct {
 	Root   string   `json:"root"`
 	Parent string   `json:"parent"`           // the repo's slug
 	Slug   string   `json:"slug"`             // the workspace the branch was imported from
-	Task   string   `json:"task,omitempty"`   // the task's name; "" for the repo's own workspace
+	Task   string   `json:"task,omitempty"`   // the task's name; "" for the repo's own workspace and a named one
 	Branch string   `json:"branch"`           // the imported branch (the session's name)
 	Ref    string   `json:"ref"`              // the checked-out branch landed into
 	Head   string   `json:"head"`             // its commit before the landing: what an abort puts back
@@ -483,6 +483,11 @@ func landComplete(j LandJournal) bool {
 	return err == nil && len(off) == 0 && landedBytesHeld(j)
 }
 
+// target is the imported branch j lands, as its commands name it.
+func (j LandJournal) target() LandTarget {
+	return LandTarget{Root: j.Root, Parent: repopkg.Slug{S: j.Parent}, Slug: repopkg.Slug{S: j.Slug}, Task: j.Task, Branch: j.Branch}
+}
+
 // pathSet is j.Paths as a set.
 func (j LandJournal) pathSet() map[string]bool {
 	m := make(map[string]bool, len(j.Paths))
@@ -671,7 +676,7 @@ func resumeLanding(path, repo string, j *LandJournal, abort bool, record func(La
 		case built:
 			return true, sys.Refuse(fmt.Sprintf("%s moved on to %s since the landing of %s; nothing undone\n"+
 				"  that landing is in place; emu land records it", branch, short12(tip), short12(j.Commit)),
-				"emu land "+LandTarget{Task: j.Task, Branch: j.Branch}.landArgs()+repoSuffix(repo))
+				"emu land "+j.target().landArgs()+repoSuffix(repo))
 		case !abort:
 			return true, sys.Refuse(moved.what+"; nothing undone\n  --abort drops the landing's journal and leaves the work tree as it is",
 				"emu land --abort"+repoSuffix(repo))

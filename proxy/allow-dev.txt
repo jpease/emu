@@ -18,3 +18,6 @@ cdn.playwright.dev
 # Elixir: no host here. Hex comes through emu's registry proxy (HEX_MIRROR); hex.pm takes uploads.
 
 # Python: no host here. Packages come through emu's registry proxy (PIP_INDEX_URL, UV_DEFAULT_INDEX, #243).
+
+# Java, Ruby, .NET: no host here. Packages come through emu's registry proxy (EMU_REGISTRY_URL, #475);
+# plugins.gradle.org, rubygems.org and www.nuget.org take uploads.

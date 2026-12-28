@@ -381,7 +381,8 @@ func TestReviewReusesTheAnalysis(t *testing.T) {
 	}
 	run := func(json bool) {
 		t.Helper()
-		if err := Review(ReviewOptions{RepoArg: f.repo, JSON: json}, func(string) Acceptance { return Acceptance{scanner: f.scanner} }, verify, nil); err != nil {
+		if err := Review(ReviewOptions{RepoArg: f.repo, JSON: json}, func(string) Acceptance { return Acceptance{scanner: f.scanner} }, verify,
+			func(repopkg.Path, ReviewOptions) (repopkg.Slug, error) { return slug, nil }); err != nil {
 			t.Fatal(err)
 		}
 	}

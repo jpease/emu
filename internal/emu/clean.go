@@ -16,13 +16,26 @@ import (
 type CleanOptions struct {
 	target string // repo path or workspace name
 	caches bool
-	home   bool        // delete HOME instead of build output
-	force  bool        // do not ask before deleting
-	langs  []repo.Lang // none: the repo's detected languages
+	home   bool               // delete HOME instead of build output
+	force  bool               // do not ask before deleting
+	langs  []repo.Lang        // none: the repo's detected languages
+	name   repo.WorkspaceName // --workspace: this named workspace of the repo target, a path
 }
 
-// ParseClean parses [--home | --caches | --lang NAME[,NAME]...] [--force] [repo|workspace], flags in any position.
+// ParseClean parses [--home | --caches | --lang NAME[,NAME]...] [--force] [--workspace NAME] [repo|workspace], flags in
+// any position.
 func ParseClean(args []string) (CleanOptions, error) {
+	args, name, err := repo.TakeWorkspace(args, nil)
+	if err != nil {
+		return CleanOptions{}, err
+	}
+	o, err := parseClean(args)
+	o.name = name
+	return o, err
+}
+
+// parseClean is ParseClean without --workspace.
+func parseClean(args []string) (CleanOptions, error) {
 	o := CleanOptions{target: "."}
 	var pos []string
 	for i := 0; i < len(args); i++ {
@@ -105,10 +118,11 @@ func confirmClean(o CleanOptions, ws []workspace.Info) error {
 func Clean(c *config.Config, o CleanOptions) error {
 	inv := inventory(c, false) // only names the target; the sizes clean prints come from the reads after the lock
 	printNotes(inv.Notes)
-	slug, _, err := resolveTarget(o.target, inv)
+	target, slug, _, err := namedTarget(c, o.target, o.name, inv)
 	if err != nil {
 		return err
 	}
+	o.target = target
 	lock, err := workspace.LockWorkspace(c, slug)
 	if err != nil {
 		return err

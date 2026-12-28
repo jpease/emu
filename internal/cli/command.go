@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -217,7 +218,12 @@ func parseLandCommand(args []string) (Command, error) {
 }
 
 func parseSyncCommand(args []string) (Command, error) {
+	args, name, err := repo.TakeWorkspace(args, nil)
+	if err != nil {
+		return nil, err
+	}
 	o, err := repo.ParseSync(args)
+	o.Workspace = name
 	return syncCommand(o), err
 }
 
@@ -291,10 +297,12 @@ type syncCommand repo.SyncOptions
 type verifyCommand importer.VerifyOptions
 
 // buildCommand holds emu build's targets (DECISIONS D-120): all or refresh alone, or base and extension names. local
-// builds the base image from the embedded assets instead of pulling the published one (DECISIONS D-162).
+// builds the base image from the embedded assets instead of pulling the published one (DECISIONS D-162). print shows an
+// extension's Dockerfile instead of building it.
 type buildCommand struct {
-	all, refresh, base, local bool
-	names                     []string // extension names, in the order given
+	all, refresh, base, local, print bool
+
+	names []string // extension names, in the order given
 }
 
 type upCommand struct{}
@@ -355,20 +363,35 @@ func (o runCommand) ExecSession(ctx context.Context, c *config.Config) error {
 	_, span := sys.StartSpan(ctx, spanReapCheck)
 	warnReapNotLoaded(c.StateDir)
 	span.End(nil)
-	err := emu.Run(ctx, c, o.RunOptions, func(repoArg string) error { return landCommand{RepoArg: repoArg, Import: true}.Exec(c) })
+	err := emu.Run(ctx, c, o.RunOptions, func(repoArg string, name repo.WorkspaceName) error {
+		return landCommand{RepoArg: repoArg, Workspace: name, Import: true}.Exec(c)
+	})
 	_, span = sys.StartSpan(driver.ToolExited(ctx), spanOutboxOffer)
-	afterSession(c, o.RepoArg, err, sys.StdConsole())
+	afterSession(c, o.RepoArg, o.Workspace, err, sys.StdConsole())
 	span.End(nil)
 	return err
 }
 
 // resumesSchedules is whether a successful import o ends a schedule's refused-import pause: a schedule imports the
-// repo's own workspace, so a task's import deals with nothing it refused.
-func resumesSchedules(o importCommand) bool { return o.Task == nil }
+// repo's own workspace, so a task's or a named workspace's import deals with nothing it refused.
+func resumesSchedules(o importCommand) bool {
+	return o.Task == nil && o.Workspace == (repo.WorkspaceName{})
+}
+
+// noteOwn says which workspace a command on the repo at arg uses when it names none and the repo has others.
+func noteOwn(c *config.Config, arg string, name repo.WorkspaceName, task *repo.TaskName) {
+	if name != (repo.WorkspaceName{}) || task != nil {
+		return
+	}
+	if root, err := repo.ResolveRepo(context.Background(), arg); err == nil {
+		workspace.NoteOwn(context.Background(), c, root)
+	}
+}
 
 // Exec imports, then, for an import of the repo's own workspace, lets the schedules of that repo that a refused import
 // paused run again: the owner has dealt with what the import refused.
 func (o importCommand) Exec(c *config.Config) error {
+	noteOwn(c, o.RepoArg, o.Workspace, o.Task)
 	if err := emu.Import(c, importer.ImportOptions(o)); err != nil || !resumesSchedules(o) {
 		return err
 	}
@@ -377,9 +400,20 @@ func (o importCommand) Exec(c *config.Config) error {
 	}
 	return nil
 }
-func (o syncCommand) Exec(c *config.Config) error   { return emu.Sync(c, repo.SyncOptions(o)) }
-func (o verifyCommand) Exec(c *config.Config) error { return emu.Verify(c, importer.VerifyOptions(o)) }
+func (o syncCommand) Exec(c *config.Config) error {
+	noteOwn(c, o.RepoArg, o.Workspace, nil)
+	return emu.Sync(c, repo.SyncOptions(o))
+}
+func (o verifyCommand) Exec(c *config.Config) error {
+	if o.Branch != nil { // HEAD is the host's
+		noteOwn(c, o.RepoArg, o.Workspace, o.Task)
+	}
+	return emu.Verify(c, importer.VerifyOptions(o))
+}
 func (o landCommand) Exec(c *config.Config) error {
+	if o.Import || slices.ContainsFunc(o.Branches, importer.LandBranch.Own) {
+		noteOwn(c, o.RepoArg, o.Workspace, nil)
+	}
 	tasks := func(root repo.Path) (importer.Landables, error) {
 		h, err := task.StdHost(c)
 		if err != nil {
@@ -388,7 +422,11 @@ func (o landCommand) Exec(c *config.Config) error {
 		return h.Landable(root, time.Now())
 	}
 	if o.Import {
-		return emu.ImportAndLand(c, importer.LandOptions(o), tasks, func(root repo.Path) { schedule.ClearRefused(c.StateDir, root.String()) })
+		return emu.ImportAndLand(c, importer.LandOptions(o), tasks, func(root repo.Path) {
+			if resumesSchedules(importCommand{Workspace: o.Workspace}) {
+				schedule.ClearRefused(c.StateDir, root.String())
+			}
+		})
 	}
 	return emu.Land(c, importer.LandOptions(o), tasks)
 }
@@ -422,22 +460,22 @@ func (o watchCommand) Exec(c *config.Config) error {
 
 // Exec builds o's targets: on macOS into emu's image store, in a build VM (D-512); on a Linux host in its Docker.
 func (o buildCommand) Exec(c *config.Config) error {
-	if !o.all && !o.refresh && !o.base && len(o.names) == 0 {
+	if !o.makesBase() && len(o.names) == 0 {
 		return noTarget(c)
 	}
-	var err error
-	if macOSHost {
-		err = vmdriver.BuildImages(context.Background(), c, vmdriver.ImageBuild{
-			Base: o.all || o.refresh || o.base, Refresh: o.refresh, Local: o.local,
-			Extensions: func(im imageext.Images, baseChanges bool) ([]string, error) { return o.extensions(c, im, baseChanges) },
-			Each:       buildEach,
-			WarnRestart: func() {
-				warnLiveSessions(os.Stderr, vmdriver.New(c).LiveSessions, "build", "restarts")
-			},
-		})
-	} else {
-		err = o.dockerBuild(c)
+	if o.print {
+		return o.printExtension(c, os.Stdout)
 	}
+	if o.all || o.refresh || o.buildsApt() { // a bad apt list stops the build before anything is built
+		if _, err := policy.Load(c); err != nil {
+			return err
+		}
+	}
+	build := o.dockerBuild
+	if macOSHost {
+		build = o.vmBuild
+	}
+	err := build(c)
 	if o.base {
 		if left, lerr := outdatedDefined(c, imageext.HostImages(c.HostStateDir), false); lerr == nil && len(left) > 0 {
 			sys.Note("image extensions on an earlier base until rebuilt: %s\n%s", strings.Join(left, ", "), sys.TryLine("emu build refresh"))
@@ -446,12 +484,25 @@ func (o buildCommand) Exec(c *config.Config) error {
 	return err
 }
 
+// vmBuild is Exec on a macOS host, in a build VM.
+func (o buildCommand) vmBuild(c *config.Config) error {
+	apt := o.buildsApt() // the golden it goes into needs a base from this binary's sources, which the host may lack
+	return vmdriver.BuildImages(context.Background(), c, vmdriver.ImageBuild{
+		Base: o.makesBase() || apt, Refresh: o.refresh || apt && !o.base, Local: o.local,
+		Extensions: func(im imageext.Images, baseChanges bool) ([]string, error) { return o.extensions(c, im, baseChanges) },
+		Each:       buildEach,
+		WarnRestart: func() {
+			warnLiveSessions(os.Stderr, vmdriver.New(c).LiveSessions, "build", "restarts")
+		},
+	})
+}
+
 // dockerBuild is Exec on a Linux host: the base, then the extensions, in the host's Docker.
 func (o buildCommand) dockerBuild(c *config.Config) error {
 	if err := docker.NeedDocker(context.Background()); err != nil {
 		return err
 	}
-	if o.all || o.refresh || o.base {
+	if o.makesBase() {
 		if err := buildBase(c, o.refresh, o.local); err != nil {
 			return err
 		}
@@ -468,7 +519,7 @@ func (o buildCommand) dockerBuild(c *config.Config) error {
 func (o buildCommand) extensions(c *config.Config, im imageext.Images, baseChanges bool) ([]string, error) {
 	switch {
 	case o.all:
-		return imageext.Defined(c.ConfigDir)
+		return policy.DefinedExtensions(c)
 	case o.refresh:
 		names, err := outdatedDefined(c, im, baseChanges)
 		if err == nil && len(names) == 0 {

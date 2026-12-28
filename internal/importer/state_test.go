@@ -318,7 +318,7 @@ func TestWriteTaskBranchLandLineFollowsStatus(t *testing.T) {
 			text := b.String()
 			want := ""
 			if tc.offer {
-				sc := taskScope(&task)
+				sc := scopeOf("", repopkg.Slug{}, &task)
 				sc.records(f.v)
 				want = reviewLandLine(sc, f.host, head{branch: "feat"})
 			}

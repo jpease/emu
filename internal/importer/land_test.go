@@ -479,6 +479,15 @@ func TestParseLand(t *testing.T) {
 		{[]string{"--task", "a", "--branch", "x", "--task", "a", "--branch", "x"}, false},
 		{[]string{"--branch", "x", "--branch", "y", "--apply"}, false},
 		{[]string{"--abort", "--branch", "x", "--branch", "y"}, false},
+		// A --workspace names the --branch after it as a --task does, or with --import what to import.
+		{[]string{"--import", "--workspace", "two"}, true},
+		{[]string{"--import", "--task", "a"}, false},
+		{[]string{"--workspace", "two"}, false},
+		{[]string{"--workspace", "two", "--push", "--branch", "x"}, true},
+		{[]string{"--workspace", "two", "--task", "a", "--branch", "x"}, false},
+		{[]string{"--workspace", "two", "--branch", "x", "--branch", "x"}, true},
+		{[]string{"--workspace", "two", "--branch", "x", "--workspace", "two", "--branch", "x"}, false},
+		{[]string{"--workspace", "../x", "--branch", "x"}, false},
 	} {
 		o, err := ParseLand(tc.args)
 		if (err == nil) != tc.ok {
@@ -489,6 +498,8 @@ func TestParseLand(t *testing.T) {
 		"--branch feat --task fix-login":                     "fix-login/feat",
 		"--task fix-login --branch feat":                     "fix-login/feat",
 		"--task a --branch x --branch y --task b --branch z": "a/x -/y b/z",
+		"--branch x --workspace two":                         "two/x",
+		"--workspace two --branch x --branch y":              "two/x -/y",
 	} {
 		o, err := ParseLand(strings.Fields(args))
 		var got []string
@@ -496,6 +507,8 @@ func TestParseLand(t *testing.T) {
 			task := "-"
 			if b.Task != nil {
 				task = b.Task.String()
+			} else if n := b.Workspace.String(); n != "" {
+				task = n
 			}
 			got = append(got, task+"/"+b.Branch.String())
 		}

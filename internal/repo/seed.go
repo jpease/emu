@@ -302,6 +302,8 @@ func ParseSync(args []string) (SyncOptions, error) {
 type SyncOptions struct {
 	RepoArg string
 	Branch  *BranchName // nil: the branch the host repo has checked out
+
+	Workspace WorkspaceName // --workspace; ParseSync leaves it to its caller
 }
 
 // SeedLimits lists what a clone of src's bundle cannot carry: submodule contents (the bundle holds the gitlinks,

@@ -23,6 +23,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/registry"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -169,6 +170,9 @@ func sessionImage(gi goldenImages, ext imageext.Name, hostID, hostAssets, defNow
 		}
 		return im.Guest, note, nil
 	}
+	if ext.IsApt() { // whose build makes the golden too
+		return "", "", sys.Refuse("the Linux golden has no image with the packages this repo's policy lists in apt", "emu build "+string(ext))
+	}
 	return "", "", sys.Refuse(fmt.Sprintf("the Linux golden has no image for extension %s (policy image = %q)", ext, string(ext)),
 		"emu build refresh && emu build "+string(ext)+" && emu vm golden linux")
 }
@@ -190,6 +194,22 @@ func resolveSessionImage(c *config.Config, golden string, ext imageext.Name) (id
 	return sessionImage(gi, ext, hostID, hostAssets, def)
 }
 
+// LinuxGoldenRuns reports whether the newest Linux golden can run the session image of extension ext. A host with no
+// Linux golden, or whose policy cannot be read, reports true: the session's own checks name what is missing.
+func LinuxGoldenRuns(c *config.Config, ext imageext.Name) bool {
+	p, err := policy.LoadGlobalPolicy(c.ConfigDir)
+	if err != nil {
+		return true
+	}
+	m := images{dir: p.VMDir}
+	g, err := newestLinuxGolden(m)
+	if err != nil || g == "" {
+		return true
+	}
+	_, _, err = resolveSessionImage(c, m.golden(g), ext)
+	return err == nil
+}
+
 // imageIDShape is an image ID as docker image inspect prints it.
 var imageIDShape = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
@@ -200,9 +220,9 @@ var errNoBase = errors.New("no session image for this emu's image sources")
 // sessionImages is what `emu vm golden linux` loads, all from the host's image cache st. The base, tagged c.Image: the
 // published session image image.pin pins for this binary's image/ sources, pulled into st (D-510); when none is pinned
 // for them, the one emu build made from them in the build VM, refused (errNoBase) when there is none. Then each image
-// extension defined under the config directory that the golden can take with it (sessionExtensions).
+// extension of this host (policy.DefinedExtensions) that the golden can take with it (sessionExtensions).
 func sessionImages(ctx context.Context, c *config.Config, st registry.Store, clis *clipin.Active) (goldenImages, error) {
-	names, err := imageext.Defined(c.ConfigDir)
+	names, err := policy.DefinedExtensions(c)
 	if err != nil {
 		return goldenImages{}, err
 	}

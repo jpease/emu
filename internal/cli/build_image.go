@@ -3,26 +3,33 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
 )
 
 const buildUsage = `usage: emu build [--local] TARGET...
+       emu build --print NAME
 
 Builds or refreshes the agent image (emu:latest), its helper images and the image extensions. There is no default
 target; after an emu update or a pin edit, run emu build refresh.
 
   refresh   rebuild what emu built before and is out of date: the base image, the helper images, the extensions
-  all       the base image and helper images, then every image extension defined under ~/.config/emu/images/
+  all       the base image and helper images, then every image extension: those under ~/.config/emu/images/ and one
+            for each apt list in policy.toml
   base      the base image (emu:latest) and the helper images only
-  NAME      the image extension NAME; several may be named, and base beside them
+  NAME      the image extension NAME; several may be named, and base beside them. An apt list's NAME is apt- and a
+            digest of the list (emu policy show); on macOS building it also makes the Linux golden
 
   --local   build the base and helper images from the embedded assets instead of pulling the published ones
+  --print   print the Dockerfile of the image extension NAME and build nothing
 
 Docs: {docs}/reference/images.md#building-images-emu-build
 `
@@ -38,6 +45,9 @@ func parseBuildCommand(args []string) (Command, error) {
 			return nil, sys.UsageError{Msg: a + " is named twice"}
 		case a == "--local":
 			seen[a], o.local = true, true
+			continue
+		case a == "--print":
+			seen[a], o.print = true, true
 			continue
 		case strings.HasPrefix(a, "-"):
 			return nil, sys.UsageError{Msg: "unknown option: " + a}
@@ -63,12 +73,16 @@ func parseBuildCommand(args []string) (Command, error) {
 	return o, nil
 }
 
-// check refuses targets that do not combine: all or refresh beside another target, and --local without the base.
+// check refuses targets that do not combine: all or refresh beside another target, --local without the base, and
+// --print with anything but one extension.
 func (o buildCommand) check() error {
+	if o.print && (o.makesBase() || o.local || len(o.names) != 1) {
+		return sys.UsageError{Msg: "--print takes the name of one image extension"}
+	}
 	if (o.all || o.refresh) && (o.base || len(o.names) > 0 || o.all && o.refresh) {
 		return sys.UsageError{Msg: "name all or refresh alone"}
 	}
-	if o.local && !o.all && !o.refresh && !o.base {
+	if o.local && !o.makesBase() {
 		return sys.UsageError{Msg: "--local applies to the base image: name refresh, all or base with it"}
 	}
 	return nil
@@ -77,10 +91,28 @@ func (o buildCommand) check() error {
 // noTarget is bare emu build's usage error: it names the targets, the extensions defined here among them.
 func noTarget(c *config.Config) error {
 	msg := "name what to build: refresh, all, base or an image extension"
-	if names, err := imageext.Defined(c.ConfigDir); err == nil && len(names) > 0 {
+	if names, err := policy.DefinedExtensions(c); err == nil && len(names) > 0 {
 		msg += " (defined: " + strings.Join(names, ", ") + ")"
 	}
 	return sys.UsageError{Msg: msg, Usage: briefUsage([]string{"build"}, buildUsage)}
+}
+
+// makesBase reports whether a target of o is the base image: all, refresh or base.
+func (o buildCommand) makesBase() bool { return o.all || o.refresh || o.base }
+
+// buildsApt reports whether o names an apt extension.
+func (o buildCommand) buildsApt() bool {
+	return slices.ContainsFunc(o.names, func(n string) bool { return imageext.Name(n).IsApt() })
+}
+
+// printExtension prints the Dockerfile of o's one extension.
+func (o buildCommand) printExtension(c *config.Config, w io.Writer) error {
+	e, err := policy.LoadExtension(c, imageext.Name(o.names[0]))
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, e.Dockerfile)
+	return err
 }
 
 // buildBase makes the base image (makeBase) and builds the helper images, removes the helper images of earlier emu
@@ -128,10 +160,10 @@ func outdated(names []string, state func(imageext.Name) imageext.State) []string
 	return picked
 }
 
-// outdatedDefined is outdated over the extensions defined under the config directory, against the base in im. With
+// outdatedDefined is outdated over the extensions of this host (policy.DefinedExtensions), against the base in im. With
 // baseChanges (the run is about to give the base tag another image) one on the current base is out of date too.
 func outdatedDefined(c *config.Config, im imageext.Images, baseChanges bool) ([]string, error) {
-	names, err := imageext.Defined(c.ConfigDir)
+	names, err := policy.DefinedExtensions(c)
 	if err != nil {
 		return nil, err
 	}

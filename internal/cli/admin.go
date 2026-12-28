@@ -27,6 +27,8 @@ usage: emu <command>   ('emu <command> --help' describes one)
 Every command takes --no-input: it never prompts, and a command that would ask fails with 'error:' and a 'try:' line naming the
 command to run instead. Without a terminal on stdin the same holds. 'emu --no-input <command>' and 'emu <command> --no-input' are the same.
   run [tool] [repo]   run an agent on a clone of the repo; the tool may come from policy.toml (see emu run --help)
+                      --workspace NAME runs a second session at once, in a workspace of its own; import, review, land, sync,
+                      verify, outbox, mcp, rm and clean take the flag too
   import [--json] [--accept-risky] [--task NAME] [repo]   bring the agent's work back, or task NAME's (see emu import --help)
   review [--json] [--task NAME] [--branch NAME] [repo]   list imported branches (a task's with --task), or show one's commits and diff without running repo code
   land [--json] --branch NAME [--task NAME] [--apply] [repo]   merge (or with --apply stage) one imported commit into the checked-out branch after
@@ -36,6 +38,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   verify [--json] [--branch NAME] [repo]   run the policy verify command now, as emu import does (registry proxy only), against HEAD or an imported branch; exits 1 when its result flags the commit
   verify --suggest [repo]   print the policy lines for a verify command, from the check or test recipe of the repo's justfile; runs and writes nothing
   build [--local] refresh | all | base [NAME ...] | NAME ...   rebuild what is out of date, or build the agent image (emu:latest) and its image extensions (see emu build --help)
+  build --print NAME   print an image extension's Dockerfile
   pins reset [TOOL...]   remove the agent CLI overrides emu run wrote when you matched a host version, and say what to rebuild
   up | down        start / stop the egress proxy
   down --purge     with EMU_INSTANCE=NAME: also delete that instance's containers, networks, volumes and images, after asking at a
@@ -139,16 +142,17 @@ Delegated tasks (a lead agent's sessions; see emu task start --help and docs/des
 
 // Usage text for one command, printed with a UsageError instead of the whole list above.
 const (
-	syncUsage = `usage: emu sync [--branch NAME] [repo]
+	syncUsage = `usage: emu sync [--workspace NAME] [--branch NAME] [repo]
 
 Fetch the host's checked-out branch into refs/host/ in the repo's workspace. Refused while a session is live.
 
   repo           the git repository (default: the one containing the current directory)
   --branch NAME  fetch NAME instead of the branch the host has checked out
+  --workspace NAME  fetch into the workspace emu run --workspace NAME made, instead of the repo's own
 
 Docs: {docs}/guides/iterating-on-a-repo.md
 `
-	verifyUsage = `usage: emu verify [--json] [--task NAME] [--branch NAME] [repo]
+	verifyUsage = `usage: emu verify [--json] [--workspace NAME | --task NAME] [--branch NAME] [repo]
        emu verify --suggest [repo]
 
 Run the repo's policy verify command now, as emu import does, on the commit HEAD points at or on an imported branch,
@@ -157,6 +161,7 @@ that set a verify command, from the check or test recipe of the justfile at HEAD
 
   repo           the git repository (default: the one containing the current directory)
   --branch NAME  verify the imported branch refs/agent/<slug>/NAME instead of HEAD
+  --workspace NAME  with --branch: the branch imported from the workspace emu run --workspace NAME made
   --task NAME    with --branch: the branch imported from task NAME's workspace
   --json         print one JSON object instead of text
   --suggest      run nothing and write nothing; you paste the lines into policy.toml
@@ -206,12 +211,14 @@ containers and VM sessions, and the use of each limit: machine_cap, the VM slots
 
 Docs: {docs}/reference/workspaces.md#listing-workspaces
 `
-	rmUsage = `usage: emu rm [--force] [--archive DIR] [repo|workspace]
+	rmUsage = `usage: emu rm [--force] [--archive DIR] [--workspace NAME] [repo|workspace]
 
 Delete a repo's workspaces and HOMEs (logins, caches) on both routes, its task workspaces included, after asking.
+Workspaces that emu run --workspace made stay: each goes with its own emu rm.
 Refused while a session is live, and while they hold unimported work unless --force.
 
   repo|workspace  a repo path, a workspace name from emu ls, or a repo's basename
+  --workspace NAME  delete the repo's workspace NAME instead of its own
   --force         skip the question and delete unimported work too (never a task's)
   --archive DIR   first save each workspace's branches as a git bundle in DIR, then delete them as --force does
 
@@ -230,9 +237,9 @@ Docs: {docs}/reference/session-record.md#reading-the-record
 `
 	quarantineUsage = `usage: emu quarantine [--lift] [repo]
 
-After a suspected compromise: stop the repo's sessions and mark its workspaces, its tasks' included, so that emu run,
-import, sync, clean, outbox --file, mcp file and scheduled runs refuse them. Nothing is deleted; it prints how to
-inspect them.
+After a suspected compromise: stop the repo's sessions and mark its workspaces, its tasks' and named ones included, so
+that emu run, import, sync, clean, outbox --file, mcp file and scheduled runs refuse them. Nothing is deleted; it prints
+how to inspect them.
 
   --lift  remove the mark, after asking; it needs a person at a terminal and no --no-input
 
@@ -250,11 +257,12 @@ List idle workspaces that match every criterion and hold no unimported work; --d
 
 Docs: {docs}/reference/workspaces.md#removing-old-workspaces-emu-gc
 `
-	cleanUsage = `usage: emu clean [--home | --caches | --lang NAME[,NAME]...] [--force] [repo|workspace]
+	cleanUsage = `usage: emu clean [--home | --caches | --lang NAME[,NAME]...] [--force] [--workspace NAME] [repo|workspace]
 
 Delete a repo's build output (target/, node_modules/, ...) on both routes, after asking. Refused while a session is
 live.
 
+  --workspace NAME  clean the repo's workspace NAME instead of its own
   --caches         also delete its HOME dependency caches
   --lang NAME,...  the languages whose build output goes (default: those of the repo's tracked files)
   --home           delete the repo's HOME instead (logins, tool settings, shell history, caches); the clone stays

@@ -118,9 +118,9 @@ func TestTwoTasksOfARepoAreSeparate(t *testing.T) {
 	if _, ok := TaskOf(c, parent); ok {
 		t.Error("the repo's own workspace is a task")
 	}
-	ws := WithTasks([]Info{{Slug: a.Slug}, {Slug: parent}}, LoadTasks(c))
+	ws := WithOwners([]Info{{Slug: a.Slug}, {Slug: parent}}, LoadTasks(c))
 	if ws[0].Task != "fix-login" || ws[0].Parent != parent || ws[1].Task != "" {
-		t.Errorf("WithTasks = %+v", ws)
+		t.Errorf("WithOwners = %+v", ws)
 	}
 }
 

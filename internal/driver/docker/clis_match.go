@@ -13,6 +13,7 @@ import (
 	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/hostprofile"
 	"github.com/jpease/emu/internal/imageext"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -161,9 +162,9 @@ func checkCLIs(ctx context.Context, image string, want map[tool.Tool]string) err
 }
 
 // BuildExtension builds the image extension n on the local base image to a staging tag and tags it :latest once the
-// result checks out (see imageext.Extension.Build).
+// result checks out (see imageext.Extension.Build). After an apt extension the images of lists no repo has any more go.
 func BuildExtension(c *config.Config, n imageext.Name) error {
-	e, err := imageext.Load(c.ConfigDir, n, imageext.TemplatesDir(c.Root))
+	e, err := policy.LoadExtension(c, n)
 	if err != nil {
 		return err
 	}
@@ -175,5 +176,12 @@ func BuildExtension(c *config.Config, n imageext.Name) error {
 		return err
 	}
 	sys.Say(os.Stdout, sys.StepLine, "built %s on %s (%d pins)", n.Tag(), c.Image, len(e.Pins))
-	return nil
+	if !n.IsApt() {
+		return nil
+	}
+	defined, err := policy.DefinedExtensions(c)
+	if err != nil {
+		return err
+	}
+	return imageext.PruneApt(defined)
 }

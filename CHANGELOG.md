@@ -8,6 +8,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `apt = ["NAME"]` in a `[repo]` table adds Debian packages to that repo's sessions. `emu run` offers to build the image,
+  and `emu build --print NAME` shows its Dockerfile (#466).
+- Image extension templates for Java (Maven, Gradle), Ruby and .NET. Their packages come through emu's read-only registry
+  proxy, in sessions and at import (#475).
+- `emu run --workspace NAME` runs a second session on a repo at once, with its own clone, HOME and imported refs. A run
+  that finds the workspace busy offers one (#454).
 - `emu run` warns when a repo's HOME holds a login its sessions can read, and says how to keep it on the host (#444).
 - `emu run` scans `home_seed` and `siblings` files with gitleaks and refuses to copy one that holds a secret. For
   `--include` it warns.
@@ -62,6 +68,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- **Breaking:** a `[repo]` table can no longer list `plugins.gradle.org`, `rubygems.org`, `www.nuget.org`,
+  `central.sonatype.com` or `ossrh-staging-api.central.sonatype.com`: the registry proxy serves their packages.
+- `emu down --purge` names the instance's `vm_dir` among the directories it leaves.
 - The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
   usage.
 - A session with a held key or a shared login reaches none of its vendor's hosts itself. `allow_llm` can add one back
@@ -126,6 +135,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- npm no longer warns about an unknown `nodedir` setting in sessions (#484).
 - On the VM routes the first Ctrl-C during an export no longer ends it. Ctrl-C in a session without a terminal ends the
   tool and still exports its work (#517).
 - Two `emu vm golden provision` runs at once no longer fail each other's downloads with "the pin is wrong" (#514).

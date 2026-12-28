@@ -190,6 +190,9 @@ For project scripts, `--issue N` also stages `$EMU_CONTEXT/issue-N.json` and `--
 
 ## A task's drafts (`emu outbox --task`)
 
+A [named workspace](workspaces.md#named-workspaces) has a HOME and an outbox of its own too. `emu outbox --workspace NAME`
+reads and files it as `--task` does a task's.
+
 - A task's session has its own HOME, so its drafts are not in the repo's outbox. `emu outbox --task NAME [--json | --show D | --file ...] REPO` reads them from the task workspace's HOME, by the same route and limits. A repo that never ran a session of its own needs none. `NAME` resolves as for `emu import --task`: in a linked worktree, it is the main checkout's task.
 - Listing, `--show` and sending (secret scan, visibility, confirmation, `--yes` with `--sum` or `--reviewed`, `--accept-secret`, the repo's `issues_repo` and `unattended_overrides`) work as for the repo outbox.
 - The listing's header says `# outbox of task NAME of REPO`, every command emu prints for it carries `--task NAME`, and `--json` has `"task": "NAME"` (`""` for the repo's own).
@@ -263,5 +266,5 @@ A confirmed draft runs one command:
 
 ## Outbox JSON (`emu outbox --json`)
 
-- `emu outbox --json` prints an array with one object per route instead of the text listing: `{"repo", "task", "lead", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels", "body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason", "untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}`. `untrusted` is always true.
-- `allowed_actions` ([rules](review.md#review-json-emu-review---json)) is `[{"action": "file", "command": "emu outbox --file REPO"}]` (with `--task NAME` or `--lead` before `REPO`) while a draft is `ready`, `issues_repo` is set and the repo (and task workspace) is not quarantined, and `[]` otherwise. It never lists `--yes`, `--sum`, `--reviewed` or `--accept-secret`.
+- `emu outbox --json` prints an array with one object per route instead of the text listing: `{"repo", "task", "workspace_name", "lead", "route", "dir", "issues_repo", "visibility", "drafts": [{"file", "op", "issue", "title", "labels", "body", "status", "detail", "sha256", "secret_scan", "secret_detail", "untrusted"}], "refused": [{"name", "reason", "untrusted"}], "skipped", "reviewed", "allowed_actions": [{"action", "command"}]}`. `untrusted` is always true.
+- `allowed_actions` ([rules](review.md#review-json-emu-review---json)) is `[{"action": "file", "command": "emu outbox --file REPO"}]` (with `--task NAME`, `--workspace NAME` or `--lead` before `REPO`) while a draft is `ready`, `issues_repo` is set and the repo (and task workspace) is not quarantined, and `[]` otherwise. It never lists `--yes`, `--sum`, `--reviewed` or `--accept-secret`.

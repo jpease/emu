@@ -18,6 +18,7 @@ import (
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 // clones are the session clones under vm_dir/sessions (vm_dir/linux-sessions for the Linux VM route), named
@@ -33,9 +34,6 @@ var cloneName = regexp.MustCompile(`^(.+)-[0-9]+\.bundle$`)
 
 // list is every clone by slug, and the entries of the directory that are no clone of a workspace.
 func (c clones) list() (map[repo.Slug][]string, []string, error) {
-	if c.dir == "" {
-		return nil, nil, nil
-	}
 	ents, err := os.ReadDir(c.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -146,10 +144,10 @@ func (sc slugClones) refuseAway(slug repo.Slug) error {
 func (sc slugClones) unexported() bool { return len(sc.leftover) > 0 || sc.away != "" }
 
 // refuseHome refuses the deletion of the stored HOME while an unexported clone holds a newer one, and unimported work:
-// the next import or run recovers both into the store.
-func (sc slugClones) refuseHome(slug repo.Slug) error {
+// the next import or run of the workspace, named name, recovers both into the store.
+func (sc slugClones) refuseHome(slug repo.Slug, name repo.WorkspaceName) error {
 	if len(sc.leftover) > 0 {
-		return sys.Refuse(slug.String()+" has a stopped clone not yet recovered into the store ("+strings.Join(sc.leftover, ", ")+")", "emu import")
+		return sys.Refuse(slug.String()+" has a stopped clone not yet recovered into the store ("+strings.Join(sc.leftover, ", ")+")", "emu import"+name.Flag())
 	}
 	return sc.refuseAway(slug)
 }
@@ -236,7 +234,9 @@ func interrupted(err error) bool {
 
 // discardAdvice is what a failed recovery of a leftover clone tells the user besides retrying: the one way short of
 // deleting the whole workspace to get rid of a clone that keeps failing.
-const discardAdvice = "emu run --fresh --force discards the clone and its unexported work\n  home.tar and the logins stay"
+func discardAdvice(name repo.WorkspaceName) string {
+	return "emu run --fresh --force" + name.Flag() + " discards the clone and its unexported work\n  home.tar and the logins stay"
+}
 
 // blockedError marks a boot that could not start for a reason outside the clone: a busy slot, the host's VM limit, a
 // host setup the VM needs. The clone is no worse for it, so a recovery that fails this way does not suggest discarding it.
@@ -254,17 +254,17 @@ func blocked(err error) error {
 }
 
 // leftoverFailure is the refusal for a leftover clone whose recovery failed with err. what says what failed ("its
-// export failed"), note what that means now, try the command that follows up once the cause is out of the way ("" when
+// export failed"), name the workspace it is of, note what that means now, try the command that follows up once the cause is out of the way ("" when
 // note says it); the discard advice follows only when the clone itself is the likely cause, not when the boot was
 // blocked (see blockedError).
-func leftoverFailure(clone, what string, err error, note, try string) error {
+func leftoverFailure(clone string, name repo.WorkspaceName, what string, err error, note, try string) error {
 	if try != "" {
 		try = "\n" + sys.TryLine(try)
 	}
 	if errors.As(err, &blockedError{}) {
 		return sys.Errorf("%s was left unexported by an earlier session and cannot boot right now\n  %v\n  %s%s", clone, err, note, try)
 	}
-	return sys.Errorf("%s was left unexported by an earlier session: %s\n  %v\n  %s\n  %s%s", clone, what, err, note, discardAdvice, try)
+	return sys.Errorf("%s was left unexported by an earlier session: %s\n  %v\n  %s\n  %s%s", clone, what, err, note, discardAdvice(name), try)
 }
 
 // recoverLeftovers exports, oldest first, the clones of p's workspace an earlier session left unexported, before emu
@@ -298,7 +298,8 @@ func (d *Driver) recoverLeftovers(ctx context.Context, p sessionPlan) error {
 			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
-			return leftoverFailure(clone, "its export failed", err, "nothing ran; bring its work back, then run again", "emu import")
+			name := workspace.NameOf(d.c, p.slug)
+			return leftoverFailure(clone, name, "its export failed", err, "nothing ran; bring its work back, then run again", "emu import"+name.Flag())
 		}
 	}
 	return nil
@@ -338,7 +339,7 @@ func (d *Driver) removeUnstarted(clones []string) error {
 // (reapSlotHosts).
 func (d *Driver) Reap(ctx context.Context) error {
 	vmDir, err := d.vmDir()
-	if err != nil || vmDir == "" {
+	if err != nil {
 		return err
 	}
 	all, _, err := d.clones(vmDir).list()

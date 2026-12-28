@@ -5,6 +5,7 @@ A workspace is the clone a repo's sessions work in. emu keeps it between session
 
 Contents:
 
+- [Named workspaces](#named-workspaces)
 - [Listing workspaces](#listing-workspaces)
 - [Unimported work](#unimported-work)
 - [Worktrees in a session](#worktrees-in-a-session)
@@ -17,13 +18,40 @@ Contents:
 
 ```sh
 emu ls                                # every workspace on both routes
-emu rm [--force] [--archive DIR] [repo|workspace]  # one repo's workspaces and HOMEs; --archive saves their commits first
+emu rm [--force] [--archive DIR] [--workspace NAME] [repo|workspace]  # one repo's workspaces and HOMEs; --archive saves their commits first
 emu gc --older-than 30d               # list what would go; add --delete to remove it
 ```
 
+## Named workspaces
+
+A repo has one workspace of its own. `emu run --workspace NAME` gives it another, so that
+[two sessions run at once](running.md#a-second-session-on-one-repo). The name is part of the workspace's slug: beside
+`app-1a2b3c`, workspace `two` is `app_two-1a2b3c`. Clone, HOME, imported refs, reviewed tips, verify results, outbox and
+MCP queue are its own.
+
+`import`, `review`, `land`, `sync`, `verify --branch`, `outbox`, `mcp log`, `queue`, `show`, `file` and `drop`, `rm` and
+`clean` take `--workspace NAME`. Without it they act on the repo's own workspace. When the repo has others, a note says
+so:
+
+```text
+note: using the repo's own workspace, app-1a2b3c
+  others, for --workspace: two
+```
+
+- `emu land` with no `--branch` lands what is ready in every workspace, the repo's own first, then the named ones by
+  name, then the tasks'. With `--branch`, `--workspace NAME` goes before the `--branch` it is for, as `--task` does.
+- `emu rm REPO` leaves the named workspaces. Remove one with `emu rm --workspace NAME REPO` or `emu rm SLUG`.
+- `emu gc` takes each workspace by its own age, size and unimported work.
+- `emu quarantine` stops and marks all of them, and `--lift` lifts them together.
+- `emu log` shows the events of all of them. An event of a named one says `workspace NAME`.
+- Transcripts go to the repo's one archive.
+
+A directory next to the repo can have the slug that a name would give, though that is unlikely: `app_two` with the same
+six hash digits. emu then refuses the later of the two and names the other's path. Use another name.
+
 ## Listing workspaces
 
-`emu ls` prints one line per workspace: route, name (the slug), size (clone and HOME together), when a session or `emu import` last used it, the work deleting it would lose, and the repo it was seeded from. `emu run` and `emu import` record the repo and date in `~/.local/state/emu/workspaces/<slug>.json` (under `EMU_STATE`). A workspace not used since that record existed shows its creation date.
+`emu ls` prints one line per workspace: route, name (the slug), size (clone and HOME together), when a session or `emu import` last used it, the work deleting it would lose, and the repo it was seeded from. When a workspace has a [name](#named-workspaces), a NAME column shows it. `emu run` and `emu import` record the repo and date in `~/.local/state/emu/workspaces/<slug>.json` (under `EMU_STATE`). A workspace not used since that record existed shows its creation date.
 
 Below the workspaces, `ls` lists the running emu containers (when Docker is running) and, under `running VM sessions:`, each live VM session with its route, workspace and clone. A VM is live while its `emu-vm` holds the clone's lock. Last comes the [capacity](#capacity) block.
 
@@ -45,7 +73,8 @@ Below the workspaces, `ls` lists the running emu containers (when Docker is runn
 Each workspace also carries:
 
 - `"allowed_actions": [{"action", "command"}]` ([rules](review.md#review-json-emu-review---json)): `import` (`emu import REPO`) when the workspace holds work `emu import` can bring back or that cannot be measured (`unimported.commits` above 0, `dirty`, or `unknown`), then `review` (`emu review REPO`). It is `[]` when `repo` is `""`. A task workspace's commands carry `--task NAME`.
-- `"task"` and `"parent"`: for a task workspace, the task's name and the slug of the repo it belongs to ([design](../design/host-tasks.md#43-workspace)); both `""` otherwise. Text `emu ls` shows `NAME of PARENT` in its TASK column.
+- `"task"` and `"parent"`: for a task workspace, the task's name and the slug of the repo it belongs to ([design](../design/host-tasks.md#43-workspace)); `""` otherwise. Text `emu ls` shows `NAME of PARENT` in its TASK column.
+- `"workspace_name"`: what `--workspace` takes for a [named workspace](#named-workspaces), whose `"parent"` is the repo's own slug; `""` otherwise. Its commands carry `--workspace NAME`.
 - `"branches": [{"branch", "commit", "state", "verify", "verify_state", "verify_base", "verify_tail", "allowed_actions", "untrusted"}]`: where each imported branch (`refs/agent/<workspace>/*`) stands. `[]` when there are none, or the repo is unknown or gone. Text `emu ls` lists the same states under `branches`, with the base's result beside a flag: `app-1  feat  imported  verify flagged (base fails too)`.
 
 emu computes each branch's state on the host from refs and its own records, never from session text:
@@ -79,7 +108,7 @@ Verify fields:
 - `verify_state` is the finer class of `emu review --json`'s `verify.state`: `not_run`, `could_not_start`, `timed_out`, `failed` or `passed`.
 - `verify_base` and `verify_tail` are present only for a `flagged` tip ([The base commit](verify.md#verifying-imported-branches)). The base never clears the flag.
 
-A branch's `allowed_actions` follow [Review JSON](review.md#review-json-emu-review---json); `verify` is listed only when the policy sets a verify command. A task workspace's carry `--task NAME` (`review`, `verify`, `land`), and a branch with no imported ref lists `import` (`emu import --task NAME REPO`). A workspace that is neither the repo's own nor a task's lists none.
+A branch's `allowed_actions` follow [Review JSON](review.md#review-json-emu-review---json); `verify` is listed only when the policy sets a verify command. A task workspace's carry `--task NAME` (`review`, `verify`, `land`), and a branch with no imported ref lists `import` (`emu import --task NAME REPO`). A named workspace's carry `--workspace NAME`. A workspace that is none of these lists none.
 
 `emu review --json` carries the same `"state"`, `"verify_result"` (the `verify` above), `"verify_base"` and `"verify_tail"` on each branch. Its text report has a `state:` line.
 
@@ -141,7 +170,7 @@ It takes a repo path, a workspace name from `ls`, or a repo's basename when exac
 
 `emu rm` refuses while a session is live. Without `--force`, it also refuses while a workspace holds unimported work or its work cannot be measured (repo moved, deleted or not recorded). `emu run --fresh` applies the same check to the clone. When a session ends, `emu run` warns if the workspace holds unimported work. Nothing is imported or merged automatically.
 
-A repo's task workspaces, quarantine marks included, go in the same removal. Before removing anything, `emu rm` refuses while one is running (`try: emu task cancel NAME REPO`) or holds unimported work (`try: emu import --task NAME REPO`). `--force` does not override that for a task. `emu rm --force WORKSPACE`, naming the task's own workspace, discards it. When the task's record names another repository than the one now at its path ([Workspace identity](#workspace-identity)), `emu import --task` refuses that work, so the refusal names `emu rm --archive '<dir>' <slug>`, as does the repo's own workspace's refusal. `emu task forget` removes chosen finished tasks under the same rules, and their imported refs once their work landed ([Delegated tasks](delegated-tasks.md)).
+A repo's [named workspaces](#named-workspaces) stay. Its task workspaces, quarantine marks included, go in the same removal. Before removing anything, `emu rm` refuses while one is running (`try: emu task cancel NAME REPO`) or holds unimported work (`try: emu import --task NAME REPO`). `--force` does not override that for a task. `emu rm --force WORKSPACE`, naming the task's own workspace, discards it. When the task's record names another repository than the one now at its path ([Workspace identity](#workspace-identity)), `emu import --task` refuses that work, so the refusal names `emu rm --archive '<dir>' <slug>`, as does the repo's own workspace's refusal. `emu task forget` removes chosen finished tasks under the same rules, and their imported refs once their work landed ([Delegated tasks](delegated-tasks.md)).
 
 `emu rm` keeps the archived transcripts and ends with their number and size. `emu transcripts rm REPO` deletes them ([Transcripts](session-record.md#transcripts)).
 

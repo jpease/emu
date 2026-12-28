@@ -10,6 +10,8 @@ import (
 type outboxDoc struct {
 	Repo string `json:"repo"`
 	Task string `json:"task"`
+	// WorkspaceName is the named workspace whose HOME holds the drafts; "" for the repo's own and a task's.
+	WorkspaceName string `json:"workspace_name"`
 	// Lead is true for the lead agent's outbox (emu outbox --lead, D-559): drafts the lead agent wrote with
 	// outbox_draft, not a session.
 	Lead       bool   `json:"lead"`
@@ -55,7 +57,7 @@ type refusedDoc struct {
 }
 
 func (ob outbox) doc() outboxDoc {
-	d := outboxDoc{Repo: ob.root.String(), Route: ob.route, Dir: ob.dir, Drafts: make([]draftDoc, 0, len(ob.drafts)),
+	d := outboxDoc{Repo: ob.root.String(), WorkspaceName: ob.name.String(), Route: ob.route, Dir: ob.dir, Drafts: make([]draftDoc, 0, len(ob.drafts)),
 		Refused: make([]refusedDoc, 0, len(ob.refused)), Skipped: ob.skipped, AllowedActions: ob.actions()}
 	if ob.task != nil {
 		d.Task = ob.task.String()

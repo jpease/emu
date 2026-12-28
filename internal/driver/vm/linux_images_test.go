@@ -99,6 +99,11 @@ func TestSessionImageExtension(t *testing.T) {
 	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build refresh && emu build audio-rust && emu vm golden linux" {
 		t.Errorf("extension not in the golden: %v", err)
 	}
+	apt := imageext.Apt([]string{"cowsay"}).Name
+	_, _, err = sessionImage(gi, apt, "", "", "")
+	if err == nil || sys.RefusalOf(err.Error()).Try != "emu build "+string(apt) {
+		t.Errorf("an apt list's image not in the golden: %v", err)
+	}
 }
 
 // printRunner answers every command with its text on stdout.

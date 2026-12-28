@@ -1,7 +1,9 @@
 # Image extensions
 
-Some repos need tools the base image doesn't have. An image extension adds them. It is a Dockerfile built on top of
-your local `emu:latest`.
+A repo that needs Debian packages alone lists them in the policy key `apt`, and emu writes the extension.
+
+Some repos need other tools the base image doesn't have. An image extension adds them. It is a Dockerfile built on top
+of your local `emu:latest`.
 
 The host's policy file picks the extension for a repo; the repo itself never does. Every other repo keeps using the
 same base image.
@@ -98,7 +100,9 @@ names it.
 
 ## Templates
 
-The templates were built and checked on arm64. The amd64 pins were only compared with GitHub's digests.
+The templates were built and checked on arm64. The amd64 pins were only compared with GitHub's digests. `java`, `ruby`
+and `dotnet` have not been built as images yet: their settings were checked on macOS, with the pinned versions, against
+emu's registry proxy.
 
 Keep any version check in an extension's build steps from writing to `/home/agent`. Build steps run as root, and
 whatever they write there seeds every new session HOME. Run them with `HOME=/root`.
@@ -111,6 +115,9 @@ whatever they write there seeds every new session HOME. Run them with `HOME=/roo
 | `python-dev` | a Poetry or uv Python repo's gate | poetry, ruff, ty, basedpyright, pyright, pytest | 0.64 GB |
 | `neovim-lua` | a Neovim plugin's gate | Neovim, Lua 5.4, luarocks, busted, luacheck, stylua | 91 MB |
 | `moon` | a repo whose justfile runs `moon run` | the moon task runner | 108 MB |
+| `java` | a Maven or Gradle repo | Eclipse Temurin JDK, Maven, Gradle | not measured |
+| `ruby` | a Bundler repo | Ruby with Bundler and the headers for native gems | not measured |
+| `dotnet` | a .NET repo | the .NET SDK | not measured |
 
 What the first three add in full:
 
@@ -278,6 +285,27 @@ This template is for a Rust repo that uses moon.
 - moon 2.2.4 is the version that repo's owner runs. The repo pins none (no `versionConstraint`, no `.prototools`).
 - Its toolchain config provisions nothing, so moon drives the base image's cargo. The `rust` entry in the repo's
   `mise.toml` is for mise, which the image lacks.
+
+### java notes
+
+- Set `JDK_VERSION` to the Java version the repo builds with, and `GRADLE_VERSION` to the one in
+  `gradle/wrapper/gradle-wrapper.properties`. The comments in `pins` name the vendor's checksum files.
+- Run `gradle` in place of `./gradlew`, which cannot download its own Gradle in a session. `./mvnw` works.
+- The caches (`~/.m2`, `~/.gradle`) are in HOME.
+
+### ruby notes
+
+- The build compiles Ruby, which takes minutes. Set `RUBY_VERSION` to the repo's `.ruby-version`.
+- Gems install into `~/.gems` (`GEM_HOME`). Their commands come last on `PATH`.
+- A gem that needs a system library needs its Debian package in the `Dockerfile`'s `apt-get install` line.
+
+### dotnet notes
+
+- Set `DOTNET_SDK_VERSION` to the version in the repo's `global.json`.
+- A restore reads `/etc/emu-nuget.config` alone, and no `nuget.config` of the repo.
+
+How the three reach their registries, and what does not work, is in
+[Maven, RubyGems and NuGet](../../docs/reference/allowlist.md#maven-rubygems-and-nuget).
 
 ## Hosts
 

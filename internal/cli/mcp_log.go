@@ -9,16 +9,16 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/mcpstate"
-	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
-const mcpLogUsage = `usage: emu mcp log [REPO] [--task NAME] [--json]
+const mcpLogUsage = `usage: emu mcp log [REPO] [--workspace NAME | --task NAME] [--json]
 
 Print the MCP gateway's audit log of REPO, oldest first: one line per request a session's gateway handled, and per
 queued call filed, declined or dropped. It never shows arguments, results or tokens.
 
   REPO         the git repository (default: the one containing the current directory)
+  --workspace NAME  the log of the workspace emu run --workspace NAME made
   --task NAME  the log of the repo's task NAME instead of the repo's own
   --json       print the entries as a JSON array
 
@@ -27,12 +27,12 @@ Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 
 type mcpLogCommand struct {
 	repo string
-	task *repo.TaskName
+	mcpOf
 	json bool
 }
 
 func parseMCPLog(args []string) (Command, error) {
-	args, task, err := takeTask(args)
+	args, of, err := takeOf(args)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func parseMCPLog(args []string) (Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := mcpLogCommand{task: task, json: asJSON}
+	o := mcpLogCommand{mcpOf: of, json: asJSON}
 	if len(pos) == 1 {
 		o.repo = pos[0]
 	}
@@ -49,7 +49,7 @@ func parseMCPLog(args []string) (Command, error) {
 }
 
 func (o mcpLogCommand) Exec(c *config.Config) error {
-	r, err := mcpRepoOf(c, o.repo, o.task)
+	r, err := mcpRepoOf(c, o.repo, o.mcpOf)
 	if err != nil {
 		return err
 	}

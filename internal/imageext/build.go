@@ -25,6 +25,9 @@ func (e Extension) Build(lockDir, base, baseID string, out io.Writer) error {
 	defer func() { _ = docker.DockerQuiet(context.Background(), "image", "rm", staging) }() // removes only the tag; :latest keeps the image
 	b := docker.Docker(e.BuildArgs(base, baseID)...)
 	b.Stdout, b.Stderr = out, out
+	if e.Dir == "" {
+		b.Stdin = strings.NewReader(e.Dockerfile)
+	}
 	if err := b.Run(); err != nil {
 		return err
 	}

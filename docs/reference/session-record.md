@@ -51,13 +51,13 @@ Every line has `event` (`start`, `end`, `import`, `outbox`, `quarantine`, `lift`
 
   A cancel of a task that is not queued, running or waiting is not an action.
 
-Sessions and imports in a task workspace carry the task's name in `emu log`.
+Sessions and imports in a task workspace carry the task's name in `emu log`. Those in a [named workspace](workspaces.md#named-workspaces), and landings from it, carry its name (`workspace_name` in `--json`).
 
 ## Reading the record
 
 Prompts, keys and draft text are never recorded. Fields that do not apply are left out.
 
-`emu log` prints the repo's events and those of its task workspaces (`<repo slug>.<name>-<hex>`), oldest first, one line per event, with agent-chosen names sanitized. `--json` prints one JSON array (`[]` when there are none). `slot` lines belong to no repo, so it shows none.
+`emu log` prints the repo's events and those of its task workspaces (`<repo slug>.<name>-<hex>`) and named ones, oldest first, one line per event, with agent-chosen names sanitized. `--json` prints one JSON array (`[]` when there are none). `slot` lines belong to no repo, so it shows none.
 
 `emu denied` and `emu allowed` add the session that had each client address at the time, from the `start`, `end` and `slot` lines. A session runs from its `start` line to its `end` line. A session with no `end` line runs until the earliest of these:
 
@@ -96,17 +96,17 @@ Transcripts hold prompts, and whatever the agent read or a command printed, secr
 
 ## Quarantine
 
-`emu quarantine` marks the workspace record (`$EMU_STATE/workspaces/<slug>.json`, `quarantine.since`). A repo with no workspace yet gets a record, so its first run is refused too. It marks each task workspace of the repo too ([docs/design/host-tasks.md](../design/host-tasks.md) section 4.3), and no new task opens while the repo is marked. Tasks are recorded under the main checkout, so quarantining the main checkout covers tasks started in its linked worktrees. Run in a linked worktree, it marks that worktree's own workspace and leaves the main checkout's tasks unmarked; `emu task start` and `emu task send` in that worktree are then refused all the same.
+`emu quarantine` marks the workspace record (`$EMU_STATE/workspaces/<slug>.json`, `quarantine.since`). A repo with no workspace yet gets a record, so its first run is refused too. It marks each named and task workspace of the repo too ([docs/design/host-tasks.md](../design/host-tasks.md) section 4.3), and no new task opens while the repo is marked. Tasks are recorded under the main checkout, so quarantining the main checkout covers tasks started in its linked worktrees. Run in a linked worktree, it marks that worktree's own workspace and leaves the main checkout's tasks unmarked; `emu task start` and `emu task send` in that worktree are then refused all the same.
 
 While a workspace is marked:
 
 - `emu run` (with `--fresh` too), `emu import`, `emu sync` and `emu clean` refuse with `try: emu log REPO`.
 - a schedule's tick skips, with the reason in its log (and a notification with `--notify`).
 - `emu gc` and task cleanup pass the workspace over.
-- `emu outbox --file` refuses (`try: emu log REPO`), because the drafts came from the suspect session; with `--task`, it refuses while the main checkout or the task's workspace is marked. `emu outbox` and `--show` still list and print them.
-- `emu mcp file` refuses the same way, with and without `--task`, before it asks or contacts a server. `emu mcp queue`, `show`, `drop` and `log` still work.
+- `emu outbox --file` refuses (`try: emu log REPO`), because the drafts came from the suspect session; with `--task` or `--workspace`, it refuses while the repo or that workspace is marked. `emu outbox` and `--show` still list and print them.
+- `emu mcp file` refuses the same way, with and without `--task` or `--workspace`, before it asks or contacts a server. `emu mcp queue`, `show`, `drop` and `log` still work.
 
-After marking, for the repo's workspace and each task workspace, `emu quarantine`:
+After marking, for the repo's workspace and each named and task workspace, `emu quarantine`:
 
 1. sends SIGTERM to the emu command holding the workspace lock and waits up to two minutes. An `emu run` stops its container, or ends its VM's tool and exports, as on a logout. An `emu import` stops.
 2. stops any session container still running.
@@ -116,8 +116,8 @@ Nothing is deleted. `emu quarantine` then prints:
 
 - a `docker run` with both volumes mounted read-only under `/inspect`, `--network none` and the usual hardening, running `bash --norc --noprofile`. Nothing from the workspace runs unless you run it.
 - the macOS VM store's directory (`$EMU_STATE/vm/ws/<slug>/`: `repo.tar`, `home.tar`).
-- each task workspace's name.
+- each named and task workspace's name.
 
 `--lift` asks first and removes every mark it set. It refuses without a terminal on stdin and stdout, or with `--no-input`: a lead agent may quarantine, never lift.
 
-`emu rm --force REPO` discards the workspaces, task workspaces and every mark. It refuses while a task runs or holds unimported work. `emu rm --force WORKSPACE` discards one task workspace. `emu rm --archive` refuses a quarantined workspace, since its export runs git in it.
+`emu rm --force REPO` discards the repo's own workspace, its task workspaces and their marks. It refuses while a task runs or holds unimported work. A named workspace stays: `emu rm --force WORKSPACE` discards one, or one task workspace. `emu rm --archive` refuses a quarantined workspace, since its export runs git in it.

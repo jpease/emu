@@ -135,7 +135,7 @@ func TestCloneUseRecord(t *testing.T) {
 // The warning names the command for each part that was used, and no other.
 func TestTaintWarning(t *testing.T) {
 	for _, tc := range []struct{ home, clone bool }{{}, {home: true}, {clone: true}, {true, true}} {
-		w := TaintWarning(tc.home, tc.clone)
+		w := TaintWarning(tc.home, tc.clone, repo.WorkspaceName{})
 		if strings.Contains(w, "try: emu clean --home") != tc.home || strings.Contains(w, "try: emu run --fresh") != tc.clone ||
 			(w == "") != (!tc.home && !tc.clone) {
 			t.Errorf("%+v: %q", tc, w)

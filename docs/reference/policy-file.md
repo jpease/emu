@@ -65,6 +65,7 @@ issues_repo = "owner/tracker"            # GitHub tracker of --issue/--pr/--issu
 allow_public_tracker = true              # a --yolo or scheduled run may stage a public tracker's text outside --net llm; repo only
 gh_host = "github.example.com"           # the GitHub host the host's gh is pinned to; global only, default github.com
 image = "web-test"                       # sessions run emu-web-test:latest; repo only, container and Linux VM routes
+# apt = ["libasound2-dev"]               # instead of image: Debian packages in an image emu builds; repo only, same routes
 publish = [3000]                         # like --publish, at every run; repo only
 verify = "just check-repo"               # emu import runs it on each imported branch, registry proxy only; repo only, both routes
 verify_report = "junit:build/junit.xml"  # the test report verify writes; import flags only failures new against the base; repo only, needs verify
@@ -76,7 +77,7 @@ route = "container"                      # container | macos: replaces Apple-rep
 docker = true                            # a Docker engine for the repo's sessions and tasks; repo only; Linux VM route only
 verify_docker = true                     # a Docker engine for its verify runs; repo only, needs verify (not docker); likewise
 docker_mem = "4g"                        # that engine's memory, default the sessions' mem; repo only, needs docker or verify_docker
-allow_dev = ["repo.maven.apache.org"]    # extra hosts for this repo's dev sessions alone; no reload needed
+allow_dev = ["repo.spring.io"]           # extra hosts for this repo's dev sessions alone; no reload needed
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
 task_yolo = false                        # the repo's tasks run the tool without its no-prompt mode; default true; repo only
@@ -150,6 +151,9 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
   - `ci_paths` entries are literal paths checked as `block_paths` entries are, covering everything below, matched in any case and Unicode spelling. `push_allow_ci_changes` defaults to `false`.
   - emu does not read workflows to find what they run. A local action outside `.github/actions` (`uses: ./tools/action`, or `uses: ./` with a root `action.yml`), a script a workflow `run:`s and the files they run count as CI configuration only when listed: `ci_paths = ["tools/action", "action.yml", "dist", "scripts/ci.sh"]`. Unlisted changes are pushed like other branch code the workflows run, with their job's access; triggers, branch filters, permissions and secrets stay those of workflow files a push may not change. List a path to read its changes before they are pushed.
 - `image` names an extension built with `emu build NAME` ([Adding a toolchain](images.md#adding-a-toolchain)).
+- `apt` lists Debian packages that emu builds into an image for the repo ([Debian packages](images.md#debian-packages-apt)).
+  - An entry is a package name alone: lower-case letters, digits, `+`, `-` and `.`. A version, an architecture, an option or a trailing `-` is an error, before anything is built.
+  - `apt` and `image` together are an error.
 - `publish` lists ports (1-65535, each once) that sessions publish as `--publish` does ([Previewing a session's port](environment.md#previewing-a-sessions-port)). Policy may set it because publishing is inbound only and grants the agent nothing.
 - `route` is `container` or `macos`, anything else an error. It replaces Apple-platform detection (`Package.swift`, Xcode projects, XcodeGen) for a mixed repo such as emu itself (Go plus `vm/Package.swift`). Pinned to `container`, every command takes that route, so the workspace never splits across routes. See [Routes](running.md#routes).
 - `docker`, `verify_docker` (booleans, default `false`) and `docker_mem` (a size; needs one of them) give the repo its own Docker engine: for sessions and tasks, for verify runs (needs `verify`, not `docker`), and that engine's memory, default the sessions' `mem`, added to the VM's ([design/docker-tests.md](../design/docker-tests.md), section 7). A task inherits them; its caller cannot set or clear them.
@@ -227,7 +231,7 @@ Each is an error inside a `[repo]` table.
 - `accept_risky_paths` and `verify`, when set;
 - `push_remote` and `push_repo` (with a note when only one is set), `push_allow_ci_changes` when true and `ci_paths`;
 - the route (`route container # policy [repo]`, `# flag` under `--force-linux`, `# default` when detected);
-- the repo's `allow_llm` and `allow_dev` (`allow_dev repo.maven.apache.org # policy [repo]`), then the global extra hosts.
+- the repo's `allow_llm` and `allow_dev` (`allow_dev repo.spring.io # policy [repo]`), then the global extra hosts.
 
 `--json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 

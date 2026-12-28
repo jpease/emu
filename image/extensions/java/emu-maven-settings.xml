@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Maven's global settings in an emu session: Maven Central comes through emu's read-only registry proxy, whose address
+     a session has in EMU_REGISTRY_URL. MAVEN_ARGS names this file, so the Maven that ./mvnw downloads reads it too. The
+     mirror takes the place of the repository "central" alone; Maven asks any other repository a pom names directly. -->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+  <mirrors>
+    <mirror>
+      <id>emu</id>
+      <name>emu's registry proxy</name>
+      <url>${env.EMU_REGISTRY_URL}/maven/central/</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>

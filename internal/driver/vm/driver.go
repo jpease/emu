@@ -61,8 +61,9 @@ var _ driver.Driver = (*Driver)(nil)
 
 func (d *Driver) Kind() workspace.Kind { return d.plat.kind }
 
-// Defaults is empty for the macOS VMs, which have no built-in --mem or --cpus (DECISIONS D-043); a Linux VM gets the
-// container route's memory (D-403) and, for the session's container in it, the container route's /dev/shm (D-411).
+// Defaults is empty for the macOS VMs, which have no built-in --mem or --cpus (DECISIONS D-043). A Linux VM gets the
+// container route's memory (D-403), less where the memory cap is small (D-706), and the container route's /dev/shm for
+// the session's container in it (D-411).
 func (d *Driver) Defaults() driver.Defaults {
 	if d.plat.linux {
 		return d.linuxDefaults(dockerdriver.Driver{}.Defaults().Shm)
@@ -81,8 +82,8 @@ func (d *Driver) ws(s repo.Slug) wsDir { return d.store().ws(s) }
 // clone lives in vm_dir only while it runs or awaits recovery.
 func (d *Driver) StorePath(s repo.Slug) string { return string(d.ws(s)) }
 
-// vmDir is policy.toml's vm_dir, "" when unset. It reads only the global keys, so a [repo] table cannot fail it (and
-// with it the reaper's VM pass).
+// vmDir is policy.toml's vm_dir, or its default (policy.DefaultVMDir); the directory may not exist. It reads only the
+// global keys, so a [repo] table cannot fail it (and with it the reaper's VM pass).
 func (d *Driver) vmDir() (string, error) {
 	p, err := policy.LoadGlobalPolicy(d.c.ConfigDir)
 	if err != nil {
@@ -232,16 +233,13 @@ func (d *Driver) setUpFiles(golden string) []string {
 }
 
 // Disks are the volumes the VM routes' sessions write to, named without their paths, for emu ls and task_info: vm_dir's
-// (left out while vm_dir is unset) and the state directory's.
+// and the state directory's.
 func (d *Driver) Disks() ([]sys.DiskProbe, error) {
 	vmDir, err := d.vmDir()
 	if err != nil {
 		return nil, err
 	}
 	state := sys.DiskProbe{Where: "state directory", Free: func() (sys.Size, error) { return d.fx.free(d.c.StateDir) }}
-	if vmDir == "" {
-		return []sys.DiskProbe{state}, nil
-	}
 	return []sys.DiskProbe{{Where: "vm_dir", Free: func() (sys.Size, error) { return d.fx.free(vmDir) }}, state}, nil
 }
 
@@ -361,11 +359,8 @@ func (d *Driver) Inventory(_ context.Context, _ bool) ([]workspace.Info, []strin
 	return out, others, nil
 }
 
-// scratchPaths are the scratch bundles in vmDir, which `emu vm golden ls` lists too; none when vm_dir is unset or absent.
+// scratchPaths are the scratch bundles in vmDir, which `emu vm golden ls` lists too; none when vm_dir does not exist.
 func scratchPaths(vmDir string) ([]string, error) {
-	if vmDir == "" {
-		return nil, nil
-	}
 	im := images{dir: vmDir}
 	names, err := im.scratches()
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -669,7 +664,7 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
-			return leftoverFailure(sc.leftover[0], "its recovery failed", err, "emu import tries it again", "")
+			return leftoverFailure(sc.leftover[0], workspace.NameOf(d.c, idle.Slug), "its recovery failed", err, "emu import tries it again", "")
 		}
 	}
 	w := d.ws(job.Slug)
@@ -810,7 +805,7 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 		if err := d.settle(idle.Slug); err != nil {
 			return err
 		}
-		if err := sc.refuseHome(idle.Slug); err != nil {
+		if err := sc.refuseHome(idle.Slug, workspace.NameOf(d.c, idle.Slug)); err != nil {
 			return err
 		}
 	}

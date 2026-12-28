@@ -27,7 +27,7 @@ the branches are never merged. It shows the stored command lines and asks first.
   --quiet HH:MM-HH:MM
                skip ticks that start inside this daily local-time window, instead of the policy's quiet key
   --yes        add without asking; required without a terminal or with --no-input
-  RUN_ARGS     emu run's options and tool, then its own -- and the tool's arguments; not the repo, not --fresh
+  RUN_ARGS     emu run's options and tool, then its own -- and the tool's arguments; not the repo, not --fresh, not --workspace
 
 Docs: {docs}/guides/scheduled-runs.md#adding-a-schedule
 `

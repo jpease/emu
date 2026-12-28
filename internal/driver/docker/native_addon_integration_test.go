@@ -41,8 +41,17 @@ NAPI_MODULE(NODE_GYP_MODULE_NAME, Init)
 const buildAddon = `timeout 180 npm install --no-package-lock --no-audit --no-fund --foreground-scripts && ` +
 	`node -e "process.exit(require(\"./build/Release/addon.node\").answer() === 42 ? 0 : 1)"`
 
-// The image holds the headers of its node, and a native addon compiles against them with no network. The control run
-// takes the headers and npm_config_nodedir away: node-gyp then has to download them, and the build fails.
+// nodedirName is the variable that points node-gyp at the image's headers. pnpm drops the variables that start with a
+// lower-case npm_ before it runs a build, and node-gyp reads this one in any case.
+const nodedirName = "NPM_PACKAGE_CONFIG_NODE_GYP_NODEDIR"
+
+// quietNPM exits non-zero when npm writes a warning, such as one for a variable it does not know. npm --version does not
+// check the variables, so it also runs npm prefix, which does. It holds no single quote.
+const quietNPM = `[ -z "$(npm --version 2>&1 >/dev/null; npm prefix 2>&1 >/dev/null)" ]`
+
+// The image holds the headers of its node, and a native addon compiles against them with no network, also without the
+// variables pnpm drops. npm warns about none of the image's variables. The control run takes the headers and their
+// variable away: node-gyp then has to download them, and the build fails.
 func TestImageCompilesANativeAddonOffline(t *testing.T) {
 	needDocker(t)
 	image := config.EnvOr("EMU_IMAGE", "emu:latest")
@@ -53,12 +62,12 @@ func TestImageCompilesANativeAddonOffline(t *testing.T) {
 	const setup = "set -eu\nexport HOME=/tmp/home\nmkdir -p $HOME /tmp/addon\ncd /tmp/addon\n"
 	args := append([]string{"run", "--rm", "--network", "none", "--entrypoint", "bash"}, HardenArgs()...)
 	out, err := exec.Command("docker", append(args, image, "-c",
-		setup+files.String()+"[ \"$npm_config_nodedir\" = /usr/local ]\n[ -f /usr/local/include/node/node_api.h ]\n"+buildAddon)...).CombinedOutput()
+		setup+files.String()+"[ -f /usr/local/include/node/node_api.h ]\n"+quietNPM+"\nunset $(compgen -v npm_ || true)\n"+buildAddon)...).CombinedOutput()
 	if err != nil {
 		t.Errorf("the addon does not build in the image: %v\n%s", err, out)
 	}
 	out, err = exec.Command("docker", "run", "--rm", "--network", "none", "--user", "0", "--entrypoint", "bash", image, "-c",
-		setup+files.String()+"rm -r /usr/local/include/node\nunset npm_config_nodedir\n"+buildAddon).CombinedOutput()
+		setup+files.String()+"rm -r /usr/local/include/node\nunset "+nodedirName+"\n"+buildAddon).CombinedOutput()
 	if err == nil {
 		t.Errorf("the addon builds without the headers, so this test shows nothing:\n%s", out)
 	}
@@ -83,7 +92,7 @@ func TestNativeAddonBuildsInASessionAndAtImport(t *testing.T) {
 	}
 	t.Setenv("EMU_CONFIG", cfg)
 	r := run(t, repo, "run", "--net", "dev", "--timeout", "8m", "shell", "--", "bash", "-c",
-		"set -e; "+buildAddon+"; echo note > note.txt; git add note.txt; git commit -qm note")
+		"set -e; "+quietNPM+"; "+buildAddon+"; echo note > note.txt; git add note.txt; git commit -qm note")
 	if r.rc != 0 {
 		t.Fatalf("the addon does not build in a dev session (%d)\n%s", r.rc, r.out)
 	}

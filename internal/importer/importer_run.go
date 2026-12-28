@@ -89,7 +89,7 @@ func ImportBundle(repo string, slug repopkg.Slug, bundle string, a Acceptance, v
 	ctx, cancel := takeOverSignals(stop)
 	release = cancel
 	// The LFS objects are copied before the refs are written, since verify reads them.
-	lfs := a.copyLFS(ctx, repo, "refs/agent/"+slug.String(), heads)
+	lfs := a.copyLFS(ctx, repo, "refs/agent/"+slug.String(), v.Workspace, heads)
 	if err := writeAndReport(ctx, out, repo, slug, heads, a, v, lfs); err != nil {
 		return err
 	}
@@ -166,7 +166,7 @@ func writeAndReport(ctx context.Context, out io.Writer, repo string, slug repopk
 	for _, h := range heads {
 		notes += rec.movedNotice(h.branch, h.sha)
 	}
-	_, _ = fmt.Fprint(out, importedText(repo, ns, refs, scope{task: v.Task}, parseHeadState(heads), heads, notes, drivers))
+	_, _ = fmt.Fprint(out, importedText(repo, ns, refs, scope{task: v.Task, name: v.Workspace}, parseHeadState(heads), heads, notes, drivers))
 	if a.Doc == nil {
 		return nil
 	}

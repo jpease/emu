@@ -1,6 +1,10 @@
 package policy
 
-import "github.com/jpease/emu/internal/imageext"
+import (
+	"fmt"
+
+	"github.com/jpease/emu/internal/imageext"
+)
 
 // resolveImage checks the repo-only image key: the name of an image extension under the config directory's images/,
 // whose image emu build builds and the repo's container sessions run (#75, #87, #95).
@@ -9,6 +13,9 @@ func resolveImage(v *string, check func(key string, err error)) imageext.Name {
 		return ""
 	}
 	n, err := imageext.ParseName(*v)
+	if err == nil && n.IsApt() {
+		err = fmt.Errorf("%s is a name emu gives the image of an apt list; set apt", n)
+	}
 	check("image", err)
 	return n
 }

@@ -37,7 +37,7 @@ A repo's `verify` policy key names a command that `emu import` runs against each
 verify = "just check-repo"
 ```
 
-**Where it runs (container route).** A container from the repo's session image: `emu-NAME:latest` when the repo's `image` key is set, else the base image.
+**Where it runs (container route).** A container from the repo's session image: `emu-NAME:latest` when the repo's `image` or `apt` key is set, else the base image.
 
 - `docker run --rm` with the export container's hardening (`--cap-drop ALL`, `no-new-privileges`, read-only root, `--user 1000:1000`), on a network of its own.
 - `--cpus`, `--memory` and `--shm-size` come from the repo's `cpus`, `mem` and `shm`, as for its sessions (no flags). The run is pinned to a CPU set as a session is ([Session environment and resources](environment.md#session-environment-and-resources)).
@@ -64,8 +64,8 @@ An include path or sibling the host refuses (missing, or holding credentials) me
 **Its network** (on the macOS VM route, see below). The run's only network is one emu makes for it, `emu-verify-...-vnet`, whose only other member is `emu-goproxy`, the read-only registry proxy. There is no web proxy and no key forwarder on it, and the proxy refuses the run its [GitHub route](allowlist.md#github).
 
 - It is internal, takes a /28 from a slice of the `dev` pool that no session uses, and carries the run's `emu.deadline` label. emu removes it when the run ends, and `emu reap` removes one a killed import left.
-- The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio) and [Go modules](allowlist.md#go-modules)), plus `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. `[repo.env]` overrides any of them.
-- So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. HOME has no caches, so each run downloads again, from the proxy's cache where it can.
+- The run gets a `dev` session's registry settings (see [npm, PyPI and crates.io](allowlist.md#npm-pypi-and-cratesio), [Maven, RubyGems and NuGet](allowlist.md#maven-rubygems-and-nuget) and [Go modules](allowlist.md#go-modules)), plus `RUSTUP_DIST_SERVER=http://emu-goproxy:3150/rustup`. cargo uses the image's source replacement. `[repo.env]` overrides any of them.
+- So the command installs from the committed lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, `mix deps.get`, a `rust-toolchain.toml` pin through rustup. With the `java`, `ruby` or `dotnet` image extension also `mvn verify`, `gradle check`, `bundle install && bundle exec rake` and `dotnet test`. HOME has no caches, so each run downloads again, from the proxy's cache where it can.
 - Package caches and a pinned toolchain land in HOME. They take space on Docker's disk and do not count against the run's memory.
 - uv has no mirror setting: `uv sync` rewrites `uv.lock` to the proxy's URLs in the run's throwaway checkout. Use `uv sync`, not `uv sync --locked` or `--frozen`.
 - Downloads share the proxy's 10 GiB cache and 8 concurrent downloads with the sessions.
@@ -132,13 +132,14 @@ route's toolset, PATH and `/dev/shm` (the repo's `shm`).
 - So does a tip with the tree of a commit that has one, such as the same change signed again or committed after `emu land --apply`. The report says "kept from an earlier import of a commit with the same tree". `emu review` shows it as run `on <commit12> (same tree)`, and JSON names that commit in the verify object's `from`.
 - A moved branch, an earlier "not run" or "could not start", or a changed run key runs again.
 - An import that cannot run verify keeps the earlier result that ran for the same commit and run key, with its flag. The report shows that result and why this import could not run verify.
-- The run key is the `verify` value, the `image` key, the policy inputs above (`include`, `[repo.env]`, `siblings`, `base`, `shm`, `verify_timeout`, `verify_allow`) as the policy states them, and the run's network. The contents of an included path or sibling are not part of it. Rebuilding the image does not change it. Raising the time limit runs a timed-out commit again. A result stored by an emu whose verify had no network runs again once. A repo that sets neither `verify_timeout` nor `verify_allow` keeps its stored results. A branch or base result whose report was refused for a test name over 512 bytes runs again once.
+- The run key is the `verify` value, the `image` or `apt` key, the policy inputs above (`include`, `[repo.env]`, `siblings`, `base`, `shm`, `verify_timeout`, `verify_allow`) as the policy states them, and the run's network. The contents of an included path or sibling are not part of it. Rebuilding the image does not change it. Raising the time limit runs a timed-out commit again. A result stored by an emu whose verify had no network runs again once. A repo that sets neither `verify_timeout` nor `verify_allow` keeps its stored results. A branch or base result whose report was refused for a test name over 512 bytes runs again once.
 - Each import rewrites the file to hold only the current branch tips. `emu review` shows a result only for the branch's current commit, or one with its tree, under the current run key. Otherwise it says there is none.
 - The base commit's results are kept under the same key.
 
-**Without an import.** `emu verify [--json] [--task NAME] [--branch NAME] [repo]` runs the same job (same image, caps, network and hosts, time limit).
+**Without an import.** `emu verify [--json] [--workspace NAME | --task NAME] [--branch NAME] [repo]` runs the same job (same image, caps, network and hosts, time limit).
 
 - It runs against the commit HEAD points at, or with `--branch` the imported branch `refs/agent/<slug>/NAME`. Uncommitted changes are not in it.
+- `--workspace NAME` (which needs `--branch`) runs against the branch of that [named workspace](workspaces.md#named-workspaces), and stores the result with it.
 - `--task NAME` (which needs `--branch`) runs against `refs/agent/<task slug>/NAME`. The result is stored under the task's slug, so `emu task result` and `emu review --task` show it.
 - It prints the result with all kept output. It exits 1 when the result flags the commit, whatever the command's own status was (`exit N` in the output and JSON). With `--json` it prints one document instead (see [Exit codes](running.md#exit-codes)).
 - The result goes to the same file, marked `"manual": true` (`emu review` says `manual run`). It replaces the earlier result for that commit only. An import never reuses it in place of a run.

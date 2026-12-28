@@ -73,7 +73,7 @@ func TestOutboxTaskFileRefusedWhileQuarantined(t *testing.T) {
 			if _, err := workspace.SetQuarantine(f.c, marked, repo.Path{Root: f.root}); err != nil {
 				t.Fatal(err)
 			}
-			obs, err := f.h.load(f.c, f.root, &f.name)
+			obs, err := f.h.load(f.c, f.root, repo.WorkspaceName{}, &f.name)
 			if err != nil || len(obs) != 1 {
 				t.Fatalf("load: %d outboxes, %v", len(obs), err)
 			}

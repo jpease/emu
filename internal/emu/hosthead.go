@@ -40,8 +40,8 @@ func noteHostHead(ctx context.Context, c *config.Config, o *driver.RunOptions, r
 	noteMovedHead(c, o, root, slug, head, prev)
 	// A task's session is not the owner's run, and emu sync does not reach its workspace.
 	if !o.Task && repopkg.HasUncommitted(ctx, root.String()) {
-		sys.Note("uncommitted changes are not in this session: %s\n  commit them, then run emu sync %s",
-			root.String(), sys.ShellQuote(root.String()))
+		sys.Note("uncommitted changes are not in this session: %s\n  commit them, then run emu sync%s %s",
+			root.String(), repopkg.NameIn(root.String(), slug).Flag(), sys.ShellQuote(root.String()))
 	}
 }
 
@@ -56,7 +56,7 @@ func noteMovedHead(c *config.Config, o *driver.RunOptions, root repopkg.Path, sl
 		return
 	}
 	sys.Note("this session sees an old clone: the host's HEAD moved from %s to %s\n  emu sync adds the new commits under refs/host/; emu run --fresh re-clones\n%s",
-		short(prev), short(head), sys.TryLine("emu sync "+sys.ShellQuote(root.String())))
+		short(prev), short(head), sys.TryLine("emu sync"+repopkg.NameIn(root.String(), slug).Flag()+" "+sys.ShellQuote(root.String())))
 }
 
 // landedFrom is the commits emu land merged from the imported branches of workspace slug, as the session record has

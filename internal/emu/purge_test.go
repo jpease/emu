@@ -208,6 +208,32 @@ func TestPurgeKeepsUnimportedWork(t *testing.T) {
 	}
 }
 
+// The VM images' directory is among the directories a purge leaves, when it is there.
+func TestPurgeNamesTheVMDirectory(t *testing.T) {
+	c, vmDir := purgeConfig(t), filepath.Join(t.TempDir(), "images")
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, "policy.toml"), []byte("vm_dir = \""+vmDir+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	named := func() bool {
+		t.Helper()
+		var out bytes.Buffer
+		if err := purge(context.Background(), c, "w11", (&fakePurge{}).host(), &out); err != nil {
+			t.Fatal(err)
+		}
+		_, left, _ := strings.Cut(out.String(), "left in place:\n")
+		return strings.Contains(left, "  "+vmDir+"\n")
+	}
+	if named() {
+		t.Error("a vm_dir that does not exist is named")
+	}
+	if err := os.Mkdir(vmDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !named() {
+		t.Error("vm_dir is not named")
+	}
+}
+
 func TestPurgeKeepsQuarantinedWorkspace(t *testing.T) {
 	root := commitRepo(t, "a.go")
 	slug, err := repo.SlugOf(root)
