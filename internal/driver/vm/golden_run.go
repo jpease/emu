@@ -736,6 +736,9 @@ func (e *env) bootAndProvision(ctx context.Context, s slot, clone string, in *in
 	}); err != nil {
 		return nil, err
 	}
+	if err := bootClock(ctx, e.fx.clk, g, admin, &macLayout); err != nil {
+		return nil, err
+	}
 	if err := e.askBase(ctx, g, admin, in); err != nil {
 		return nil, err
 	}

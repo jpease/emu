@@ -165,9 +165,9 @@ func (sc slugClones) noteDiscarded(slug repo.Slug) {
 
 // recoveryPlan is the boot emu import makes of a leftover clone: no tool and the VM sized by policy. It has no timeout,
 // so its deadline is the moment it takes its slot and emu-vm's is the export grace after that. Its disk floor is the
-// default; emu run's recovery takes the session's --min-free instead (recoverLeftovers). A Linux clone's also has the
-// admin, whose login fixes the workspace's ownership before the export (D-475): its session may have had a Docker
-// engine.
+// default; emu run's recovery takes the session's --min-free instead (recoverLeftovers). The admin's login sets the
+// guest's clock (D-770), and in a Linux clone, whose session may have had a Docker engine, fixes the workspace's
+// ownership before the export (D-475).
 func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string) (sessionPlan, error) {
 	p, err := d.basePlan(slug, repoRoot, "")
 	if err != nil {
@@ -185,10 +185,8 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 	p.homeExclude = o.HomeExclude
 	p.patterns = patterns
 	p.floor = sys.DefaultMinFree
-	if d.plat.linux {
-		if p.admin, err = d.admin(); err != nil {
-			return sessionPlan{}, err
-		}
+	if p.admin, err = d.admin(); err != nil {
+		return sessionPlan{}, err
 	}
 	return p, nil
 }

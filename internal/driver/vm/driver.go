@@ -36,6 +36,7 @@ type Driver struct {
 	pfHelper    string                                                   // vm-pf as installed
 	pfToken     string                                                   // the file vm-pf keeps its enable reference in while its rules are loaded; "" for none
 	pfPoll      time.Duration                                            // the session's vm-pf check interval; zero is 5 s
+	clockPoll   time.Duration                                            // the session's interval of clockWatch checks; zero is clockPollEvery
 	idLimit     time.Duration                                            // the wait for the guest's session identity; zero is sessionIDWait
 	verifyLimit time.Duration                                            // a verify command's time limit; zero is the job's driver.VerifyLimit
 	ensureProxy func(ctx context.Context, c *config.Config) error        // makes the instance's proxy VM ready
@@ -829,6 +830,14 @@ func (d *Driver) pollEvery() time.Duration {
 		return d.pfPoll
 	}
 	return 5 * time.Second
+}
+
+// clockEvery is the interval at which a session checks its guest's clock; zero is clockPollEvery.
+func (d *Driver) clockEvery() time.Duration {
+	if d.clockPoll > 0 {
+		return d.clockPoll
+	}
+	return clockPollEvery
 }
 
 // idWait is how long a session waits for the guest's session identity once ssh answers; zero is sessionIDWait.

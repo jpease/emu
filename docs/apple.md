@@ -22,7 +22,11 @@ The golden image ("golden") is a prepared macOS disk image in `vm_dir`. Each ses
 
 1. clones the newest golden;
 2. boots the clone with `emu-vm`, installed beside `emu`, which uses Apple's Virtualization.framework;
-3. connects over ssh as the unprivileged guest user `agent`.
+3. connects over ssh as the unprivileged guest user `agent`;
+4. sets the guest's clock to the Mac's.
+
+The guest reaches no time server. While the session runs, emu sets the clock again within a few seconds of the Mac
+waking from sleep.
 
 The clone is deleted after the session. The workspace lives between sessions in `$EMU_STATE/vm/ws/<slug>/`, which holds
 the export bundle, `repo.tar`, `home.tar` and the last status probe.
@@ -349,9 +353,9 @@ emu makes sure it talks to the right VM:
 - Before it opens the tunnel or sends anything, emu checks a per-boot identity: 32 random bytes given only to this VM
   on a read-only share. The guest's root mounts the share and reads them back over ssh. Another answer, or none within
   60 seconds, is refused.
-- In the same command, the guest's root replaces the clone's host key with a fresh one, which emu pins. Every later
-  ssh of the session (tunnel, push, tool, export) must present it, so a VM that takes over the address receives
-  nothing.
+- In the same command, the guest's root sets the clock and replaces the clone's host key with a fresh one, which emu
+  pins. Every later ssh of the session (tunnel, push, tool, export) must present it, so a VM that takes over the
+  address receives nothing.
 
 #### Guest user
 
