@@ -253,10 +253,13 @@ func proxySetupCommand() string {
 
 // proxyReconfigureScript runs as root with a tar of the per-session files on stdin (sessionsTar): each replaces the
 // guest's copy by rename, a list the tar no longer holds is removed, and proxyReconfigureCommand has the Squids parse
-// and reread their configuration after it.
+// and reread their configuration after it. The script runs on when its ssh is cut off, so the next one waits for its
+// lock.
 const proxyReconfigureScript = `set -euo pipefail
 umask 022
 S=` + proxyGuestDir + `/proxy/` + proxy.SessionsMountDir + `
+exec 9>"$S.lock"
+flock 9
 N=$(mktemp -d "$S.in.XXXXXX")
 trap 'rm -rf "$N"' EXIT
 tar -x -C "$N" --no-same-owner --no-same-permissions -f -

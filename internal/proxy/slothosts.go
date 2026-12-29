@@ -22,9 +22,10 @@ import (
 //
 // The slot's lease, slotKey(slot).lease in the sessions directory, names the session the entry belongs to. Only the
 // session that holds the slot (driver/vm's slot lock) writes it, under the sessions lock, before the entry; the entry
-// goes before the lease does. So the proxy holds a slot's entry only while the slot has a lease, and a slot without a
-// lease needs nothing done. A lease whose slot no process holds is stale: its emu run died before its end. The slot's
-// next holder replaces or drops the entry before its tunnel opens, and emu reap drops it meanwhile.
+// goes before the lease does, once a reconfigure without it has succeeded (applySessions). So the proxy holds a slot's
+// entry only while the slot has a lease, and a slot without a lease needs nothing done. A lease whose slot no process
+// holds is stale: its emu run died before its end. The slot's next holder replaces or drops the entry before its
+// tunnel opens, and emu reap drops it meanwhile.
 
 // SlotLease names the holder of a macOS VM slot's repo hosts: a session, a verify run (Verify, D-191), whose hosts
 // are its verify_allow, on the slot's verify listener alone, or emu vm open, whose hosts are its --allow-host.
@@ -129,7 +130,7 @@ func (h slotHosts) start(ctx context.Context, lease SlotLease, hosts []Host) err
 	if err := config.WriteAtomic(leasePath(h.dir, lease.Slot), append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	return applySessions(ctx, h.dir, func(st sessionState) sessionState { return setSlot(st, lease.Slot, hosts, lease.Verify) }, h.reconfigure)
+	return applySessions(ctx, h.dir, vmPending, func(st sessionState) sessionState { return setSlot(st, lease.Slot, hosts, lease.Verify) }, h.reconfigure)
 }
 
 // end is EndSlotHosts in h.
@@ -147,7 +148,7 @@ func (h slotHosts) end(ctx context.Context, slot int) error {
 
 // drop removes slot's entry and then its lease. The caller holds the lock. A failed reconfigure keeps the lease.
 func (h slotHosts) drop(ctx context.Context, slot int) error {
-	if err := applySessions(ctx, h.dir, func(st sessionState) sessionState { return setSlot(st, slot, nil, false) }, h.reconfigure); err != nil {
+	if err := applySessions(ctx, h.dir, vmPending, func(st sessionState) sessionState { return setSlot(st, slot, nil, false) }, h.reconfigure); err != nil {
 		return err
 	}
 	if err := os.Remove(leasePath(h.dir, slot)); err != nil && !errors.Is(err, fs.ErrNotExist) {

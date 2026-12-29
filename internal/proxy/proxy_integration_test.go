@@ -314,7 +314,7 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 	if got := connectCode("example.com"); got != "403" {
 		t.Fatalf("example.com before the session's rule: %q, want 403", got)
 	}
-	if err := applySessions(context.Background(), sessions, func(st sessionState) sessionState {
+	if err := applySessions(context.Background(), sessions, containerPending, func(st sessionState) sessionState {
 		return startSession(st, "emu-test-net", src, []Host{"example.com"})
 	}, reconfigure); err != nil {
 		t.Fatal(err)
@@ -341,7 +341,7 @@ func TestReconfigureKeepsLiveTunnels(t *testing.T) {
 	} else {
 		_ = resp.Body.Close()
 	}
-	if err := applySessions(context.Background(), sessions, func(st sessionState) sessionState {
+	if err := applySessions(context.Background(), sessions, containerPending, func(st sessionState) sessionState {
 		return endSession(st, "emu-test-net")
 	}, reconfigure); err != nil {
 		t.Fatal(err)
