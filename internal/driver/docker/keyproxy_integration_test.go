@@ -550,7 +550,7 @@ func startKeySessionAt(t *testing.T, tm *terminal, up *keyUpstream, repo, envLin
 	if err := os.WriteFile(filepath.Join(cfg, "env"), []byte(envLine+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(keyTestEmu(t), append([]string{"run"}, runArgs...)...)
+	cmd := exec.Command(keyTestEmu(t), append([]string{"run", "--mem", "2g"}, runArgs...)...)
 	cmd.Dir = repo
 	tracePath := filepath.Join(t.TempDir(), "trace.jsonl")
 	cmd.Env = append(os.Environ(), "EMU_CONFIG="+cfg, testKeyproxyImageEnv+"="+keyTestForwarderImage(t), sys.TraceEnv+"="+tracePath)
