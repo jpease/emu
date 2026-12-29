@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/hostprofile"
 	"github.com/jpease/emu/internal/wsscript"
 )
 
@@ -315,6 +316,78 @@ func TestWatchesOmpAndCodexFiles(t *testing.T) {
 	}
 }
 
+// What claude loads in a later session is named, and zsh's login and logout files. What claude writes into its plugin
+// directory in every session is not.
+func TestWatchesClaudeAndZshFiles(t *testing.T) {
+	var out string
+	want := []string{
+		".claude/agent-memory/a/MEMORY.md", ".claude/output-styles/x.md",
+		".claude/plugins/cache/m/p/1.0.0/hooks/hooks.json", ".claude/plugins/config.json",
+		".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json",
+		".claude/plugins/marketplaces/m/p/x.sh", ".claude/plugins/repos/r/x.sh",
+		".claude/rules/x.md", ".claude/scripts/x.sh", ".claude/statusline-script.sh", ".claude/workflows/x.js",
+		".zlogin", ".zlogout",
+	}
+	unwatched := []string{
+		".claude/plugins/.last_inuse_sweep", ".claude/plugins/cache/m/p/1.0.0/.in_use/123", ".claude/plugins/cache/m/p/0.9.0/.orphaned_at",
+		".claude/plugins/data/p/x", ".claude/plugins/store/x.json", ".claude/plugins/synced/x/.last-complete-round",
+	}
+	for _, p := range slices.Concat(want, unwatched) {
+		out += "f\tabc\t3\t" + p + "\x00"
+	}
+	if got := Changed(Manifest{}, Home.Parse(out), nil); !slices.Equal(got, want) {
+		t.Errorf("changed %q, want %q", got, want)
+	}
+}
+
+// The host profile keeps claude from changing what its later sessions load. HOME's list watches the same entries of
+// ~/.claude, a directory of them in whole or by parts, and no other.
+func TestWatchesWhatTheHostProfileProtects(t *testing.T) {
+	covers := func(w, loaded string) bool {
+		return w == ".claude/"+loaded || strings.HasPrefix(w, ".claude/"+loaded+"/")
+	}
+	for _, loaded := range hostprofile.ClaudeLoads {
+		if !slices.ContainsFunc(Home.Watched, func(w string) bool { return covers(w, loaded) }) {
+			t.Errorf("~/.claude/%s is protected on the host and not watched in HOME", loaded)
+		}
+	}
+	for _, w := range Home.Watched {
+		if strings.HasPrefix(w, ".claude/") && !slices.ContainsFunc(hostprofile.ClaudeLoads, func(l string) bool { return covers(w, l) }) {
+			t.Errorf("~/%s is watched in HOME and not protected on the host", w)
+		}
+	}
+}
+
+// A manifest stored before a path was watched says nothing of it: the first comparison counts what is there and calls
+// none of it changed. The next one names a change.
+func TestReportAfterMorePathsAreWatched(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "m.json")
+	old := `{"c":{".bashrc":"f a 1","!depth":"8","!info":"i"}}`
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := func(rule string) Manifest {
+		return Manifest{".bashrc": "f a 1", ".claude/rules/x.md": rule, ".claude/plugins/cache/m/p/1/a": "f a 1",
+			".claude/plugins/cache/m/p/1/b": "f a 1"}
+	}
+	var out bytes.Buffer
+	if err := Home.Report(&out, file, "c", now("f a 1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "note: HOME: ~/.claude/plugins/cache: cannot tell if 2 path(s) changed before this start\n" +
+		"note: HOME: ~/.claude/rules: cannot tell if 1 path(s) changed before this start\n"
+	if out.String() != want {
+		t.Errorf("first start after the upgrade:\n%s", out.String())
+	}
+	out.Reset()
+	if err := Home.Report(&out, file, "c", now("f b 1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "note: HOME: ~/.claude/rules/x.md changed since the last session start; this session loads it\n"; out.String() != want {
+		t.Errorf("next start:\n%s", out.String())
+	}
+}
+
 // Of a clone, the git config and hooks are named, without the samples git puts beside them, whatever the session wrote
 // elsewhere. A forgotten manifest makes a first start of one route. Both routes.
 func TestCloneConfigAndHooks(t *testing.T) {
@@ -542,8 +615,8 @@ func TestReportAfterDepthUpgrade(t *testing.T) {
 	if err := Home.Report(&out, file, "c", now("f a 1"), nil); err != nil {
 		t.Fatal(err)
 	}
-	want := "note: HOME: ~/.agents: cannot tell if 2 deeper path(s) changed before this start\n" +
-		"note: HOME: ~/.claude/hooks: cannot tell if 1 deeper path(s) changed before this start\n" +
+	want := "note: HOME: ~/.agents: cannot tell if 2 path(s) changed before this start\n" +
+		"note: HOME: ~/.claude/hooks: cannot tell if 1 path(s) changed before this start\n" +
 		"note: HOME: ~/.bashrc changed since the last session start; this session loads it\n"
 	if out.String() != want {
 		t.Errorf("first start after the upgrade:\n%s", out.String())
