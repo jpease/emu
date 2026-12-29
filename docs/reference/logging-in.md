@@ -37,6 +37,13 @@ repo's HOME as a file the agent can open, refresh token included:
 
 In a macOS guest Claude may use the guest's Keychain instead, which emu doesn't keep between sessions.
 
+With such a login a session can use everything the account can do at the vendor. That may include work on the vendor's
+own machines, such as cloud sessions and scheduled tasks. emu's network rules do not apply there: that work has the
+network access and the connected services the vendor gives it. Which of these a session can start was not tested.
+
+A credential that the [key forwarder](#the-key-forwarder) holds passes inference and the model list only, so prefer one
+where the tool has it.
+
 `emu run` warns when HOME holds the session's tool's file. It looks for the file by name and never opens it. For omp it
 prints nothing, because `agent.db` is there without a login too. The warning names what keeps the login on the host:
 
