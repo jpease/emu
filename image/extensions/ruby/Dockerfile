@@ -27,5 +27,7 @@ RUN set -eu; export HOME=/root RUSTUP_HOME=/opt/rustup; unset GEM_HOME; \
     rm -rf "$d" /root/.cache; \
     ruby --version; bundle --version; \
     ruby -e 'require "openssl"; require "psych"; require "fiddle"; require "zlib"'
+# COPY gives a directory it makes the mode of the file, and only root could then enter it.
+RUN mkdir -p /usr/local/lib/ruby/site_ruby/rubygems/defaults
 COPY --chmod=644 operating_system.rb /usr/local/lib/ruby/site_ruby/rubygems/defaults/operating_system.rb
 USER agent

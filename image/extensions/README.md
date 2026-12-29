@@ -100,9 +100,7 @@ names it.
 
 ## Templates
 
-The templates were built and checked on arm64. The amd64 pins were only compared with GitHub's digests. `java`, `ruby`
-and `dotnet` have not been built as images yet: their settings were checked on macOS, with the pinned versions, against
-emu's registry proxy.
+The templates were built and checked on arm64. The amd64 pins were only compared with GitHub's digests.
 
 Keep any version check in an extension's build steps from writing to `/home/agent`. Build steps run as root, and
 whatever they write there seeds every new session HOME. Run them with `HOME=/root`.
