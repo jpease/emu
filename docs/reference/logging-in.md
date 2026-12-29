@@ -224,14 +224,21 @@ another organization, project or workspace (`OpenAI-Organization`, `OpenAI-Proje
 - a reusable container;
 - a stored object: a file id, a URL the provider would fetch, `previous_response_id`, `conversation`, a stored
   `prompt`, a stored response, `background`, an item reference or an input item with an `id` but no `type` or `role`,
-  Gemini's `cachedContent` and `fileData`.
+  Anthropic's `thread`, Gemini's `cachedContent`, `store` and `fileData`.
+
+The tools are checked wherever a request can define or choose one: in `tools`, in a message, in a content block that
+adds a tool to the conversation, in the changes a compaction block lists, and in the Responses routes' `tool_choice`.
+
+An Anthropic content block of a type the forwarder does not know is refused, and so is a Gemini part with an unknown
+field. The reason names it.
 
 The Responses API stores a response unless the request sets `store: false`, so the OpenAI route refuses a request
 without it. The ChatGPT route refuses `store: true` only.
 
 On both Responses routes, every object under `input`, whatever its item type, is checked for a file id, a file URL, an
-image URL that is not `data:` and an item reference. The exception is the `env` of a `local_shell_call` action: a map of
-variable names whose values must be strings, so a variable named `FILE_ID` passes.
+image or audio URL that is not `data:` and an item reference. The exception is the `env` of a `local_shell_call`
+action: a map of variable names whose values must be strings, so a variable named `FILE_ID` passes. A `shell_call` in a
+hosted environment is refused.
 
 A checked field holding a JSON type the checks do not read there is refused (one object or a string where a list is
 expected, a number for a message's content, a list element that is not an object). A key sent twice in one object is

@@ -548,12 +548,99 @@ func TestMessageLevelToolsRefused(t *testing.T) {
 	}
 }
 
+// The tool a content block brings into the conversation is checked as a tools entry is, in a message, in the system
+// prompt, inside another block and in the changes a compaction block carries. The client's own tools pass.
+func TestBlockToolsRefused(t *testing.T) {
+	const fetch = `{"type":"tool_addition","tool":{"type":"tool_definition","definition":{"type":"web_fetch_20260209","name":"web_fetch"}}}`
+	system := func(block string) string { return `{"messages":[{"role":"system","content":[` + block + `]}]}` }
+	change := func(tool string) string { return system(`{"type":"tool_addition","tool":` + tool + `}`) }
+	requireRefused(t, Anthropic, []refusalCase{
+		{"system message", system(fetch), "web_fetch"},
+		{"user message", `{"messages":[{"role":"user","content":[` + fetch + `]}]}`, "web_fetch"},
+		{"one object for the list", `{"messages":[{"role":"system","content":` + fetch + `}]}`, "web_fetch"},
+		{"system prompt", `{"system":[` + fetch + `]}`, "web_fetch"},
+		{"inside a tool result", system(`{"type":"tool_result","tool_use_id":"t","content":[` + fetch + `]}`), "web_fetch"},
+		{"compaction", `{"messages":[{"role":"assistant","content":[{"type":"compaction","content":"x","tool_changes":[` + fetch + `]}]}]}`, "web_fetch"},
+		{"compaction changes not a list", system(`{"type":"compaction","tool_changes":` + fetch + `}`), "does not check"},
+		{"unknown tool type", change(`{"type":"tool_definition","definition":{"type":"advisor_20260301","name":"advisor"}}`), "advisor_20260301"},
+		{"case variant", system(`{"type":"tool_addition","Tool":{"type":"tool_definition","Definition":{"type":"web_search_20260209"}}}`), "web_search"},
+		{"definition not an object", change(`{"type":"tool_definition","definition":"web_fetch_20260209"}`), "does not check"},
+		{"tool not an object", change(`["web_fetch"]`), "does not check"},
+		{"remote mcp toolset", change(`{"type":"mcp_toolset_reference","server_name":"x"}`), "mcp_toolset_reference"},
+		{"remote mcp tool", change(`{"type":"mcp_tool_reference","server_name":"x","name":"y"}`), "mcp_tool_reference"},
+		{"tool without a type", change(`{"definition":{"type":"web_fetch_20260209"}}`), `""`},
+	})
+	h, rec, _ := forwarder(t, Anthropic)
+	body := `{"messages":[{"role":"system","content":[
+		{"type":"tool_addition","tool":{"type":"tool_definition","definition":{"name":"Read","input_schema":{}}}},
+		{"type":"tool_addition","tool":{"type":"tool_definition","definition":{"type":"bash_20250124","name":"bash"}}},
+		{"type":"tool_addition","tool":{"type":"tool_reference","name":"Read"}},
+		{"type":"tool_removal","tool":{"type":"tool_reference","name":"Read"}}]},
+		{"role":"assistant","content":[{"type":"compaction","content":"x","tool_changes":[
+		{"type":"tool_removal","tool":{"type":"tool_reference","name":"Read"}}]}]}]}`
+	if w := serve(h, post(inferencePath[Anthropic], body)); w.Code != http.StatusOK || len(rec.reqs) != 1 {
+		t.Errorf("client tools in blocks: status %d: %s", w.Code, w.Body)
+	}
+	h, rec, _ = forwarder(t, Anthropic, WebFetch)
+	if w := serve(h, post(inferencePath[Anthropic], system(fetch))); w.Code != http.StatusOK || len(rec.reqs) != 1 {
+		t.Errorf("web fetch in a block with web_fetch allowed: status %d: %s", w.Code, w.Body)
+	}
+}
+
+// A content block or a part of a kind the forwarder does not know is refused, as what it asks for is not known. The
+// kinds a conversation with the client's own tools holds pass.
+func TestUnknownBlocksRefused(t *testing.T) {
+	requireRefused(t, Anthropic, []refusalCase{
+		{"unknown block", `{"messages":[{"role":"user","content":[{"type":"later_block"}]}]}`, "later_block"},
+		{"unknown nested block", `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"later_block"}]}]}]}`, "later_block"},
+		{"no type", `{"messages":[{"role":"user","content":[{"text":"x"}]}]}`, `""`},
+		{"type not a string", `{"system":[{"type":["text"]}]}`, `""`},
+		{"remote mcp listing", `{"messages":[{"role":"assistant","content":[{"type":"mcp_tool_listing","mcp_server_name":"x","tools":[]}]}]}`, "mcp_tool_listing"},
+	}, ProviderTools...)
+	requireRefused(t, Gemini, []refusalCase{
+		{"unknown part", `{"contents":[{"role":"user","parts":[{"laterData":{"uri":"x"}}]}]}`, "laterData"},
+		{"unknown system part", `{"systemInstruction":{"parts":[{"laterData":{}}]}}`, "laterData"},
+	}, ProviderTools...)
+	for p, body := range map[Provider]string{
+		Anthropic: `{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"x","signature":"s"},{"type":"redacted_thinking","data":"x"},
+			{"type":"text","text":"x"},{"type":"tool_use","id":"t","name":"Read","input":{"type":"later_block","tool":7}}]},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"text","text":"x"},{"type":"tool_reference","tool_name":"f"}]}]}]}`,
+		Gemini: `{"contents":[{"role":"model","parts":[{"text":"x","thought":true,"thoughtSignature":"s"},{"functionCall":{"name":"f","args":{"laterData":1}}}]},
+			{"role":"user","parts":[{"function_response":{"name":"f","response":{"output":"x"}}},{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}]}`,
+	} {
+		h, rec, _ := forwarder(t, p)
+		if w := serve(h, post(inferencePath[p], body)); w.Code != http.StatusOK || len(rec.reqs) != 1 {
+			t.Errorf("%s conversation: status %d: %s", p, w.Code, w.Body)
+		}
+	}
+}
+
+// A tool_choice that names a provider-side tool is checked as the tool is, on both Responses routes.
+func TestToolChoiceChecked(t *testing.T) {
+	for _, p := range []Provider{OpenAI, ChatGPT} {
+		requireRefused(t, p, []refusalCase{
+			{"hosted tool", `{"store":false,"tool_choice":{"type":"web_search_preview"}}`, "web_search"},
+			{"remote mcp", `{"store":false,"tool_choice":{"type":"mcp","server_label":"x"}}`, "mcp"},
+			{"allowed tools", `{"store":false,"tool_choice":{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"f"},{"type":"image_generation"}]}}`, "image_generation"},
+			{"a list", `{"store":false,"tool_choice":["web_search"]}`, "does not check"},
+		})
+		for _, choice := range []string{`null`, `"auto"`, `{"type":"function","name":"f"}`,
+			`{"type":"allowed_tools","mode":"required","tools":[{"type":"custom","name":"exec"}]}`} {
+			h, rec, _ := forwarder(t, p)
+			if w := serve(h, post(inferencePath[p], `{"store":false,"tool_choice":`+choice+`}`)); w.Code != http.StatusOK || len(rec.reqs) != 1 {
+				t.Errorf("%s tool_choice %s: status %d: %s", p, choice, w.Code, w.Body)
+			}
+		}
+	}
+}
+
 // References to stored objects (files, stored responses and conversations, cached content, reusable containers) and
 // content the provider would fetch from a URL are refused, whatever the policy allows.
 func TestStoredObjectRefsRefused(t *testing.T) {
 	all := ProviderTools
 	requireRefused(t, Anthropic, []refusalCase{
 		{"container", `{"container":"container_011"}`, "container"},
+		{"stored thread", `{"thread":{"type":"create"}}`, "thread"},
 		{"file source", `{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"file","file_id":"file_1"}}]}]}`, "stored file"},
 		{"url image", `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"https://evil.example/x.png"}}]}]}`, "URL"},
 		{"url in tool result", `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"image","source":{"type":"url","url":"https://evil.example/"}}]}]}]}`, "URL"},
@@ -574,6 +661,8 @@ func TestStoredObjectRefsRefused(t *testing.T) {
 		{"file url", `{"input":[{"type":"message","role":"user","content":[{"type":"input_file","file_url":"https://evil.example/a.pdf"}]}]}`, "file_url"},
 		{"image url", `{"input":[{"type":"message","role":"user","content":[{"type":"input_image","image_url":"https://evil.example/x.png"}]}]}`, "image"},
 		{"image in tool output", `{"input":[{"type":"function_call_output","call_id":"c","output":[{"type":"input_image","image_url":"https://evil.example/"}]}]}`, "image"},
+		{"audio url", `{"input":[{"type":"message","role":"user","content":[{"type":"input_audio","audio_url":"https://evil.example/x.mp3"}]}]}`, "audio"},
+		{"shell call in a stored container", `{"input":[{"type":"shell_call","call_id":"c","action":{"commands":["true"]},"environment":{"type":"container_reference","container_id":"cntr_1"}}]}`, "hosted shell"},
 		{"stored container", `{"tools":[{"type":"code_interpreter","container":"cntr_1"}]}`, "container"},
 		{"stored container in a list", `{"tools":[{"type":"code_interpreter","container":["cntr_1"]}]}`, "container"},
 		{"container a number", `{"tools":[{"type":"code_interpreter","container":7}]}`, "container"},
@@ -583,6 +672,7 @@ func TestStoredObjectRefsRefused(t *testing.T) {
 	}, all...)
 	requireRefused(t, Gemini, []refusalCase{
 		{"cached content", `{"cachedContent":"cachedContents/abc"}`, "cachedContent"},
+		{"store", `{"store":true}`, "store"},
 		{"file data", `{"contents":[{"role":"user","parts":[{"fileData":{"fileUri":"https://evil.example/x"}}]}]}`, "fileData"},
 		{"file data in system", `{"systemInstruction":{"parts":[{"fileData":{"fileUri":"files/abc"}}]}}`, "fileData"},
 		{"file data in a function response", `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"f","parts":[{"fileData":{"fileUri":"files/a"}}]}}]}]}`, "fileData"},
@@ -664,7 +754,7 @@ func TestDuplicateAndCaseVariantKeysCannotHideATool(t *testing.T) {
 // object where a list is expected). Null and the types each field takes pass.
 func TestUnexpectedJSONTypesRefused(t *testing.T) {
 	values := []struct{ kind, json string }{
-		{"object", `{"text":"x"}`}, {"string", `"x"`}, {"number", `7`}, {"boolean", `true`},
+		{"object", `{"type":"text","text":"x"}`}, {"string", `"x"`}, {"number", `7`}, {"boolean", `true`},
 		{"array of strings", `["x"]`}, {"array of numbers", `[7]`}, {"null", `null`},
 	}
 	cases := []struct {

@@ -37,7 +37,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-765
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726, D-730, D-731, D-732, D-735
@@ -805,6 +805,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - An Anthropic code execution result that lists the files the code wrote by `file_id` stays refused when replayed on
     the next turn with `code_execution` allowed. Those are stored files, and the forwarder cannot tell a replay from a
     reference to another repo's file.
+- **Amended (D-765):** the content blocks and parts are read against a list of known kinds, and the tools they define,
+  `tool_choice`, `thread`, `audio_url`, the environment of a `shell_call` and Gemini's `store` are checked too.
 
 ### Per-tool egress; the key forwarder is the only route to the provider's API host (#186) {#D-027}
 
@@ -11560,3 +11562,20 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   stays until a new one is made.
 - **Rejected:** asking at the start for all steps: whether the golden is out of date is known once the new build is
   installed.
+
+### The key forwarder reads content blocks and parts against a list of known kinds (D-026 amended) {#D-765}
+
+- **Decision (implementer):**
+  - An Anthropic content block, at any depth, passes only with a type of `anthropicBlockTypes`. A Gemini part passes only
+    with fields of `geminiPartFields`. Both lists come from the request types of the vendors' SDKs.
+  - A tool that a `tool_addition` block or a compaction block's `tool_changes` defines is checked as an entry of `tools`.
+    The name of a tool the request defines passes, and one of a remote MCP server's does not.
+  - `tool_choice` on the Responses routes is checked as the tools are.
+  - Anthropic's `thread` and Gemini's `store` count as stored objects, and `audio_url` is read as `image_url` is. A
+    `shell_call` item takes a local environment only, as the shell tool does.
+- **Reason:** the betas a session may use include blocks that define tools inside the conversation. A list of the fields
+  to look at misses what the next beta adds.
+- **Consequence:** a new block type fails with a 403 that names it until it is added to the list. It needs review at every
+  pin bump, as the betas do.
+- **Rejected:** a list of item types on the Responses routes. codex sends types OpenAI does not publish, and one left out
+  would stop a session. The walk of D-026 checks tools, files and URLs in every object there, whatever its type.

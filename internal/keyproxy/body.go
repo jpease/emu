@@ -368,6 +368,9 @@ func checkAnthropic(c *checker, req *object) {
 		c.anthropicBlocks("content", c.get(m, "content"), orText|orObject)
 	}
 	c.anthropicBlocks("system", c.get(req, "system"), orText)
+	if c.has(req, "thread") {
+		c.refuse("a conversation the provider stores (thread) is not forwarded")
+	}
 }
 
 // anthropicScope checks the fields that declare tools, remote MCP servers or a container, on the request and, as a
@@ -403,15 +406,41 @@ func (c *checker) anthropicTool(o *object) {
 	c.refuse("the tool type %s is not forwarded", quote(typ))
 }
 
-// anthropicBlocks checks content blocks, and the blocks nested in tool results and documents, for a source the
-// provider would fetch or a stored file. A block's content may be one object: a server tool's result (tool search's,
-// web fetch's) holds one.
+// anthropicBlockTypes are the content blocks the forwarder passes, and the entries a server tool's result holds, from
+// the request types of Anthropic's SDK 1.25.0. A remote MCP server's and the advisor's are left out, as those tools are
+// never forwarded.
+var anthropicBlockTypes = []string{
+	"text", "image", "document", "search_result", "thinking", "redacted_thinking", "compaction", "fallback",
+	"tool_use", "tool_result", "tool_reference", "tool_addition", "tool_removal", "browser_state", "server_tool_use",
+	"tool_search_tool_result", "tool_search_tool_search_result", "tool_search_tool_result_error",
+	"web_search_tool_result", "web_search_result", "web_search_tool_result_error",
+	"web_fetch_tool_result", "web_fetch_result", "web_fetch_tool_result_error",
+	"code_execution_tool_result", "code_execution_result", "encrypted_code_execution_result", "code_execution_output",
+	"code_execution_tool_result_error",
+	"bash_code_execution_tool_result", "bash_code_execution_result", "bash_code_execution_output",
+	"bash_code_execution_tool_result_error",
+	"text_editor_code_execution_tool_result", "text_editor_code_execution_view_result",
+	"text_editor_code_execution_create_result", "text_editor_code_execution_str_replace_result",
+	"text_editor_code_execution_tool_result_error",
+}
+
+// anthropicBlocks checks content blocks, and the blocks nested in tool results and documents: their type
+// (anthropicBlockTypes), a tool they bring into the conversation, a source the provider would fetch and a stored file.
+// A block's content may be one object: a server tool's result (tool search's, web fetch's) holds one. A compaction
+// block's tool_changes are blocks too.
 func (c *checker) anthropicBlocks(name string, v any, s shape) {
 	for o := range c.objects(name, v, s) {
 		typ, _ := c.get(o, "type").(string)
 		if typ == "container_upload" || c.set(o, "file_id") {
 			c.refuse("content that names a stored file is not forwarded")
 		}
+		if !slices.Contains(anthropicBlockTypes, typ) {
+			c.refuse("the content block type %s is not forwarded", quote(typ))
+		}
+		if t := c.object("tool", c.get(o, "tool")); t != nil {
+			c.anthropicToolChange(t)
+		}
+		c.anthropicBlocks("tool_changes", c.get(o, "tool_changes"), 0)
 		switch src := c.get(o, "source").(type) {
 		case nil, string: // a search result's source is a string naming where its text came from
 		case *object:
@@ -424,6 +453,20 @@ func (c *checker) anthropicBlocks(name string, v any, s shape) {
 			c.unexpected("source", src)
 		}
 		c.anthropicBlocks("content", c.get(o, "content"), orText|orObject)
+	}
+}
+
+// anthropicToolChange checks the tool of a tool_addition or tool_removal block: a tool defined there, checked as an
+// entry of tools is, or the name of one the request defines elsewhere.
+func (c *checker) anthropicToolChange(o *object) {
+	switch typ, _ := c.get(o, "type").(string); typ {
+	case "tool_reference":
+	case "tool_definition":
+		if d := c.object("definition", c.get(o, "definition")); d != nil {
+			c.anthropicTool(d)
+		}
+	default:
+		c.refuse("a tool change of type %s is not forwarded", quote(typ))
 	}
 }
 
@@ -460,6 +503,7 @@ func checkResponses(c *checker, req *object) {
 		c.refuse("a background response (background) is not forwarded")
 	}
 	c.openAITools(c.get(req, "tools"))
+	c.openAIToolChoice(c.get(req, "tool_choice"))
 	c.openAIInput(c.get(req, "input"))
 }
 
@@ -472,12 +516,7 @@ func (c *checker) openAITools(v any) {
 		case typ == "namespace":
 			c.openAITools(c.get(o, "tools"))
 		case typ == "shell":
-			// The shell tool runs on the client unless it names a provider-hosted environment.
-			if env, has := c.field(o, "environment"); has && env != nil {
-				if et, _ := c.get(obj(env), "type").(string); et != "local" {
-					c.refuse("a provider-hosted shell environment is not forwarded")
-				}
-			}
+			c.shellEnvironment(o)
 		case typ == "web_search" || strings.HasPrefix(typ, "web_search_"):
 			c.providerTool(WebSearch, typ)
 		case typ == "code_interpreter":
@@ -485,6 +524,31 @@ func (c *checker) openAITools(v any) {
 			c.codeInterpreterContainer(c.get(o, "container"))
 		default:
 			c.refuse("the tool type %s is not forwarded", quote(typ))
+		}
+	}
+}
+
+// openAIToolChoice checks the tool the request tells the model to use, or the list it may use, as the tools are.
+func (c *checker) openAIToolChoice(v any) {
+	switch v := v.(type) {
+	case nil, string: // auto, none or required
+	case *object:
+		if typ, _ := c.get(v, "type").(string); typ == "allowed_tools" {
+			c.openAITools(c.get(v, "tools"))
+		} else {
+			c.openAITools([]any{v})
+		}
+	default:
+		c.unexpected("tool_choice", v)
+	}
+}
+
+// shellEnvironment checks the environment of o, a shell tool or a shell_call item: the shell runs on the client unless
+// it names a provider-hosted one.
+func (c *checker) shellEnvironment(o *object) {
+	if env := c.get(o, "environment"); env != nil {
+		if typ, _ := c.get(obj(env), "type").(string); typ != "local" {
+			c.refuse("a provider-hosted shell environment is not forwarded")
 		}
 	}
 }
@@ -558,6 +622,14 @@ func (c *checker) openAIObject(o *object, shellAction bool) {
 			c.refuse("an image given by URL rather than inline data is not forwarded")
 		}
 	}
+	if u, ok := c.field(o, "audio_url"); ok && u != nil {
+		if s, _ := u.(string); !strings.HasPrefix(s, "data:") {
+			c.refuse("audio given by URL rather than inline data is not forwarded")
+		}
+	}
+	if typ == "shell_call" {
+		c.shellEnvironment(o)
+	}
 	// A message's content is text or a list of parts; a tool's output is text, a list of parts, or one part. Only their
 	// shape is checked here: the walk below checks the parts.
 	for range c.objects("content", c.get(o, "content"), orText) {
@@ -615,6 +687,9 @@ func checkGemini(c *checker, req *object) {
 	if v, ok := c.field(req, "cachedContent"); ok && v != nil {
 		c.refuse("stored cached content (cachedContent) is not forwarded")
 	}
+	if c.set(req, "store") {
+		c.refuse("a request the provider stores (store) is not forwarded")
+	}
 	for t := range c.objects("tools", c.get(req, "tools"), 0) {
 		for _, k := range t.keys {
 			c.geminiTool(k)
@@ -644,12 +719,26 @@ func (c *checker) geminiTool(k string) {
 	c.refuse("the Gemini tool %s is not forwarded", quote(k))
 }
 
-// geminiParts checks the parts of a content, its function responses' among them. The captured CLIs send every list
-// as an array; one object in its place, which Google's JSON mapping may read as a list of one, is refused.
+// geminiPartFields are the fields of a part the forwarder passes: those of Google's SDK 3.12.0 but fileData.
+var geminiPartFields = []string{
+	"text", "thought", "thoughtSignature", "functionCall", "functionResponse", "inlineData", "executableCode",
+	"codeExecutionResult", "toolCall", "toolResponse", "partMetadata", "mediaResolution", "mediaProcessing",
+	"videoMetadata", "audioMetadata", "imageMetadata", "documentMetadata", "spreadsheetMetadata", "speechMetadata",
+	"audioTranscription",
+}
+
+// geminiParts checks the parts of a content, its function responses' among them: a part with a field outside
+// geminiPartFields is refused. The captured CLIs send every list as an array; one object in its place, which Google's
+// JSON mapping may read as a list of one, is refused.
 func (c *checker) geminiParts(v any) {
 	for o := range c.objects("parts", v, 0) {
 		if v, ok := c.field(o, "fileData"); ok && v != nil {
 			c.refuse("a part that names a stored or remote file (fileData) is not forwarded")
+		}
+		for i, k := range o.keys {
+			if o.vals[i] != nil && !slices.ContainsFunc(geminiPartFields, func(f string) bool { return sameName(k, f) }) {
+				c.refuse("the part field %s is not forwarded", quote(k))
+			}
 		}
 		if fr := c.object("functionResponse", c.get(o, "functionResponse")); fr != nil {
 			c.geminiParts(c.get(fr, "parts"))
