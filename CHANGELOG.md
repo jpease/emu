@@ -85,6 +85,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- The key forwarder checks tools wherever a request can define or choose one, and refuses content types it does not know.
+- The list of changed config in HOME includes claude's rules, plugins, output styles, workflows, agent memory and scripts,
+  and `.zlogin` and `.zlogout`. `home_exclude` can no longer name those paths.
 - A codex session with a held `OPENAI_API_KEY` replaces a codex login in the repo's HOME.
 - Up to eight Linux VM sessions run at once on macOS, up from four, as far as `vm_mem` allows (#435).
 - **Breaking:** a `[repo]` table can no longer list `ghcr.io` or `pkg-containers.githubusercontent.com`: the image route
@@ -156,6 +159,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end.
+- A download client that stops reading no longer keeps other sessions waiting.
+- The outbox preview lists images in every form GitHub renders.
 - `emu run claude`, `codex` and `omp` start at a terminal when emu's key forwarder holds the key (#443).
 - A session start no longer lists files that emu or the image wrote as changed, and it names a changed
   `.git/info/attributes` or `.git/info/exclude`. Its hints for a task name the task's workspace.
