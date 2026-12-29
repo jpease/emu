@@ -1,7 +1,7 @@
 # Credentials
 
 A session with no key or login stops at the tool's login prompt, and it has no browser to finish one. A Claude session
-without a key does not start at all ([Claude logins](../reference/logging-in.md#claude-logins)). So put a key or
+without a key does not start at all, unless the repo's policy sets `claude_login` ([Claude logins](../reference/logging-in.md#claude-logins)). So put a key or
 token in `~/.config/emu/env` (mode 600, one `NAME=VALUE` per line), which emu reads at every session start.
 
 [`emu setup`](../install.md#setting-up-emu-setup) asks for a Claude token or Anthropic API key and writes the file. By

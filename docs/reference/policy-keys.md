@@ -65,7 +65,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `host_git_identity` | bool | `false` | repo | A new clone commits with your `user.name` and `user.email` instead of `agent <agent@localhost>`. | [Commit author](session-contents.md#commit-author) |
 | `seed_uncommitted` | bool | `false` | repo | A new clone also gets your uncommitted changes to tracked files, as with `--uncommitted`. | [Uncommitted changes](session-contents.md#uncommitted-changes) |
 | `seed_depth` | integer (1 or more) | none | repo | A new clone gets this many commits of history instead of all of it. | [History depth](session-contents.md#history-depth) |
-| `claude_login` | bool | `false` | repo | Lets claude sessions run without a held key and use a `/login` made inside them, which can start work outside the sandbox. | [Claude logins](logging-in.md#claude-logins) |
+| `claude_login` | bool | `false` | repo | Your `emu run` claude sessions hold no key and use a `/login` made inside them, which can start work outside the sandbox. Tasks and scheduled runs keep the key. | [Claude logins](logging-in.md#claude-logins) |
 | `raw_terminal` | bool | `false` | repo | Passes the tool's terminal output unfiltered, clipboard access included. | [Sessions at a terminal](running.md#what-the-tool-cannot-send-to-your-terminal) |
 | `build_output` | list of strings | none | repo | Extra build-output directory patterns (ending in `/`). | [How the patterns match](build-output.md#how-the-patterns-match) |
 | `publish` | list of integers | none | repo | Published ports (1-65535, each once); `--publish` adds to it. | [Port preview](environment.md#previewing-a-sessions-port) |

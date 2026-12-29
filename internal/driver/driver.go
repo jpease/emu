@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/homeseed"
 	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/login"
@@ -19,6 +20,15 @@ import (
 	"github.com/jpease/emu/internal/tool"
 	"github.com/jpease/emu/internal/workspace"
 )
+
+// ProviderEnv is the provider variables of o's tool from the env file. A session that uses its own login (OwnLogin)
+// gets none: its key is neither held nor passed in, and no key command runs.
+func ProviderEnv(ctx context.Context, c *config.Config, o *RunOptions) ([]string, error) {
+	if o.OwnLogin {
+		return nil, nil
+	}
+	return tool.ProviderEnv(ctx, c, o.Tool)
+}
 
 // StageKeyFiles writes the files the held keys ks give a session whose forwarder is at url (codex's auth.json, omp's
 // models.yml) into dir, the session's staged login directory, before the route delivers it. emu run makes dir for each

@@ -423,7 +423,7 @@ func startKeysOnNet(ctx context.Context, p containerPlan, h containerHost, s dri
 func (d Driver) planHost(ctx context.Context, s driver.Session) (containerHost, error) {
 	o := s.Opts
 	sctx, span := sys.StartSpan(ctx, spanPlanEnv)
-	env, err := tool.ProviderEnv(sctx, d.Config, o.Tool)
+	env, err := driver.ProviderEnv(sctx, d.Config, o)
 	span.End(err)
 	if err != nil {
 		return containerHost{}, err

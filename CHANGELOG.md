@@ -11,7 +11,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - **Breaking:** a claude session needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the env file, because a
   `/login` made inside a session can start cloud work outside the sandbox. A repo whose HOME holds such a login is
   refused. To upgrade, run `claude setup-token` on the host and add the token, then `emu clean --home` the repo. To keep
-  using `/login` instead, set `claude_login = true` in the repo's `[repo]` table and keep claude keys out of the env file.
+  using `/login` instead, set `claude_login = true` in the repo's `[repo]` table: the claude sessions you start there with
+  `emu run` then hold no key, while `emu task` and scheduled runs still do (GHSA-3wvg-cxrc-rw34).
 
 ### Added
 

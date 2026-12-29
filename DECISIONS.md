@@ -11723,6 +11723,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** with claude 2.1.334 a `/login` session on `--net llm` created a cloud session that reached a host emu
   refuses. It uses the same hosts as inference, so no allowlist separates the two. A held token was refused it.
 - **Consequence:** breaking for anyone using `/login`. A shell or omp session can still read a stored login, but its
-  egress class reaches no Anthropic host unless the owner lists one. An env-file key still wins: with one, `claude_login`
-  does not let a session log in.
+  egress class reaches no Anthropic host unless the owner lists one.
+- **Amended (owner, 2026-12-29):** `claude_login` overrides an env-file key: an `emu run` claude session of that repo
+  holds no claude key and gets none. Tasks and scheduled runs still need and hold one, so no unattended session can use
+  a stored login.
 - **Rejected:** removing `/login` support, which leaves no fallback; documenting the limit only.

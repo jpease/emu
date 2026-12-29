@@ -112,7 +112,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   seed_uncommitted = true              # a new clone also gets uncommitted changes to tracked files; default false
   seed_depth = 50                      # a new clone gets this many commits of history; default all of it
   host_git_identity = true             # a new clone commits as you; default false: agent <agent@localhost>
-  claude_login = true                  # claude sessions may use /login, which can reach outside the sandbox; default false
+  claude_login = true                  # your emu run claude sessions use /login, not the env key; it reaches outside the sandbox; default false
   raw_terminal = true                  # pass the tool's terminal output unfiltered, clipboard copy included; default false
   build_output = ["/output/", "/.venv/"]   # extra build output: --max-build, emu clean, never work or exported
   accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through
