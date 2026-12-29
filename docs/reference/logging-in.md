@@ -76,10 +76,11 @@ codex therefore takes itself for an API key client. It shows no plan or usage li
 
 Rules:
 
-- `OPENAI_API_KEY` in the env file wins: the key forwarder holds the key, and the shared login is not staged.
+- `OPENAI_API_KEY` in the env file wins: the key forwarder holds the key, and the shared login is not used. The session
+  gets the same `~/.codex/auth.json`, without which codex opens its sign-in screen.
 - A repo's own `~/.codex/auth.json` (an earlier in-session login, refresh token included) is removed at the repo's first
-  session with the shared login staged. A session without the shared login staged keeps the repo's own login, and a link
-  left from an earlier session is removed.
+  session with the shared login or a held key. A session with neither keeps the repo's own login, and a link left from
+  an earlier session is removed.
 - If the refresh fails while the current access token is still valid for 10 minutes, the session starts on it with a
   warning naming its expiry. Once the token has expired, `emu run` refuses, naming `emu login add codex`.
 - When even a fresh token ends before the deadline, `emu run` warns. codex then fails with an authorization error, and
@@ -168,7 +169,7 @@ that holds it, and the session gets the placeholder `emu-proxy-held` and the too
 |---|---|---|
 | Claude | `ANTHROPIC_BASE_URL`, and `CLAUDE_CODE_OAUTH_TOKEN=emu-proxy-held` for a subscription token or `ANTHROPIC_AUTH_TOKEN=emu-proxy-held` for a key | `api.anthropic.com` |
 | Gemini | `GOOGLE_GEMINI_BASE_URL`, `GEMINI_API_KEY=emu-proxy-held`, `GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/emu-gemini-held-key.json` (selects api-key auth and nothing else) | the Gemini API host |
-| Codex | `OPENAI_API_KEY=emu-proxy-held`, or with the shared codex login the placeholder in `~/.codex/auth.json`; `-c openai_base_url=...` added to codex's arguments, plus `-c web_search="disabled"` unless the repo's `provider_tools` allows `web_search` | `api.openai.com`; `chatgpt.com` for the codex login |
+| Codex | the placeholder in `~/.codex/auth.json`, and for a key `OPENAI_API_KEY=emu-proxy-held` too; `-c openai_base_url=...` added to codex's arguments, plus `-c web_search="disabled"` unless the repo's `provider_tools` allows `web_search` | `api.openai.com`; `chatgpt.com` for the codex login |
 | omp | `ANTHROPIC_BASE_URL`, and `ANTHROPIC_OAUTH_TOKEN=sk-ant-oat01-emu-proxy-held` for a subscription token or `ANTHROPIC_API_KEY=emu-proxy-held` for a key; with the shared omp login, `~/.omp/agent/models.yml` and `PI_CODEX_WEBSOCKET=0` | `api.anthropic.com` as for Claude; `chatgpt.com` for the omp login |
 
 - **Claude.** The forwarder sends a subscription token from `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token, with the
@@ -182,6 +183,10 @@ that holds it, and the session gets the placeholder `emu-proxy-held` and the too
   and codex logins, the forwarder allows only `POST /backend-api/codex/responses` and `GET /backend-api/codex/models` on
   `chatgpt.com`, applies the OpenAI body rules, and sets the `chatgpt-account-id` and residency headers from the held
   token. One forwarder holds omp's two keys and picks the key by path.
+
+Claude and omp open without their welcome screens in such a session, because those check or sign in at hosts it does not
+reach. emu sets `hasCompletedOnboarding` in the session's `~/.claude.json` when the key is absent, and leaves the rest
+of the file. Choose Claude's theme with `/theme`. omp skips its setup in every session, with or without a held key.
 
 Gemini folder trust is off in every Gemini session on the docker and macOS VM routes, with or without a held key.
 `emu run gemini` sets `GEMINI_CLI_TRUST_WORKSPACE=true`, because `gemini -p` exits 55 in a folder it does not trust,

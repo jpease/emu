@@ -30,8 +30,8 @@ type stagedLogin struct {
 // stageLogin prepares the shared login of a session's tool: it refreshes the host's store when the access token would
 // not outlive the session's deadline, and hands the token over for the key forwarder. The session gets no token. The
 // directory is a fresh one for the files the route writes that point the tool at the forwarder. It returns the staged
-// login and its removal; nothing when the tool has no shared login, none is stored, or a key in the env file takes the
-// login's place.
+// login and its removal. A key in the env file that takes the login's place leaves only the directory, for that key's
+// files. Nothing is staged when the tool has no shared login or none is stored.
 func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now time.Time) (stagedLogin, func(), error) {
 	p, ok := login.For(string(o.Tool))
 	if !ok {
@@ -47,7 +47,7 @@ func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now
 			if has, _ := s.Exists(); has {
 				sys.Note("the shared %s login is not used: the env file holds a %s key", p.Tool(), o.Tool)
 			}
-			return stagedLogin{}, func() {}, nil
+			return stageLoginDir(c, stagedLogin{})
 		}
 	}
 	prep, ok, err := login.Prepare(ctx, s, p, loginClient(), now, now.Add(o.Timeout.Duration()))
@@ -61,13 +61,23 @@ func stageLogin(c *config.Config, ctx context.Context, o *driver.RunOptions, now
 	if !ok {
 		return stagedLogin{}, nil, sys.Errorf("the key forwarder cannot hold the %s login", p.Tool())
 	}
-	dir, err := c.MkTemp(config.TempLogin, 0o755)
+	staged, unstage, err := stageLoginDir(c, stagedLogin{key: &k, expires: prep.Cred.Expires})
 	if err != nil {
 		return stagedLogin{}, nil, err
 	}
 	sys.Info("using the shared %s login%s until %s; the session gets no token",
 		p.Tool(), forEmail(prep.Cred.Email), expiry(prep.Cred.Expires))
-	return stagedLogin{dir: dir, key: &k, expires: prep.Cred.Expires}, func() { _ = os.RemoveAll(dir) }, nil
+	return staged, unstage, nil
+}
+
+// stageLoginDir is s with a fresh directory for the session's files, and its removal.
+func stageLoginDir(c *config.Config, s stagedLogin) (stagedLogin, func(), error) {
+	dir, err := c.MkTemp(config.TempLogin, 0o755)
+	if err != nil {
+		return stagedLogin{}, nil, err
+	}
+	s.dir = dir
+	return s, func() { _ = os.RemoveAll(dir) }, nil
 }
 
 func forEmail(e string) string {

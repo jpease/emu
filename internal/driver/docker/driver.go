@@ -52,6 +52,7 @@ const (
 	spanChanges      sys.SpanName = "changes"
 	spanSiblings     sys.SpanName = "siblings"
 	spanWatched      sys.SpanName = "watched"
+	spanWelcome      sys.SpanName = "claude-welcome"
 	spanPlan         sys.SpanName = "plan"
 	// The steps of plan (planRun).
 	spanPlanEnv         sys.SpanName = "plan.env"
@@ -275,6 +276,11 @@ func (d Driver) Run(ctx context.Context, _ workspace.Idle, s driver.Session) (in
 	defer release()
 	if err != nil {
 		return 0, err
+	}
+	if p.keys != nil && p.keys.keys.SkipsClaudeWelcome(o.Tool) {
+		sctx, span = sys.StartSpan(ctx, spanWelcome)
+		skipClaudeWelcome(sctx, d.Config, s.Slug)
+		span.End(nil)
 	}
 	sctx, span = sys.StartSpan(ctx, spanWatched)
 	recordWatched(sctx, d.Config, s.Slug, sessionImage(d.Config.Image, o.Image), h.ghContext)

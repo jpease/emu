@@ -39,8 +39,9 @@ func noteHomeLogin(ctx context.Context, c *config.Config, d driver.Driver, o *dr
 }
 
 // warnHomeLogin warns when holds finds t's login file in slug's HOME: every session of the repo can read it. The
-// warning names the file and what keeps the login on the host. The file is never read. A codex session with the shared
-// login staged (st) gets none, as the link step replaces the file. It only informs: a failed look is a warning too.
+// warning names the file and what keeps the login on the host. The file is never read. A codex session whose key or
+// shared login the forwarder holds (st has a directory) gets none, as the link step replaces the file. It only informs:
+// a failed look is a warning too.
 func warnHomeLogin(c *config.Config, t tool.Tool, slug repopkg.Slug, st stagedLogin, holds func(rel string) (bool, error)) {
 	rel := tool.HomeLogin(t)
 	if rel == "" || st.dir != "" {

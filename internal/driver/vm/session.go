@@ -1133,9 +1133,10 @@ func (s *session) selfCheck(ctx context.Context) error {
 // workspaceIn pushes the workspace into the fresh clone (design 4.3 step 6), one file per ssh stdin: the stored
 // repo.tar and home.tar, the queued seed when the guest has no clone yet, the queued syncs in order, the include tar,
 // the context refresh, the home_seed refresh, the sibling copies, the session's GitHub context, its tool's shared
-// login (installed, then linked into HOME), its commit hooks and its environment. Once home.tar is in, the agent's
-// shell startup files run at each of its ssh logins, so the include, context, home_seed and login link steps run over
-// the admin's login as refreshScripts (#202): their result is not the agent's to fake.
+// login (installed, then linked into HOME), claude's welcome screens marked as done, its commit hooks and its
+// environment. Once home.tar is in, the agent's shell startup files run at each of its ssh logins, so the include,
+// context, home_seed, login link and welcome steps run over the admin's login as refreshScripts (#202): their result is
+// not the agent's to fake.
 //
 // Two things keep the round trips from adding up (#307). The calls of one login share one ssh connection (sshMux),
 // closed before this returns, so before the tool or any of the agent's processes. And the root installs, which touch
@@ -1245,7 +1246,7 @@ func (s *session) fillGuest(ctx context.Context) error {
 			return fmt.Errorf("copy the --include paths into the guest: %w", err)
 		}
 	}
-	if err := s.runSteps(ctx, []pushStep{{"context", s.refreshContext}, {"home-seed", s.refreshHomeSeed}, {"siblings", s.refreshSiblings}, {"login", s.loginIn}}); err != nil {
+	if err := s.runSteps(ctx, []pushStep{{"context", s.refreshContext}, {"home-seed", s.refreshHomeSeed}, {"siblings", s.refreshSiblings}, {"login", s.loginIn}, {"claude-welcome", s.skipClaudeWelcome}}); err != nil {
 		return err
 	}
 	// One ssh call, the agent's: the environment file is written, then the in-directory its staged files came through

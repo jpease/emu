@@ -295,7 +295,7 @@ routes and for omp too.
   - `PI_CONFIG_FILES=/etc/emu-omp-settings.yml` in every omp session: a settings overlay (`image/omp-settings.yml`,
     installed in the image and by a golden step) that omp reads on top of the repo's settings and never writes. It
     turns off the npm update and plugin checks and disables every provider but `anthropic` and `openai-codex`, so omp
-    makes none of the model-catalog fetches listed in section 8.
+    makes none of the model-catalog fetches listed in section 8. It also marks omp's first-run setup as done.
   - `ReservedEnv` gains the two variables emu sets for omp, `PI_CONFIG_FILES` and `PI_CODEX_WEBSOCKET`. A repo policy
     that sets another omp variable (`PI_CODING_AGENT_DIR`, `OMP_AUTH_BROKER_URL`) can only lose the forwarder's
     placeholders or reach a host the session's egress refuses; no credential is in the session to redirect.

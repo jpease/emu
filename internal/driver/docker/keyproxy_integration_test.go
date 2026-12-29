@@ -48,11 +48,13 @@ const (
 	keyTestUpstream = "emu-keytest-upstream" // the upstream's container name and its address for the forwarder
 	keyTestImage    = "emu-keytest-keyproxy:latest"
 	keyTestPort     = "8080"
+	keyTestPrompt   = "emu-keytest-prompt" // what a test types, for the upstream to find
 )
 
 // upstreamScript is the test upstream: it records one JSON line per request (method, target, lower-cased headers),
-// waits DELAY seconds and answers 401 in the provider error shape, so a tool gives up quickly when DELAY is 0. It is
-// also a package registry with one npm and one Python package, whose documents name their files at packages.example.com.
+// marks one whose body holds keyTestPrompt, waits DELAY seconds and answers 401 in the provider error shape, so a tool
+// gives up quickly when DELAY is 0. It is also a package registry with one npm and one Python package, whose documents
+// name their files at packages.example.com.
 const upstreamScript = `
 import io, json, os, sys, tarfile, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -91,10 +93,9 @@ PACKAGES = {
 
 class H(BaseHTTPRequestHandler):
     def any(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n:
-            self.rfile.read(n)
-        rec = {"method": self.command, "target": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}}
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        rec = {"method": self.command, "target": self.path, "headers": {k.lower(): v for k, v in self.headers.items()},
+               "prompt": b"` + keyTestPrompt + `" in body}
         with open("/tmp/requests", "a") as f:
             f.write(json.dumps(rec) + "\n")
         time.sleep(DELAY)
@@ -216,6 +217,7 @@ type upReq struct {
 	Method  string            `json:"method"`
 	Target  string            `json:"target"`
 	Headers map[string]string `json:"headers"`
+	Prompt  bool              `json:"prompt"` // the body holds keyTestPrompt
 }
 
 func (r upReq) path() string {
@@ -532,6 +534,13 @@ func startKeySession(t *testing.T, up *keyUpstream, repo, envLine, timeout, tool
 // startKeySessionPolicy is startKeySession with the policy file's text; "" is none.
 func startKeySessionPolicy(t *testing.T, up *keyUpstream, repo, envLine, policyText, timeout, toolName string, args ...string) *keySession {
 	t.Helper()
+	return startKeySessionAt(t, nil, up, repo, envLine, policyText, toolName, append([]string{"--timeout", timeout, toolName, "--"}, args...)...)
+}
+
+// startKeySessionAt is startKeySessionPolicy at the terminal tm, or without one when tm is nil, with runArgs the whole
+// command line after `emu run`.
+func startKeySessionAt(t *testing.T, tm *terminal, up *keyUpstream, repo, envLine, policyText, toolName string, runArgs ...string) *keySession {
+	t.Helper()
 	cfg := t.TempDir()
 	if policyText != "" {
 		if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte(policyText), 0o600); err != nil {
@@ -541,7 +550,7 @@ func startKeySessionPolicy(t *testing.T, up *keyUpstream, repo, envLine, policyT
 	if err := os.WriteFile(filepath.Join(cfg, "env"), []byte(envLine+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(keyTestEmu(t), append([]string{"run", "--timeout", timeout, toolName, "--"}, args...)...)
+	cmd := exec.Command(keyTestEmu(t), append([]string{"run"}, runArgs...)...)
 	cmd.Dir = repo
 	tracePath := filepath.Join(t.TempDir(), "trace.jsonl")
 	cmd.Env = append(os.Environ(), "EMU_CONFIG="+cfg, testKeyproxyImageEnv+"="+keyTestForwarderImage(t), sys.TraceEnv+"="+tracePath)
@@ -553,6 +562,10 @@ func startKeySessionPolicy(t *testing.T, up *keyUpstream, repo, envLine, policyT
 	t.Cleanup(func() { _ = logFile.Close() })
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if tm != nil {
+		tm.attach(cmd)
+		cmd.Env = append(cmd.Env, "TERM=xterm-256color") // a CI job may have none
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
