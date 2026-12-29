@@ -432,7 +432,8 @@ credentials = ["private"]              # this repo's dev sessions get it
   ([GitHub](allowlist.md#github)). A declared path is the longer match, so it goes to the forwarder.
 - **Token scope.** `paths` limits the repository URL. A host that shares objects between forks may serve a commit of a
   related fork by its SHA, so use a token scoped to the declared repositories.
-- **Load.** A session has at most 8 pack requests in flight. Another gets a 503 until one ends.
+- **Load.** A session has at most 8 pack requests in flight. Another gets a 503 until one ends. A git
+  that reads nothing for 20 s loses the connection.
 - **Names that continue a declared one.** git matches `insteadOf` by prefix. With `/owner/lib` declared, a fetch of
   `owner/lib-docs` also goes to the forwarder, which refuses it. Declare that repository too when a session needs it.
 - **Go modules.** Set `GOPRIVATE = "github.com/owner/lib"` in `[repo."...".env]`, so go fetches the module with git and

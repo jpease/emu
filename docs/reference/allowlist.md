@@ -302,6 +302,7 @@ at the key forwarder. gitleaks skips `package-lock.json`, `pnpm-lock.yaml` and `
 
 - Requests for one uncached file share a single fetch.
 - At most 8 downloads and index rewrites run at once. A ninth waits up to 30 s for a slot, then gets 503.
+- A client that reads nothing of an index for 20 s loses the connection, and its slot is free again.
 - Index documents stream through the rewrite instead of being held in memory.
 - A download counts against the 10 GiB cache cap while it is still a temporary file. A download that would pass the
   cap is refused with 502, and its temporary file is removed.
@@ -375,8 +376,8 @@ other method. The refusal says that dev reads GitHub only.
   `release-assets.githubusercontent.com` and `media.githubusercontent.com` only. LFS objects come from
   `github-cloud.githubusercontent.com` or `github-cloud.s3.amazonaws.com`.
 - **Bounds.** A git request is at most 4 MiB. At most 16 git fetches and 8 downloads run at once for all sessions.
-  Another waits up to 30 s, then gets 503. A download is at most 2 GiB. LFS objects are checked against their hash and
-  cached; nothing else of GitHub is.
+  Another waits up to 30 s, then gets 503. A client that reads nothing for 20 s loses the connection. A download is at
+  most 2 GiB. LFS objects are checked against their hash and cached; nothing else of GitHub is.
 - **Who has it.** `dev` sessions and [`emu vm open`](../apple.md#opening-a-vm-by-hand). A verify run and an `llm`
   session with [`llm_registry`](#registries-for-llm-sessions) reach the same container and are refused with 403. A
   golden's provisioning has the registries only.

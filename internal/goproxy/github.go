@@ -179,12 +179,13 @@ func (s *Server) gitHub(w http.ResponseWriter, r *http.Request, rest string) {
 
 // gitHubFile streams the download at the escaped path p, uncached: a branch's archive and a release's asset change.
 func (s *Server) gitHubFile(w http.ResponseWriter, r *http.Request, p string) {
-	release, refused := acquire(r.Context(), s.downloads, s.queueWait)
+	held, release, refused := s.hold(w, r, s.downloads)
 	if refused != nil {
 		refused.write(w)
 		return
 	}
 	defer release()
+	w = held
 	u := *s.cfg.GitHub
 	u.Path, _ = url.PathUnescape(p) // gitHubDownload checked it
 	u.RawPath = p

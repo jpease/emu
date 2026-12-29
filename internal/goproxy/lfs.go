@@ -78,12 +78,13 @@ func refuseLFS(w http.ResponseWriter, code int, why string) {
 
 // lfsBatch answers a client's batch request for objects of repo.
 func (s *Server) lfsBatch(w http.ResponseWriter, r *http.Request, repo string) {
-	release, refused := acquire(r.Context(), s.downloads, s.queueWait)
+	held, release, refused := s.hold(w, r, s.downloads)
 	if refused != nil {
 		refuseLFS(w, refused.status, refused.text)
 		return
 	}
 	defer release()
+	w = held
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(lfsBodyTime)) // unsupported on a recorder; a real connection supports it
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLFSBatch))
