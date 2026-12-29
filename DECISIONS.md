@@ -32,12 +32,12 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760, D-768
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757, D-766, D-767
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747, D-768
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758, D-767
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-762, D-763
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-762, D-763, D-765, D-767
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717, D-763, D-764
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726, D-730, D-731, D-732, D-735
@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752, D-761
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758, D-766
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495, D-756
@@ -805,6 +805,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   - An Anthropic code execution result that lists the files the code wrote by `file_id` stays refused when replayed on
     the next turn with `code_execution` allowed. Those are stored files, and the forwarder cannot tell a replay from a
     reference to another repo's file.
+- **Amended (D-765):** the content blocks and parts are read against a list of known kinds, and the tools they define,
+  `tool_choice`, `thread`, `audio_url`, the environment of a `shell_call` and Gemini's `store` are checked too.
 
 ### Per-tool egress; the key forwarder is the only route to the provider's API host (#186) {#D-027}
 
@@ -3000,6 +3002,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (D-722):** the clone's use is recorded and warned of too, and its git config and hooks are listed. The HOME's
   use is noted once the workspace is seeded, so that one warning covers both.
 - **Amended (D-759):** the manifest is taken twice at a start: to compare, and again just before the tool runs.
+- **Amended (D-768):** the watched list also names `.zlogin`, `.zlogout` and the rest of what claude loads from
+  `~/.claude`.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -5895,6 +5899,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Rejected:** allowing them with a warning, or leaving them allowed and documenting that listing one enables push.
 - **Amended (#475):** the refused hosts include those of Maven Central, the Gradle plugin portal, RubyGems and NuGet
   that take uploads (D-741).
+- **Amended (D-766):** a reconfigure that failed counts as possibly applied until one succeeds.
 
 ### Container sessions are pinned to a CPU set the size of `--cpus` (#18) {#D-183}
 
@@ -6258,6 +6263,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     these subnets (verify runs have a slice of the pool of their own, D-181), so no other container run writes one.
   - **Rejected:** ending the old session only at the next recorded session, which leaves unrecorded runs wrong; an end
     line written by whoever takes the slot, which would claim to know why and when the session ended.
+- **Amended (D-766):** a slot's lease goes once a reconfigure without its entry has succeeded, after a failed start too.
 
 ### The macOS VM slots and the vm-pf lock and marker are the host's, shared by every emu instance (#32) {#D-189}
 
@@ -8327,6 +8333,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (ready state):** the boot publishes it under the sessions lock, after sending what changed since its copy.
   A change made before that is applied by the boot, a later one by the session that makes it.
 - **Amended (#435):** both Squids parse the files before the first rereads them (D-757).
+- **Amended (D-766):** the guest's script takes a lock, so one whose ssh was cut off ends before the next begins.
 
 ### The proxy VM gets no pf rule: Squid's upstream leaves through emu's forward on the host, over the relay's ssh (#110) {#D-466}
 
@@ -10642,6 +10649,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#442):** the registry proxy's GitHub route uses the same code for the two requests (`keyproxy.GitFetch`). A
   credential's paths win over it (D-710).
 - **Amended (#472):** private npm and PyPI registries are kinds of their own (D-748).
+- **Amended (D-767):** a client that reads nothing for 20 s loses its response and frees the slot.
 
 ### The first attended run offers to seed the owner's instructions (#457) {#D-661}
 
@@ -10876,6 +10884,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - `llm` as the default profile: a session would have no registry and no GitHub until the owner passes `--net dev`.
   - Rewriting a CONNECT to github.com: it needs TLS interception, which D-022 rejects.
+- **Amended (D-767):** a client that reads nothing for 20 s loses its response and frees the slot.
 
 ### Only dev sessions get the GitHub route: by address in the Docker stack, by port in the proxy VM (#442; D-181 and D-641 amended) {#D-711}
 
@@ -11611,3 +11620,64 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** omp's settings are chosen with `/settings`. The fix needs a rebuilt image, or on macOS a new golden.
 - **Rejected:** a second overlay for held-key sessions alone: a session without a key reaches no sign-in host either
   (D-106).
+
+### The key forwarder reads content blocks and parts against a list of known kinds (D-026 amended) {#D-765}
+
+- **Decision (implementer):**
+  - An Anthropic content block, at any depth, passes only with a type of `anthropicBlockTypes`. A Gemini part passes
+    only with fields of `geminiPartFields`. Both lists come from the request types of the vendors' SDKs.
+  - A tool that a `tool_addition` block or a compaction block's `tool_changes` defines is checked as an entry of
+    `tools`. The name of a tool the request defines passes, and one of a remote MCP server's does not.
+  - `tool_choice` on the Responses routes is checked as the tools are.
+  - Anthropic's `thread` and Gemini's `store` count as stored objects, and `audio_url` is read as `image_url` is. A
+    `shell_call` item takes a local environment only, as the shell tool does.
+- **Reason:** the betas a session may use include blocks that define tools inside the conversation. A list of the
+  fields to look at misses what the next beta adds.
+- **Consequence:** a new block type fails with a 403 that names it until it is added to the list. It needs review at
+  every pin bump, as the betas do.
+- **Rejected:** a list of item types on the Responses routes. codex sends types OpenAI does not publish, and one left
+  out would stop a session. The walk of D-026 checks tools, files and URLs in every object there, whatever its type.
+
+### A failed reconfigure of the per-session hosts stays pending until one succeeds (D-182, D-188, D-465 amended) {#D-766}
+
+- **Decision (implementer):**
+  - The sessions directory holds a mark from before each reconfigure until one has succeeded and its state is recorded.
+    While the mark is there, the next session start or end reconfigures even if it changes nothing.
+  - The container route's proxy and the proxy VM each have a mark of their own (`container.pending`, `vm.pending`).
+  - In the proxy VM's guest the script that moves the files and reloads both Squids runs under a lock.
+- **Reason:** a reconfigure that is interrupted ends for emu while the proxy goes on and reads the new files. The
+  restored files and state then differ from what Squid holds. Both proxies read one directory, and a success of one
+  says nothing about the other.
+- **Consequence:** while the container route's proxy takes no reconfigure, a container session is refused also when its
+  repo has no hosts of its own. A VM session without repo hosts is refused when its slot has a lease.
+- **Rejected:** reconfiguring at once with the restored files: that can fail too and would need the mark all the same.
+
+### A client that stops reading loses its response and its slot (D-660, D-710 amended) {#D-767}
+
+- **Decision (implementer):** where the registry proxy or the key forwarder writes to a client while it holds a slot,
+  each write has 20 s. That covers rewritten indexes, image tags and referrers, GitHub downloads, the Git LFS batch
+  answer and git packs. The time an upstream takes between two writes does not count.
+- **Reason:** the slots are few and shared by all sessions. Without a bound, clients that hang or are suspended hold
+  them until they end. 20 s is below the 30 s a request waits for a slot, so one that waits when a client stops gets
+  its turn.
+- **Consequence:** an unpacker that pauses for longer than 20 s with full socket buffers sees a cut download and has to
+  ask again. Files from the cache hold no slot and have no such bound.
+- **Rejected:**
+  - A time limit on the whole response (`http.Server.WriteTimeout`): a large clone over a slow link takes long.
+  - The bound on every response: one that holds no slot keeps nobody else waiting.
+
+### HOME is watched for everything claude loads, of its plugin directory the code and the lists (D-101 amended) {#D-768}
+
+- **Decision (implementer):**
+  - The entries of `~/.claude` that a host agent's profile write-protects (`hostprofile.ClaudeLoads`) and the ones HOME
+    is watched for are the same. `TestWatchesWhatTheHostProfileProtects` fails when they drift apart.
+  - Of `~/.claude/plugins` these are watched: `cache`, `marketplaces`, `repos`, `config.json`, `installed_plugins.json`
+    and `known_marketplaces.json`. The marks `.in_use` and `.orphaned_at` beside a plugin's files are passed over.
+  - A manifest stored before a path was watched is not compared for it. One line per path counts what is there.
+- **Reason:** claude and its plugins write to `data`, `store`, `synced` and the marks in normal use. A line for each at
+  every start would teach the owner to skip the list, as D-759 found.
+- **Consequence:** a `home_exclude` entry can no longer name one of the added paths.
+- **Rejected:** the project auto memory (`projects/*/memory`): claude writes it in most sessions, and its path holds a
+  wildcard.
+- **Open:** which of these files claude touches in a plain session was read from one macOS host's `~/.claude`. No
+  session was run for it.

@@ -258,8 +258,8 @@ func TestSlotHostsLockWaitEndsWithTheContext(t *testing.T) {
 }
 
 // A reconfigure the proxy refuses fails the start or the end and keeps the lease, so the slot's next holder or emu
-// reap tries again; the proxy's files stay as they were. A start that failed left nothing on the proxy, so its end
-// needs no reconfigure.
+// reap tries again; the proxy's files stay as they were. The proxy may have read a failed start's files, so its end
+// reconfigures though the state holds nothing of it.
 func TestSlotHostsFailedReconfigureKeepsLease(t *testing.T) {
 	ctx := context.Background()
 	r := newSlotRig(t)
@@ -273,11 +273,11 @@ func TestSlotHostsFailedReconfigureKeepsLease(t *testing.T) {
 	if got := r.rules(t); len(got) != 0 {
 		t.Errorf("rules after the refused start: %v", got)
 	}
-	calls := r.calls
-	if err := r.h.end(ctx, 1); err != nil || r.calls != calls {
-		t.Errorf("the failed start's end: %v, %d reconfigures; want none needed", err, r.calls-calls)
-	}
 	r.fail = false
+	calls := r.calls
+	if err := r.h.end(ctx, 1); err != nil || r.calls != calls+1 {
+		t.Errorf("the failed start's end: %v, %d reconfigures; want one", err, r.calls-calls)
+	}
 	if err := r.h.start(ctx, SlotLease{Slot: 1, Session: "b-2.bundle"}, []Host{"b.example"}); err != nil {
 		t.Fatal(err)
 	}
@@ -297,6 +297,82 @@ func TestSlotHostsFailedReconfigureKeepsLease(t *testing.T) {
 	}
 	if _, ok := r.lease(t, 1); ok {
 		t.Error("the lease outlived a successful end")
+	}
+}
+
+// A reconfigure can fail after the proxy has read the files, as when the start is interrupted. Until one succeeds the
+// proxy counts as holding them: the end, or when that fails too the slot's next holder, reconfigures without the hosts.
+func TestSlotHostsInterruptedStartLeavesNoHosts(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		endFail bool
+	}{{"the end drops them", false}, {"the next holder drops them", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			r := newSlotRig(t)
+			var live string // the sessions.conf the proxy read last
+			apply := r.h.reconfigure
+			r.h.reconfigure = func(ctx context.Context, files map[string]string) error {
+				live = files[sessionsConf]
+				return apply(ctx, files)
+			}
+			r.fail = true
+			if err := r.h.start(ctx, SlotLease{Slot: 1, Session: "a-1.bundle"}, []Host{"a.example"}); err == nil {
+				t.Fatal("an interrupted reconfigure did not fail the start")
+			}
+			if !strings.Contains(live, slotKey(1)) {
+				t.Fatalf("the proxy never read the slot's hosts: %q", live)
+			}
+			if tc.endFail {
+				r.h.reconfigure = func(context.Context, map[string]string) error { return errors.New("ssh: connection lost") }
+				if err := r.h.end(ctx, 1); err == nil {
+					t.Error("an end that could not reach the proxy succeeded")
+				}
+				r.h.reconfigure = func(ctx context.Context, files map[string]string) error {
+					live = files[sessionsConf]
+					return apply(ctx, files)
+				}
+			}
+			r.fail = false
+			if !tc.endFail {
+				if err := r.h.end(ctx, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.h.start(ctx, SlotLease{Slot: 1, Session: "b-2.bundle"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(live, slotKey(1)) {
+				t.Errorf("the slot's next holder still has the hosts: %q", live)
+			}
+			calls := r.calls
+			if err := r.h.start(ctx, SlotLease{Slot: 1, Session: "c-3.bundle"}, nil); err != nil || r.calls != calls {
+				t.Errorf("a later start without hosts: %v, %d reconfigures; want none", err, r.calls-calls)
+			}
+		})
+	}
+}
+
+// The container route's proxy and the proxy VM read the same state, and each has its own record of a failed
+// reconfigure: a container session's successful one does not settle the proxy VM's.
+func TestFailedReconfigureIsRecordedPerProxy(t *testing.T) {
+	ctx := context.Background()
+	r := newSlotRig(t)
+	r.fail = true
+	if err := r.h.start(ctx, SlotLease{Slot: 1, Session: "a-1.bundle"}, []Host{"a.example"}); err == nil {
+		t.Fatal("a refused reconfigure did not fail the start")
+	}
+	r.fail = false
+	subnet := netip.MustParsePrefix("10.1.0.16/28")
+	ok := func(context.Context, map[string]string) error { return nil }
+	if err := applySessions(ctx, r.h.dir, containerPending, func(st sessionState) sessionState {
+		return startSession(st, "emu-a-net", subnet, []Host{"c.example"})
+	}, ok); err != nil {
+		t.Fatal(err)
+	}
+	calls := r.calls
+	if err := r.h.end(ctx, 1); err != nil || r.calls != calls+1 {
+		t.Errorf("the slot's end after a container session's start: %v, %d reconfigures; want one", err, r.calls-calls)
 	}
 }
 

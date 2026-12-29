@@ -135,7 +135,7 @@ func TestSessionHostsReconfigureNotRecreate(t *testing.T) {
 	}
 	apply := func(change func(sessionState) sessionState) {
 		t.Helper()
-		if err := applySessions(context.Background(), dir, change, reconfigure); err != nil {
+		if err := applySessions(context.Background(), dir, containerPending, change, reconfigure); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -190,7 +190,7 @@ func TestApplySessionsRestoresOnFailedReconfigure(t *testing.T) {
 		return startSession(st, "emu-a-net", netip.MustParsePrefix("10.1.0.16/28"), []Host{"hub.example"})
 	}
 	fail := func(context.Context, map[string]string) error { return errors.New("squid: FATAL") }
-	if err := applySessions(context.Background(), dir, start, fail); err == nil {
+	if err := applySessions(context.Background(), dir, containerPending, start, fail); err == nil {
 		t.Fatal("a failed reconfigure was not an error")
 	}
 	if after, _ := os.ReadFile(filepath.Join(dir, sessionsConf)); string(after) != string(before) {
@@ -199,14 +199,21 @@ func TestApplySessionsRestoresOnFailedReconfigure(t *testing.T) {
 	if st, err := readSessionState(dir); err != nil || len(st) != 0 {
 		t.Errorf("state = %v, %v; want unchanged", st, err)
 	}
+	drop := 0
+	end := func(st sessionState) sessionState { return endSession(st, "emu-a-net") }
+	for range 2 { // the proxy may have read the files before it failed, so the end applies the state once
+		if err := applySessions(context.Background(), dir, containerPending, end, func(context.Context, map[string]string) error { drop++; return nil }); err != nil || drop != 1 {
+			t.Errorf("the failed start's end: %v, %d reconfigures; want 1", err, drop)
+		}
+	}
 	ok := 0
-	if err := applySessions(context.Background(), dir, start, func(context.Context, map[string]string) error { ok++; return nil }); err != nil || ok != 1 {
+	if err := applySessions(context.Background(), dir, containerPending, start, func(context.Context, map[string]string) error { ok++; return nil }); err != nil || ok != 1 {
 		t.Errorf("retry: %v, %d reconfigures", err, ok)
 	}
 	bad := func(st sessionState) sessionState {
 		return startSession(st, "../x", netip.MustParsePrefix("10.1.0.32/28"), []Host{"a.example"})
 	}
-	if err := applySessions(context.Background(), dir, bad, func(context.Context, map[string]string) error { return nil }); err == nil {
+	if err := applySessions(context.Background(), dir, containerPending, bad, func(context.Context, map[string]string) error { return nil }); err == nil {
 		t.Error("a network name that is no file name was accepted")
 	}
 }
@@ -329,7 +336,7 @@ func TestSessionHostsLockWaitEndsWithTheContext(t *testing.T) {
 	seed := func(st sessionState) sessionState {
 		return startSession(st, "emu-a-1-net", subnet, []Host{"a.example"})
 	}
-	if err := applySessions(context.Background(), dir, seed, func(context.Context, map[string]string) error { return nil }); err != nil {
+	if err := applySessions(context.Background(), dir, containerPending, seed, func(context.Context, map[string]string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	// Not released on a failure: a call that still waited would then reach docker.

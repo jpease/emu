@@ -37,6 +37,13 @@ repo's HOME as a file the agent can open, refresh token included:
 
 In a macOS guest Claude may use the guest's Keychain instead, which emu doesn't keep between sessions.
 
+With such a login a session can use everything the account can do at the vendor. That may include work on the vendor's
+own machines, such as cloud sessions and scheduled tasks. emu's network rules do not apply there: that work has the
+network access and the connected services the vendor gives it. Which of these a session can start was not tested.
+
+A credential that the [key forwarder](#the-key-forwarder) holds passes inference and the model list only, so prefer one
+where the tool has it.
+
 `emu run` warns when HOME holds the session's tool's file. It looks for the file by name and never opens it. For omp it
 prints nothing, because `agent.db` is there without a login too. The warning names what keeps the login on the host:
 
@@ -229,14 +236,21 @@ another organization, project or workspace (`OpenAI-Organization`, `OpenAI-Proje
 - a reusable container;
 - a stored object: a file id, a URL the provider would fetch, `previous_response_id`, `conversation`, a stored
   `prompt`, a stored response, `background`, an item reference or an input item with an `id` but no `type` or `role`,
-  Gemini's `cachedContent` and `fileData`.
+  Anthropic's `thread`, Gemini's `cachedContent`, `store` and `fileData`.
+
+The tools are checked wherever a request can define or choose one: in `tools`, in a message, in a content block that
+adds a tool to the conversation, in the changes a compaction block lists, and in the Responses routes' `tool_choice`.
+
+An Anthropic content block of a type the forwarder does not know is refused, and so is a Gemini part with an unknown
+field. The reason names it.
 
 The Responses API stores a response unless the request sets `store: false`, so the OpenAI route refuses a request
 without it. The ChatGPT route refuses `store: true` only.
 
 On both Responses routes, every object under `input`, whatever its item type, is checked for a file id, a file URL, an
-image URL that is not `data:` and an item reference. The exception is the `env` of a `local_shell_call` action: a map of
-variable names whose values must be strings, so a variable named `FILE_ID` passes.
+image or audio URL that is not `data:` and an item reference. The exception is the `env` of a `local_shell_call`
+action: a map of variable names whose values must be strings, so a variable named `FILE_ID` passes. A `shell_call` in a
+hosted environment is refused.
 
 A checked field holding a JSON type the checks do not read there is refused (one object or a string where a list is
 expected, a number for a message's content, a list element that is not an object). A key sent twice in one object is
@@ -430,7 +444,8 @@ credentials = ["private"]              # this repo's dev sessions get it
   ([GitHub](allowlist.md#github)). A declared path is the longer match, so it goes to the forwarder.
 - **Token scope.** `paths` limits the repository URL. A host that shares objects between forks may serve a commit of a
   related fork by its SHA, so use a token scoped to the declared repositories.
-- **Load.** A session has at most 8 pack requests in flight. Another gets a 503 until one ends.
+- **Load.** A session has at most 8 pack requests in flight. Another gets a 503 until one ends. A git
+  that reads nothing for 20 s loses the connection.
 - **Names that continue a declared one.** git matches `insteadOf` by prefix. With `/owner/lib` declared, a fetch of
   `owner/lib-docs` also goes to the forwarder, which refuses it. Declare that repository too when a session needs it.
 - **Go modules.** Set `GOPRIVATE = "github.com/owner/lib"` in `[repo."...".env]`, so go fetches the module with git and

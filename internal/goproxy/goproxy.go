@@ -149,9 +149,11 @@ type Server struct {
 	log    *log.Logger
 
 	// slots bounds the downloads and index rewrites in progress at once (maxFills), so one session cannot exhaust the
-	// container's memory or bandwidth for the others; a request waits up to queueWait for a slot.
+	// container's memory or bandwidth for the others; a request waits up to queueWait for a slot. A client that reads
+	// nothing for writeWait loses its response and the slot (hold).
 	slots     chan struct{}
 	queueWait time.Duration
+	writeWait time.Duration
 	// flights are the downloads in progress by cache path: requests for one uncached file share one fetch.
 	fmu     sync.Mutex
 	flights map[string]*flight
@@ -180,7 +182,7 @@ type flight struct {
 func New(cfg Config) *Server {
 	s := &Server{cfg: cfg, cache: newCache(cfg.CacheDir, cfg.CacheCap),
 		log:   log.New(cfg.Log, "", log.LstdFlags|log.LUTC),
-		slots: make(chan struct{}, maxFills), queueWait: defaultQueueWait, flights: map[string]*flight{},
+		slots: make(chan struct{}, maxFills), queueWait: defaultQueueWait, writeWait: keyproxy.WriteWait, flights: map[string]*flight{},
 		tokens: map[string]pullToken{}}
 	allowed := append([]string{origin(cfg.Modules)}, cfg.Redirects...)
 	for _, u := range []*url.URL{cfg.NPM, cfg.PyPI, cfg.PyPIFiles, cfg.CratesIndex, cfg.CratesStatic, cfg.Hex, cfg.HexBuilds, cfg.Rustup,
@@ -391,9 +393,15 @@ func upstreamError(w http.ResponseWriter, resp *http.Response, err error) {
 	upstreamFailure(resp, err).write(w)
 }
 
-// acquire takes one of the maxFills slots, waiting up to queueWait (see the function acquire).
-func (s *Server) acquire(ctx context.Context) (release func(), refused *failure) {
-	return acquire(ctx, s.slots, s.queueWait)
+// hold takes one of slots for r's whole response, waiting up to queueWait (acquire). The caller writes to held, which
+// bounds each write by writeWait, and calls release when it has written the last.
+func (s *Server) hold(w http.ResponseWriter, r *http.Request, slots chan struct{}) (held http.ResponseWriter, release func(), refused *failure) {
+	free, refused := acquire(r.Context(), slots, s.queueWait)
+	if refused != nil {
+		return nil, nil, refused
+	}
+	held, done := keyproxy.WithWriteWait(w, s.writeWait)
+	return held, func() { done(); free() }, nil
 }
 
 // acquire takes one of slots, waiting up to wait; the caller calls the returned func to free it. nil means the request
@@ -535,7 +543,7 @@ func (s *Server) fillOnce(ctx context.Context, p string, fill func(context.Conte
 	if s.cache.has(p) {
 		return nil // a download that ended after this request looked
 	}
-	release, refused := s.acquire(ctx)
+	release, refused := acquire(ctx, s.slots, s.queueWait)
 	if refused != nil {
 		fl.err = refused
 		return refused

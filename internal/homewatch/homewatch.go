@@ -36,7 +36,8 @@ type Tree struct {
 	loads    string   // what a changed file does to the session
 	uncheck  string   // what an owner is told when the tree could not be read
 	archived string   // the directory of an archive that holds the tree, with its "/"; "" for the archive's top
-	ignored  string   // the suffix of names nothing loads; "" for none
+	// ignored reports whether a path below a watched one is a file that nothing loads.
+	ignored func(p string) bool
 }
 
 func newTree(t Tree) *Tree {
@@ -49,7 +50,7 @@ func newTree(t Tree) *Tree {
 
 // Home is a repo's HOME.
 var Home = newTree(Tree{Watched: homeWatched, name: "HOME", prefix: "~/", loads: "this session loads it",
-	uncheck: "could not check what changed; treat HOME as changed"})
+	uncheck: "could not check what changed; treat HOME as changed", ignored: claudeMark})
 
 // excludeFile lists files git leaves out of a clone's status. git gives every clone one.
 const excludeFile = ".git/info/exclude"
@@ -57,11 +58,19 @@ const excludeFile = ".git/info/exclude"
 // Clone is a workspace's clone: its git config, its hooks, the attributes that can name a filter which runs a command,
 // and the excludes that hide a file. git never runs the ".sample" files it puts beside hooks.
 var Clone = newTree(Tree{Watched: []string{".git/config", ".git/hooks", ".git/info/attributes", excludeFile}, name: "workspace", loads: "this session's git loads it",
-	uncheck: "could not check .git/config, .git/hooks and .git/info; treat them as changed", archived: "repo/", ignored: ".sample"})
+	uncheck: "could not check .git/config, .git/hooks and .git/info; treat them as changed", archived: "repo/",
+	ignored: func(p string) bool { return strings.HasSuffix(p, ".sample") }})
+
+// claudeMark reports whether p is a mark claude keeps beside a plugin's files: which processes use a version of it, and
+// since when none does.
+func claudeMark(p string) bool {
+	return strings.HasPrefix(p, ".claude/plugins/") && (strings.Contains(p, "/.in_use/") || strings.HasSuffix(p, "/.orphaned_at"))
+}
 
 // homeWatched are the HOME-relative files and directories a shell, git or an agent CLI loads at start: shell startup
-// files, git's config, each CLI's settings, instructions, hooks, commands and MCP server definitions.
-var homeWatched = []string{
+// files, git's config, each CLI's settings, instructions, hooks, commands and MCP server definitions. Of ~/.claude they
+// are hostprofile.ClaudeLoads.
+var homeWatched = slices.Concat([]string{
 	".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".inputrc", ".zshrc", ".zshenv", ".zprofile",
 	".gitconfig", ".config/git",
 	".claude.json", ".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md",
@@ -77,6 +86,17 @@ var homeWatched = []string{
 	// omp reads these in HOME for skills, rules, commands and context.
 	".agent", ".agents",
 	".gemini/settings.json", ".gemini/GEMINI.md", ".gemini/extensions", ".gemini/commands",
+}, homeWatchedLater)
+
+// homeWatchedLater are the paths of homeWatched that a stored manifest without laterKey was not asked for. Of claude's
+// plugin directory they are the plugins' files and the lists of what is installed and from where: claude writes the
+// rest of it by itself.
+var homeWatchedLater = []string{
+	".zlogin", ".zlogout",
+	".claude/rules", ".claude/output-styles", ".claude/workflows", ".claude/agent-memory", ".claude/scripts",
+	".claude/statusline-script.sh",
+	".claude/plugins/cache", ".claude/plugins/marketplaces", ".claude/plugins/repos", ".claude/plugins/config.json",
+	".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json",
 }
 
 const (
@@ -109,6 +129,8 @@ const (
 	oldDepth = 3
 	// infoKey is in every stored manifest since the clone's .git/info is watched.
 	infoKey = "!info"
+	// laterKey is in every stored manifest since homeWatchedLater is watched.
+	laterKey = "!later"
 )
 
 // entry is one file or link at or below a watched root, before the cap picks the ones recorded.
@@ -184,7 +206,7 @@ func (t *Tree) compared(p string, fold bool) (string, []string) {
 
 // rootOf returns the Watched entry that p is or lies inside ("" for an unwatched path).
 func (t *Tree) rootOf(p string, fold bool) string {
-	if t.ignored != "" && strings.HasSuffix(p, t.ignored) {
+	if t.ignored != nil && t.ignored(p) {
 		return ""
 	}
 	n, names := t.compared(p, fold)
@@ -485,7 +507,7 @@ func Adopt(file, kind string, before, after Manifest) error {
 }
 
 func record(file string, all map[string]Manifest, kind string, now Manifest) error {
-	now[depthKey], now[infoKey] = strconv.Itoa(MaxDepth), "i"
+	now[depthKey], now[infoKey], now[laterKey] = strconv.Itoa(MaxDepth), "i", "l"
 	all[kind] = now
 	return write(file, all)
 }
@@ -536,8 +558,9 @@ func (t *Tree) printCuts(out io.Writer, now Manifest) {
 	}
 }
 
-// printChanges names what Changed lists. A prev walked to oldDepth holds nothing deeper, so there is nothing to
-// compare those paths with: they are counted per root instead of each being called changed.
+// printChanges names what Changed lists. A prev walked to oldDepth holds nothing deeper, and one without laterKey
+// nothing of homeWatchedLater, so there is nothing to compare those paths with: they are counted per root instead of
+// each being called changed.
 func (t *Tree) printChanges(out io.Writer, prev, now Manifest, seeded []string) {
 	shallow := prev != nil && prev[depthKey] == ""
 	uncompared := map[string]int{}
@@ -546,14 +569,15 @@ func (t *Tree) printChanges(out io.Writer, prev, now Manifest, seeded []string) 
 		if p == excludeFile && prev[infoKey] == "" { // every clone has one, and prev did not look
 			continue
 		}
-		if root := t.rootOf(p, true); shallow && depthBelow(root, p) > oldDepth {
+		root := t.rootOf(p, true)
+		if shallow && depthBelow(root, p) > oldDepth || prev[laterKey] == "" && slices.Contains(homeWatchedLater, root) {
 			uncompared[root]++
 			continue
 		}
 		changed = append(changed, p)
 	}
 	for _, root := range slices.Sorted(maps.Keys(uncompared)) {
-		sys.Say(out, sys.NoteLine, "%s: %s%s: cannot tell if %d deeper path(s) changed before this start", t.name, t.prefix, root, uncompared[root])
+		sys.Say(out, sys.NoteLine, "%s: %s%s: cannot tell if %d path(s) changed before this start", t.name, t.prefix, root, uncompared[root])
 	}
 	for _, p := range changed {
 		sys.Say(out, sys.NoteLine, "%s: %s%s changed since the last session start; %s", t.name, t.prefix, strings.Trim(strconv.Quote(p), `"`), t.loads)
