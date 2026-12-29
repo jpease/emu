@@ -85,6 +85,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- A codex session with a held `OPENAI_API_KEY` replaces a codex login in the repo's HOME.
 - Up to eight Linux VM sessions run at once on macOS, up from four, as far as `vm_mem` allows (#435).
 - **Breaking:** a `[repo]` table can no longer list `ghcr.io` or `pkg-containers.githubusercontent.com`: the image route
   serves their public images.
@@ -155,6 +156,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu run claude`, `codex` and `omp` start at a terminal when emu's key forwarder holds the key (#443).
 - A session start no longer lists files that emu or the image wrote as changed, and it names a changed
   `.git/info/attributes` or `.git/info/exclude`. Its hints for a task name the task's workspace.
 - A `vm_tools` name or version with `..` is refused when the policy loads.
