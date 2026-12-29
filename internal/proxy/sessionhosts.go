@@ -35,6 +35,11 @@ const (
 	sessionsState = "sessions.json"
 	sessionsMount = "/etc/squid/sessions"
 	sessionsLock  = "proxy-sessions" // the config lock that serialises the changes of concurrent emu runs
+
+	// The marks of a reconfigure that has not succeeded, one for each proxy that reads the directory: the container
+	// route's and the proxy VM.
+	containerPending = "container.pending"
+	vmPending        = "vm.pending"
 )
 
 // sessionsDirOf is the sessions directory under the proxy's rendered files in proxyDir.
@@ -149,12 +154,15 @@ func sameSessions(a, b sessionState) bool {
 // applySessions changes the state in dir with change and applies the result: it writes the host lists and
 // sessions.conf, has the running proxy reread its configuration (reconfigure, given the files just written, which it
 // must find in the proxy's view of dir before Squid parses them), then records the state and removes the lists of
-// sessions that are gone. Nothing is written and reconfigure is not called when the state would not change and every
-// rendered file is already on disk, which is every session start and end where no session has repo hosts. A slot's
-// list keeps its name from holder to holder, so a list a failed or killed apply left behind differs from the state;
-// comparing the files catches it. When reconfigure fails, the old state's files are put back and the state is left as
-// it was, so the next change tries again.
-func applySessions(ctx context.Context, dir string, change func(sessionState) sessionState, reconfigure func(context.Context, map[string]string) error) error {
+// sessions that are gone. Nothing is written and reconfigure is not called when the state would not change, every
+// rendered file is already on disk and the last reconfigure succeeded, which is every session start and end where no
+// session has repo hosts. A slot's list keeps its name from holder to holder, so a list a killed apply left behind
+// differs from the state; comparing the files catches it. When reconfigure fails, the old state's files are put back
+// and the state is left as it was. The proxy may have read the new files all the same, as when the call is
+// interrupted. So the file pending, which names the proxy that reconfigure reaches, is in dir from before each
+// reconfigure until one has succeeded and its state is recorded, and while it is there the next change reconfigures
+// whatever the state holds.
+func applySessions(ctx context.Context, dir, pending string, change func(sessionState) sessionState, reconfigure func(context.Context, map[string]string) error) error {
 	old, err := readSessionState(dir)
 	if err != nil {
 		return err
@@ -164,7 +172,8 @@ func applySessions(ctx context.Context, dir string, change func(sessionState) se
 		return err
 	}
 	files := renderSessions(next)
-	if sameSessions(old, next) {
+	mark := filepath.Join(dir, pending)
+	if _, err := os.Lstat(mark); errors.Is(err, fs.ErrNotExist) && sameSessions(old, next) {
 		onDisk, err := filesOnDisk(dir, files)
 		if err != nil || onDisk {
 			return err
@@ -173,11 +182,17 @@ func applySessions(ctx context.Context, dir string, change func(sessionState) se
 	if err := writeSessionFiles(dir, files); err != nil {
 		return err
 	}
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		return err
+	}
 	if err := reconfigure(ctx, files); err != nil {
 		_ = writeSessionFiles(dir, renderSessions(old))
 		return err
 	}
-	return recordSessions(dir, old, next)
+	if err := recordSessions(dir, old, next); err != nil {
+		return err
+	}
+	return os.Remove(mark)
 }
 
 // filesOnDisk reports whether every one of files is in dir with exactly its content.
@@ -317,14 +332,15 @@ func lockedSessions(ctx context.Context, c *config.Config, change func(sessionSt
 		return err
 	}
 	defer release()
-	return applySessions(ctx, sessionsDirOf(ProxyDir(c)), change, Reconfigure)
+	return applySessions(ctx, sessionsDirOf(ProxyDir(c)), containerPending, change, Reconfigure)
 }
 
 // StartSessionHosts gives the container session on network, whose subnet is subnet, its repo's hosts, and drops the
 // hosts of any older session on an overlapping subnet (startSession). It runs once the network exists and before the
-// session's container starts; a failure must refuse the session, since the proxy may still hold another session's
-// rule for its subnet. A session without hosts, when no stale rule covers its subnet, costs no docker call. The wait
-// for the sessions lock ends with ctx, which is also the trace parent of its docker run.
+// session's container starts; a failure must refuse the session, since the proxy may still hold another session's rule
+// for its subnet. A session without hosts, when no stale rule covers its subnet and the last reconfigure succeeded,
+// costs no docker call. The wait for the sessions lock ends with ctx, which is also the trace parent of its docker
+// run.
 func StartSessionHosts(ctx context.Context, c *config.Config, network string, subnet netip.Prefix, hosts []Host) error {
 	return lockedSessions(ctx, c, func(st sessionState) sessionState { return startSession(st, network, subnet, hosts) })
 }

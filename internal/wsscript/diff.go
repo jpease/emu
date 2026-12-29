@@ -132,6 +132,7 @@ set -m
 job=$!
 (sleep "$secs"; : > "$tmp/late"; kill -KILL -- "-$job") </dev/null >/dev/null 2>&1 &
 timer=$!
+disown "$timer" # bash reports the end of a job it knows on stderr
 set +m
 wait "$job" 2>/dev/null || :
 if [ -e "$tmp/late" ]; then exit 5; fi

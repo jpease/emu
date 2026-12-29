@@ -113,12 +113,13 @@ func cachePath(reg string, elems ...string) string {
 // its memory is a buffer however large the packument; a document over maxIndex, or an upstream that fails after the
 // headers went out, aborts the connection so the client sees a truncated body, not a complete one.
 func (s *Server) rewritten(w http.ResponseWriter, r *http.Request, u *url.URL, from, to string) {
-	release, refused := s.acquire(r.Context())
+	held, release, refused := s.hold(w, r, s.slots)
 	if refused != nil {
 		refused.write(w)
 		return
 	}
 	defer release()
+	w = held
 	resp, err := s.fetch(r.Context(), http.MethodGet, u, r.Header.Get("Accept"))
 	if err == nil {
 		defer func() { _ = resp.Body.Close() }()

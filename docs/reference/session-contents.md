@@ -170,7 +170,9 @@ text or `--yolo` was ever used. Opening with `dev` a HOME that saw an `llm` sess
 ### It lists changed config
 
 At each session start emu lists, one line each, the shell, git and CLI config files in HOME that changed since the last
-session start, leaving out what `home_seed` placed. It compares names, sizes and hashes with a manifest the host keeps.
+session start, leaving out what `home_seed` placed. Of `~/.claude` these are the files claude loads in a later session:
+settings, instructions, rules, hooks, commands, agents and their memory, skills, output styles, workflows, scripts and
+plugins. It compares names, sizes and hashes with a manifest the host keeps.
 emu takes the manifest just before a session's tool starts, so files the image or emu wrote are not listed, and what the
 tool changes is, from the first session on. The listing is agent-written data and is only printed.
 
@@ -179,8 +181,9 @@ How far the listing reaches:
 - A watched directory is walked 8 levels down, up to 500 entries, shallowest first.
 - A line names each watched path that holds directories at the depth limit (content unchecked) or more entries than the
   cap.
-- On the first start after upgrading from 0.6.0, which walked 3 levels, one line per watched path counts the deeper
-  files, which have nothing to compare with.
+- On the first start after an upgrade that lists more files, one line per watched path counts those files, which have
+  nothing to compare with. 0.6.0 walked 3 levels, and 0.6.1 did not list `~/.zlogin`, `~/.zlogout` and claude's rules,
+  plugins, output styles, workflows, agent memory, scripts and status line script.
 - A linked directory above a watched path is named and not followed.
 - The container route names a watched path it could not list in full.
 - If emu cannot read HOME for the listing, it says to treat HOME as changed.
@@ -192,7 +195,10 @@ It does not notice:
 - deletions and permission changes;
 - same-size edits above 1 MiB;
 - edits to unwatched scripts that a watched file runs;
-- files below 3 levels on the first start after the upgrade.
+- claude's auto memory (`~/.claude/projects/*/memory`), which claude writes itself;
+- the parts of `~/.claude/plugins` that claude or a plugin writes in normal use: `data`, `store`, `synced`, the caches
+  of the plugin catalog, and the `.in_use` and `.orphaned_at` marks beside a plugin's files;
+- the files that such an upgrade adds, on the first start after it.
 
 ### It restores Rust links
 

@@ -37,8 +37,8 @@ type GitFetch struct {
 	Host      string   // the upstream as a refusal names it
 	Upstream  *url.URL // where the requests go
 	Transport http.RoundTripper
-	// Packs are the slots for pack requests. One is held from before the body is read until the response ends. A
-	// request waits up to Wait for a free one and then gets 503.
+	// Packs are the slots for pack requests. One is held from before the body is read until the response ends, or until
+	// its client has read nothing for WriteWait. A request waits up to Wait for a free one and then gets 503.
 	Packs chan struct{}
 	Wait  time.Duration
 	// Authorization is the header value every request goes up with, "" for none.
@@ -53,14 +53,15 @@ type GitFetch struct {
 
 // GitFetcher serves a GitFetch.
 type GitFetcher struct {
-	f    GitFetch
-	gate *bodyGate
-	rp   *httputil.ReverseProxy
+	f         GitFetch
+	gate      *bodyGate
+	rp        *httputil.ReverseProxy
+	writeWait time.Duration
 }
 
 // NewGitFetch is the server of f.
 func NewGitFetch(f GitFetch) *GitFetcher {
-	g := &GitFetcher{f: f, gate: newBodyGate(cap(f.Packs), bodyTimeout, 0)} // never full: a body is read with a slot held
+	g := &GitFetcher{f: f, gate: newBodyGate(cap(f.Packs), bodyTimeout, 0), writeWait: WriteWait} // never full: a body is read with a slot held
 	g.rp = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(f.Upstream)
@@ -104,6 +105,9 @@ func (g *GitFetcher) Serve(w http.ResponseWriter, req *http.Request, rest string
 			return
 		}
 		defer func() { <-g.f.Packs }()
+		var done func()
+		w, done = WithWriteWait(w, g.writeWait)
+		defer done()
 	}
 	if code, why := g.refusal(w, req, rest); why != "" {
 		abandonBody(w)

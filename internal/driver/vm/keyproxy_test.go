@@ -140,9 +140,13 @@ func TestSessionPlanCodexKey(t *testing.T) {
 	r := keyRig(t, "OPENAI_API_KEY="+fakeKey)
 	o := r.opts()
 	o.Tool = tool.ToolCodex
-	p, err := r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug})
+	dir := t.TempDir()
+	p, err := r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug, Login: dir})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "codex-auth.json")); err != nil || !strings.Contains(string(b), tool.PlaceholderKey) {
+		t.Errorf("auth.json %s, %v", b, err)
 	}
 	if want := append([]string{"codex", "-c", `openai_base_url="http://127.0.0.1:3129/v1"`, "-c", `web_search="disabled"`},
 		driver.ToolArgs(o)...); !reflect.DeepEqual(p.command, want) {
@@ -160,7 +164,7 @@ func TestSessionPlanCodexKey(t *testing.T) {
 
 	// The repo's provider_tools go to the forwarder and the banner; with web_search among them codex keeps its search.
 	o.ProviderTools = []keyproxy.ProviderTool{keyproxy.WebSearch}
-	if p, err = r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug}); err != nil {
+	if p, err = r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug, Login: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	if slices.Contains(p.command, `web_search="disabled"`) {
@@ -170,7 +174,7 @@ func TestSessionPlanCodexKey(t *testing.T) {
 		t.Errorf("forwarder args %q", got)
 	}
 	o.AllowBetas = []string{"new-thing-2026-12-01"}
-	if p, err = r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug}); err != nil {
+	if p, err = r.d.sessionPlan(context.Background(), driver.Session{Opts: o, Slug: r.slug, Login: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	if got := keyArgs(p.keys, nil, "/t/k.sock"); !slices.Contains(got, "--allow-betas") || got[slices.Index(got, "--allow-betas")+1] != "new-thing-2026-12-01" {
@@ -251,6 +255,29 @@ func TestSessionHoldsKey(t *testing.T) {
 			}
 			return nil
 		})
+	}
+}
+
+// Claude Code's welcome screens are marked as done in the guest's HOME over the admin's login, once home.tar is in and
+// before HOME is listed, when the forwarder holds claude's key. Without a held key the guest's file is not touched.
+func TestWelcomeIsSkippedWithAHeldKey(t *testing.T) {
+	r := keyRig(t, "CLAUDE_CODE_OAUTH_TOKEN="+fakeKey)
+	r.labels[macLayout.claudeWelcomeCommand()] = "skip welcome"
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, %v", rc, err)
+	}
+	if !inOrder(r.log(), []string{"ssh seed", "ssh skip welcome", "ssh list home", "start ssh tool"}) || r.users["skip welcome"] != "admin" {
+		t.Errorf("events %q, over %q's login", r.log(), r.users["skip welcome"])
+	}
+
+	r = newRig(t)
+	r.seed()
+	r.labels[macLayout.claudeWelcomeCommand()] = "skip welcome"
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, %v", rc, err)
+	}
+	if slices.Contains(r.log(), "ssh skip welcome") {
+		t.Errorf("without a held key: %q", r.log())
 	}
 }
 

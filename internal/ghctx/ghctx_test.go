@@ -942,6 +942,35 @@ func TestShowDraftSummarisesUpperCaseLinksAndImages(t *testing.T) {
 	}
 }
 
+// An image whose address is in a definition elsewhere in the body, and one in any other form GitHub renders, is listed
+// with its host. An address without a scheme names a host too.
+func TestSummarizeFindsImagesAndLinksInEveryForm(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"full reference", "![x][1]\n\n[1]: https://a.example/p?d=1", "images: 1 (a.example)\n"},
+		{"collapsed reference", "![x][]\n\n[x]: https://a.example/p", "images: 1 (a.example)\n"},
+		{"shortcut reference", "![x]\n\n[x]: https://a.example/p", "images: 1 (a.example)\n"},
+		{"definition first, label in another case and spacing", "[Two  Words]: <https://a.example/p> 'title'\n\n![x][two\nwords]", "images: 1 (a.example)\n"},
+		{"definition in a quote and on the next line", "![x][1]\n\n> [1]:\n> https://a.example/p", "images: 1 (a.example)\n"},
+		{"definition in a list", "![x][1]\n\n- [1]: https://a.example/p", "images: 1 (a.example)\n"},
+		{"two definitions of a label", "![x][1]\n\n    [1]: https://a.example/p\n\n[1]: https://b.example/p", "images: 1 (a.example, b.example)\n"},
+		{"brackets in the text", "![a [b] \\] c][1]\n\n[1]: https://a.example/p", "images: 1 (a.example)\n"},
+		{"image in a link", "[![x][1]](https://b.example/)\n\n[1]: https://a.example/p", "links:  b.example\nimages: 1 (a.example)\n"},
+		{"brackets in the text of an inline image", "![a [b]](https://a.example/p)", "images: 1 (a.example)\n"},
+		{"address on the next line", "![x](\n<https://a.example/p>)", "images: 1 (a.example)\n"},
+		{"escaped address", "![x](https&#58;//a.example/p) ![y](https\\://b.example/p)", "images: 2 (a.example, b.example)\n"},
+		{"no scheme", "![x][1] ![y](//b.example/p) <img src='//c.example/p'>\n\n[1]: //a.example/p", "images: 3 (a.example, b.example, c.example)\n"},
+		{"tag with > in an attribute", `<img alt="a>b" src="https://a.example/p">`, "images: 1 (a.example)\n"},
+		{"srcset", `<picture><source srcset="https://a.example/1 1x, https://b.example/2 2x"></picture>`, "images: 1 (a.example, b.example)\n"},
+		{"links without a scheme", "[x](//a.example/p) [y][1] <a href='//c.example/'>z</a>\n\n[1]: //b.example/p", "links:  a.example, b.example, c.example\n"},
+		{"reference link", "[x][1]\n\n[1]: https://a.example/p", "links:  a.example\n"},
+		{"no definition", "![x][1] and a // comment", ""},
+	} {
+		if got := summarize(tc.body); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestShowDraftStatesVisibility(t *testing.T) {
 	for out, want := range map[string]string{
 		`{"visibility":"PUBLIC"}`:  "acme/tracker (PUBLIC)",

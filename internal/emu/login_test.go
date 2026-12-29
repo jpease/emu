@@ -45,9 +45,9 @@ func (f fakeIssuer) Do(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b))}, nil
 }
 
-// emu run hands the shared codex login's access token to the key forwarder and stages an empty directory for the route's
-// files, which it removes afterwards. It stages nothing for another tool, or while the env file holds OPENAI_API_KEY
-// (the held key wins).
+// emu run hands the shared codex login's access token to the key forwarder and stages an empty directory for the
+// route's files, which it removes afterwards. While the env file holds OPENAI_API_KEY the held key wins: codex gets the
+// directory without the login. It stages nothing for another tool.
 func TestStageLogin(t *testing.T) {
 	now := time.Now()
 	c := &config.Config{TmpDir: t.TempDir(), StateDir: t.TempDir(), ConfigDir: t.TempDir()}
@@ -87,7 +87,12 @@ func TestStageLogin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(c.ConfigDir, "env"), []byte("OPENAI_API_KEY=sk-x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if st, _, err := stageLogin(c, context.Background(), o, now); err != nil || st != (stagedLogin{}) {
-		t.Errorf("with a held key: %+v %v", st, err)
+	st, cleanup, err = stageLogin(c, context.Background(), o, now)
+	if err != nil || st.dir == "" || st.key != nil {
+		t.Fatalf("with a held key: %+v %v", st, err)
+	}
+	cleanup()
+	if _, err := os.Stat(st.dir); !os.IsNotExist(err) {
+		t.Errorf("staged directory left: %v", err)
 	}
 }

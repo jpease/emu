@@ -423,12 +423,13 @@ func (s *Server) fillManifest(ctx context.Context, q imageRequest, p string) *fa
 // with its own digest, which must equal the one the registry claims; a HEAD passes through, as a registry may not
 // count a HEAD against its pull limit, and the client checks the digest it names when it fetches by it.
 func (s *Server) imageTag(w http.ResponseWriter, r *http.Request, q imageRequest) {
-	release, refused := s.acquire(r.Context())
+	held, release, refused := s.hold(w, r, s.slots)
 	if refused != nil {
 		refused.write(w)
 		return
 	}
 	defer release()
+	w = held
 	if r.Method == http.MethodHead {
 		s.imageHead(w, r, q, maxManifest, func(resp *http.Response) (string, bool) {
 			mt := resp.Header.Get("Content-Type")
@@ -459,12 +460,13 @@ const emptyIndex = `{"schemaVersion":2,"mediaType":"` + ociIndex + `","manifests
 // imageReferrers serves the registry's list of the manifests that refer to q's, an image index, uncached since it
 // grows. A 404 becomes an empty index: ghcr.io has no referrers API and answers so for every digest.
 func (s *Server) imageReferrers(w http.ResponseWriter, r *http.Request, q imageRequest) {
-	release, refused := s.acquire(r.Context())
+	held, release, refused := s.hold(w, r, s.slots)
 	if refused != nil {
 		refused.write(w)
 		return
 	}
 	defer release()
+	w = held
 	b, mt, _, fail := s.manifestBody(r.Context(), q)
 	switch {
 	case fail != nil && fail.status == http.StatusNotFound:

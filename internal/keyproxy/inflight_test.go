@@ -2,8 +2,10 @@ package keyproxy
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -144,6 +146,41 @@ func TestGitPacksInFlightAreBounded(t *testing.T) {
 		t.Errorf("the ended response: status %d", code)
 	}
 	open[0] = start()
+}
+
+// A client that stops reading its pack loses the response, and its slot serves the next one.
+func TestGitPackSlotOfAClientThatDoesNotReadIsFreed(t *testing.T) {
+	up := roundTrip(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {gitPackType}},
+			Body: io.NopCloser(strings.NewReader(strings.Repeat("x", 3<<20))), Request: req}, nil
+	})
+	g := NewGitFetch(GitFetch{Program: "test", Host: "github.com", Upstream: &url.URL{Scheme: "https", Host: "github.com"},
+		Transport: up, Packs: make(chan struct{}, 1), Wait: 4 * time.Second, Refuses: func(string) string { return "" }})
+	g.writeWait = 200 * time.Millisecond
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { g.Serve(w, req, req.URL.Path) }))
+	srv.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		_ = c.(*net.TCPConn).SetWriteBuffer(4 << 10)
+		return ctx
+	}
+	srv.Start()
+	defer srv.Close()
+	c, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.(*net.TCPConn).SetReadBuffer(4 << 10)
+	if _, err := io.WriteString(c, "POST /o/r/git-upload-pack HTTP/1.1\r\nHost: x\r\nContent-Type: "+gitRequestType+"\r\nContent-Length: 4\r\n\r\n0000"); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(2 * time.Second); len(g.f.Packs) == 0 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	w := httptest.NewRecorder()
+	g.Serve(w, packRequest("/o/r/git-upload-pack", []byte("0000")), "/o/r/git-upload-pack")
+	if w.Code != http.StatusOK {
+		t.Errorf("the next pack request got %d, want 200: %s", w.Code, w.Body)
+	}
 }
 
 // Every git credential of one forwarder draws on the same slots.

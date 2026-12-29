@@ -16,7 +16,7 @@ func TestScriptsPassShellcheck(t *testing.T) {
 		t.Skip("shellcheck is not installed")
 	}
 	scripts := map[string]string{
-		"clean": CleanScript, "context": ContextScript, "diff": DiffScript, "export": ExportScript, "homeseed": HomeSeedScript, "homewatch": WatchScript,
+		"claudewelcome": ClaudeWelcomeScript, "clean": CleanScript, "context": ContextScript, "diff": DiffScript, "export": ExportScript, "homeseed": HomeSeedScript, "homewatch": WatchScript,
 		"login": LoginLinkScript, "outbox": OutboxScript(), "handoff": HandoffScript(), "transcripts": TranscriptsScript, "seed": SeedScript, "size": SizeScript, "status": StatusScript, "sync": SyncScript,
 		"lfsexport": LFSExportScript, "hooktrial": HookTrialScript,
 		"commithook": strings.TrimPrefix(CommitHookScript, "#!/bin/bash\n"), // a hook file: its own shebang

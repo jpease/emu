@@ -37,6 +37,13 @@ repo's HOME as a file the agent can open, refresh token included:
 
 In a macOS guest Claude may use the guest's Keychain instead, which emu doesn't keep between sessions.
 
+With such a login a session can use everything the account can do at the vendor. That may include work on the vendor's
+own machines, such as cloud sessions and scheduled tasks. emu's network rules do not apply there: that work has the
+network access and the connected services the vendor gives it. Which of these a session can start was not tested.
+
+A credential that the [key forwarder](#the-key-forwarder) holds passes inference and the model list only, so prefer one
+where the tool has it.
+
 `emu run` warns when HOME holds the session's tool's file. It looks for the file by name and never opens it. For omp it
 prints nothing, because `agent.db` is there without a login too. The warning names what keeps the login on the host:
 
@@ -76,10 +83,11 @@ codex therefore takes itself for an API key client. It shows no plan or usage li
 
 Rules:
 
-- `OPENAI_API_KEY` in the env file wins: the key forwarder holds the key, and the shared login is not staged.
+- `OPENAI_API_KEY` in the env file wins: the key forwarder holds the key, and the shared login is not used. The session
+  gets the same `~/.codex/auth.json`, without which codex opens its sign-in screen.
 - A repo's own `~/.codex/auth.json` (an earlier in-session login, refresh token included) is removed at the repo's first
-  session with the shared login staged. A session without the shared login staged keeps the repo's own login, and a link
-  left from an earlier session is removed.
+  session with the shared login or a held key. A session with neither keeps the repo's own login, and a link left from
+  an earlier session is removed.
 - If the refresh fails while the current access token is still valid for 10 minutes, the session starts on it with a
   warning naming its expiry. Once the token has expired, `emu run` refuses, naming `emu login add codex`.
 - When even a fresh token ends before the deadline, `emu run` warns. codex then fails with an authorization error, and
@@ -168,7 +176,7 @@ that holds it, and the session gets the placeholder `emu-proxy-held` and the too
 |---|---|---|
 | Claude | `ANTHROPIC_BASE_URL`, and `CLAUDE_CODE_OAUTH_TOKEN=emu-proxy-held` for a subscription token or `ANTHROPIC_AUTH_TOKEN=emu-proxy-held` for a key | `api.anthropic.com` |
 | Gemini | `GOOGLE_GEMINI_BASE_URL`, `GEMINI_API_KEY=emu-proxy-held`, `GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/emu-gemini-held-key.json` (selects api-key auth and nothing else) | the Gemini API host |
-| Codex | `OPENAI_API_KEY=emu-proxy-held`, or with the shared codex login the placeholder in `~/.codex/auth.json`; `-c openai_base_url=...` added to codex's arguments, plus `-c web_search="disabled"` unless the repo's `provider_tools` allows `web_search` | `api.openai.com`; `chatgpt.com` for the codex login |
+| Codex | the placeholder in `~/.codex/auth.json`, and for a key `OPENAI_API_KEY=emu-proxy-held` too; `-c openai_base_url=...` added to codex's arguments, plus `-c web_search="disabled"` unless the repo's `provider_tools` allows `web_search` | `api.openai.com`; `chatgpt.com` for the codex login |
 | omp | `ANTHROPIC_BASE_URL`, and `ANTHROPIC_OAUTH_TOKEN=sk-ant-oat01-emu-proxy-held` for a subscription token or `ANTHROPIC_API_KEY=emu-proxy-held` for a key; with the shared omp login, `~/.omp/agent/models.yml` and `PI_CODEX_WEBSOCKET=0` | `api.anthropic.com` as for Claude; `chatgpt.com` for the omp login |
 
 - **Claude.** The forwarder sends a subscription token from `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token, with the
@@ -182,6 +190,10 @@ that holds it, and the session gets the placeholder `emu-proxy-held` and the too
   and codex logins, the forwarder allows only `POST /backend-api/codex/responses` and `GET /backend-api/codex/models` on
   `chatgpt.com`, applies the OpenAI body rules, and sets the `chatgpt-account-id` and residency headers from the held
   token. One forwarder holds omp's two keys and picks the key by path.
+
+Claude and omp open without their welcome screens in such a session, because those check or sign in at hosts it does not
+reach. emu sets `hasCompletedOnboarding` in the session's `~/.claude.json` when the key is absent, and leaves the rest
+of the file. Choose Claude's theme with `/theme`. omp skips its setup in every session, with or without a held key.
 
 Gemini folder trust is off in every Gemini session on the docker and macOS VM routes, with or without a held key.
 `emu run gemini` sets `GEMINI_CLI_TRUST_WORKSPACE=true`, because `gemini -p` exits 55 in a folder it does not trust,
@@ -224,14 +236,21 @@ another organization, project or workspace (`OpenAI-Organization`, `OpenAI-Proje
 - a reusable container;
 - a stored object: a file id, a URL the provider would fetch, `previous_response_id`, `conversation`, a stored
   `prompt`, a stored response, `background`, an item reference or an input item with an `id` but no `type` or `role`,
-  Gemini's `cachedContent` and `fileData`.
+  Anthropic's `thread`, Gemini's `cachedContent`, `store` and `fileData`.
+
+The tools are checked wherever a request can define or choose one: in `tools`, in a message, in a content block that
+adds a tool to the conversation, in the changes a compaction block lists, and in the Responses routes' `tool_choice`.
+
+An Anthropic content block of a type the forwarder does not know is refused, and so is a Gemini part with an unknown
+field. The reason names it.
 
 The Responses API stores a response unless the request sets `store: false`, so the OpenAI route refuses a request
 without it. The ChatGPT route refuses `store: true` only.
 
 On both Responses routes, every object under `input`, whatever its item type, is checked for a file id, a file URL, an
-image URL that is not `data:` and an item reference. The exception is the `env` of a `local_shell_call` action: a map of
-variable names whose values must be strings, so a variable named `FILE_ID` passes.
+image or audio URL that is not `data:` and an item reference. The exception is the `env` of a `local_shell_call`
+action: a map of variable names whose values must be strings, so a variable named `FILE_ID` passes. A `shell_call` in a
+hosted environment is refused.
 
 A checked field holding a JSON type the checks do not read there is refused (one object or a string where a list is
 expected, a number for a message's content, a list element that is not an object). A key sent twice in one object is
@@ -425,7 +444,8 @@ credentials = ["private"]              # this repo's dev sessions get it
   ([GitHub](allowlist.md#github)). A declared path is the longer match, so it goes to the forwarder.
 - **Token scope.** `paths` limits the repository URL. A host that shares objects between forks may serve a commit of a
   related fork by its SHA, so use a token scoped to the declared repositories.
-- **Load.** A session has at most 8 pack requests in flight. Another gets a 503 until one ends.
+- **Load.** A session has at most 8 pack requests in flight. Another gets a 503 until one ends. A git
+  that reads nothing for 20 s loses the connection.
 - **Names that continue a declared one.** git matches `insteadOf` by prefix. With `/owner/lib` declared, a fetch of
   `owner/lib-docs` also goes to the forwarder, which refuses it. Declare that repository too when a session needs it.
 - **Go modules.** Set `GOPRIVATE = "github.com/owner/lib"` in `[repo."...".env]`, so go fetches the module with git and

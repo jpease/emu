@@ -23,6 +23,11 @@ const claudeAsk = "AskUserQuestion"
 // claudeDenied are the tools settings.json denies in addition to leaving them out of --tools.
 var claudeDenied = []string{"Bash", "Edit", "Write", "NotebookEdit", "WebFetch"}
 
+// ClaudeLoads are the entries of ~/.claude that claude loads as instructions, commands or code in a later session. A
+// session's HOME is watched for changes to the same ones (homewatch).
+var ClaudeLoads = []string{"settings.json", "settings.local.json", "CLAUDE.md", "rules", "hooks", "plugins", "skills", "agents",
+	"commands", "output-styles", "workflows", "agent-memory", "scripts", "statusline-script.sh"}
+
 // claudeStateDirs are the directories of claude's own state under the home directory, which the profile writes.
 func claudeStateDirs(home string) []string {
 	return []string{filepath.Join(home, ".claude"), filepath.Join(home, ".cache", "claude"),
@@ -53,11 +58,10 @@ func claudeState(f *srtFilesystem, e Env) error {
 		"agent-memory", "settings.json", "settings.local.json", ".credentials.json"} {
 		f.DenyRead = append(f.DenyRead, h(".claude", n))
 	}
-	// What claude loads as instructions, commands or code in a later session is not for it to change: the owner's
-	// unconfined sessions load the same ~/.claude. That is CLAUDE.md with the files it imports, and each project's auto
-	// memory (projects/*/memory), which loads at session start.
-	for _, n := range []string{"settings.json", "settings.local.json", "CLAUDE.md", "rules", "hooks", "plugins", "skills", "agents", "commands",
-		"output-styles", "workflows", "agent-memory", "scripts", "statusline-script.sh"} {
+	// What claude loads in a later session is not for it to change: the owner's unconfined sessions load the same
+	// ~/.claude. That is ClaudeLoads, the files CLAUDE.md imports, and each project's auto memory (projects/*/memory),
+	// which loads at session start.
+	for _, n := range ClaudeLoads {
 		f.DenyWrite = append(f.DenyWrite, h(".claude", n))
 	}
 	// An import that holds a path the profile writes is left writable: prose such as "use @/ for imports" names one.

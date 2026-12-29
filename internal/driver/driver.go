@@ -20,9 +20,9 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// StageKeyFiles writes the files the held keys ks give a session whose forwarder is at url (codex's auth.json,
-// omp's models.yml) into dir, the session's staged login directory, before the route delivers it. A key with files comes from a shared
-// login, so dir exists whenever there are files.
+// StageKeyFiles writes the files the held keys ks give a session whose forwarder is at url (codex's auth.json, omp's
+// models.yml) into dir, the session's staged login directory, before the route delivers it. emu run makes dir for each
+// tool whose held key has files.
 func StageKeyFiles(dir string, ks tool.HeldKeys, url string) error {
 	files := ks.SessionFiles(url)
 	if len(files) == 0 {
