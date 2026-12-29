@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 
 	"github.com/jpease/emu/internal/config"
@@ -27,15 +28,49 @@ func noteNoCredential(c *config.Config, o *driver.RunOptions, st stagedLogin) {
 		o.Tool, filepath.Join(c.ConfigDir, "env"), o.Tool)
 }
 
-// noteHomeLogin warns when the repo's HOME, in the backend d, holds a login of the session's tool (warnHomeLogin). It
-// runs after the seed, which brings a killed session's HOME into the store.
-func noteHomeLogin(ctx context.Context, c *config.Config, d driver.Driver, o *driver.RunOptions, slug repopkg.Slug, st stagedLogin) {
-	warnHomeLogin(c, o.Tool, slug, st, func(rel string) (bool, error) {
+// requireClaudeKey refuses a claude session without a key the forwarder can hold, unless the repo's policy sets
+// claude_login: a login made inside a session can start work on the vendor's machines, where emu's network rules do
+// not apply.
+func requireClaudeKey(c *config.Config, o *driver.RunOptions) error {
+	if o.Tool != tool.ToolClaude || o.ClaudeLogin {
+		return nil
+	}
+	held, err := tool.WouldHoldKey(c, o.Tool)
+	if err != nil || held {
+		return err
+	}
+	return sys.Refuse(fmt.Sprintf("no claude key in %s\n  a /login inside the session can start cloud work outside the sandbox, so it needs claude_login = true in the repo's policy table\n  or a token: run claude setup-token on the host",
+		filepath.Join(c.ConfigDir, "env")), "emu secrets set CLAUDE_CODE_OAUTH_TOKEN")
+}
+
+// checkHomeLogin looks for a login of the session's tool in the repo's HOME, in the backend d (homeLogin). It runs
+// after the seed, which brings a killed session's HOME into the store.
+func checkHomeLogin(ctx context.Context, c *config.Config, d driver.Driver, o *driver.RunOptions, slug repopkg.Slug, st stagedLogin) error {
+	return homeLogin(c, o, slug, st, func(rel string) (bool, error) {
 		if d.Kind().VM() {
 			return vm.HomeHolds(c, d.Kind(), slug, rel)
 		}
 		return dockerdriver.HomeHolds(ctx, c, slug, rel)
 	})
+}
+
+// homeLogin refuses a claude session whose HOME holds a login unless the repo's policy sets claude_login, also when
+// it cannot look: the stored login works over the API host alone. Otherwise it warns (warnHomeLogin).
+func homeLogin(c *config.Config, o *driver.RunOptions, slug repopkg.Slug, st stagedLogin, holds func(rel string) (bool, error)) error {
+	if o.Tool != tool.ToolClaude || o.ClaudeLogin {
+		warnHomeLogin(c, o.Tool, slug, st, holds)
+		return nil
+	}
+	rel := tool.HomeLogin(o.Tool)
+	found, err := holds(rel)
+	if err != nil {
+		return sys.Errorf("cannot check this repo's HOME for a claude login: %v", err)
+	}
+	if !found {
+		return nil
+	}
+	return sys.Refuse(fmt.Sprintf("this repo's HOME holds a claude login: ~/%s\n  it can start cloud work outside the sandbox; to keep using it, set claude_login = true in the repo's policy table\n  to revoke it too, sign it out at claude.ai/settings/claude-code", rel),
+		"emu clean --home "+slug.String())
 }
 
 // warnHomeLogin warns when holds finds t's login file in slug's HOME: every session of the repo can read it. The

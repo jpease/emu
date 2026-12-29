@@ -1,6 +1,7 @@
 # Credentials
 
-A session with no key or login stops at the tool's login prompt, and it has no browser to finish one. So put a key or
+A session with no key or login stops at the tool's login prompt, and it has no browser to finish one. A Claude session
+without a key does not start at all ([Claude logins](../reference/logging-in.md#claude-logins)). So put a key or
 token in `~/.config/emu/env` (mode 600, one `NAME=VALUE` per line), which emu reads at every session start.
 
 [`emu setup`](../install.md#setting-up-emu-setup) asks for a Claude token or Anthropic API key and writes the file. By
@@ -19,5 +20,5 @@ To encrypt the file, run `emu secrets encrypt` once (needs `dotenvx`). Then add 
 
 `emu doctor` reports a missing env file without failing. `emu run` prints a `note:` when the tool has no key in the file
 and no shared login (`emu login add`). A login inside a repo's own HOME doesn't count,
-and `emu run` warns about it: the repo's sessions can read it
+and a Claude one is refused unless the repo's policy sets `claude_login`: the repo's sessions can read it
 ([Logins in HOME](../reference/logging-in.md#logins-in-home)).

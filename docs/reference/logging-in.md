@@ -9,19 +9,29 @@ The sandbox has no browser and no inbound ports, so use sign-in flows that don't
 
 | Tool | Works | Doesn't |
 |---|---|---|
-| Claude | `CLAUDE_CODE_OAUTH_TOKEN` in the env file; or `emu run claude <repo>`, then `/login` | |
+| Claude | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the env file | `/login` inside a session, unless the repo [allows it](#claude-logins) |
 | Codex | `emu login add codex` on the host once; or `OPENAI_API_KEY`; or, per repo, `emu run codex <repo> -- login --device-auth` | plain `codex login` (localhost callback) |
 | Gemini | `GEMINI_API_KEY` in the env file (preferred), or `NO_BROWSER=true` (manual code paste) | default Google login |
 | omp | Anthropic: `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the env file. ChatGPT: `emu login add omp` on the host once. The key forwarder holds both | `omp login` inside a session |
 
 - **Claude.** `claude setup-token`, run on the host once, prints a one-year subscription token. With it in the env file,
-  every claude session of every repo runs on the subscription with no login. For `/login`, open the printed URL on the
-  host and paste the code.
+  every claude session of every repo runs on the subscription with no login.
 - **Codex.** Both device flows need "device code sign-in for Codex" enabled in ChatGPT Settings > Security.
 - **Gemini.** The API key is preferred because the Google login requests the broad `cloud-platform` scope. The default
   Google login listens on a local port in the session, which your browser cannot reach.
 - **omp.** A login made with `omp login` lives in the repo's `~/.omp` and bypasses the forwarder. Its provider's hosts
   are refused to a session whose forwarder holds a key or login.
+
+## Claude logins
+
+A claude session needs a key the [key forwarder](#the-key-forwarder) holds. `emu run` refuses one without it, and one
+whose repo's HOME holds `~/.claude/.credentials.json`, because a full claude login reaches past the sandbox. With
+claude 2.1.334, a session logged in with `/login` on `--net llm` created a cloud session, which ran on Anthropic's
+machines and reached a host emu refuses. It also listed the account's scheduled tasks. A held token started neither on
+`--net dev`.
+
+To allow it for one repo, set `claude_login = true` in its `[repo]` table, then run `/login`, open the printed URL on the
+host and paste the code.
 
 ## Logins in HOME
 
@@ -39,7 +49,7 @@ In a macOS guest Claude may use the guest's Keychain instead, which emu doesn't 
 
 With such a login a session can use everything the account can do at the vendor. That may include work on the vendor's
 own machines, such as cloud sessions and scheduled tasks. emu's network rules do not apply there: that work has the
-network access and the connected services the vendor gives it. Which of these a session can start was not tested.
+network access and the connected services the vendor gives it. [Claude logins](#claude-logins) says what was tested.
 
 A credential that the [key forwarder](#the-key-forwarder) holds passes inference and the model list only, so prefer one
 where the tool has it.
@@ -275,7 +285,7 @@ for that repo's held-key sessions, so a new Claude Code beta needs no emu releas
 `web-fetch-`, `code-execution-`) is refused there, since only `provider_tools` allows those. Any other beta is refused
 with a 403 naming it. `emu policy show` lists the key.
 
-A session whose login lives in HOME (a subscription login, `/login`, `codex login`) talks to the provider directly. No
+A session whose login lives in HOME (`/login`, `codex login`, Gemini's login) talks to the provider directly. No
 key is held, so none of this applies to it.
 
 ## Limits of the key forwarder
