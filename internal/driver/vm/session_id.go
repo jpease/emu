@@ -105,7 +105,8 @@ func checkSessionIDGolden(golden string) error {
 // it in constant time with want, retrying for up to limit while the read fails. A different identity refuses at once:
 // the guest that answered was booted with another share, so it is another VM. Nothing has been sent to it yet. On a
 // match it pins the host key the guest printed after the identity in known and returns g with that pin, which every
-// later connection of the boot must use: the guest presents that key from the next connection on.
+// later connection of the boot must use: the guest presents that key from the next connection on. The same command sets
+// the guest's clock first (D-770).
 func verifySessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc, want, known string, limit time.Duration) (_ guest, err error) {
 	ctx, poll := sys.StartPoll(ctx, "session.id.verify")
 	defer func() { poll.End(err) }()
@@ -116,14 +117,15 @@ func verifySessionID(ctx context.Context, fx effects, g guest, l login, p *vmPro
 			return guest{}, fmt.Errorf("emu-vm exited (status %d) before the guest reported its session identity", p.rc())
 		}
 		poll.Probe()
-		out, err := g.output(ctx, l, readSessionID)
-		got, key, _ := strings.Cut(strings.TrimSpace(out), "\n")
+		now, _ := fx.clk.clocks()
+		out, err := g.output(ctx, l, macLayout.withClock(now, readSessionID))
+		got, rest, _ := strings.Cut(strings.TrimSpace(out), "\n")
 		got = strings.TrimSpace(got)
 		match := err == nil && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 		poll.Probed(match)
 		switch {
 		case match:
-			return pinSessionKey(g, key, known)
+			return startSession(ctx, fx.clk, g, l, &macLayout, rest, known)
 		case err == nil && got != "":
 			return guest{}, sys.Errorf("session refused, nothing sent: another VM answers at %s", g.host)
 		case ctx.Err() != nil:
@@ -154,7 +156,8 @@ var linuxSessionID = remoteCommand("/usr/bin/sudo", "-n", guestLinuxTool, "sessi
 // in known the host key the guest made for it, returning g with that pin (D-393). It retries for up to limit while ssh
 // itself fails (status 255): the guest may still be finishing its boot. Any other failure refuses at once: guest.sh
 // refuses an identity when the guest already holds another one. That it is this VM's guest is known from the socket the
-// connection came through (D-565); the fresh key, which no other clone has, pins the rest of the boot to it (#344).
+// connection came through (D-565); the fresh key, which no other clone has, pins the rest of the boot to it (#344). The
+// same command sets the guest's clock first (D-770).
 func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc, token, known string, limit time.Duration) (_ guest, err error) {
 	ctx, poll := sys.StartPoll(ctx, "session.id.give")
 	defer func() { poll.End(err) }()
@@ -169,7 +172,8 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 		cctx, cancel := context.WithCancel(ctx)
 		out := &sys.CapBuffer{Left: sshProbeStdoutLimit, OnOver: cancel}
 		stderr := &sys.CapBuffer{Left: sshProbeStderrLimit, OnOver: cancel}
-		err := g.ssh(cctx, l, linuxSessionID, cmdIO{stdin: strings.NewReader(token + "\n"), stdout: out, stderr: stderr})
+		now, _ := fx.clk.clocks()
+		err := g.ssh(cctx, l, linuxLayout.withClock(now, linuxSessionID), cmdIO{stdin: strings.NewReader(token + "\n"), stdout: out, stderr: stderr})
 		cancel()
 		why := strings.TrimSpace(sys.Sanitize(string(stderr.Bytes())))
 		poll.Probed(err == nil)
@@ -177,7 +181,7 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 		case out.Over || stderr.Over:
 			return guest{}, sys.Errorf("session refused, nothing sent: %s answered with more than a host key", g.host)
 		case err == nil:
-			return pinSessionKey(g, strings.TrimSpace(string(out.Bytes())), known)
+			return startSession(ctx, fx.clk, g, l, &linuxLayout, string(out.Bytes()), known)
 		case ctx.Err() != nil:
 			return guest{}, ctx.Err()
 		case rc != 255:
@@ -196,6 +200,21 @@ func giveSessionID(ctx context.Context, fx effects, g guest, l login, p *vmProc,
 		case <-fx.clk.after(2 * time.Second):
 		}
 	}
+}
+
+// startSession ends an identity check, whose command printed the guest's new host key and then its time: it pins the key
+// in known and settles the clock over l's login. It returns g with that pin.
+func startSession(ctx context.Context, clk clock, g guest, l login, lay *layout, printed, known string) (guest, error) {
+	key, at, _ := strings.Cut(strings.TrimSpace(printed), "\n")
+	g, err := pinSessionKey(g, key, known)
+	if err != nil {
+		return guest{}, err
+	}
+	off, err := clockOffset(at, clk)
+	if err != nil {
+		return guest{}, err
+	}
+	return g, startClock(ctx, clk, g, l, lay, off)
 }
 
 // pinSessionKey writes the known_hosts line of pub, the host key the guest made at its identity check, to known and

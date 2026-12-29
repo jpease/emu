@@ -35,7 +35,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760, D-768
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757, D-766, D-767
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747, D-768
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758, D-767
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758, D-767, D-771
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-762, D-763, D-765, D-767
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717, D-763, D-764
@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752, D-761
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758, D-766
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758, D-766, D-770, D-771
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495, D-756
@@ -11681,3 +11681,37 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   wildcard.
 - **Open:** which of these files claude touches in a plain session was read from one macOS host's `~/.claude`. No
   session was run for it.
+
+### The host sets a VM's clock at every boot, in the command of the identity check (#537) {#D-770}
+
+- **Decision (implementer):**
+  - The admin's ssh command that reads or gives the session identity (D-078, D-393) first sets the guest's clock to the
+    host's with `sudo date`, and ends by printing the guest's time. Sessions, verify runs, build VMs, `emu vm open`,
+    `emu vm doctor` and the proxy VM all pass through it.
+  - A clock more than 2 s off after that is set once more over the new host key, with the offset added. If it is still
+    more than 2 s off, emu warns. A clock that cannot be set refuses the boot.
+  - Provisioning sets the clock right after ssh answers. The recovery boot of a leftover clone does too, and goes on
+    with a warning when it fails: the clone's work matters more than its dates.
+- **Reason:** a guest reaches no time server. Every clone of a macOS golden booted with the time its golden was
+  provisioned. A Linux guest reads the host's time from its real-time clock at boot, so there the command changes
+  milliseconds; it is the same on both routes so that both are checked.
+- **Consequence:** a start costs no further round trip. The golden is unchanged, so one made before this works. Only
+  root sets the clock, which neither the agent nor the session's container is.
+- **Measured (macOS 27.2.1 guest, 2026-12-28):** a clone of a golden provisioned 35 minutes before was 2126 s behind,
+  with this at most 1.0 s, and at most 1.3 s after 18 minutes. A Linux session and the proxy VM were within 0.3 s.
+- **Rejected:**
+  - A verb of `provision.sh`: it needs a new golden, and `date` does the work.
+  - Letting time service through the egress controls: another way out, for what the host knows already.
+
+### A running VM's clock is set again when the host's two clocks move apart (#537) {#D-771}
+
+- **Decision (implementer):** emu remembers the host's time of day and its monotonic clock from when it last set a
+  guest's clock. A session compares both every 2 s and the proxy VM's supervisor every second. Once they have moved 1 s
+  apart, emu sets the guest's clock again over the admin's login. A failure is said once and tried again at every check.
+- **Reason:** a guest counts time with `CNTVCT_EL0`, which Hypervisor.framework derives from `mach_absolute_time()`.
+  That stands still while the host sleeps, and so does Go's monotonic clock on macOS. The host's clocks alone therefore
+  show how far a guest fell behind, the corrections of the host's time server included, and nothing is asked of the
+  guest while it is right.
+- **Consequence:** in the seconds after the host wakes a guest still has the old time.
+- **Rejected:** a time service in the guest over the tunnel: it needs new goldens and a port the agent reaches.
+- **Open:** the host was not put to sleep for this. Tests cover it with a fake clock and a fake guest.

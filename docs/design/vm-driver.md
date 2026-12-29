@@ -371,6 +371,10 @@ path (owner decision 2).
       - On a match, pin the host key the guest printed after the token in the clone's `known_hosts`. Every later ssh
         of the session uses that file, never the golden's pin again (#344).
       - DIR is deleted when this step ends, whatever its result (5.8).
+      - The same command first sets the guest's clock to the host's and last prints the guest's time (D-770). A clock
+        more than 2 s off then is set once more, with the offset added. From here on `followClock` compares the host's
+        time of day with its monotonic clock every 2 s and sets the guest's clock when they moved 1 s apart, as they do
+        while the host sleeps (D-771).
    5. **Self-check** over the guest admin's login. A failure refuses the session. The check uses the admin's login
       because the confinement is the VM's, and the agent's startup files and key play no part in that login (#202).
       - The guest's own pf filter must be loaded at this boot: the root-owned record `/var/run/emu-guest-pf` and the
@@ -853,7 +857,7 @@ doctor the live check; it verified the identity read on macOS 27.2.1 (26B131).
 
 Boots without a share are not checked: provisioning, `golden create`'s first boot, and `emu import`'s recovery of a
 leftover clone. The recovery boot sends the guest no workspace, environment or key, only the host's commit ids for
-the status probe.
+the status probe. Provisioning and the recovery boot set the guest's clock over the admin's login (D-770).
 
 ### 5.9 Linux guests: no network device, ssh over vsock (#266, D-565)
 
@@ -1675,7 +1679,7 @@ reaper.
    filter's unit is active.
 4. The identity: 32 random bytes to `sudo -n guest.sh session-id` as `admin`. The guest records them, rotates its
    host key and prints the new public key, which goes into the clone's `known_hosts`; every later connection of the
-   boot pins it (D-405).
+   boot pins it (D-405). The same command sets the guest's clock, which is then followed as on macOS (D-770, D-771).
 5. The slot's repo hosts, the tunnel (`-R` to the slot's proxy listener, the key forwarder, the MCP gateway and the Go
    module proxy), the self-check as `admin` (no interface that leads out, the nftables table with both drop policies,
    no direct internet, the host's ports 22 and 53 unreachable, the proxy's answers for the profile and class), the
@@ -1834,7 +1838,7 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
    which every emu process of the instance reaches the VM's admin).
 3. `waitBooted` as the admin, with the bundle's own pin after its first boot (the guest keeps its rotated key, D-405),
    the golden's before (a bundle that fails its pin loses its record and is made again at the next boot);
-   `giveSessionID` rotates the host key again and pins it in the bundle.
+   `giveSessionID` sets the guest's clock (D-770), rotates the host key again and pins it in the bundle.
 4. Docker started; the service images loaded when the bundle is new or the guest's IDs are not the record's
    (`loadServices`, layers checked).
 5. The configuration tar on the admin's stdin and `proxySetupScript`, which refuses a guest with an interface that leads
@@ -1851,7 +1855,8 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   lock (and `emu down` has not marked it stopped), runs boots (`supervision.run`) until it is stopped (SIGTERM: `emu down`, `emu reload`, `emu vm proxy stop`),
   idle (no process has held the use lock shared for 10 minutes), three boots in a row fail while it is used, or a
   third ready boot within 30 minutes ends by itself; the last two leave the reason in its state.
-- `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock;
+- `watch` polls every second: the VM's exit (booted again while used), the relay's (started again), the use lock, and
+  whether the host slept, after which it sets the guest's clock again (D-771);
   every 10 s `proxyHealth` sends each Squid a CONNECT through the relay (`squidsAnswer`), and three rounds in a row that
   either left unanswered stop the VM as a crash. The guest runs with `kernel.panic_on_oops=1`.
 - A Linux VM session's `watchProxyVM` starts a supervisor when none runs (`proxyState.respawnable`: not after `emu

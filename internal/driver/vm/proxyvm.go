@@ -758,7 +758,8 @@ const (
 
 // watch waits until the boot ends: ctx is done (emu down, emu vm proxy stop), the VM stops (proxyCrashed), a Squid
 // stops answering through the relay (proxyHealth: the VM is stopped, proxyCrashed), or nobody has used it for idle,
-// which it returns with the use lock held exclusively. A relay whose ssh exits is started again.
+// which it returns with the use lock held exclusively. A relay whose ssh exits is started again. The
+// guest's clock is set again when it fell behind while the host slept.
 func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (string, *os.File) {
 	clk := p.d.fx.clk
 	health := proxyHealth{probe: p.squidsAnswer}
@@ -778,6 +779,9 @@ func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (s
 				b.vm.forceStop()
 				return proxyCrashed, nil
 			}
+		}
+		if err := b.clock.check(ctx); err != nil {
+			sys.Warn("the proxy VM: %v", err)
 		}
 		if health.dead(clk.now()) {
 			sys.Warn("a Squid of the proxy VM did not answer %d checks in a row; stopping the proxy VM", proxyHealthMisses)

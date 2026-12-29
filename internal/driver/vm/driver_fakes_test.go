@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,21 +36,32 @@ func (e exitCode) ExitCode() int { return int(e) }
 // autoClock lets time pass at once for every wait up to auto, and never ends a longer one: polls, grace periods and
 // short timeouts run without real waiting, a session's 8 h deadline never comes.
 type autoClock struct {
-	mu   sync.Mutex
-	t    time.Time
-	auto time.Duration
+	mu    sync.Mutex
+	t     time.Time
+	made  time.Time     // where clocks start
+	slept time.Duration // how long the host slept, for clocks
+	late  time.Duration // how long commands took beyond the real time, for clocks
+	auto  time.Duration
 	// onAdvance, when set before the session, runs after each wait has let time pass and before the waiter sees it.
 	onAdvance func()
 }
 
 func newAutoClock() *autoClock {
-	return &autoClock{t: time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC), auto: 5 * time.Minute}
+	return &autoClock{t: time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC), auto: 5 * time.Minute, made: time.Now()}
 }
 
 func (c *autoClock) now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.t
+}
+
+// clocks run in real time, whatever the waits let pass, and jump by slept and late.
+func (c *autoClock) clocks() (time.Time, time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	awake := time.Since(c.made) + c.late
+	return c.made.Round(0).Add(awake + c.slept), awake
 }
 
 func (c *autoClock) after(d time.Duration) <-chan time.Time {
@@ -173,8 +186,11 @@ type rig struct {
 	verifyHangs     bool              // the guest's verify script runs until the agent's processes are ended
 	verifyKill      chan struct{}     // closed when the agent's processes are ended
 	killOnce        sync.Once
-	relays          []bool   // each terminal relay started: whether it filters nothing
-	warnings        []string // what the terminal relay was given to draw
+	guestOff        time.Duration // the guest's clock minus the host's
+	clockSets       []string      // "USER LABEL" of each guest command that set the guest's clock
+	onClockSet      func()        // runs after such a command has set it, before the guest prints its time
+	relays          []bool        // each terminal relay started: whether it filters nothing
+	warnings        []string      // what the terminal relay was given to draw
 }
 
 // fakeTerminal is a terminal relay that relays nothing.
@@ -234,7 +250,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.slug = slug
-	r.d = &Driver{plat: &macOS, c: c, pfHelper: r.helper, pfPoll: time.Hour, pid: 4242,
+	r.d = &Driver{plat: &macOS, c: c, pfHelper: r.helper, pfPoll: time.Hour, clockPoll: time.Hour, pid: 4242,
 		ensureProxy: func(context.Context, *config.Config) error { return nil },
 		reconfigure: func(context.Context, map[string]string) error {
 			conf, _ := os.ReadFile(filepath.Join(proxy.ProxyDir(c), "sessions", "sessions.conf"))
@@ -293,6 +309,7 @@ func newRig(t *testing.T) *rig {
 		"true":                    "ssh ready",
 		macLayout.filterProbe():   "ssh ready", // the probe that proves ssh and reads the filter's state
 		readSessionID:             "session id",
+		setClockAlone:             "set clock",
 		macLayout.seededCommand(): "seeded?",
 		receiveCommand(macLayout.in + "/seed.bundle"):                "receive seed",
 		receiveCommand(macLayout.in + "/sync.bundle"):                "receive sync",
@@ -388,7 +405,12 @@ func (r *rig) label(remote string) string {
 
 // run is the fake runner: emu-vm clone makes a bundle directory, sudo vm-pf answers from pfRC, and each guest
 // command answers as a guest with nothing wrong would.
-func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error {
+func (r *rig) run(ctx context.Context, name string, args []string, c cmdIO) error {
+	if name == sshPath {
+		if cmd, to, ok := splitClock(args[len(args)-1]); ok {
+			return r.runWithClock(ctx, append(slices.Clone(args[:len(args)-1]), cmd), to, c)
+		}
+	}
 	var in []byte
 	if c.stdin != nil {
 		in, _ = io.ReadAll(c.stdin)
@@ -589,6 +611,55 @@ func (r *rig) run(_ context.Context, name string, args []string, c cmdIO) error 
 		}
 	}
 	return nil
+}
+
+// setClockAlone stands for a guest command that only sets the clock.
+const setClockAlone = "set clock"
+
+var clockSet = regexp.MustCompile(`^/usr/bin/sudo -n (?:/bin/date -u -f %s|/usr/bin/date -u -s) @?([0-9.]+) </dev/null >/dev/null && (?:(.*) && )?/bin/date \+%s$`)
+
+// splitClock takes apart a guest command that sets the guest's clock to a time, runs cmd and prints the guest's time.
+func splitClock(remote string) (cmd string, to time.Time, ok bool) {
+	m := clockSet.FindStringSubmatch(remote)
+	if m == nil {
+		return remote, time.Time{}, false
+	}
+	sec, err := strconv.ParseFloat(m[1], 64)
+	return cmp.Or(m[2], setClockAlone), time.UnixMilli(int64(sec * 1000)), err == nil
+}
+
+// runWithClock is a guest whose clock the command args sets to to before its own work, and which then prints its time.
+func (r *rig) runWithClock(ctx context.Context, args []string, to time.Time, c cmdIO) error {
+	now, _ := r.clk.clocks()
+	off := to.Sub(now)
+	if err := r.run(ctx, sshPath, args, c); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.guestOff = off
+	r.clockSets = append(r.clockSets, args[len(args)-4]+" "+r.label(args[len(args)-1]))
+	hook := r.onClockSet
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	_, err := fmt.Fprintln(c.stdout, r.guestTime().Unix())
+	return err
+}
+
+// guestTime is what the guest's clock says.
+func (r *rig) guestTime() time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now, _ := r.clk.clocks()
+	return now.Add(r.guestOff)
+}
+
+// guestOffset is how far the guest's clock is ahead of the host's.
+func (r *rig) guestOffset() time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.guestOff
 }
 
 // start is the fake starter: emu-vm prints its start line and exits 5 at the second SIGTERM; the key forwarder

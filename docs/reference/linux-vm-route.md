@@ -97,9 +97,11 @@ A session ([design](../design/vm-driver.md), section 11):
 - runs the VM with `--mem` and `--cpus` (default 3 CPUs and [at most 6 GiB](#slots-and-the-memory-cap), at least 1 GiB),
   its deadline and disk floor, the console going to the clone's `console.log`;
 - connects through the VM's own owner-only socket (`$EMU_TMP/vm-sock-PID.*/ssh.sock`) with the golden's pinned host key,
-  then pins a fresh host key for every later connection;
+  then sets the guest's clock to the host's and pins a fresh host key for every later connection;
 - opens the tunnel to its slot's listeners in the [proxy VM](#the-proxy-vm), then runs the self-check;
 - copies in the workspace and runs the tool as `agent` in `/home/agent/work/repo`.
+
+While the session runs, emu sets the guest's clock again within a few seconds of the host waking from sleep.
 
 The self-check refuses the session when:
 
@@ -348,6 +350,7 @@ It runs in the proxy VM alone.
   probe (every 10 s) three times in a row. Running sessions' connections fail meanwhile and work again once it is back.
   The supervisor gives up after three failed boots in a row, or three crashes within 30 minutes. `emu vm proxy status`
   and the sessions say why, and the next `emu run` tries again.
+- **Its clock.** It is the host's, set at each boot and again after the host slept.
 - **Slot and memory.** It takes one of four proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`), 2 vCPUs and 2 GB. Each
   VM session, Linux or macOS, counts those 2 GB under `vm_mem`, so the proxy VM can always boot again. With one Squid it
   held 1.2 to 1.5 GiB of host memory and a median 0.3 % of one core when idle
