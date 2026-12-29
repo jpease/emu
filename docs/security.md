@@ -203,7 +203,8 @@ adds one. It cannot spend an attacker's key at the provider's API host or bypass
 login lives in HOME still reaches those hosts directly.
 
 A login in HOME lets the session use everything that account can do at the vendor. That may include work on the vendor's
-machines, outside emu's network rules. A key or shared login the forwarder holds passes inference and the model list
+machines, outside emu's network rules. So a claude session needs a held key unless the repo's policy sets
+`claude_login` ([Claude logins](reference/logging-in.md#claude-logins)). A key or shared login the forwarder holds passes inference and the model list
 only, so prefer one of those. See [Logins in HOME](reference/logging-in.md#logins-in-home).
 
 Use `--net llm` for repos exposed to untrusted content (issues, PRs, dependencies, web pages). It removes the registries

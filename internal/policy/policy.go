@@ -70,6 +70,7 @@ type policySettings struct {
 	BuildOutput []string          `toml:"build_output"` // extra gitignore directory patterns of build output
 	// HostGitIdentity gives a new clone the host repo's user.name and user.email (D-631).
 	HostGitIdentity *bool `toml:"host_git_identity"`
+	ClaudeLogin     *bool `toml:"claude_login"` // claude sessions may use a login made inside the session
 	// SeedUncommitted gives a new clone the uncommitted changes to tracked files (D-730).
 	SeedUncommitted *bool `toml:"seed_uncommitted"`
 	// SeedDepth cuts the history of a new clone to this many commits (D-733).
@@ -153,6 +154,7 @@ func repoOnlyKeys(s policySettings) []string {
 		name string
 		set  bool
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
+		{"claude_login", s.ClaudeLogin != nil},
 		{"allow_presets", s.AllowPresets != nil},
 		{"seed_uncommitted", s.SeedUncommitted != nil}, {"seed_depth", s.SeedDepth != nil},
 		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
@@ -247,6 +249,7 @@ type settings struct {
 	context       []string
 	base          *repo.BranchName
 	hostIdentity  bool // host_git_identity
+	claudeLogin   bool // claude_login
 	uncommitted   bool // seed_uncommitted
 	seedDepth     int  // seed_depth; 0 when unset
 	llmRegistry   bool // llm_registry
@@ -580,6 +583,7 @@ func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 // resolveRepoOnly validates the repo-only keys with their own checks into r.
 func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
 	r.hostIdentity = s.HostGitIdentity != nil && *s.HostGitIdentity
+	r.claudeLogin = s.ClaudeLogin != nil && *s.ClaudeLogin
 	r.uncommitted = s.SeedUncommitted != nil && *s.SeedUncommitted
 	r.seedDepth = resolveSeedDepth(s.SeedDepth, check)
 	r.llmRegistry = s.LLMRegistry != nil && *s.LLMRegistry
@@ -999,11 +1003,14 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	return out
 }
 
-// switchEffective lists llm_registry and raw_terminal, when on, as `emu policy show` prints them.
+// switchEffective lists llm_registry, claude_login and raw_terminal, when on, as `emu policy show` prints them.
 func switchEffective(o *driver.RunOptions) []Effective {
 	var out []Effective
 	if o.LLMRegistry {
 		out = append(out, Effective{"llm_registry", "true", FromRepo})
+	}
+	if o.ClaudeLogin {
+		out = append(out, Effective{"claude_login", "true", FromRepo})
 	}
 	if o.RawTerminal {
 		out = append(out, Effective{"raw_terminal", "true", FromRepo})
@@ -1050,6 +1057,7 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.Uncommitted = o.Uncommitted || table.uncommitted && o.Branch == nil
 	o.SeedDepth = table.seedDepth
 	o.HostGitIdentity, o.LLMRegistry, o.RawTerminal = table.hostIdentity, table.llmRegistry, table.rawTerminal
+	o.ClaudeLogin = table.claudeLogin
 	o.IssuesRepo = table.issues
 	o.AllowPublicTracker = table.publicTracker
 	o.Image = table.image

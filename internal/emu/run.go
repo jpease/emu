@@ -745,6 +745,9 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 		return 0, "", err
 	}
 	defer unstageLogin()
+	if err := requireClaudeKey(c, o); err != nil {
+		return 0, "", err
+	}
 	noteNoCredential(c, o, staged)
 	buildSize, seeded, err := seedSession(ctx, d, o, root, rp, idle)
 	if err == nil || seeded != nil {
@@ -756,7 +759,9 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 	if err != nil {
 		return 0, "", err
 	}
-	noteHomeLogin(ctx, c, d, o, rp.slug, staged)
+	if err := checkHomeLogin(ctx, c, d, o, rp.slug, staged); err != nil {
+		return 0, "", err
+	}
 	return runTool(c, ctx, d, root, idle, driver.Session{Opts: o, Slug: rp.slug, GitHubContext: ghDir, Login: staged.dir,
 		LoginKey: staged.key, LoginExpires: staged.expires, Publish: pub}, buildSize)
 }

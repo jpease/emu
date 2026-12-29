@@ -72,7 +72,8 @@ It takes these steps in order:
 4. **Model key.** Asks for a Claude token or an Anthropic API key, without showing it, and adds it to
    `~/.config/emu/env`. The file has mode 600 before the key is written to it. When `claude` is on the host, it offers
    to run `claude setup-token`, which prints a token. A key already in the file or a shared login (`emu login add`)
-   skips this step, and Enter leaves it out. [Credentials](guides/credentials.md) covers the other agents.
+   skips this step, and Enter leaves it out; `emu run claude` is then refused.
+   [Credentials](guides/credentials.md) covers the other agents.
 5. **Check.** Runs `emu doctor`.
 
 A step that is done is skipped, so a second run changes nothing. After a failure, fix what it reports and run `emu
