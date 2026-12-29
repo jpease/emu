@@ -221,7 +221,7 @@ func (s hostSetup) key() ([]string, error) {
 		return nil, err
 	}
 	if value == "" {
-		sys.Say(s.w, sys.NoteLine, "no key stored: a session stops at the agent's login prompt until %s has one", s.envFile)
+		sys.Say(s.w, sys.NoteLine, "no key stored: until %s has one, emu run claude is refused and other agents stop at their login prompt", s.envFile)
 		return nil, nil
 	}
 	if err := storeKey(s.envFile, name, value); err != nil {

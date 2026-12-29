@@ -31,7 +31,8 @@ machines and reached a host emu refuses. It also listed the account's scheduled 
 `--net dev`.
 
 To allow it for one repo, set `claude_login = true` in its `[repo]` table, then run `/login`, open the printed URL on the
-host and paste the code.
+host and paste the code. `/login` works only while the env file holds no claude key: a key there is held for every repo,
+and a session with a held key reaches none of the login hosts.
 
 ## Logins in HOME
 

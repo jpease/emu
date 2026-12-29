@@ -69,7 +69,7 @@ func homeLogin(c *config.Config, o *driver.RunOptions, slug repopkg.Slug, st sta
 	if !found {
 		return nil
 	}
-	return sys.Refuse(fmt.Sprintf("this repo's HOME holds a claude login: ~/%s\n  it can start cloud work outside the sandbox; to keep using it, set claude_login = true in the repo's policy table\n  to revoke it too, sign it out at claude.ai/settings/claude-code", rel),
+	return sys.Refuse(fmt.Sprintf("this repo's HOME holds a claude login: ~/%s\n  every session of this repo can read it and send it out; claude_login = true in the repo's policy table keeps it\n  deleting it does not revoke it: sign it out at claude.ai/settings/claude-code", rel),
 		"emu clean --home "+slug.String())
 }
 
