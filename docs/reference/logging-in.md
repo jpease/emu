@@ -30,9 +30,9 @@ claude 2.1.334, a session logged in with `/login` on `--net llm` created a cloud
 machines and reached a host emu refuses. It also listed the account's scheduled tasks. A held token started neither on
 `--net dev`.
 
-To allow it for one repo, set `claude_login = true` in its `[repo]` table, then run `/login`, open the printed URL on the
-host and paste the code. `/login` works only while the env file holds no claude key: a key there is held for every repo,
-and a session with a held key reaches none of the login hosts.
+To allow it for one repo, set `claude_login = true` in its `[repo]` table. The claude sessions you start there with
+`emu run` then hold no key, also when the env file has one: run `/login`, open the printed URL on the host and paste the
+code. `emu task` and scheduled runs are unattended, so they still hold the env file's key and are refused without one.
 
 ## Logins in HOME
 

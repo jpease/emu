@@ -745,6 +745,7 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 		return 0, "", err
 	}
 	defer unstageLogin()
+	o.OwnLogin = ownLogin(o, os.Getenv(ScheduleTickEnv) != "")
 	if err := requireClaudeKey(c, o); err != nil {
 		return 0, "", err
 	}

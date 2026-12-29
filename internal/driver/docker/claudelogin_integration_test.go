@@ -11,7 +11,7 @@ import (
 )
 
 // A claude session needs a held key unless the repo's policy sets claude_login (D-772): the refusals, the opt-in and
-// the remedy the refusal prints, with real sessions and a real HOME volume. The key is made up, and claude only prints
+// who it covers, and the remedy the refusal prints, with real sessions and a real HOME volume. The key is made up, and claude only prints
 // its version.
 func TestContainerClaudeLoginGate(t *testing.T) {
 	needContainerRoute(t)
@@ -66,10 +66,20 @@ func TestContainerClaudeLoginGate(t *testing.T) {
 
 	for step, env := range map[string]string{"opted in with a key": key, "opted in without one": ""} {
 		use(env, true)
-		if r := starts(step); !strings.Contains(r.out, "holds a claude login") {
-			t.Errorf("%s: no warning about the stored login:\n%s", step, r.out)
+		r := starts(step)
+		if !strings.Contains(r.out, "holds a claude login") || !strings.Contains(r.out, "holds no claude key") ||
+			strings.Contains(r.out, "ANTHROPIC_API_KEY held by") {
+			t.Errorf("%s: want its own login and no held key:\n%s", step, r.out)
 		}
 	}
+	// A schedule's tick is unattended: it holds the key although the repo opted in.
+	use(key, true)
+	t.Run("scheduled", func(t *testing.T) {
+		t.Setenv("EMU_SCHEDULE_TICK", "1")
+		if r := claude(); r.rc != 0 || !strings.Contains(r.out, "ANTHROPIC_API_KEY held by") {
+			t.Errorf("rc=%d, want the key held:\n%s", r.rc, r.out)
+		}
+	})
 
 	use(key, false)
 	// --force stands in for the yes at a terminal.

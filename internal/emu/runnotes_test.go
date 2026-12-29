@@ -82,7 +82,7 @@ func TestWarnHomeLogin(t *testing.T) {
 				t.Fatal(err)
 			}
 			holds := func(rel string) (bool, error) { return rel == tc.held, tc.fail }
-			got := captureStderr(t, func() { warnHomeLogin(c, tc.tool, slug, tc.st, holds) })
+			got := captureStderr(t, func() { warnHomeLogin(c, &driver.RunOptions{Tool: tc.tool}, slug, tc.st, holds) })
 			if (got != "") != (tc.want != nil) || strings.Count(got, "HOME holds") > 1 {
 				t.Errorf("output %q", got)
 			}
@@ -113,32 +113,43 @@ func TestClaudeLoginNeedsOptIn(t *testing.T) {
 	found := func(string) (bool, error) { return true, nil }
 	none := func(string) (bool, error) { return false, nil }
 	unreadable := func(string) (bool, error) { return false, errors.New("boom") }
+	const envLine = "ANTHROPIC_API_KEY=sk-x\n"
+	claude := driver.RunOptions{Tool: tool.ToolClaude}
+	optedIn := driver.RunOptions{Tool: tool.ToolClaude, ClaudeLogin: true}
+	task := driver.RunOptions{Tool: tool.ToolClaude, ClaudeLogin: true, Task: true}
 	for _, tc := range []struct {
-		name, env       string
-		tool            tool.Tool
-		optIn           bool
-		holds           func(string) (bool, error)
-		keyOK, loginsOK bool
+		name, env            string
+		o                    driver.RunOptions
+		tick                 bool
+		holds                func(string) (bool, error)
+		own, keyOK, loginsOK bool
 	}{
-		{"no key", "", tool.ToolClaude, false, none, false, true},
-		{"no key, opted in", "", tool.ToolClaude, true, found, true, true},
-		{"key, no stored login", "ANTHROPIC_API_KEY=sk-x\n", tool.ToolClaude, false, none, true, true},
-		{"key, stored login", "ANTHROPIC_API_KEY=sk-x\n", tool.ToolClaude, false, found, true, false},
-		{"HOME unreadable", "ANTHROPIC_API_KEY=sk-x\n", tool.ToolClaude, false, unreadable, true, false},
-		{"shell", "", tool.ToolShell, false, found, true, true},
-		{"codex", "", tool.ToolCodex, false, found, true, true},
+		{"no key", "", claude, false, none, false, false, true},
+		{"no key, opted in", "", optedIn, false, found, true, true, true},
+		{"key, opted in", envLine, optedIn, false, found, true, true, true},
+		{"no key, opted-in task", "", task, false, none, false, false, true},
+		{"no key, opted-in scheduled run", "", optedIn, true, found, false, false, true},
+		{"key, opted-in scheduled run", envLine, optedIn, true, found, false, true, true},
+		{"key, no stored login", envLine, claude, false, none, false, true, true},
+		{"key, stored login", envLine, claude, false, found, false, true, false},
+		{"HOME unreadable", envLine, claude, false, unreadable, false, true, false},
+		{"shell", "", driver.RunOptions{Tool: tool.ToolShell, ClaudeLogin: true}, false, found, false, true, true},
+		{"codex", "", driver.RunOptions{Tool: tool.ToolCodex}, false, found, false, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &config.Config{ConfigDir: t.TempDir()}
 			if err := os.WriteFile(filepath.Join(c.ConfigDir, "env"), []byte(tc.env), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			o := &driver.RunOptions{Tool: tc.tool, ClaudeLogin: tc.optIn}
-			if err := requireClaudeKey(c, o); (err == nil) != tc.keyOK {
+			o := tc.o
+			if o.OwnLogin = ownLogin(&o, tc.tick); o.OwnLogin != tc.own {
+				t.Errorf("ownLogin = %v", o.OwnLogin)
+			}
+			if err := requireClaudeKey(c, &o); (err == nil) != tc.keyOK {
 				t.Errorf("requireClaudeKey = %v", err)
 			}
 			var err error
-			captureStderr(t, func() { err = homeLogin(c, o, slug, stagedLogin{}, tc.holds) })
+			captureStderr(t, func() { err = homeLogin(c, &o, slug, stagedLogin{}, tc.holds) })
 			if (err == nil) != tc.loginsOK {
 				t.Errorf("homeLogin = %v", err)
 			}

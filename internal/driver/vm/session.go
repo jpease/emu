@@ -189,7 +189,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	if err := d.planImage(&p, o); err != nil {
 		return sessionPlan{}, err
 	}
-	prov, err := tool.ProviderEnv(ctx, d.c, o.Tool)
+	prov, err := driver.ProviderEnv(ctx, d.c, o)
 	if err != nil {
 		return sessionPlan{}, err
 	}
