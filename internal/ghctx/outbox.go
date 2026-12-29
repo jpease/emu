@@ -8,12 +8,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -536,61 +532,4 @@ func readyDetail(d Draft) string {
 		return "no comment"
 	}
 	return fmt.Sprintf("%d-byte comment", len(d.Body))
-}
-
-var (
-	imageRe   = regexp.MustCompile(`(?i)!\[[^\]]*\]\(\s*<?([^)\s>]*)|<img\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]*)`)
-	urlRe     = regexp.MustCompile(`(?i)https?://[^\s)>\]"'<]+`)
-	mentionRe = regexp.MustCompile("(?:^|[^\\w`/@])@([A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_-]+)?)")
-)
-
-// summarize lists what a body carries besides visible text, one line each and only when there is something: link
-// hosts, images with their hosts (GitHub's image proxy fetches them when the issue is viewed, so a path can carry
-// data), @mentions and HTML comments (not rendered on GitHub).
-func summarize(body string) string {
-	var b strings.Builder
-	imgs := map[string]bool{}
-	nimg, imgHosts := 0, map[string]bool{}
-	for _, m := range imageRe.FindAllStringSubmatch(body, -1) {
-		nimg++
-		u := m[1] + m[2]
-		imgs[u] = true
-		imgHosts[hostOf(u)] = true
-	}
-	linkHosts := map[string]bool{}
-	for _, u := range urlRe.FindAllString(body, -1) {
-		if !imgs[u] {
-			linkHosts[hostOf(u)] = true
-		}
-	}
-	mentions := map[string]bool{}
-	for _, m := range mentionRe.FindAllStringSubmatch(body, -1) {
-		mentions["@"+m[1]] = true
-	}
-	if len(linkHosts) > 0 {
-		fmt.Fprintf(&b, "links:  %s\n", joined(linkHosts))
-	}
-	if nimg > 0 {
-		fmt.Fprintf(&b, "images: %d (%s)\n", nimg, joined(imgHosts))
-	}
-	if len(mentions) > 0 {
-		fmt.Fprintf(&b, "mentions: %s\n", joined(mentions))
-	}
-	if n := strings.Count(body, "<!--"); n > 0 {
-		fmt.Fprintf(&b, "HTML comments: %d (not rendered on GitHub)\n", n)
-	}
-	return b.String()
-}
-
-// hostOf is the host of a URL, or "(relative)" for an image that names no host.
-func hostOf(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "(relative)"
-	}
-	return sys.SanitizeLine(strings.ToLower(u.Host))
-}
-
-func joined(set map[string]bool) string {
-	return strings.Join(slices.Sorted(maps.Keys(set)), ", ")
 }
