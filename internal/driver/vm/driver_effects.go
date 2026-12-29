@@ -244,13 +244,24 @@ func exited(p proc) bool {
 // clock is the time the driver waits on: polls, the session deadline and stop grace periods.
 type clock interface {
 	now() time.Time
+	// clocks are the time of day and the monotonic clock, from any start, which stands still while the host sleeps.
+	clocks() (wall time.Time, awake time.Duration)
 	after(d time.Duration) <-chan time.Time
 }
 
 type realClock struct{}
 
+// started is where clocks counts the monotonic clock from.
+var started = time.Now()
+
 func (realClock) now() time.Time                         { return time.Now() }
 func (realClock) after(d time.Duration) <-chan time.Time { return time.After(d) }
+
+// clocks drops the time's monotonic reading, which Sub would use in place of the time of day.
+func (realClock) clocks() (time.Time, time.Duration) {
+	now := time.Now()
+	return now.Round(0), now.Sub(started)
+}
 
 // statusOf is the exit status of a program runner ran: its own status, 128+signal when killed, 127 when it did not
 // start.

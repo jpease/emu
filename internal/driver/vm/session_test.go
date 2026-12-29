@@ -360,12 +360,14 @@ func (r *rig) refuseCancelled() {
 	})
 }
 
-// atGuest runs f when the guest command remote is about to run.
+// atGuest runs f when the guest command remote is about to run, alone or in one that also sets the guest's clock.
 func (r *rig) atGuest(remote string, f func()) {
 	next := r.d.fx.r
 	r.d.fx.r = runnerFunc(func(ctx context.Context, name string, args []string, c cmdIO) error {
-		if name == sshPath && args[len(args)-1] == remote {
-			f()
+		if name == sshPath {
+			if cmd, _, _ := splitClock(args[len(args)-1]); cmd == remote {
+				f()
+			}
 		}
 		return next.run(ctx, name, args, c)
 	})
@@ -1155,7 +1157,7 @@ func TestNextRunRecoversALeftoverClone(t *testing.T) {
 		t.Fatalf("rc %d, err %v", rc, err)
 	}
 	got := r.log()
-	recovery := slices.Concat([]string{"start emu-vm run", "vm-pf up", "ssh ssh ready"}, exportEvents[1:], stopEvents,
+	recovery := slices.Concat([]string{"start emu-vm run", "vm-pf up", "ssh ssh ready", "ssh set clock"}, exportEvents[1:], stopEvents,
 		[]string{"remove " + filepath.Base(old)})
 	if len(got) < len(recovery) || !reflect.DeepEqual(got[:len(recovery)], recovery) || r.starts[0].args[1] != old {
 		t.Fatalf("events %q, first emu-vm %q; want the leftover exported and deleted first", got, r.starts[0].args)
@@ -1443,7 +1445,7 @@ func TestImportRecoversALeftoverClone(t *testing.T) {
 			t.Errorf("recovery ran %q", bad)
 		}
 	}
-	want := slices.Concat([]string{"start emu-vm run", "vm-pf up", "ssh ssh ready"}, exportEvents[1:], stopEvents, []string{"remove " + filepath.Base(old)})
+	want := slices.Concat([]string{"start emu-vm run", "vm-pf up", "ssh ssh ready", "ssh set clock"}, exportEvents[1:], stopEvents, []string{"remove " + filepath.Base(old)})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("recovery:\n got %q\nwant %q", got, want)
 	}

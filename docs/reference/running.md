@@ -104,6 +104,17 @@ When stdin and stdout are both terminals, emu stands between your terminal and t
 its own, of the same size as yours. Keys, Ctrl-C, resizing and the exit status work as without emu. Without a terminal
 none of this section applies, and the tool's output is passed on unchanged.
 
+### Pasting and dragging files
+
+A session has no access to your clipboard or your files, so the tool sees only what your terminal types into it:
+
+- **Text** pastes as usual.
+- **An image in the clipboard** does not arrive. The tool looks for a clipboard inside the session and finds none.
+- **A file dragged onto the window** arrives as its path on your computer, which does not exist in the session.
+
+To show an agent an image, start the session with `emu run --include PATH`, which copies the file into the workspace, and
+name it in your prompt.
+
 ### The warning before the time limit
 
 Ten minutes before `--timeout` ends the session, emu shows a line on the last row and rings the bell. For a timeout

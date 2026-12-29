@@ -78,6 +78,22 @@ final class SSHSocketTests: XCTestCase {
         withExtendedLifetime(s) {}
     }
 
+    /// The client can leave just as the server goes, on another thread.
+    func testTheServerCanGoAsAClientLeaves() throws {
+        for i in 0..<2000 {
+            var s: SSHSocket? = try server()
+            var ends: [Int32] = [0, 0]
+            XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
+            queue.sync { s!.hold(ends[0], GuestConnection(fd: -1, close: { self.closed += 1 })) }
+            let start = DispatchTime.now().uptimeNanoseconds
+            close(ends[1])
+            while DispatchTime.now().uptimeNanoseconds - start < UInt64(i % 400) * 100 {}
+            s = nil
+            unlink(path)
+        }
+        eventually("every connection is closed") { queue.sync { self.closed } == 2000 }
+    }
+
     func testTriesARefusedDialAgain() throws {
         let s = try server(refusals: SSHSocket.dialTries - 1)
         let c = try connectAsSSH()

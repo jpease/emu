@@ -28,6 +28,7 @@ type proxyBoot struct {
 	vm     *vmProc
 	g      guest
 	admin  login
+	clock  *clockWatch // set once identify has set the guest's clock
 	dns    *dnsServer
 	egress *egressServer
 	relay  proc
@@ -208,8 +209,12 @@ func (b *proxyBoot) identify(ctx context.Context, pb preparedBundle) (err error)
 	if err != nil {
 		return err
 	}
-	b.g, err = giveSessionID(ctx, d.fx, g, b.admin, b.vm, token, cloneKnown(b.bundle), d.idWait())
-	return err
+	w := watchClock(d.fx.clk, g, b.admin, &linuxLayout)
+	if b.g, err = giveSessionID(ctx, d.fx, g, b.admin, b.vm, token, cloneKnown(b.bundle), d.idWait()); err != nil {
+		return err
+	}
+	w.g, b.clock = b.g, w
+	return nil
 }
 
 // serveIn readies the proxy VM's services: its service images, the guest's setup and the relay.

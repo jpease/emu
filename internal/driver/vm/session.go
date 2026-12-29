@@ -126,7 +126,7 @@ type sessionPlan struct {
 	loginDir  string            // the host directory emu run staged the shared login's session files into, "" for none
 	hooks     []driver.HookFile // the session's commit hooks, installed at the layout's hooks (commithook.go); nil for none
 	precheck  *driver.Precheck  // the session's import pre-check, installed at the layout's precheck (precheck.go); nil for none
-	admin     login             // the guest admin: the self-check, the refresh steps, ghContext's install as root (none for a recovery boot)
+	admin     login             // the guest admin: the self-check, the refresh steps, ghContext's install as root, the guest's clock
 	notes     *driver.SessionNotes
 
 	// loginExpires is when the shared login's access token ends, zero for none.
@@ -419,6 +419,7 @@ type session struct {
 	unconfined atomic.Bool // the vm-pf rules went away
 	stopEgress chan struct{}
 	egressDone chan struct{}
+	stopClock  func() // ends followClock and waits for it; nil while none runs
 
 	mu      sync.Mutex
 	phase   phase
@@ -648,8 +649,9 @@ func (s *session) start(ctx context.Context) error {
 // its emu-id share, and boot returns only once the guest has reported it (#187) and the fresh host key every later ssh
 // of the session pins (#344), so nothing reaches another VM; the host's copy of the identity is deleted when boot
 // returns. A fresh Linux clone is given its identity over the admin's ssh and answers with its fresh host key
-// (giveSessionID, D-393). A recovery boot sends the guest no workspace, environment or key, and its clone may predate
-// the identity daemon, so it gets none; it pins the host key its clone's session pinned, when that session got as far.
+// (giveSessionID, D-393). The command that does either sets the guest's clock first (D-770). A recovery boot sends the
+// guest no workspace, environment or key, and its clone may predate the identity daemon, so it gets the time alone; it
+// pins the host key its clone's session pinned, when that session got as far.
 func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool) (err error) {
 	ctx, span := sys.StartSpan(ctx, "boot")
 	defer func() { span.End(err) }()
@@ -699,8 +701,7 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	if err != nil {
 		return err
 	}
-	s.g, err = s.identify(ctx, g, id)
-	return err
+	return s.identify(ctx, g, id)
 }
 
 // takeSlot gives the session the slot taken for it before (plan.held), else one of the platform's pool under the memory
@@ -807,17 +808,30 @@ func (s *session) confine(ctx context.Context) error {
 }
 
 // identify gives or checks a fresh clone's identity over the admin's login, never the agent's (#202), though no file
-// of the agent's is in a fresh clone yet, and returns g pinned to the host key the guest made for it. A recovery boot
-// (no token) keeps g.
-func (s *session) identify(ctx context.Context, g guest, id sessionID) (guest, error) {
+// of the agent's is in a fresh clone yet, and makes g, pinned to the host key the guest made for it, the session's guest.
+// Its clock is right from here on (followClock). A recovery boot (no token) keeps g and has only its clock set.
+func (s *session) identify(ctx context.Context, g guest, id sessionID) (err error) {
 	d := s.d
+	w := watchClock(d.fx.clk, g, s.p.admin, s.lay())
 	switch {
 	case id.token == "":
-		return g, nil
+		s.g = g
+		// What the export commits gets the guest's time; a wrong one is no reason to keep the work in the clone.
+		if err := bootClock(ctx, d.fx.clk, g, s.p.admin, s.lay()); err != nil && ctx.Err() == nil {
+			sys.Warn("%v", err)
+		}
+		return ctx.Err()
 	case d.plat.linux:
-		return giveSessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
+		s.g, err = giveSessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
+	default:
+		s.g, err = verifySessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
 	}
-	return verifySessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
+	if err != nil {
+		return err
+	}
+	w.g = s.g
+	s.followClock(w)
+	return nil
 }
 
 // vmArgs are the extra arguments emu-vm starts with: the deadline, the free-space floor when there is one, the share
@@ -1637,6 +1651,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 	s.stopKeys()
 	s.stopMCP()
 	s.stopFloorWatch()
+	s.stopClockWatch()
 	if keep {
 		s.flushGuest(ctx)
 	}
