@@ -22,14 +22,22 @@ func TestLockScriptRunsUnderRealNPM(t *testing.T) {
 	}
 	node := strings.TrimSpace(string(out))
 
-	const published = "2026-01-02T00:00:00.000Z"
+	// emu-plat, which emu-pinned lists as an optional dependency, is published after it.
+	const published, later = "2026-01-02T00:00:00.000Z", "2026-01-02T00:05:00.000Z"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, at := "emu-pinned", published
+		if r.URL.Path == "/emu-plat" {
+			name, at = "emu-plat", later
+		}
+		v := map[string]any{"name": name, "version": "1.0.0",
+			"dist": map[string]string{"tarball": "http://" + r.Host + "/" + name + "/-/" + name + "-1.0.0.tgz",
+				"integrity": "sha512-AA=="}}
+		if name == "emu-pinned" {
+			v["optionalDependencies"] = map[string]string{"emu-plat": "1.0.0"}
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"name": "emu-pinned", "dist-tags": map[string]string{"latest": "1.0.0"},
-			"time": map[string]string{"1.0.0": published},
-			"versions": map[string]any{"1.0.0": map[string]any{"name": "emu-pinned", "version": "1.0.0",
-				"dist": map[string]string{"tarball": "http://" + r.Host + "/emu-pinned/-/emu-pinned-1.0.0.tgz",
-					"integrity": "sha512-AA=="}}},
+			"name": name, "dist-tags": map[string]string{"latest": "1.0.0"},
+			"time": map[string]string{"1.0.0": at}, "versions": map[string]any{"1.0.0": v},
 		})
 	}))
 	defer srv.Close()
@@ -38,7 +46,7 @@ func TestLockScriptRunsUnderRealNPM(t *testing.T) {
 		Package:  `{"name":"clis","version":"1.0.0","dependencies":{"emu-pinned":"1.0.0"}}`,
 		Lock:     `{"name":"clis","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"clis","version":"1.0.0"}}}`,
 		Registry: srv.URL + "/",
-		Cutoff:   map[string]string{"emu-pinned": "1.0.0"},
+		Cutoff:   map[string][]string{"emu-pinned": {"1.0.0"}, "emu-plat": {"1.0.0"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +63,8 @@ func TestLockScriptRunsUnderRealNPM(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
 		t.Fatalf("answer %q: %v", stdout.String(), err)
 	}
-	if r.Error != "" || r.Published["emu-pinned"] != published || !strings.Contains(r.Lock, `"node_modules/emu-pinned"`) {
+	if r.Error != "" || r.Published["emu-pinned@1.0.0"] != published || !strings.Contains(r.Lock, `"node_modules/emu-pinned"`) ||
+		!strings.Contains(r.Lock, `"node_modules/emu-plat"`) {
 		t.Fatalf("answer %+v\n%s", r, stderr.String())
 	}
 }

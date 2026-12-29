@@ -167,6 +167,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- Matching your host's `claude`, `codex` or `omp` version works when its platform packages were published after it.
+  `claude 2.1.358` was refused as "not matched" (#539).
 - A macOS VM session starts with the host's time. It started with the time its golden was provisioned. Running VMs get
   the time again after the host slept (#537).
 - After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end.

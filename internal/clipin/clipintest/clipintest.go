@@ -3,6 +3,7 @@ package clipintest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/clipin"
@@ -35,7 +36,7 @@ func Files(tb testing.TB, t tool.Tool, v string) (emb, f clipin.Files) {
 
 // Answer is what the lock generator (clipin's lockgen.js) prints for its request req when npm resolves every changed
 // pin to itself: the request's lock with the root pinning what its package.json does and each changed package at its
-// new version, resolved from the request's registry.
+// new version, resolved from the request's registry, the platform packages that share its old version moved with it.
 func Answer(tb testing.TB, req []byte) []byte {
 	tb.Helper()
 	var r struct {
@@ -55,10 +56,12 @@ func Answer(tb testing.TB, req []byte) []byte {
 	ps := l["packages"].(map[string]any)
 	root := ps[""].(map[string]any)
 	root["dependencies"], root["optionalDependencies"] = pkg.Dependencies, pkg.OptionalDependencies
+	var moved []string
 	for _, deps := range []map[string]string{pkg.Dependencies, pkg.OptionalDependencies} {
 		for name, v := range deps {
 			e := ps["node_modules/"+name].(map[string]any)
 			if e["version"] != v {
+				moved = append(moved, e["version"].(string), v)
 				e["version"], e["integrity"], e["resolved"] = v, "sha512-new", r.Registry+name+"/-/x-"+v+".tgz"
 			}
 		}
@@ -67,7 +70,7 @@ func Answer(tb testing.TB, req []byte) []byte {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	out, err := json.Marshal(map[string]string{"lock": string(lock)})
+	out, err := json.Marshal(map[string]string{"lock": strings.NewReplacer(moved...).Replace(string(lock))})
 	if err != nil {
 		tb.Fatal(err)
 	}

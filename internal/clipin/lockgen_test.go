@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,6 +80,21 @@ func npmLike(t *testing.T, req genRequest, reg string, extra map[string]map[stri
 	return string(b)
 }
 
+// moved is lock, a lock as npmLike wrote it, with everything at the version cur pins pkg at moved to v: the platform
+// packages npm resolves along with it.
+func moved(t *testing.T, cur Active, lock, pkg, v string) string {
+	t.Helper()
+	m, err := ParseManifest(cur.Package)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := mergeMaps(m.Dependencies, m.OptionalDependencies)[pkg]
+	if old == "" {
+		t.Fatalf("no pin of %s", pkg)
+	}
+	return strings.ReplaceAll(lock, old, v)
+}
+
 func mergeMaps(a, b map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range a {
@@ -104,13 +120,16 @@ func current(t *testing.T) Active {
 func TestMatchGeneratesFromTheCurrentLock(t *testing.T) {
 	cur := current(t)
 	g := &fakeGen{t: t, registry: proxyRegistry}
-	g.answer = func(r genRequest) genResult { return genResult{Lock: npmLike(t, r, proxyRegistry, nil)} }
+	g.answer = func(r genRequest) genResult {
+		return genResult{Lock: moved(t, cur, npmLike(t, r, proxyRegistry, nil), "@openai/codex", "0.179.0")}
+	}
 	a, diff, err := Match(context.Background(), g, cur, tool.ToolCodex, "0.179.0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(g.reqs) != 1 || g.reqs[0].Lock != string(cur.Lock) || g.reqs[0].Registry != proxyRegistry ||
-		g.reqs[0].Cutoff["@openai/codex"] != "0.179.0" || len(g.reqs[0].Cutoff) != 1 {
+		!slices.Equal(g.reqs[0].Cutoff["@openai/codex"], []string{
+			"0.179.0", "0.179.0-linux-arm64", "0.179.0-linux-x64", "0.179.0-darwin-arm64"}) || len(g.reqs[0].Cutoff) != 1 {
 		t.Errorf("requests %+v", g.reqs)
 	}
 	if a.Overrides[tool.ToolCodex] != "0.179.0" || len(a.Overrides) != 1 {
@@ -119,7 +138,9 @@ func TestMatchGeneratesFromTheCurrentLock(t *testing.T) {
 	if strings.Contains(string(a.Lock), proxyRegistry) || !strings.Contains(string(a.Lock), NPMRegistry+"@openai/codex/") {
 		t.Error("the lock keeps the proxy's URLs")
 	}
-	if len(diff.Changed) != 1 || !strings.HasPrefix(diff.Changed[0], "@openai/codex ") || !strings.HasSuffix(diff.Changed[0], "-> 0.179.0") {
+	if !slices.ContainsFunc(diff.Changed, func(c string) bool {
+		return strings.HasPrefix(c, "@openai/codex ") && strings.HasSuffix(c, "-> 0.179.0")
+	}) {
 		t.Errorf("diff %+v", diff)
 	}
 }
@@ -172,7 +193,7 @@ func TestMatchClaudeWithItsPlatforms(t *testing.T) {
 	g.answer = func(r genRequest) genResult {
 		extra := map[string]map[string]any{}
 		opt := map[string]string{}
-		for _, p := range claudePlatforms {
+		for _, p := range platforms {
 			opt["@anthropic-ai/claude-code-"+p] = "2.1.352"
 			extra["node_modules/@anthropic-ai/claude-code-"+p] = map[string]any{"version": "2.1.352"}
 		}
@@ -181,6 +202,54 @@ func TestMatchClaudeWithItsPlatforms(t *testing.T) {
 	}
 	if _, _, err := Match(context.Background(), g, current(t), tool.ToolClaude, "2.1.352"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A CLI whose platform packages were published after it still gets a lock holding all of them: the cutoff names each,
+// so --before is no earlier than the last one.
+func TestMatchAdmitsPlatformsPublishedAfterTheCLI(t *testing.T) {
+	cur := current(t)
+	for _, tc := range []struct {
+		tool   tool.Tool
+		pkg, v string
+	}{
+		{tool.ToolClaude, "@anthropic-ai/claude-code", "2.1.358"},
+		{tool.ToolCodex, "@openai/codex", "0.180.0"},
+		{tool.ToolOmp, "@oh-my-pi/pi-coding-agent", "19.8.6"},
+	} {
+		g := &fakeGen{t: t, registry: NPMRegistry}
+		g.answer = func(r genRequest) genResult {
+			lock := moved(t, cur, npmLike(t, r, NPMRegistry, nil), tc.pkg, tc.v)
+			var l map[string]any
+			if err := json.Unmarshal([]byte(lock), &l); err != nil {
+				t.Fatal(err)
+			}
+			// npm --before drops, without an error, an optional dependency published after the cutoff.
+			for _, p := range platformPins(tc.tool, tc.v) {
+				if !slices.Contains(r.Cutoff[p.name], p.version) {
+					delete(l["packages"].(map[string]any), "node_modules/"+p.dep)
+				}
+			}
+			b, err := json.MarshalIndent(l, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return genResult{Lock: string(b)}
+		}
+		a, _, err := Match(context.Background(), g, cur, tc.tool, tc.v)
+		if err != nil {
+			t.Errorf("%s: %v", tc.pkg, err)
+			continue
+		}
+		l, err := parseLock(a.Lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range platformPins(tc.tool, tc.v) {
+			if got := l.Packages["node_modules/"+p.dep].Version; got != p.version {
+				t.Errorf("%s: the lock holds %s %q", tc.pkg, p.dep, got)
+			}
+		}
 	}
 }
 
@@ -195,8 +264,9 @@ func TestMatchMovesBunForOmp(t *testing.T) {
 	}{{">=" + pinned, false}, {">=99.0.0", true}, {"^99.0.0", true}} {
 		g := &fakeGen{t: t, registry: NPMRegistry}
 		g.answer = func(r genRequest) genResult {
-			return genResult{Lock: npmLike(t, r, NPMRegistry, map[string]map[string]any{
-				"node_modules/@oh-my-pi/pi-coding-agent": {"engines": map[string]string{"bun": tc.rng}}})}
+			return genResult{Lock: moved(t, cur, npmLike(t, r, NPMRegistry, map[string]map[string]any{
+				"node_modules/@oh-my-pi/pi-coding-agent": {"engines": map[string]string{"bun": tc.rng}}}),
+				"@oh-my-pi/pi-coding-agent", "19.8.6")}
 		}
 		a, _, err := Match(context.Background(), g, cur, tool.ToolOmp, "19.8.6")
 		if err != nil {
@@ -213,7 +283,8 @@ func TestMatchMovesBunForOmp(t *testing.T) {
 		}
 		if tc.moved {
 			// --before is the later of the two publish times, so a Bun floor newer than the omp still resolves.
-			if c := g.reqs[1].Cutoff; c["@oh-my-pi/pi-coding-agent"] != "19.8.6" || c[BunPackages[0]] != "99.0.0" {
+			if c := g.reqs[1].Cutoff; !slices.Equal(c["@oh-my-pi/pi-coding-agent"], []string{"19.8.6"}) ||
+				slices.ContainsFunc(BunPackages, func(p string) bool { return !slices.Equal(c[p], []string{"99.0.0"}) }) {
 				t.Errorf("%s: the second generation's cutoff is %v", tc.rng, c)
 			}
 		}
@@ -271,7 +342,13 @@ func matchIn(t *testing.T, hostState string, tl tool.Tool, v string) Active {
 		t.Fatal(err)
 	}
 	g := &fakeGen{t: t, registry: NPMRegistry}
-	g.answer = func(r genRequest) genResult { return genResult{Lock: npmLike(t, r, NPMRegistry, nil)} }
+	g.answer = func(r genRequest) genResult {
+		lock := npmLike(t, r, NPMRegistry, nil)
+		if tl == tool.ToolCodex {
+			lock = moved(t, cur, lock, "@openai/codex", v)
+		}
+		return genResult{Lock: lock}
+	}
 	a, _, err := Match(context.Background(), g, cur, tl, v)
 	if err != nil {
 		t.Fatal(err)

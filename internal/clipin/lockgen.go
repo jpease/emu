@@ -59,12 +59,13 @@ func (e MatchError) Error() string { return e.Why }
 
 func refuse(format string, a ...any) error { return MatchError{Why: fmt.Sprintf(format, a...)} }
 
-// genRequest and genResult are lockScript's input and output.
+// genRequest and genResult are lockScript's input and output. Cutoff maps a package to the versions of it whose
+// publish times --before must admit; Published is keyed "name@version".
 type genRequest struct {
-	Package  string            `json:"package"`
-	Lock     string            `json:"lock"`
-	Registry string            `json:"registry"`
-	Cutoff   map[string]string `json:"cutoff"`
+	Package  string              `json:"package"`
+	Lock     string              `json:"lock"`
+	Registry string              `json:"registry"`
+	Cutoff   map[string][]string `json:"cutoff"`
 }
 
 type genResult struct {
@@ -74,9 +75,9 @@ type genResult struct {
 	Error     string            `json:"error"`
 }
 
-// generate runs npm in gen on pkg, starting from lock, with --before at the publish time of cutoff's versions, and
-// returns the lock it wrote with every resolved URL naming NPMRegistry.
-func generate(ctx context.Context, gen Generator, pkg, lock []byte, cutoff map[string]string) ([]byte, error) {
+// generate runs npm in gen on pkg, starting from lock, with --before at the latest publish time of cutoff's
+// versions, and returns the lock it wrote with every resolved URL naming NPMRegistry.
+func generate(ctx context.Context, gen Generator, pkg, lock []byte, cutoff map[string][]string) ([]byte, error) {
 	in, err := json.Marshal(genRequest{Package: string(pkg), Lock: string(lock), Registry: gen.Registry(), Cutoff: cutoff})
 	if err != nil {
 		return nil, err
@@ -136,7 +137,12 @@ func Match(ctx context.Context, gen Generator, cur Active, t tool.Tool, v string
 	if err != nil {
 		return a, diff, err
 	}
-	cutoff := map[string]string{pkgName: v}
+	// The platform packages can be published after the package that lists them, and npm silently leaves out an
+	// optional dependency newer than --before.
+	cutoff := map[string][]string{pkgName: {v}}
+	for _, p := range platformPins(t, v) {
+		cutoff[p.name] = append(cutoff[p.name], p.version)
+	}
 	lock, err := generate(ctx, gen, pkg, cur.Lock, cutoff)
 	if err != nil {
 		return a, diff, err
@@ -148,13 +154,15 @@ func Match(ctx context.Context, gen Generator, cur Active, t tool.Tool, v string
 		}
 		if moved != nil {
 			pkg = moved
-			// The cutoff is the later of omp's and the Bun floor's publish times: a floor released after this omp
-			// would otherwise be outside --before.
+			// The cutoff also admits the Bun floor's platform packages: a floor released after this omp would
+			// otherwise be outside --before.
 			m, err := ParseManifest(pkg)
 			if err != nil {
 				return a, diff, err
 			}
-			cutoff[BunPackages[0]] = m.Bun()
+			for _, p := range BunPackages {
+				cutoff[p] = []string{m.Bun()}
+			}
 			if lock, err = generate(ctx, gen, pkg, lock, cutoff); err != nil {
 				return a, diff, err
 			}
@@ -207,14 +215,42 @@ func bunFor(pkg, lock []byte, ompName string) ([]byte, error) {
 	return pkg, nil
 }
 
-// claudePlatforms are the platform packages of claude-code an artifact installs: the image's two Linux ones and the
-// macOS golden's. claude-code's own install script (the one D-018 lets run) puts the native binary in place from them.
-var claudePlatforms = []string{"linux-arm64", "linux-x64", "darwin-arm64"}
+// platforms are the platforms an artifact installs a CLI for: the image's two Linux ones and the macOS golden's.
+var platforms = []string{"linux-arm64", "linux-x64", "darwin-arm64"}
+
+// platformPin is one platform package of a matched CLI: the lock entry parent lists dep with spec as an optional
+// dependency, and the lock holds dep, which the registry publishes as name at version.
+type platformPin struct{ parent, dep, spec, name, version string }
+
+// platformPins are the platform packages t at v installs, one per platforms; none for a tool that has none.
+// claude-code's are packages of their own at v (its install script, the one D-018 lets run, puts the native binary in
+// place from them), codex's are versions v-PLATFORM of codex itself under an alias, and omp's are those of its
+// pi-natives dependency at v.
+func platformPins(t tool.Tool, v string) []platformPin {
+	parent := packages[t]
+	switch t {
+	case tool.ToolClaude, tool.ToolCodex:
+	case tool.ToolOmp:
+		parent = "@oh-my-pi/pi-natives"
+	default:
+		return nil
+	}
+	pins := make([]platformPin, len(platforms))
+	for i, p := range platforms {
+		dep := parent + "-" + p
+		pins[i] = platformPin{parent: parent, dep: dep, spec: v, name: dep, version: v}
+		if t == tool.ToolCodex {
+			pins[i].name, pins[i].version = parent, v+"-"+p
+			pins[i].spec = "npm:" + parent + "@" + pins[i].version
+		}
+	}
+	return pins
+}
 
 // checkMatch refuses a match's files unless: checkFiles passes (a lockfileVersion 3 lock pinning what package.json
 // does); the lock installs t at v; every package but the root is a registry package (no link to a local path) with
-// an integrity value, resolved under NPMRegistry; and claude-code, when the match is claude, lists each of
-// claudePlatforms at v as an optional dependency, which the lock holds at v.
+// an integrity value, resolved under NPMRegistry; and each of platformPins is listed as an optional dependency and
+// held by the lock at its version.
 func checkMatch(f Files, t tool.Tool, v string) error {
 	if _, err := checkFiles(f); err != nil {
 		return refuse("%v", err)
@@ -241,17 +277,13 @@ func checkMatch(f Files, t tool.Tool, v string) error {
 			return refuse("the generated lock resolves %s from %q, not %s", p, e.Resolved, NPMRegistry)
 		}
 	}
-	if t != tool.ToolClaude {
-		return nil
-	}
-	claude := l.Packages["node_modules/"+name]
-	for _, p := range claudePlatforms {
-		dep := name + "-" + p
-		if claude.OptionalDependencies[dep] != v {
-			return refuse("claude-code %s does not list %s at %s", v, dep, v)
+	for _, p := range platformPins(t, v) {
+		parent := l.Packages["node_modules/"+p.parent]
+		if parent.OptionalDependencies[p.dep] != p.spec {
+			return refuse("%s %s does not list %s at %s", p.parent, v, p.dep, p.spec)
 		}
-		if got := l.Packages["node_modules/"+dep].Version; got != v {
-			return refuse("the generated lock holds %s %q, not %s", dep, got, v)
+		if got := l.Packages["node_modules/"+p.dep].Version; got != p.version {
+			return refuse("the generated lock holds %s %q, not %s", p.dep, got, p.version)
 		}
 	}
 	return nil
