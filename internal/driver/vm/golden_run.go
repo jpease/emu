@@ -525,15 +525,7 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 	if err != nil {
 		return err
 	}
-	clis := e.clis
-	if clis == nil {
-		a, _, err := clipin.Load(e.c.HostStateDir)
-		if err != nil {
-			return err
-		}
-		clis = &a
-	}
-	in, err := hostInputs(ctx, e.fx.r, e.c.Root, clis.Files, e.keys, admin, e.want)
+	in, err := e.inputs(ctx, admin)
 	if err != nil {
 		return err
 	}
@@ -575,6 +567,19 @@ func (e *env) runProvision(ctx context.Context, trial string) error {
 	}
 	e.showTrees(newest(old), trees)
 	return e.storeGolden(clone, trial, in, trees, old)
+}
+
+// inputs is what a provision on this host now puts into a golden (hostInputs), with the agent CLIs of e.clis.
+func (e *env) inputs(ctx context.Context, admin string) (inputs, error) {
+	clis := e.clis
+	if clis == nil {
+		a, _, err := clipin.Load(e.c.HostStateDir)
+		if err != nil {
+			return inputs{}, err
+		}
+		clis = &a
+	}
+	return hostInputs(ctx, e.fx.r, e.c.Root, clis.Files, e.keys, admin, e.want)
 }
 
 // storeGolden moves the provisioned clone to its name, the newest golden's or the trial's, and writes the files beside

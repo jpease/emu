@@ -14,51 +14,35 @@ steps.
 - A Mac with Apple silicon. Linux hosts run a subset, and Intel Macs are untested ([Platform support](#platform-support)).
 - 8 GB of memory and 25 GB of free disk. A session gets 6 GiB by default, 2 GiB on an 8 GB Mac
   ([what the host needs](docs/reference/linux-vm-route.md#what-the-host-needs)).
-- A git repo. The agent gets committed work only.
+- A git repo. The agent gets committed work, and with `--uncommitted` your changes to tracked files.
 - A model key or login ([Credentials](docs/guides/credentials.md)).
 
-The release tarball needs nothing else on macOS. Building from source needs Go, `just` and Xcode, and a Linux host also
-needs Docker ([full requirements](docs/install.md#requirements)).
+The release tarball needs nothing else on macOS. A Linux host also needs Docker. Building from source needs Go and
+`just`, and Xcode on macOS ([full requirements](docs/install.md#requirements)).
 
 ## Quickstart
 
-These steps are for macOS.
-
-### 1. Install
+### 1. Set up
 
 Download the [latest release](https://github.com/jpease/emu/releases/latest), unpack it, and run this in the unpacked
 directory:
 
 ```sh
-./emu install
+./emu setup
 ```
 
-From a clone, run `just install` instead. Either way the binaries go to `~/.local/bin`, so put that on your `PATH`. If
-macOS blocks a binary that your browser downloaded, run `xattr -dr com.apple.quarantine .` in the unpacked directory.
+It installs emu into `~/.local/bin`, makes the images sessions need, asks for a Claude token or Anthropic API key and
+checks the host. It asks before it edits a shell file. After a failure, run it again: it skips what is done
+([Setting up](docs/install.md#setting-up-emu-setup)).
 
-### 2. Set up the machine
+From a clone on macOS, run `just install` and then `emu setup`. If macOS blocks a binary that your browser downloaded,
+run `xattr -dr com.apple.quarantine .` in the unpacked directory first. On Linux, sessions need Docker
+([Installing on Linux](docs/install.md#installing-on-linux)).
 
-```sh
-emu doctor                                # lists what is missing and the command that fixes it
-emu vm golden linux                       # the Linux VM image that sessions clone, in ~/.local/share/emu/vm
-emu build refresh                         # the session image and helper images
-```
+An Apple-platform Swift repo runs in a macOS VM, which needs its own [setup](docs/apple.md#setup). For agents other than
+Claude Code, see [Credentials](docs/guides/credentials.md).
 
-An Apple-platform Swift repo runs in a macOS VM, which needs its own [setup](docs/apple.md#setup).
-
-### 3. Add a key
-
-For Claude Code with a subscription:
-
-```sh
-mkdir -p ~/.config/emu && touch ~/.config/emu/env && chmod 600 ~/.config/emu/env
-claude setup-token                        # prints a token
-```
-
-Add the token to `~/.config/emu/env` as `CLAUDE_CODE_OAUTH_TOKEN=<token>`. [Credentials](docs/guides/credentials.md)
-covers API keys and the other agents.
-
-### 4. Run a session and land its work
+### 2. Run a session and land its work
 
 ```sh
 cd ~/path/to/repo
@@ -114,7 +98,8 @@ Doesn't stop:
   sessions the registries back.
 - Bad code. Imported work is untrusted, so review it before you land it.
 - Your model vendor's retention and training settings. emu sets and checks none of them.
-- On a Linux host, a session shares the host's kernel with everything else on it. On macOS each session has its own VM.
+- On a Linux host, a session shares the host's kernel with everything else on it, unless you name a
+  [sandboxed Docker runtime](docs/reference/resource-limits.md#container-runtime). On macOS each session has its own VM.
 
 [The security model](docs/security.md) has the full list of limits. If you think a session was compromised, start with
 [incident response](docs/incident-response.md).
@@ -152,7 +137,7 @@ repos can't build on Linux, so they use a macOS VM ([apple.md](docs/apple.md)).
 |---|---|---|
 | macOS, Apple silicon | Tested. | Everything: both VM routes, `emu land`, `just install`, `emu schedule`. No Docker needed. |
 | macOS, Intel | Untested. | Should work the same, but nobody has checked. |
-| Linux | Container route only. | `emu run`, import, review and verify, in Docker containers. Not available: `emu land` (it needs the macOS confirmation window), the macOS VM route, `emu schedule` and `just install`. CI builds and tests on Linux. |
+| Linux | Container route only. | `emu run`, import, review and verify, in Docker containers. Install from a release tarball (x86-64 or arm64) or build with `just go-bins` ([Installing on Linux](docs/install.md#installing-on-linux)). Not available: `emu land` (it needs the macOS confirmation window), the macOS VM route, `emu schedule` and `just install`. CI builds and tests on Linux. |
 
 ## Documentation
 

@@ -39,8 +39,9 @@ host. [What a held key takes from each tool](allowlist.md#what-each-session-reac
 
 #### Your additions
 
-`allow_llm` and `allow_dev` in `~/.config/emu/policy.toml` add hosts, for all sessions or for one repo's
-([Adding hosts](allowlist.md#adding-hosts), [Hosts for one repo](allowlist.md#hosts-for-one-repo)).
+`allow_llm` and `allow_dev` in `~/.config/emu/policy.toml` add hosts, for all sessions or for one repo's ([Adding
+hosts](allowlist.md#adding-hosts), [Hosts for one repo](allowlist.md#hosts-for-one-repo)). `allow_presets = ["docs"]`
+adds the documentation hosts emu has checked ([Documentation hosts](allowlist.md#documentation-hosts-allow_presets)).
 
 #### Go modules
 
@@ -49,8 +50,8 @@ uploads, is on no session's list ([Go modules](allowlist.md#go-modules)).
 
 #### How Squid tells sessions apart
 
-It uses the source address: each tool, with and without a held key, has its own slice of the pool. On the macOS VM route
-it uses the listener: each of the two VM slots has its own set of published ports.
+It uses the source address: each tool, with and without a held key, has its own slice of the pool. On the VM routes it
+uses the listener: each VM slot has listeners of its own.
 
 #### Other refusals
 

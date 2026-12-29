@@ -24,8 +24,9 @@ func acceptanceOf(p *policy.Policy, root string, all bool) importer.Acceptance {
 
 // precheckPolicy is what a session's import pre-check applies: what an import of root lets through without
 // --accept-risky, and root's HEAD now, the base emu import will compare the session's branches with unless the
-// owner moves it.
-func precheckPolicy(ctx context.Context, c *config.Config, root repopkg.Path) (*importer.PrecheckPolicy, error) {
+// owner moves it. For a clone seeded with the owner's uncommitted changes on that HEAD the base is their temporary
+// commit, which the import takes out.
+func precheckPolicy(ctx context.Context, c *config.Config, root repopkg.Path, slug repopkg.Slug, k workspace.Kind) (*importer.PrecheckPolicy, error) {
 	p, err := policy.Load(c)
 	if err != nil {
 		return nil, err
@@ -33,6 +34,9 @@ func precheckPolicy(ctx context.Context, c *config.Config, root repopkg.Path) (*
 	head := ""
 	if out, err := repopkg.Git(ctx, root.String(), "rev-parse", "-q", "--verify", "HEAD^{commit}"); err == nil {
 		head = strings.TrimSpace(out)
+	}
+	if seed := workspace.WorkSeed(c, slug, k); seed != "" && head == workspace.HostHead(c, slug, k) {
+		head = seed
 	}
 	pp := importer.NewPrecheckPolicy(acceptanceOf(p, root.String(), false), head)
 	return &pp, nil

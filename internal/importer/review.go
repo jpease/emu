@@ -39,7 +39,7 @@ func (o ReviewOptions) flag() string {
 // ParseReview parses `emu review [--json] [--workspace NAME | --task NAME] [--branch NAME] [repo]`.
 func ParseReview(args []string) (ReviewOptions, error) {
 	rest, asJSON := sys.TakeFlag(args, "--json")
-	rest, task, err := takeTask(rest)
+	rest, task, err := repopkg.TakeTask(rest)
 	if err != nil {
 		return ReviewOptions{}, err
 	}
@@ -49,31 +49,6 @@ func ParseReview(args []string) (ReviewOptions, error) {
 	}
 	s, err := repopkg.ParseSync(rest) // same shape: --branch NAME and an optional repo
 	return ReviewOptions{RepoArg: s.RepoArg, Task: task, Workspace: name, Branch: s.Branch, JSON: asJSON}, err
-}
-
-// takeTask removes --task NAME from args and returns the task, nil without one. A repeated option is refused.
-func takeTask(args []string) ([]string, *repopkg.TaskName, error) {
-	rest := make([]string, 0, len(args))
-	var task *repopkg.TaskName
-	for i := 0; i < len(args); i++ {
-		if args[i] != "--task" {
-			rest = append(rest, args[i])
-			continue
-		}
-		if i+1 >= len(args) {
-			return nil, nil, sys.UsageError{Msg: "--task needs a value"}
-		}
-		if task != nil {
-			return nil, nil, sys.UsageError{Msg: "--task given twice"}
-		}
-		i++
-		n, err := repopkg.ParseTaskName(args[i])
-		if err != nil {
-			return nil, nil, sys.UsageError{Msg: err.Error()}
-		}
-		task = &n
-	}
-	return rest, task, nil
 }
 
 // reviewArgv is the git command line for a read-only command on repo with everything that could run repo-controlled
@@ -241,7 +216,7 @@ func prepareReview(repo string, h head, cur string, a Acceptance, land string) (
 	if err != nil {
 		return nil, sys.Errorf("git log %s: %v", sys.SanitizeLine(h.branch), err)
 	}
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +375,7 @@ func streamDiff(w io.Writer, f sys.Fence, repo, base, sha string, paths ...strin
 	var idle atomic.Bool
 	timer := time.AfterFunc(time.Hour, func() { idle.Store(true); cancel() })
 	timer.Stop()
-	copyErr := sanitizeStream(w, f, &idleReader{r: out, t: timer, d: diffIdle()})
+	copyErr := SanitizeStream(w, f, &idleReader{r: out, t: timer, d: diffIdle()})
 	if copyErr != nil {
 		cancel() // a write error leaves git blocked on its pipe
 	}
@@ -414,8 +389,8 @@ func streamDiff(w io.Writer, f sys.Fence, repo, base, sha string, paths ...strin
 	return waitErr
 }
 
-// sanitizeStream copies r to w as sys.Sanitize would the whole text, wrapped by f, holding one chunk at a time.
-func sanitizeStream(w io.Writer, f sys.Fence, r io.Reader) error {
+// SanitizeStream copies r to w as sys.Sanitize would the whole text, wrapped by f, holding one chunk at a time.
+func SanitizeStream(w io.Writer, f sys.Fence, r io.Reader) error {
 	begin, end, _ := strings.Cut(f.Wrap("DIFF", "\x00"), "\x00")
 	if _, err := io.WriteString(w, begin); err != nil {
 		return err

@@ -29,9 +29,9 @@ A repo has one workspace of its own. `emu run --workspace NAME` gives it another
 `app-1a2b3c`, workspace `two` is `app_two-1a2b3c`. Clone, HOME, imported refs, reviewed tips, verify results, outbox and
 MCP queue are its own.
 
-`import`, `review`, `land`, `sync`, `verify --branch`, `outbox`, `mcp log`, `queue`, `show`, `file` and `drop`, `rm` and
-`clean` take `--workspace NAME`. Without it they act on the repo's own workspace. When the repo has others, a note says
-so:
+`import`, `review`, `diff`, `land`, `sync`, `verify --branch`, `outbox`, `mcp log`, `queue`, `show`, `file` and `drop`,
+`rm` and `clean` take `--workspace NAME`. Without it they act on the repo's own workspace. When the repo has others, a
+note says so:
 
 ```text
 note: using the repo's own workspace, app-1a2b3c
@@ -135,12 +135,12 @@ The `capacity:` block of `emu ls` shows how much of each limit is in use now, ov
 
 Unimported work is what `emu import` has not brought back to the host repo:
 
-- commits that no ref of the host repo reaches, on the workspace's branches, the tags the agent made or moved, stash entries, HEAD and linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`.
+- commits that no ref of the host repo reaches, on the workspace's branches, the tags the agent made or moved, stash entries, HEAD and linked worktrees' HEADs. Imported commits sit under `refs/agent/<slug>/*`. The commit of your own [uncommitted changes](session-contents.md#uncommitted-changes) does not count.
 - a seeded commit the host has since dropped from every ref.
 - uncommitted changes, in the clone or a linked worktree. A file of an ignored name counts once the session stages it (`git add -f`).
 - git repositories nested in the clone or a linked worktree (a test fixture made with `git init`, a scaffolder's output, a cloned dependency).
 
-`emu import` does not bring a nested repository back. The export leaves it out and names it. A gitlink the session committed stays in the branch, without the repository's files. While a workspace holds one, `emu rm`, `emu gc --delete` and `emu run --fresh` delete it only with `--force`, also after an import. A repository in an ignored directory does not count, nor does a submodule directory without a `.git`.
+`emu import` does not bring a nested repository back. The export leaves it out and names it. A gitlink the session committed stays in the branch, without the repository's files. While a workspace holds one, `emu rm`, `emu gc --delete` and `emu run --fresh` delete it only with `--force`, also after an import. A repository in an ignored directory does not count, nor does a submodule directory without a `.git`, nor a [submodule emu seeded](session-contents.md#submodules-in-a-session) that the session left untouched.
 
 It does not count uncommitted changes the last `emu import` brought back as `emu-wip-export` or `emu-wip-worktree/<name>`, or untracked build output (see [Build output and caches](build-output.md)).
 
@@ -179,7 +179,7 @@ A repo's [named workspaces](#named-workspaces) stay. Its task workspaces, quaran
 `emu rm --archive DIR [repo|workspace]` saves the commits of every workspace the removal takes, then removes them as `emu rm --force` does:
 
 - **What is saved.** Each workspace (the repo's own and every task's), per route, goes into `DIR/<workspace>.<route>.bundle` (for example `app-1a2b3c.container.bundle`): every branch, plus the export's commits of uncommitted work, linked worktrees, stashes and tags no branch holds. No import check runs and nothing is written into the repo. Nested git repositories are not in the bundle.
-- **Readable anywhere.** On the container route the export is made with no haves, so the bundle holds the whole history with no prerequisite. On the macOS VM route the bundle is the one the store kept when the session ended (an unexported clone is booted and exported first, as `emu import` does), made against the host's commits then. emu adds those commits from the repo at the recorded path when it still holds them (hooks off, fsck on, in a scratch repository that borrows the repo's objects). The completed bundle is cut off at the same limit as an export (below).
+- **Readable anywhere.** On the container route the export is made with no haves, so the bundle holds the whole history with no prerequisite. For a clone with a [cut history](session-contents.md#history-depth) emu adds the rest from your repo. On the macOS VM route the bundle is the one the store kept when the session ended (an unexported clone is booted and exported first, as `emu import` does), made against the host's commits then. emu adds those commits from the repo at the recorded path when it still holds them (hooks off, fsck on, in a scratch repository that borrows the repo's objects). The completed bundle is cut off at the same limit as an export (below).
 - **Incomplete bundles.** When the repo lacks those commits, or the completed bundle would exceed the limit, the store's bundle is kept as it is: `git fetch` reads it only in a clone that holds them (`git bundle verify` lists them). emu notes each such bundle when written and again after the last line, then exits 5 ([Exit codes](running.md#exit-codes)). Everything is still archived and removed.
 - **Reading it back.** `git fetch DIR/<name>.bundle 'refs/heads/*:refs/archive/<name>/*'` in any clone. The bundle is the session's untrusted work: review it as an imported branch.
 - **No identity check.** The repo path is not compared with the recorded repository, so it works after a history rewrite or with a new clone at the path.
@@ -245,7 +245,11 @@ Forks share root commits, so a fork at the same path passes the check and gets t
 
 A workspace with no recorded identity adopts the current repo's on first use, with one note.
 
-A shallow clone has no identity to record: git reports its cut commits as roots, and a session seeded from it fails at the seed. `emu run`, `emu import`, `emu sync`, `emu task start` and `emu quarantine` refuse one before anything starts, naming `git -C <repo> fetch --unshallow`. So does `emu rm <path>` when the path has a workspace (`emu rm <slug>` still works).
+A repo that is itself a shallow clone works too. The session gets the history the repo has. Its identity is the commits its history is cut at, and it stays the same repository while it holds them, so you can deepen it or run `git fetch --unshallow`.
+
+- When git has dropped those commits, for example after a new shallow clone at the same path, emu refuses and names `git -C <repo> fetch --unshallow`.
+- `git fetch --depth 1` cuts the history anew. `emu sync` then brings commits that share no history with the session's, and git refuses to merge them.
+- On the container route, a bundle from `emu rm --archive` names commits a shallow repo lacks. Run `git fetch --unshallow` first for one that git can read elsewhere.
 
 ## Moved repos and leftover volumes
 

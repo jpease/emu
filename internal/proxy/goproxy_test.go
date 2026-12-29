@@ -41,7 +41,7 @@ func TestRenderSquidConfGoProxy(t *testing.T) {
 	if got := goproxyList(); got != "# The Go module proxy's upstream hosts (internal/goproxy); emu writes this file.\n"+
 		"proxy.golang.org\nsum.golang.org\nstorage.googleapis.com\nregistry.npmjs.org\npypi.org\nfiles.pythonhosted.org\nindex.crates.io\nstatic.crates.io\n"+
 		"repo.hex.pm\nbuilds.hex.pm\nstatic.rust-lang.org\nrepo.maven.apache.org\nplugins.gradle.org\nplugins-artifacts.gradle.org\nrubygems.org\napi.nuget.org\nregistry-1.docker.io\nauth.docker.io\nproduction.cloudflare.docker.com\nproduction.cloudfront.docker.com\n"+
-		"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com\n"+
+		"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com\nghcr.io\npkg-containers.githubusercontent.com\n"+
 		"github.com\ncodeload.github.com\nraw.githubusercontent.com\nobjects.githubusercontent.com\nrelease-assets.githubusercontent.com\n"+
 		"media.githubusercontent.com\ngithub-cloud.githubusercontent.com\ngithub-cloud.s3.amazonaws.com\n" {
 		t.Errorf("allow-goproxy.txt = %q", got)

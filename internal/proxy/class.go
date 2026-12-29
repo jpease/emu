@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -224,21 +225,27 @@ var (
 // slot MacVMSlots+k. Each slot has VM listeners of its own, so that Squid tells the VMs apart by listener (D-188).
 const (
 	MacVMSlots   = 2
-	LinuxVMSlots = 4
+	LinuxVMSlots = 8
 	VMSlots      = MacVMSlots + LinuxVMSlots
 )
 
+// firstSquidSlots is how many VM slots, from slot 0, have their listeners on the first Squid. A second Squid in the
+// proxy VM has those of the rest (D-755), as one Squid opens at most 128 listeners.
+const firstSquidSlots = 6
+
 // vmSlotFirst is the container port of slot's first VM listener; each profile has one per class after it. Slot 0's
 // follow the mcp listener, slot 1's the goproxy listener, and each Linux slot's the verify listener of the slot before
-// it (vmLinuxFirst for the first).
+// it: from vmLinuxFirst on the first Squid, from secondSquidFirst on the second.
 func vmSlotFirst(slot int) int {
-	switch slot {
-	case 0:
+	switch {
+	case slot == 0:
 		return SquidPortMCP + 1
-	case 1:
+	case slot == 1:
 		return SquidPortGoProxy + 1
+	case slot < firstSquidSlots:
+		return vmLinuxFirst + (slot-MacVMSlots)*(vmSlotListeners+1)
 	}
-	return vmLinuxFirst + (slot-MacVMSlots)*(vmSlotListeners+1)
+	return secondSquidFirst + (slot-firstSquidSlots)*(vmSlotListeners+1)
 }
 
 // IsLinuxVMSlot reports whether proxy slot slot is the Linux VM route's.
@@ -268,8 +275,12 @@ func vmSlotLast(slot int) int { return vmSlotFirst(slot) + vmSlotListeners - 1 }
 var vmVerifyFirst = SquidPortGoProxy + 1 + vmSlotListeners
 
 // vmLinuxFirst is the container port of the first Linux slot's first VM listener, after the macOS slots' verify
-// listeners. The Linux slots' ports are one run: each slot's VM listeners, then its verify listener.
+// listeners. The first Squid's Linux slots' ports are one run: each slot's VM listeners, then its verify listener.
 var vmLinuxFirst = vmVerifyFirst + MacVMSlots
+
+// secondSquidFirst is the container port of the second Squid's first listener, after the Go module proxy's image and
+// GitHub ports. Its slots' ports are one run too.
+const secondSquidFirst = goproxy.GitHubPort + 1
 
 // VMVerifyListener is the listener a VM verify run's tunnel reaches from VM slot slot when the repo's policy sets
 // verify_allow (D-191). No class rule names it: it allows only the slot's own entry of per-session hosts, which a
@@ -282,8 +293,9 @@ func VMVerifyListener(slot int) Listener {
 	return Listener{"vm" + strconv.Itoa(slot) + "-verify", port}
 }
 
-// vmLinuxLast is the container port of the last Linux slot's verify listener, the highest VM listener's.
-func vmLinuxLast() int { return VMVerifyListener(VMSlots - 1).Port }
+// vmLinuxLast is the container port of the last listener of the first Squid's Linux slots, the highest that
+// compose.yaml publishes.
+func vmLinuxLast() int { return VMVerifyListener(firstSquidSlots - 1).Port }
 
 // VMSlotOf is the VM slot whose listener, a session's or a verify run's, has container port port; ok is false for a
 // port no VM listener has.

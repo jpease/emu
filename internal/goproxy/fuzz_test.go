@@ -42,13 +42,13 @@ func FuzzParseImagePath(f *testing.F) {
 	d := sha(testLayer)
 	for _, s := range []string{
 		"/v2/", "/v2", "/v2/library/alpine/manifests/latest", "/v2/library/alpine/blobs/" + d,
-		"/v2/a/manifests/" + d, "/v2/a/blobs/uploads/", "/v2/a/../b/manifests/x", "/v2/a%2f..%2fb/manifests/x",
+		"/v2/a/manifests/" + d, "/v2/a/referrers/" + d, "/v2/a/blobs/uploads/", "/v2/a/../b/manifests/x", "/v2/a%2f..%2fb/manifests/x",
 		"/v2/a//b/blobs/" + d, "/v2/a/blobs/manifests/latest", "/v2/_catalog", "/v2/a/tags/list",
 		"/v2/a/manifests/sha512:" + strings.Repeat("0", 128),
 	} {
 		f.Add(s)
 	}
-	s := &Server{cfg: Config{Images: &url.URL{Scheme: "https", Host: "registry.test:443"}}, cache: newCache("", DefaultCap)}
+	reg := &ImageRegistry{API: &url.URL{Scheme: "https", Host: "registry.test:443"}}
 	f.Fuzz(func(t *testing.T, p string) {
 		q, ok := parseImagePath(p)
 		if !ok {
@@ -65,11 +65,11 @@ func FuzzParseImagePath(f *testing.F) {
 				t.Fatalf("%q: name element %q", p, e)
 			}
 		}
-		if q.tag != "" {
+		if q.tag != "" || q.kind == imageReferrers { // never cached
 			return
 		}
 		kind := map[imageKind]string{imageManifest: "manifests", imageBlob: "blobs"}[q.kind]
-		c := s.imageCachePath(kind, q.digest)
+		c := reg.cachePath(kind, q.digest)
 		dir := filepath.Join("oci", "registry.test_443", kind, q.digest.alg)
 		if filepath.Dir(c) != dir || filepath.Base(c) != q.digest.hex {
 			t.Fatalf("%q: cache file %s outside %s", p, c, dir)

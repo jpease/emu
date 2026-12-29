@@ -51,8 +51,11 @@ type LandJournal struct {
 	// SkipWorktree is each of Paths the index marked skip-worktree before the landing, and whether the work tree held
 	// its file: an abort marks it again, and writes it only if it was held.
 	SkipWorktree map[string]bool `json:"skip_worktree,omitempty"`
-	Step         string          `json:"step"`
-	Result       string          `json:"result,omitempty"` // merge: the branch's commit once landed
+	// OverEdits says that the work tree had uncommitted changes, and Edits are those to files in Paths.
+	OverEdits bool       `json:"over_edits,omitempty"`
+	Edits     []LandEdit `json:"edits,omitempty"`
+	Step      string     `json:"step"`
+	Result    string     `json:"result,omitempty"` // merge: the branch's commit once landed
 	// Publish is where a push (mode LandPush) sends the commit, as its confirmation showed; Ref is then the
 	// checked-out branch whose upstream is the base, Head the base's commit after the fetch, and Tree the commit's.
 	Publish *ConfirmPublish `json:"publish,omitempty"`
@@ -144,10 +147,11 @@ func (l lander) step(s LandStep, head string) (LandJournal, error) {
 	if err := l.check(t); err != nil {
 		return LandJournal{}, err
 	}
-	if err := checkStep(l.plan.Ref, s, head, l.journal, head != l.plan.Head); err != nil {
+	edits, over, err := checkStep(l.plan, s, head, l.journal)
+	if err != nil {
 		return LandJournal{}, err
 	}
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return LandJournal{}, err
 	}
@@ -161,7 +165,7 @@ func (l lander) step(s LandStep, head string) (LandJournal, error) {
 	}
 	j := LandJournal{ID: id, Root: repo, Parent: t.Parent.String(), Slug: t.Slug.String(), Task: t.Task, Branch: t.Branch, Ref: l.plan.Ref,
 		Head: head, Commit: s.Commit, Tree: s.Tree, Mode: t.mode(), Paths: s.Paths, Method: l.method, Series: l.series, Step: landStarted,
-		SkipWorktree: skipped, Started: time.Now().UTC().Truncate(time.Second)}
+		SkipWorktree: skipped, OverEdits: over, Edits: edits, Started: time.Now().UTC().Truncate(time.Second)}
 	if err := writeJSONFile(l.journal, j); err != nil {
 		return j, sys.Errorf("cannot write the landing's journal: %v", err)
 	}
@@ -195,7 +199,7 @@ func (l lander) step(s LandStep, head string) (LandJournal, error) {
 // failed puts back what the failed landing of j wrote and returns err. Where git refused and wrote nothing there is
 // nothing to put back, and an undo would remove or overwrite files the landing never touched: only the journal goes.
 func (l lander) failed(j LandJournal, repoArg string, err error) error {
-	if !gitWroteNothing(j, err) {
+	if j.OverEdits || !gitWroteNothing(j, err) {
 		if rerr := rollBack(j); rerr != nil {
 			return errors.Join(err, sys.Errorf("the landing could not be put back (%v); this tries again\n%s", rerr, sys.TryLine("emu land --abort"+repoSuffix(repoArg))))
 		}
@@ -281,27 +285,34 @@ func shortList(commits []string) string {
 	return "commit " + sys.SanitizeLine(strings.Join(s, ", "))
 }
 
-// checkStep refuses s unless, now, the imported tip is still s's commit, the checked-out branch ref is at head and
-// clean (later as in checkHostTree), no earlier landing is unfinished, and the work tree can take s (checkWorkTree).
-func checkStep(ref string, s LandStep, head, journal string, later bool) error {
+// checkStep refuses s, a step of p, unless, now, the imported tip is still s's commit, p's branch is at head and clean
+// (checkHostTree), no earlier landing is unfinished, and the work tree can take s (checkWorkTree). With p.overEdits it
+// returns what ownerEdits found.
+func checkStep(p LandPlan, s LandStep, head, journal string) (edits []LandEdit, dirty bool, err error) {
+	ref := p.Ref
 	t, repo := s.Target, s.Target.Root
 	if tip := resolve(repo, t.ref()); tip != s.Commit {
-		return sys.Refuse(fmt.Sprintf("%s moved to %s after the confirmation, which showed %s; nothing landed",
+		return nil, false, sys.Refuse(fmt.Sprintf("%s moved to %s after the confirmation, which showed %s; nothing landed",
 			sys.SanitizeLine(t.Branch), short12(tip), short12(s.Commit)), t.reviewTry())
 	}
-	curRef, cur, err := checkHostTree(repo, later)
+	curRef, cur, err := checkHostTree(repo, head != p.Head, p.overEdits)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	if curRef != ref || cur != head {
-		return sys.Refuse(fmt.Sprintf("the checked-out branch of %s changed after the confirmation; nothing landed\n  confirmed %s at %s, now %s at %s",
+		return nil, false, sys.Refuse(fmt.Sprintf("the checked-out branch of %s changed after the confirmation; nothing landed\n  confirmed %s at %s, now %s at %s",
 			repo, strings.TrimPrefix(ref, "refs/heads/"), short12(head), strings.TrimPrefix(curRef, "refs/heads/"), short12(cur)),
 			"emu land "+t.landArgs()+repoSuffix(t.RepoArg))
 	}
 	if exists(journal) {
-		return sys.Refuse("an interrupted landing into "+repo+" is not finished", "emu land --abort"+repoSuffix(t.RepoArg))
+		return nil, false, sys.Refuse("an interrupted landing into "+repo+" is not finished", "emu land --abort"+repoSuffix(t.RepoArg))
 	}
-	return checkWorkTree(repo, head, s.Tree, s.Paths)
+	if p.overEdits {
+		if edits, dirty, err = ownerEdits(t, head, s.Tree); err != nil {
+			return nil, false, err
+		}
+	}
+	return edits, dirty, checkWorkTree(repo, head, s.Tree, s.Paths, edits)
 }
 
 // notPushed is what stays the owner's once emu land is done.
@@ -314,7 +325,11 @@ func landedText(j LandJournal) string {
 		return fmt.Sprintf("Applied %s to %s in %s as staged changes.\n  HEAD is still %s; commit (and sign) them with git commit\n",
 			short12(j.Commit), into, j.Root, short12(j.Head))
 	}
-	return fmt.Sprintf("Landed %s in %s of %s by merge, hooks off; %s is now %s.\n", short12(j.Commit), into, j.Root, into, short12(j.Result))
+	text := fmt.Sprintf("Landed %s in %s of %s by merge, hooks off; %s is now %s.\n", short12(j.Commit), into, j.Root, into, short12(j.Result))
+	if j.OverEdits {
+		text += "  your uncommitted changes are still in the work tree\n"
+	}
+	return text
 }
 
 // seriesStopped says where a series stopped at step i: what landed before it, what was not attempted, and the emu
@@ -372,7 +387,7 @@ func seriesNote(j LandJournal, landed bool) string {
 	return b + ".\n"
 }
 
-// applyLanding changes the work tree, the index and (merging) the branch to land j with drivers (hostDrivers) off,
+// applyLanding changes the work tree, the index and (merging) the branch to land j with drivers (repo.DriversOff) off,
 // and checks that it left j.Tree, each landed file as its blob.
 func applyLanding(j LandJournal, drivers []string) error {
 	if j.Mode == workspace.LandApply {
@@ -384,6 +399,9 @@ func applyLanding(j LandJournal, drivers []string) error {
 		}
 		return checkLandedFiles(j, drivers)
 	}
+	if j.OverEdits {
+		return landOverEdits(j, drivers)
+	}
 	if err := gitRun(j.Root, drivers, "merge", "--no-edit", "--no-verify", "--no-stat", "-q", j.Commit); err != nil {
 		return sys.Errorf("git merge %s: %w; nothing landed", short12(j.Commit), err)
 	}
@@ -394,7 +412,7 @@ func applyLanding(j LandJournal, drivers []string) error {
 	return checkLandedFiles(j, drivers)
 }
 
-// gitRun runs a git command that writes repo, with hooks, fsmonitor and drivers (hostDrivers; nil for a command that
+// gitRun runs a git command that writes repo, with hooks, fsmonitor and drivers (repo.DriversOff; nil for a command that
 // writes no file) off and no editor.
 func gitRun(repo string, drivers []string, args ...string) error {
 	cmd, ctx, cancel := repopkg.GitBounded(repo, append(configArgs(drivers), args...)...)
@@ -438,7 +456,7 @@ func OnlyLandings(repo, held, head string, landed []string) bool {
 			return false
 		}
 		if i == 0 {
-			if drivers, err = hostDrivers(repo); err != nil {
+			if drivers, err = repopkg.DriversOff(repo); err != nil {
 				return false
 			}
 		}
@@ -453,12 +471,21 @@ func OnlyLandings(repo, held, head string, landed []string) bool {
 // landComplete reports whether j's landing is wholly in place: the branch at the merge, or (apply) HEAD where it was
 // with the index holding j.Tree, and the work tree matching the index. Only j's paths are compared in the index and
 // the work tree, so the owner's other changes do not count. Submodule checkouts, which no landing writes, are not
-// compared.
+// compared. A landing over uncommitted changes is in place once its journal says so: before that, some of them can
+// still be set aside.
 func landComplete(j LandJournal) bool {
 	ref, err := reviewOutput(j.Root, "symbolic-ref", "-q", "HEAD")
 	if err != nil || strings.TrimSpace(string(ref)) != j.Ref {
 		return false
 	}
+	if j.OverEdits {
+		return j.Step == landLanded && resolve(j.Root, "HEAD") == j.Result
+	}
+	return landInPlace(j)
+}
+
+// landInPlace is landComplete for a landing into a clean tree, with the branch checked out.
+func landInPlace(j LandJournal) bool {
 	cur, own := resolve(j.Root, "HEAD"), j.pathSet()
 	if dirty, err := changedAmong(j.Root, own, ignoreSubmodules); err != nil || len(dirty) > 0 {
 		return false
@@ -529,7 +556,7 @@ func changedAmong(repo string, paths map[string]bool, args ...string) ([]string,
 // landing makes before it is recorded and a rerun after a kill between the merge and that check must make too: a
 // landing that fails it is not complete, and ResumeLand puts it back.
 func landedBytesHeld(j LandJournal) bool {
-	drivers, err := hostDrivers(j.Root)
+	drivers, err := repopkg.DriversOff(j.Root)
 	return err == nil && checkLandedFiles(j, drivers) == nil
 }
 
@@ -559,6 +586,16 @@ func (j LandJournal) validate() error {
 			return fmt.Errorf("its path %q is not inside the work tree", p)
 		}
 	}
+	for _, e := range j.Edits {
+		if err := e.validate(); err != nil {
+			return err
+		}
+	}
+	return j.validatePublish()
+}
+
+// validatePublish is validate's check of the publish block: a push has one, and lists no paths.
+func (j LandJournal) validatePublish() error {
 	switch {
 	case j.Mode != workspace.LandPush && j.Publish != nil:
 		return fmt.Errorf("a %s landing has a publish block", j.Mode)
@@ -685,8 +722,8 @@ func resumeLanding(path, repo string, j *LandJournal, abort bool, record func(La
 			return true, err
 		}
 		say("dropped", j, fmt.Sprintf("Dropped the journal of the interrupted landing of %s into %s; nothing was undone.\n"+
-			"  %s\n  files the landing wrote may still be in the work tree\n%s\n%s", short12(j.Commit), branch,
-			moved.what, sys.TryLine("git -C "+sys.ShellQuote(repo)+" status"), seriesNote(*j, false)))
+			"  %s\n  files the landing wrote may still be in the work tree\n%s%s\n%s", short12(j.Commit), branch,
+			moved.what, editsText(*j), sys.TryLine("git -C "+sys.ShellQuote(repo)+" status"), seriesNote(*j, false)))
 		return true, nil
 	}
 	if err := removeJournal(path); err != nil {
@@ -731,11 +768,14 @@ func pendingLanding(path, repo string, abort bool, say func(outcome string, j *L
 // builtOn reports whether j's landing is in place and the branch has moved on past it, and the branch's commit. A
 // merge is in place when j.Commit is in the branch (the merge's own result is not moved on past: landComplete judges
 // it). An apply never puts j.Commit in the branch; it is in place once the journal reached landed, which is written
-// after the staged tree was checked, and the owner's commit on j.Head moves the branch on.
+// after the staged tree was checked, and the owner's commit on j.Head moves the branch on. A landing over uncommitted
+// changes needs its journal at landed too, as some of them can still be set aside before that.
 func builtOn(j LandJournal) (tip string, ok bool) {
 	tip = resolve(j.Root, j.Ref)
 	switch {
 	case tip == "" || tip == j.Head:
+		return tip, false
+	case j.OverEdits && j.Step != landLanded:
 		return tip, false
 	case j.Mode == workspace.LandApply:
 		return tip, j.Step == landLanded && isAncestor(j.Root, j.Head, tip)
@@ -751,13 +791,14 @@ func (e branchMoved) Error() string { return e.what + "; nothing undone" }
 
 // rollBack puts back what j's landing changed, however far it got: the branch moves back to j.Head when it is at the
 // landing's merge, a merge in progress is forgotten, and every path the landing changes is reset to j.Head in the
-// index and written from it, or removed when j.Head lacks it. No other path is touched, in the index or the work tree.
+// index and written from it, or removed when j.Head lacks it, and then has the owner's uncommitted change again
+// (LandJournal.Edits). No other path is touched, in the index or the work tree.
 // It refuses with a branchMoved when the branch has moved on from the landing, so a commit made since is never thrown
 // away, and when a merge, cherry-pick or revert that is not the landing's is in progress, so its state and staged
 // work stay. It refuses, changing nothing, while another file is in the way of one it has to write (checkInTheWay).
 func rollBack(j LandJournal) error {
 	repo := j.Root
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return err
 	}
@@ -796,7 +837,7 @@ func rollBack(j LandJournal) error {
 	if len(changed) > 0 {
 		return sys.Errorf("%s still differs from %s after the undo\n%s", repo, short12(j.Head), sys.TryLine("git -C "+sys.ShellQuote(repo)+" status"))
 	}
-	return nil
+	return putBack(j)
 }
 
 // treeEntries is each file of commit's tree in repo, as "mode id".
@@ -960,7 +1001,7 @@ func checkOwnOperation(j LandJournal) error {
 }
 
 // restorePaths writes each of j's paths that j.Head has (head, its entries) from the index, already reset, with
-// drivers (hostDrivers) off, and removes the others from the work tree, with the directories only they needed. A path
+// drivers (repo.DriversOff) off, and removes the others from the work tree, with the directories only they needed. A path
 // the sparse checkout leaves out stays out of the work tree and is marked skip-worktree again (splitSkipped).
 func restorePaths(j LandJournal, head map[string]string, drivers []string) error {
 	repo := j.Root

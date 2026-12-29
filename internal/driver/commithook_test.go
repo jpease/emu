@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 )
 
@@ -29,7 +30,7 @@ func newHookSession(t *testing.T, o *RunOptions) hookSession {
 			t.Fatal(err)
 		}
 	}
-	s := hookSession{t: t, repo: t.TempDir(), env: append(os.Environ(), GitConfigEnv(o, "http://127.0.0.1:3131", hooks, nil)...), hooksDir: hooks}
+	s := hookSession{t: t, repo: t.TempDir(), env: append(os.Environ(), GitConfigEnv(o, "http://127.0.0.1:3131", hooks, nil, "")...), hooksDir: hooks}
 	s.git("init", "-q")
 	return s
 }
@@ -154,7 +155,7 @@ func TestCommitHookFiles(t *testing.T) {
 // gets no hooksPath, and an llm session without them no git settings at all.
 func TestGitConfigEnv(t *testing.T) {
 	const url = "http://emu-goproxy:3150"
-	creds := [][2]string{{"url.http://f/cred/x/o/r.insteadOf", "https://github.com/o/r"}}
+	creds := []Credential{{Credential: keyproxy.Credential{Name: "x", Kind: keyproxy.KindGit, Host: "github.com", Paths: []string{"/o/r"}}}}
 	gitHub := func(n int) []string {
 		var env []string
 		for i, from := range []string{"https://github.com/", "ssh://git@github.com/", "git@github.com:"} {
@@ -166,25 +167,27 @@ func TestGitConfigEnv(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		o     RunOptions
-		creds [][2]string
+		creds []Credential
 		want  []string
 	}{
 		{"llm", RunOptions{Net: proxy.NetLLM}, nil, nil},
 		{"llm hooks", RunOptions{Net: proxy.NetLLM, CommitMsgHook: "x"}, nil, []string{"GIT_CONFIG_COUNT=1",
 			"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/emu-hooks"}},
-		{"dev git credential", RunOptions{Net: proxy.NetDev}, creds, append([]string{"GIT_CONFIG_COUNT=6",
+		{"dev git credential", RunOptions{Net: proxy.NetDev}, creds, append([]string{"GIT_CONFIG_COUNT=8",
 			"GIT_CONFIG_KEY_0=core.attributesFile", "GIT_CONFIG_VALUE_0=" + RegistryAttributes,
-			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url),
-			"GIT_CONFIG_KEY_2=" + creds[0][0], "GIT_CONFIG_VALUE_2=" + creds[0][1]}, gitHub(3)...)},
+			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url, nil, ""),
+			"GIT_CONFIG_KEY_2=url.http://f/cred/x/o/r.insteadOf", "GIT_CONFIG_VALUE_2=https://github.com/o/r",
+			"GIT_CONFIG_KEY_3=url.http://f/cred/x/o/r.insteadOf", "GIT_CONFIG_VALUE_3=ssh://git@github.com/o/r",
+			"GIT_CONFIG_KEY_4=url.http://f/cred/x/o/r.insteadOf", "GIT_CONFIG_VALUE_4=git@github.com:o/r"}, gitHub(5)...)},
 		{"dev", RunOptions{Net: proxy.NetDev}, nil, append([]string{"GIT_CONFIG_COUNT=5",
 			"GIT_CONFIG_KEY_0=core.attributesFile", "GIT_CONFIG_VALUE_0=" + RegistryAttributes,
-			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url)}, gitHub(2)...)},
+			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url, nil, "")}, gitHub(2)...)},
 		{"dev hooks", RunOptions{Net: proxy.NetDev, CommitHook: "x"}, nil, append([]string{"GIT_CONFIG_COUNT=6",
 			"GIT_CONFIG_KEY_0=core.attributesFile", "GIT_CONFIG_VALUE_0=" + RegistryAttributes,
-			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url),
+			"GIT_CONFIG_KEY_1=filter.emu-registry.clean", "GIT_CONFIG_VALUE_1=" + registryCleanFilter(url, nil, ""),
 			"GIT_CONFIG_KEY_2=core.hooksPath", "GIT_CONFIG_VALUE_2=/emu-hooks"}, gitHub(3)...)},
 	} {
-		if got := GitConfigEnv(&tc.o, url, "/emu-hooks", tc.creds); !slices.Equal(got, tc.want) {
+		if got := GitConfigEnv(&tc.o, url, "/emu-hooks", tc.creds, "http://f"); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}

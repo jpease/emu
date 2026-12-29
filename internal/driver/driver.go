@@ -53,8 +53,13 @@ type SeedSpec struct {
 	BaseFrom string
 	// HostIdentity has a seed give the clone the host repo's git identity (policy host_git_identity, D-631).
 	HostIdentity bool
-	Include      []repo.IncludePath // policy include and --include paths, copied after the seed
-	Context      []repo.IncludePath // the policy's context paths, refreshed at every session start (container route)
+	// Depth is how many commits of history a seed clones (policy seed_depth, D-733); 0 is all of it.
+	Depth int
+	// WorkCommit, when set, has a seed take the uncommitted changes of the checked-out branch too (emu run --uncommitted,
+	// policy seed_uncommitted, D-730). The seed writes the temporary commit it made of them there, "" for none.
+	WorkCommit *string
+	Include    []repo.IncludePath // policy include and --include paths, copied after the seed
+	Context    []repo.IncludePath // the policy's context paths, refreshed at every session start (container route)
 	// HomeSeed is the policy's home_seed, checked on the host: written into HOME fresh at every session start.
 	HomeSeed homeseed.Seed
 	// Siblings is the policy's siblings key, checked on the host: copied read-only outside the workspace and HOME at
@@ -171,6 +176,10 @@ type Driver interface {
 
 	// Status runs each job's status probe; one run per job, in order. An error means none could run and says why.
 	Status(ctx context.Context, jobs []StatusJob) ([]workspace.ProbeRun, error)
+
+	// Diff reads the work of job.Slug's running session, inside its container or VM (wsscript.DiffScript). It takes no
+	// lock and writes nothing on the host. ErrNoSession when this backend runs none.
+	Diff(ctx context.Context, job DiffJob) (Diff, error)
 
 	// Size is what Clean with the same languages and caches would free.
 	Size(ctx context.Context, slug repo.Slug, b repo.Build) (sys.Size, error)

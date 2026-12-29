@@ -162,8 +162,9 @@ one ([Policy file](policy-file.md)).
 
   | Profile | Pulls |
   |---|---|
-  | `dev` | The engine's registry mirror is emu's read-only image route ([Container images](allowlist.md#container-images)). Public images of the default registry pull anonymously; private ones and pushes do not; the registry's hosts stay off every list. |
-  | `dev`, other registry or the registry's own host (`registry-1.docker.io/...`) | Refused unless the repo's `allow_dev` names its hosts. |
+  | `dev` | The engine's registry mirror is emu's read-only image route ([Container images](allowlist.md#container-images)). Public images of Docker Hub and `ghcr.io` pull anonymously; private ones and pushes do not; the registries' hosts stay off every list. |
+  | `dev`, any other registry | Refused unless the repo's `allow_dev` names its hosts. |
+  | `dev`, `registry-1.docker.io/...` | Refused. The global `allow_dev` can name the host, which also opens a push. |
   | `llm` | No mirror: a pull fails unless `allow_llm` names the registry's hosts. |
   | verify run | The image route, plus `verify_allow` hosts. |
 
@@ -202,10 +203,52 @@ one ([Policy file](policy-file.md)).
   includes the Linux image's sources, and the report names the images held at the end
   (`with Docker images NAME@DIGEST`).
 
+### Services a repo declares
+
+A repo that needs a database or a cache declares it in its `[repo]` table. emu starts it in the session's own Docker
+engine, so it needs `docker = true` and works on this route alone. A session on any other route is refused with the
+reason.
+
+```toml
+[repo."/abs/path/to/repo"]
+docker = true
+
+[repo."/abs/path/to/repo".services.redis]
+image = "redis:8"
+port = 6379
+ready = "redis-cli ping"
+
+[repo."/abs/path/to/repo".services.db]
+image = "postgres:17"
+port = 5432
+ready = "pg_isready -h 127.0.0.1 -U postgres"
+env = { POSTGRES_PASSWORD = "postgres" }
+```
+
+- **What the tool finds.** Each service answers at `127.0.0.1` on its `port` when the tool starts. `port` is the one the
+  service listens on in its container. The container is `emu-service-NAME`, so `docker logs emu-service-redis` shows its
+  log.
+- **Ready.** `ready` is a shell command that emu runs in the service's container until it succeeds. Without it, a
+  service is ready once its port accepts a connection and keeps it open. A service has 60 seconds after its start.
+- **Not ready.** The session starts anyway. A warning names each service that was not pulled, did not start, exited or
+  was not ready in time, with the last line it printed.
+- **Images.** They pull by the rules of [the engine](#docker-in-a-session): on `dev`, public images of Docker Hub and
+  `ghcr.io`. An `llm` session, and so a task without `task_net = "dev"`, has no image source, and its services do not
+  start.
+- **No secrets.** `env` is text of the policy file, and every session of the repo can read it. A password there is for a
+  throwaway database. emu refuses a value that looks like a token.
+- **Lifetime.** Services share the engine's memory (`docker_mem`). They and their data go with the session's VM, so each
+  session starts with empty ones.
+- **Limits.** At most 8 services. A port is from 1024, and 3128 to 3132 are emu's own.
+
+With `verify_docker = true` a verify run gets the same services before its command starts. A run whose service is not
+ready is "not run", with the reason, and does not flag the branch. A changed declaration makes the next import run the
+command again.
+
 ### Slots and the memory cap
 
-Linux VMs do not count against the two macOS VMs. They take one of four slots of their own
-(`$EMU_HOST_STATE/vm/linux-slots/0` to `3`), shared by every instance.
+Linux VMs do not count against the two macOS VMs. They take one of eight slots of their own
+(`$EMU_HOST_STATE/vm/linux-slots/0` to `7`), shared by every instance. On most hosts the memory below is used up first.
 
 All VMs share one memory budget, the global `vm_mem` (a size, at least `1g`, default half the host's memory). It covers
 macOS VMs, Linux VMs and [proxy VMs](#the-proxy-vm), of every instance.
@@ -223,7 +266,8 @@ macOS VMs, Linux VMs and [proxy VMs](#the-proxy-vm), of every instance.
 | 8 GB | 4 GiB | 2 GiB | 1 |
 | 16 GB | 8 GiB | 6 GiB | 1 |
 | 32 GB | 16 GiB | 6 GiB | 2 |
-| 64 GB | 32 GiB | 6 GiB | 4 |
+| 64 GB | 32 GiB | 6 GiB | 5 |
+| 128 GB | 64 GiB | 6 GiB | 8, all slots |
 
 A Docker session or `verify_docker` run needs `docker_mem` on top of `mem`, by default as much again. The default does
 not make room for it, so on a host with less than 32 GB set both keys.
@@ -269,9 +313,13 @@ have no network without it.
 ### The proxy VM
 
 The VM routes' sessions, Linux and macOS, do not use the Docker stack's proxy. Each emu instance has a proxy VM of its
-own ([design](../design/vm-driver.md), section 13), a Linux VM that holds only emu's proxy services: Squid with the same
-`squid.conf` and allowlists as the Docker stack, the Go module proxy, and each session's key forwarder and MCP gateway.
-A macOS VM session needs a Linux golden for it (`emu vm golden linux`).
+own ([design](../design/vm-driver.md), section 13), a Linux VM that holds only emu's proxy services: two Squids with the
+same rules and allowlists as the Docker stack's one, the Go module proxy, and each session's key forwarder and MCP
+gateway. A macOS VM session needs a Linux golden for it (`emu vm golden linux`).
+
+One Squid can listen on at most 128 ports, and each VM slot needs 19. The first Squid (`emu-proxy`) has the listeners of
+the two macOS slots and the first four Linux slots. The second (`emu-proxy-2`) has those of the other four Linux slots.
+It runs in the proxy VM alone.
 
 - **Where it lives.** `vm_dir/linux-proxy/emu-proxy.bundle` (`emu-NAME-proxy.bundle` for an instance NAME), a clone of
   the newest Linux golden, kept between boots: its disk holds the Go module cache. A new Linux golden or a changed image
@@ -286,8 +334,8 @@ A macOS VM session needs a Linux golden for it (`emu vm golden linux`).
   are sent on the starting ssh's stdin, and the tunnel reaches them through a socket of the session's own. Per-session
   hosts (`allow_llm`, `allow_dev` in a `[repo]` table, `verify_allow`) are applied with `squid -k reconfigure`.
 - **What it reaches.** Nothing directly: it has no network device, and its setup refuses a guest with an interface that
-  leads out. What Squid's rules allow goes to a parent forward that runs in emu's supervisor on the host. Only the Squid
-  container reaches that forward.
+  leads out. What Squid's rules allow goes to a parent forward that runs in emu's supervisor on the host. Only the two
+  Squid containers reach that forward.
   - The supervisor connects as you, with the host's network: only to port 443 of a host name, at its public IPv4
     addresses (no private, shared, loopback, link-local, documentation or benchmarking range).
   - Names are resolved on the host with the host's resolver.
@@ -296,15 +344,14 @@ A macOS VM session needs a Linux golden for it (`emu vm golden linux`).
 - **When it runs.** The first VM session or verify run starts it through a detached supervisor (`emu vm proxy serve`,
   log `~/.local/state/emu/vm/proxy/serve.log`, rotated to `serve.log.1` past 1 MiB). A boot takes under a minute, the
   first a little more. It stops once no session has used it for 10 minutes.
-- **Restarts.** While sessions use it, it is booted again when it stops, or when Squid fails the supervisor's probe
-  (every 10 s) three times in a row. Running sessions' connections fail meanwhile and work again once it is back. The
-  supervisor gives up after three
-  failed boots in a row, or three crashes within 30 minutes. `emu vm proxy status` and the sessions say why, and the next
-  `emu run` tries again.
+- **Restarts.** While sessions use it, it is booted again when it stops, or when either Squid fails the supervisor's
+  probe (every 10 s) three times in a row. Running sessions' connections fail meanwhile and work again once it is back.
+  The supervisor gives up after three failed boots in a row, or three crashes within 30 minutes. `emu vm proxy status`
+  and the sessions say why, and the next `emu run` tries again.
 - **Slot and memory.** It takes one of four proxy VM slots (`$EMU_HOST_STATE/vm/proxy-slots/`), 2 vCPUs and 2 GB. Each
-  VM session, Linux or macOS, counts those 2 GB under `vm_mem`, so the proxy VM can always boot again. It held
-  1.2 to 1.5 GiB of host memory and a median 0.3 % of one core when idle
-  ([linux-vm-load.md](../linux-vm-load.md#the-proxy-vm)).
+  VM session, Linux or macOS, counts those 2 GB under `vm_mem`, so the proxy VM can always boot again. With one Squid it
+  held 1.2 to 1.5 GiB of host memory and a median 0.3 % of one core when idle
+  ([linux-vm-load.md](../linux-vm-load.md#the-proxy-vm)). The second Squid has a limit of 256 MB inside the same 2 GB.
 - **An older allowlist.** A session, verify run, build, golden provisioning or `emu up` restarts a proxy VM whose
   allowlists the policy no longer renders, when no other emu process uses it. Otherwise the start is refused, naming
   `emu reload` ([Reloading the proxy](allowlist.md#reloading-the-proxy)).
@@ -314,9 +361,10 @@ A macOS VM session needs a Linux golden for it (`emu vm golden linux`).
   - `emu vm proxy stop`: shuts it down and ends the supervisor. A session that runs or starts boots it again.
   - `emu up` starts it. `emu down` and `emu reload` stop it, warning first with the count of live VMs.
   - `emu reap` clears what a killed supervisor left.
-- **Its log.** On macOS `emu denied` and `emu allowed` read the proxy VM's Squid log. While it is not running they refuse
-  with `emu up` as the fix. When it runs but the log cannot be read, the fix is `emu vm proxy stop`, then `emu up`. On a
-  Linux host they read the Docker stack's, and an unreadable one is fixed by `emu up`.
+- **Its log.** On macOS `emu denied` and `emu allowed` read both Squids' logs and print them in time order. While the
+  proxy VM is not running they refuse with `emu up` as the fix. When it runs but a log cannot be read, the fix is
+  `emu vm proxy stop`, then `emu up`. On a Linux host they read the Docker stack's, and an unreadable one is fixed by
+  `emu up`.
 
 Output from emu v0.5.1-0.20261217205053-892e2c3b03dc, before any VM session started the proxy VM:
 

@@ -15,25 +15,27 @@ type Match struct {
 	Forwarder bool
 }
 
-// Extras are the policy's hosts on top of the shipped lists: the global allow_llm and allow_dev, and the allow_llm and
-// allow_dev of one repo's table, which reach that repo's sessions alone (D-182, D-188).
+// Extras are the policy's hosts on top of the shipped lists: the global allow_llm and allow_dev, and the allow_llm,
+// allow_dev and allow_presets of one repo's table, which reach that repo's sessions alone (D-182, D-188, D-745).
 type Extras struct {
 	LLM, Dev         []Host
 	RepoLLM, RepoDev []Host
+	RepoPresets      []Preset
 }
 
-// The Match sources of a repo table's hosts.
+// The Match sources of a repo table's hosts. SourceRepo starts each of them, a preset's included.
 const (
-	SourceRepoLLM = "[repo] allow_llm"
-	SourceRepoDev = "[repo] allow_dev"
+	SourceRepo    = "[repo] "
+	SourceRepoLLM = SourceRepo + "allow_llm"
+	SourceRepoDev = SourceRepo + "allow_dev"
 )
 
 // MatchHost decides whether a session of profile p and class c reaches h, by the same lists and matching as the
 // rendered proxy (exact name or a ".parent" entry; a policy host a base file already allows is attributed to the base
 // file, as mergeAllowlist drops it). A held class never reaches its held providers' upstream hosts, a repo's hosts
 // included: the per-session rules come after the held refusals. Lists are checked in order: the class's vendor list,
-// allow_llm, then for dev allow-dev.txt, allow_dev, then the repo's allow_llm and, for dev, its allow_dev. The shell
-// class has no vendor list, so its match is what every session of the profile reaches.
+// allow_llm, then for dev allow-dev.txt, allow_dev, then the repo's allow_llm and, for dev, its allow_dev and its presets.
+// The shell class has no vendor list, so its match is what every session of the profile reaches.
 func MatchHost(root string, p NetProfile, c Class, x Extras, h Host) (Match, error) {
 	if slices.Contains(c.HeldHosts(), h) {
 		return Match{Forwarder: true}, nil
@@ -72,6 +74,9 @@ func MatchHost(root string, p NetProfile, c Class, x Extras, h Host) (Match, err
 	lists = append(lists, list{SourceRepoLLM, hostSet(x.RepoLLM)})
 	if p == NetDev {
 		lists = append(lists, list{SourceRepoDev, hostSet(x.RepoDev)})
+		for _, preset := range x.RepoPresets {
+			lists = append(lists, list{preset.source(), hostSet(preset.Hosts())})
+		}
 	}
 	for _, l := range lists {
 		if e := coveringEntry(l.set, h); e != "" {

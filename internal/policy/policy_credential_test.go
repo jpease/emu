@@ -118,6 +118,60 @@ func TestGitCredentialTable(t *testing.T) {
 	}
 }
 
+// The registry kinds: npm takes its scopes and a bearer token, pypi a user name and an index path, each with a default.
+func TestRegistryCredentialTables(t *testing.T) {
+	p, err := ParsePolicy("p.toml", `
+[credential.acme]
+kind = "npm"
+host = "npm.example.com"
+source = "EMU_NPM_TOKEN"
+paths = ["/@acme/"]
+scopes = ["@acme", "@acme-labs"]
+[credential.lab]
+kind = "npm"
+host = "gitlab.example.com"
+source = "EMU_LAB_TOKEN"
+paths = ["/api/v4/projects/42/packages/npm/"]
+index = "/api/v4/projects/42/packages/npm/"
+scopes = ["@lab"]
+user = "ci"
+url_env = ["LAB_NPM_URL"]
+token_env = ["NPM_TOKEN"]
+[credential.wheels]
+kind = "pypi"
+host = "py.example.com"
+source = "EMU_PYPI_TOKEN"
+paths = ["/simple/", "/files/"]
+url_env = ["UV_INDEX"]
+[repo."/r"]
+credentials = ["acme", "lab", "wheels"]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := p.Credentials("/r")
+	if len(cs) != 3 {
+		t.Fatalf("credentials %+v", cs)
+	}
+	acme, lab, wheels := cs[0], cs[1], cs[2]
+	if acme.Kind != "npm" || acme.User != "" || acme.Header != "" || acme.Index != "/" || !slices.Equal(acme.Scopes, []string{"@acme", "@acme-labs"}) {
+		t.Errorf("acme = %+v", acme)
+	}
+	if lab.User != "ci" || lab.Index != "/api/v4/projects/42/packages/npm/" {
+		t.Errorf("lab = %+v", lab)
+	}
+	if wheels.User != "__token__" || wheels.Index != "/simple/" || wheels.Header != "" {
+		t.Errorf("wheels = %+v", wheels)
+	}
+	es := p.Apply(&driver.RunOptions{}, "/r", driver.Defaults{})
+	for _, want := range []string{"acme npm.example.com /@acme/ (from EMU_NPM_TOKEN; npm install of @acme @acme-labs; --net dev only)",
+		"wheels py.example.com /simple/ /files/ (from EMU_PYPI_TOKEN; Python install; --net dev only)"} {
+		if !slices.Contains(es, Effective{"credential", want, FromRepo}) {
+			t.Errorf("policy show lacks %q: %q", want, es)
+		}
+	}
+}
+
 // emu policy show names the line a repo without the credentials key needs.
 func TestCredentialSettingNamesTheLineToAdd(t *testing.T) {
 	p, err := ParsePolicy("p.toml", credentialPolicy)
@@ -150,6 +204,8 @@ func TestCredentialSettingNamesTheLineToAdd(t *testing.T) {
 func TestCredentialRefusals(t *testing.T) {
 	const x, y = "[credential.x]\npaths = [\"/\"]\n", "[credential.y]\npaths = [\"/\"]\n"
 	const table = "[credential.github]\nhost = \"api.github.com\"\nsource = \"GH_READ\"\nurl_env = [\"GITHUB_API_URL\"]\npaths = [\"/repos/jpease/\"]\n"
+	const npm = "[credential.x]\nkind = \"npm\"\nhost = \"a.example.com\"\nsource = \"S\"\npaths = [\"/\"]\n"
+	const pypi = "[credential.x]\nkind = \"pypi\"\nhost = \"a.example.com\"\nsource = \"S\"\npaths = [\"/\"]\n"
 	cases := map[string]struct{ text, want string }{
 		"global narrowing":  {table + "credentials = []\n", "credentials"},
 		"repo table":        {`[repo."/a".credential.x]` + "\nhost = \"a.example.com\"\n", "unknown key"},
@@ -169,8 +225,17 @@ func TestCredentialRefusals(t *testing.T) {
 		"paths of left out": {table + `[repo."/a"]` + "\ncredentials = []\n[repo.\"/a\".credential_paths]\ngithub = [\"/repos/jpease/emu/\"]\n", "leave"},
 		"bad repo path":     {table + `[repo."/a".credential_paths]` + "\ngithub = [\"/repos/jpease/../x/\"]\n", ". or .."},
 		"source taken":      {table + y + "host = \"b.example.com\"\nsource = \"GITHUB_API_URL\"\nurl_env = [\"U\"]\n", "also named"},
-		"other kind":        {x + "kind = \"npm\"\nhost = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"U\"]\n", "is not git"},
-		"user without git":  {x + "user = \"u\"\nhost = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"U\"]\n", "kind git only"},
+		"other kind":        {x + "kind = \"cargo\"\nhost = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"U\"]\n", "is not git"},
+		"user without kind": {x + "user = \"u\"\nhost = \"a.example.com\"\nsource = \"S\"\nurl_env = [\"U\"]\n", "kinds git, npm and pypi only"},
+		"npm header":        {npm + "scopes = [\"@a\"]\nheader = \"X-K\"\n", "do not apply to kind npm"},
+		"npm no scope":      {npm, "scopes: name at least one"},
+		"npm bad scope":     {npm + "scopes = [\"acme\"]\n", `scopes: "acme"`},
+		"npm scope twice":   {npm + "scopes = [\"@a\", \"@a\"]\n", "listed twice"},
+		"npm shared scope":  {npm + "scopes = [\"@a\"]\n" + strings.ReplaceAll(strings.Replace(npm, "credential.x", "credential.y", 1), "\"S\"", "\"T\"") + "scopes = [\"@a\"]\n", "@a is also named by [credential.x]"},
+		"npm bad index":     {npm + "scopes = [\"@a\"]\nindex = \"/npm\"\n", "index: "},
+		"pypi scopes":       {pypi + "url_env = [\"U\"]\nscopes = [\"@a\"]\n", "scopes apply to kind npm only"},
+		"pypi no url_env":   {pypi, "url_env"},
+		"index alone":       {table + "index = \"/\"\n", "index applies to the kinds npm and pypi only"},
 		"git without paths": {strings.Replace(gitCredentialTable, "paths = [\"/jpease/\"]\n", "", 1), "paths: required"},
 		"git url_env":       {gitCredentialTable + "url_env = [\"U\"]\n", "do not apply to kind git"},
 		"git header":        {gitCredentialTable + "header = \"X-K\"\n", "do not apply to kind git"},

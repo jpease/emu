@@ -135,15 +135,15 @@ func TestSeededFromStatus(t *testing.T) {
 func TestVolumeIdentityError(t *testing.T) {
 	slug := repo.SlugFor("/w/app")
 	labelled := map[string]string{"emu.repo": "/w/app", rootsLabel: "aaa"}
-	if err := volumeIdentityError(slug, labelled, "aaa"); err != nil {
+	if err := volumeIdentityError(context.Background(), slug, labelled, "/w/app", "aaa"); err != nil {
 		t.Errorf("same repo refused: %v", err)
 	}
-	err := volumeIdentityError(slug, labelled, "bbb")
+	err := volumeIdentityError(context.Background(), slug, labelled, "/w/app", "bbb")
 	if err == nil || !strings.Contains(err.Error(), "was seeded from /w/app") || !strings.Contains(err.Error(), "emu rm "+slug.String()) {
 		t.Errorf("another repo at the same path: %v", err)
 	}
 	// A volume made before the label existed is trusted; the host record adopts it.
-	if err := volumeIdentityError(slug, map[string]string{"emu.repo": "/w/app"}, "bbb"); err != nil {
+	if err := volumeIdentityError(context.Background(), slug, map[string]string{"emu.repo": "/w/app"}, "/w/app", "bbb"); err != nil {
 		t.Errorf("legacy volume refused: %v", err)
 	}
 }

@@ -63,3 +63,28 @@ func TaskOfSlug(s string, parent Slug) (TaskName, bool) {
 	n, err := ParseTaskName(rest[:i])
 	return n, err == nil
 }
+
+// TakeTask removes --task NAME from args and returns the task, nil without one. A repeated option is refused.
+func TakeTask(args []string) ([]string, *TaskName, error) {
+	rest := make([]string, 0, len(args))
+	var task *TaskName
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--task" {
+			rest = append(rest, args[i])
+			continue
+		}
+		if i+1 >= len(args) {
+			return nil, nil, sys.UsageError{Msg: "--task needs a value"}
+		}
+		if task != nil {
+			return nil, nil, sys.UsageError{Msg: "--task given twice"}
+		}
+		i++
+		n, err := ParseTaskName(args[i])
+		if err != nil {
+			return nil, nil, sys.UsageError{Msg: err.Error()}
+		}
+		task = &n
+	}
+	return rest, task, nil
+}

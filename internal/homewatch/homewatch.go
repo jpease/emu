@@ -1,8 +1,8 @@
 // Package homewatch tells the owner, at each session start, which files that a tool or git loads changed in a repo's
-// HOME and clone since the last session start: both persist, so whatever a session wrote there (a shell startup file, a
-// CLI's hooks or MCP servers, ~/.gitconfig, a git hook) is loaded by the next one. The host keeps a manifest of names,
-// sizes and hashes per tree, slug and route. The manifest is built from agent-written data, so it is only ever printed, never used to
-// decide anything.
+// HOME and clone since the last session's tool started: both persist, so whatever a session wrote there (a shell
+// startup file, a CLI's hooks or MCP servers, ~/.gitconfig, a git hook) is loaded by the next one. The host keeps a
+// manifest of names, sizes and hashes per tree, slug and route. The manifest is built from agent-written data, so it is
+// only ever printed, never used to decide anything.
 package homewatch
 
 import (
@@ -24,7 +24,6 @@ import (
 	"strings"
 
 	"github.com/jpease/emu/internal/foldpath"
-	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -36,7 +35,6 @@ type Tree struct {
 	prefix   string   // goes before a path in them
 	loads    string   // what a changed file does to the session
 	uncheck  string   // what an owner is told when the tree could not be read
-	reset    string   // the command that makes a new tree
 	archived string   // the directory of an archive that holds the tree, with its "/"; "" for the archive's top
 	ignored  string   // the suffix of names nothing loads; "" for none
 }
@@ -51,11 +49,15 @@ func newTree(t Tree) *Tree {
 
 // Home is a repo's HOME.
 var Home = newTree(Tree{Watched: homeWatched, name: "HOME", prefix: "~/", loads: "this session loads it",
-	uncheck: "could not check what changed; treat HOME as changed", reset: "emu clean --home"})
+	uncheck: "could not check what changed; treat HOME as changed"})
 
-// Clone is a workspace's clone: its git config and hooks. git never runs the ".sample" files it puts beside hooks.
-var Clone = newTree(Tree{Watched: []string{".git/config", ".git/hooks"}, name: "workspace", loads: "this session's git loads it",
-	uncheck: "could not check .git/config and .git/hooks; treat them as changed", reset: "emu run --fresh", archived: "repo/", ignored: ".sample"})
+// excludeFile lists files git leaves out of a clone's status. git gives every clone one.
+const excludeFile = ".git/info/exclude"
+
+// Clone is a workspace's clone: its git config, its hooks, the attributes that can name a filter which runs a command,
+// and the excludes that hide a file. git never runs the ".sample" files it puts beside hooks.
+var Clone = newTree(Tree{Watched: []string{".git/config", ".git/hooks", ".git/info/attributes", excludeFile}, name: "workspace", loads: "this session's git loads it",
+	uncheck: "could not check .git/config, .git/hooks and .git/info; treat them as changed", archived: "repo/", ignored: ".sample"})
 
 // homeWatched are the HOME-relative files and directories a shell, git or an agent CLI loads at start: shell startup
 // files, git's config, each CLI's settings, instructions, hooks, commands and MCP server definitions.
@@ -102,7 +104,11 @@ const (
 	unlistedKey = "!unlisted "
 	// depthKey holds the MaxDepth of a stored manifest. One without it was walked to oldDepth levels only.
 	depthKey = "!depth"
+	// heldKey marks a stored manifest the tree could not be compared with yet, which Record leaves alone.
+	heldKey  = "!held"
 	oldDepth = 3
+	// infoKey is in every stored manifest since the clone's .git/info is watched.
+	infoKey = "!info"
 )
 
 // entry is one file or link at or below a watched root, before the cap picks the ones recorded.
@@ -422,18 +428,25 @@ func Changed(prev, now Manifest, seeded []string) []string {
 	return out
 }
 
-// Unchecked says that the tree could not be read for its manifest, because of err. A session can bring that about, so it
-// reads as a change at every start until the reading succeeds; the stored manifest stays for that comparison. name is the
-// workspace the tree belongs to.
-func (t *Tree) Unchecked(out io.Writer, name repo.WorkspaceName, err error) {
-	sys.Say(out, sys.WarnLine, "%v", err)
-	sys.Say(out, sys.NoteLine, "%s: %s\n%s", t.name, t.uncheck, sys.TryLine(t.reset+name.Flag()))
+// Unchecked says that the tree could not be read for its manifest, and why. A session can bring that about, so
+// it reads as a change at every start until the reading succeeds; route kind's manifest in file stays for that
+// comparison. reset is the command that makes a new tree.
+func (t *Tree) Unchecked(out io.Writer, file, kind, reset string, why error) error {
+	sys.Say(out, sys.WarnLine, "%v", why)
+	sys.Say(out, sys.NoteLine, "%s: %s\n%s", t.name, t.uncheck, sys.TryLine(reset))
+	all, err := read(file)
+	if err != nil || all[kind] == nil || all[kind][heldKey] != "" {
+		return err
+	}
+	all[kind][heldKey] = "h"
+	return write(file, all)
 }
 
 // Report prints one line for each watched file in the tree that changed since the last session start on route kind, and
-// one for each watched root the walk did not cover, then records now as that route's manifest in file (mode 0600). It
-// never refuses: failures come back for the caller to warn about. It matches the manifest's paths folding case for
-// every route: a case-sensitive one holds only the watched spellings, which folding leaves matching as before.
+// one for each watched root the walk did not cover, then records now as that route's manifest in file (mode 0600),
+// which stands until Record replaces it. It never refuses: failures come back for the caller to warn about. It matches
+// the manifest's paths folding case for every route: a case-sensitive one holds only the watched spellings, which
+// folding leaves matching as before.
 func (t *Tree) Report(out io.Writer, file, kind string, now Manifest, seeded []string) error {
 	all, err := read(file)
 	if err != nil {
@@ -441,7 +454,38 @@ func (t *Tree) Report(out io.Writer, file, kind string, now Manifest, seeded []s
 	}
 	t.printCuts(out, now)
 	t.printChanges(out, all[kind], now, seeded)
-	now[depthKey] = strconv.Itoa(MaxDepth)
+	return record(file, all, kind, now)
+}
+
+// Record stores now as route kind's manifest in file, for the next Report to compare with. A session start calls it
+// once emu, the image and the seed have written what they write to the tree, before its tool runs: what differs later is
+// the session's. A manifest this start could not compare with (Unchecked) stays.
+func Record(file, kind string, now Manifest) error {
+	all, err := read(file)
+	if err != nil || all[kind][heldKey] != "" {
+		return err
+	}
+	return record(file, all, kind, now)
+}
+
+// Adopt puts into route kind's manifest in file what emu changed in the tree between two sessions, which held before
+// ahead of that and after since. A path the last session's tool had changed already stays for the next Report to name.
+func Adopt(file, kind string, before, after Manifest) error {
+	all, err := read(file)
+	if err != nil || all[kind] == nil {
+		return err
+	}
+	prev := all[kind]
+	for p, v := range after {
+		if v != before[p] && prev[p] == before[p] {
+			prev[p] = v
+		}
+	}
+	return write(file, all)
+}
+
+func record(file string, all map[string]Manifest, kind string, now Manifest) error {
+	now[depthKey], now[infoKey] = strconv.Itoa(MaxDepth), "i"
 	all[kind] = now
 	return write(file, all)
 }
@@ -499,6 +543,9 @@ func (t *Tree) printChanges(out io.Writer, prev, now Manifest, seeded []string) 
 	uncompared := map[string]int{}
 	var changed []string
 	for _, p := range Changed(prev, now, seeded) {
+		if p == excludeFile && prev[infoKey] == "" { // every clone has one, and prev did not look
+			continue
+		}
 		if root := t.rootOf(p, true); shallow && depthBelow(root, p) > oldDepth {
 			uncompared[root]++
 			continue

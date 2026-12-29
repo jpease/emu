@@ -24,6 +24,7 @@ import (
 	"github.com/jpease/emu/internal/mcprun"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/term"
@@ -79,6 +80,7 @@ type sessionPlan struct {
 	// which have the registry proxy; D-471). dockerGB is the engine's share of the VM's memory (docker_mem, D-474).
 	docker   bool
 	mirror   bool
+	services []service.Service // what the engine runs before the tool or the verify command (D-747)
 	dockerGB uint64
 	// image is the guest's image ID a Linux VM session's tool runs in (D-411): the session image's, or the policy
 	// extension's (imageName); "" on the macOS VM route and for a recovery boot. shm is its container's /dev/shm.
@@ -196,13 +198,14 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 	}
 	d.planEgress(&p, o.Tool)
 	p.env = slices.Concat(driver.SessionEnv(o, driver.RouteVM, strconv.Itoa(p.size.cpus), int64(p.size.memGB)*int64(sys.GiB)),
-		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks, driver.GitCredentialConfig(p.creds, keyURL)), prov)
+		driver.RegistryEnv(o, goproxyURL), driver.GitConfigEnv(o, goproxyURL, d.plat.lay.hooks, p.creds, keyURL), prov)
 	if len(p.keys) > 0 || len(p.creds) > 0 {
 		p.env = withKeyEnv(p.env, p.keys, p.creds)
 	}
 	if o.Docker { // after the env: EMU_MEM_BYTES is the session's own memory, not the VM's (D-474)
 		p.planDocker(o.DockerMem, o.Net == proxy.NetDev)
 	}
+	p.services = o.Services
 	if p.admin, err = d.admin(); err != nil {
 		return sessionPlan{}, err
 	}
@@ -392,6 +395,7 @@ type session struct {
 	push guest
 	// refreshed is the refreshRecords of the clone: what this start's context and home_seed refreshes put into it.
 	refreshed map[string][]string
+	configs   []watchedTree // the guest's watched files as the tool finds them (listWatched)
 	tunnel    proc
 	// tunnelStderr is a window's tunnel ssh stderr (openTunnel): it holds back the closing line a guest shut down
 	// from inside leaves, and watchEgress releases that line when the tunnel is lost while the VM runs.
@@ -533,6 +537,7 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 	if err := sys.InSpan(ctx, "recover.leftovers", func(ctx context.Context) error { return d.recoverLeftovers(ctx, p) }); err != nil {
 		return 0, err
 	}
+	_ = sys.InSpan(ctx, "changes", func(context.Context) error { d.noteChanges(d.ws(p.slug), p.slug); return nil })
 	// Every clone of the slug is recovered, deleted or refused by now: the records of the earlier clones say nothing
 	// about the one this session makes, which may take the same name.
 	if err := d.ws(p.slug).begin(); err != nil {
@@ -630,6 +635,10 @@ func (s *session) start(ctx context.Context) error {
 	if err := s.w.started(filepath.Base(s.clone), s.refreshed); err != nil {
 		return fmt.Errorf("record the started clone: %w", err)
 	}
+	s.recordWatched()
+	if err := writeReach(s.clone, reach{Host: s.g.host, Socket: s.sock}); err != nil {
+		sys.Warn("emu diff cannot read this session: %v", err)
+	}
 	return nil
 }
 
@@ -654,6 +663,7 @@ func (s *session) boot(ctx context.Context, leftover, purpose string, wait bool)
 	var id sessionID
 	if leftover != "" {
 		s.clone = leftover
+		dropReach(leftover) // a killed session's
 	} else {
 		if id, err = s.freshClone(ctx); err != nil {
 			return err
@@ -1131,7 +1141,8 @@ func (s *session) selfCheck(ctx context.Context) error {
 // closed before this returns, so before the tool or any of the agent's processes. And the root installs, which touch
 // neither HOME nor the clone, run in a lane of their own over the admin's login while the clone and HOME are being
 // filled over the agent's. Each step keeps its span, its ssh call, its login and its failure message; the first
-// failure ends the other lane and is the one returned.
+// failure ends the other lane and is the one returned. Once both lanes are done, the watched files are listed
+// (listWatched).
 func (s *session) workspaceIn(ctx context.Context) error {
 	mux, err := newSSHMux(s.d.c)
 	if err != nil {
@@ -1151,7 +1162,10 @@ func (s *session) workspaceIn(ctx context.Context) error {
 	}()
 	first.set(s.fillGuest(ctx), cancel)
 	<-installed
-	return first.err
+	if first.err != nil {
+		return first.err
+	}
+	return sys.InSpan(ctx, "watched", s.listWatched)
 }
 
 // pushStep is one named step of workspaceIn.
@@ -1164,11 +1178,14 @@ type pushStep struct {
 // sudo (the GitHub context, the commit hooks, the import pre-check, a tool's MCP file): each reads only its own stdin
 // and writes only its own path, outside HOME and the clone, so none waits for the agent's files or leaves anything for
 // them, and the agent's home.tar cannot reach what they write. A Linux guest starts its Docker first, for the
-// session's container (dockerIn).
+// session's container (dockerIn), and last starts the repo's services (servicesIn), which may take a while to pull.
 func (s *session) rootInstalls() []pushStep {
 	steps := []pushStep{{"github.context.in", s.githubContextIn}, {"hooks", s.hooksIn}, {"precheck", s.precheckIn}, {"mcp.file", s.mcpFileIn}}
 	if s.p.image != "" {
 		steps = append([]pushStep{{"docker.start", s.dockerIn}}, steps...)
+	}
+	if len(s.p.services) > 0 {
+		steps = append(steps, pushStep{"services.start", s.servicesIn})
 	}
 	return steps
 }
@@ -1358,7 +1375,7 @@ func (s *session) seeded(ctx context.Context) (bool, error) {
 func (s *session) seed(ctx context.Context) error {
 	w := s.w
 	if !w.has(w.pending(seedBundle)) {
-		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), "emu run --fresh"+workspace.NameOf(s.d.c, s.p.slug).Flag())
+		return sys.Refuse(fmt.Sprintf("the store holds no clone of %s and no seed", s.p.slug), workspace.DropCloneCommand(s.d.c, s.p.slug))
 	}
 	info, err := w.readSeed()
 	if err != nil {
@@ -1578,6 +1595,7 @@ func (s *session) endTool(t proc) {
 // finish closes the tunnel, stops the key forwarder and exports, unless the floor was breached or the VM is gone; it
 // reports whether the export is in the store.
 func (s *session) finish(ctx context.Context) bool {
+	dropReach(s.clone)
 	s.closeTunnel()
 	s.stopProxyWatch()
 	s.stopKeys()
@@ -1642,7 +1660,7 @@ func (s *session) teardown(ctx context.Context, keep bool) {
 	switch {
 	case s.clone == "":
 	case keep:
-		sys.Info("kept %s: emu import or the next emu run exports its workspace", s.clone)
+		sys.Info("kept %s: %s or the workspace's next session exports it", s.clone, s.d.importCommand(s.p.slug))
 	default:
 		if err := s.d.fx.removeAll(s.clone); err != nil {
 			sys.Warn("cannot delete %s: %v", s.clone, err)
@@ -1795,7 +1813,7 @@ type exporter struct {
 
 // importTry is the line naming the command that recovers the session's clone.
 func (e *exporter) importTry() string {
-	return sys.TryLine("emu import" + workspace.NameOf(e.s.d.c, e.s.p.slug).Flag())
+	return sys.TryLine(e.s.d.importCommand(e.s.p.slug))
 }
 
 func (e *exporter) over() error {

@@ -32,5 +32,5 @@ func cleanContainer(c *config.Config, idle workspace.Idle, b repo.Build, caches 
 		return err
 	}
 	args = append(args, c.Image, "bash", "-c", wsscript.CleanScript, "emu")
-	return runHelper(context.Background(), "clean", append(args, b.CleanArgs(caches)...))
+	return runHelper(context.Background(), c, "clean", append(args, b.CleanArgs(caches)...))
 }

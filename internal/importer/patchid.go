@@ -85,7 +85,7 @@ func PatchesIn(repo, sha string, p Patches, commits []PatchCommit) bool {
 	if !held {
 		return false
 	}
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return false
 	}

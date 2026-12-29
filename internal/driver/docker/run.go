@@ -41,7 +41,7 @@ func includeVolume(c *config.Config, ctx context.Context, root repo.Path, ws str
 	sys.Info("copying into workspace: %s", strings.Join(repo.IncludeArgs(paths), " "))
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", dir+":/in:ro", "-v", ws+":/work", c.Image, "tar", "-xf", "/in/"+includeTar, "-C", "/work/repo", "--no-same-owner")
-	h := newHelper(ctx, dargs)
+	h := newHelper(ctx, c, dargs)
 	if h.Run() != nil {
 		return h.Fail("include copy")
 	}
@@ -63,7 +63,7 @@ func contextVolume(c *config.Config, ctx context.Context, root repo.Path, ws str
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", dir+":/in:ro", "-v", ws+":/work", "-e", "HOME=/tmp", c.Image, "bash", "-c", wsscript.ContextScript, "emu")
 	dargs = append(append(append(dargs, repo.IncludeArgs(paths)...), "--"), prev...)
-	return runHelper(ctx, "context copy", dargs)
+	return runHelper(ctx, c, "context copy", dargs)
 }
 
 // exitDiskFloor is the status of a session that ran Docker's disk below --min-free: docker's 137 for a SIGKILLed

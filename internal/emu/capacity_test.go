@@ -50,7 +50,7 @@ func TestCapacityOfLiveSessions(t *testing.T) {
 	want := `capacity:
   machine_cap       1 of 3 tasks and ticks
   macos_vm_slots    1 of 2 slots
-  linux_vm_slots    2 of 4 slots
+  linux_vm_slots    2 of 8 slots
   vm_mem            28 of 32 GiB, all VMs
   disk              152g free on vm_dir, min_free 20g
 held by:
@@ -66,7 +66,7 @@ held by:
 	list := buildListDoc(workspace.Inventory{Complete: true}, nil, nil, nil, nil)
 	list.Capacity = &doc
 	got := decodeList(t, list).Capacity
-	if *got.LinuxVMSlots != (CountUse{Limit: 4, InUse: 2}) || *got.VMMem != (MemUse{LimitGiB: 32, InUseGiB: 28}) ||
+	if *got.LinuxVMSlots != (CountUse{Limit: 8, InUse: 2}) || *got.VMMem != (MemUse{LimitGiB: 32, InUseGiB: 28}) ||
 		*got.MachineCap != (CountUse{Limit: 3, InUse: 1}) || *got.Disks[0].FreeBytes != int64(152*sys.GiB) || got.Disks[0].MinFreeBytes != int64(20*sys.GiB) {
 		t.Errorf("--json totals %+v", got.CapacityTotals)
 	}

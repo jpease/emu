@@ -21,7 +21,8 @@ func healthy(goos string) doctorEnv {
 		Docker: func(_ context.Context, args ...string) (string, error) {
 			return "1.2.3\n", nil
 		},
-		Image: func(context.Context) error { return nil },
+		Image:            func(context.Context) error { return nil },
+		ContainerRuntime: func(context.Context) (string, error) { return "runc, Docker's default", nil },
 		Run: func(_ context.Context, name string, args ...string) (string, error) {
 			if name == "swift" {
 				return "Swift version 6.0.3 (swift-6.0.3-RELEASE)\n", nil
@@ -78,14 +79,17 @@ func TestDoctorNamesEachMissingRequirementAndItsFix(t *testing.T) {
 		required bool
 	}{
 		{"docker CLI on Linux", "linux", func(e *doctorEnv) { e.DockerCLI = func() error { return errGone } },
-			"docker CLI", "Docker Engine", []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image"}, true},
-		{"daemon on Linux", "linux", dockerFails("version"), "docker daemon", "systemctl start docker", []string{"image"}, true},
+			"docker CLI", "Docker Engine", []string{"docker daemon", "docker buildx (BuildKit)", "docker compose", "image", "container runtime"}, true},
+		{"daemon on Linux", "linux", dockerFails("version"), "docker daemon", "systemctl start docker", []string{"image", "container runtime"}, true},
 		{"buildx on Linux", "linux", dockerFails("buildx"), "docker buildx (BuildKit)", "docker-buildx-plugin", nil, true},
 		{"compose on Linux", "linux", dockerFails("compose"), "docker compose", "docker-compose-plugin", nil, true},
 		{"image", "linux", func(e *doctorEnv) {
 			e.Image = func(context.Context) error { return errors.New("image emu:latest not found") }
 		},
 			"image", "emu build refresh", nil, true},
+		{"container runtime", "linux", func(e *doctorEnv) {
+			e.ContainerRuntime = func(context.Context) (string, error) { return "", errors.New("Docker has no runtime \"runsc\"") }
+		}, "container runtime", "container_runtime in policy.toml", nil, true},
 		{"emu-vm", "darwin", func(e *doctorEnv) {
 			e.EmuVM = func(context.Context) []string { return []string{"emu-vm beside emu: no such file"} }
 		}, "emu-vm", "just install", nil, true},

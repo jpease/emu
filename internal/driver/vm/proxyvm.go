@@ -27,11 +27,11 @@ import (
 )
 
 // The proxy VM (DECISIONS D-460 to D-467, docs/design/vm-driver.md section 13): one long-lived Linux VM per emu
-// instance that holds only emu's proxy services for both VM routes' sessions (D-511): Squid and the Go module proxy (the
-// proxy's compose project, run in the guest's Docker from images loaded into it), and each session's key forwarder and
-// MCP gateway (sidecar containers, proxyvm_sidecar.go). A session VM reaches it only through the host: its tunnel's
-// -R forwards end on owner-only Unix sockets on the host, which the proxy VM's relay (one ssh with -L forwards) carries
-// on to the guest's loopback ports. The container route keeps the Docker stack.
+// instance that holds only emu's proxy services for both VM routes' sessions (D-511): two Squids (D-755) and the Go
+// module proxy (the proxy's compose project, run in the guest's Docker from images loaded into it), and each session's
+// key forwarder and MCP gateway (sidecar containers, proxyvm_sidecar.go). A session VM reaches it only through the
+// host: its tunnel's -R forwards end on owner-only Unix sockets on the host, which the proxy VM's relay (one ssh with
+// -L forwards) carries on to the guest's loopback ports. The container route keeps the Docker stack.
 //
 // No session owns it. A detached process of its own, `emu vm proxy serve` (the supervisor), boots it, sets it up,
 // keeps the relay and the host's DNS answers for it, restarts it when it stops while sessions use it, and stops it once
@@ -583,9 +583,30 @@ func ServeProxyVM(c *config.Config, idle time.Duration) error {
 	if err := hostSupport(true); err != nil {
 		return err
 	}
+	if err := raiseFileLimit(); err != nil {
+		return err
+	}
 	ctx, stop := signalContext()
 	defer stop()
 	return NewLinux(c).proxyVM().serve(ctx, idle)
+}
+
+// relayFileLimit is the open file limit of the supervisor and its children: macOS's highest for a process (OPEN_MAX).
+const relayFileLimit = 10240
+
+// raiseFileLimit sets this process's soft limit of open files to relayFileLimit, or the hard limit when that is less,
+// for its children too. The relay's ssh holds a socket for each of proxy.VMRelayPorts and one for each connection of
+// every session, and macOS starts a process with a soft limit of 256. Go raises only its own process's (D-758).
+func raiseFileLimit() error {
+	var l syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &l); err != nil {
+		return fmt.Errorf("read the open file limit: %w", err)
+	}
+	l.Cur = min(l.Max, relayFileLimit)
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &l); err != nil {
+		return fmt.Errorf("raise the open file limit: %w", err)
+	}
+	return nil
 }
 
 // ProxyVMDigest is the digest of the files the instance's proxy VM serves; up only for a running, ready one.
@@ -735,12 +756,12 @@ const (
 	proxyCrashed = "the proxy VM stopped by itself"
 )
 
-// watch waits until the boot ends: ctx is done (emu down, emu vm proxy stop), the VM stops (proxyCrashed), Squid stops
-// answering through the relay (proxyHealth: the VM is stopped, proxyCrashed), or nobody has used it for idle, which it
-// returns with the use lock held exclusively. A relay whose ssh exits is started again.
+// watch waits until the boot ends: ctx is done (emu down, emu vm proxy stop), the VM stops (proxyCrashed), a Squid
+// stops answering through the relay (proxyHealth: the VM is stopped, proxyCrashed), or nobody has used it for idle,
+// which it returns with the use lock held exclusively. A relay whose ssh exits is started again.
 func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (string, *os.File) {
 	clk := p.d.fx.clk
-	health := proxyHealth{probe: func() bool { return squidAnswers(p.sock(healthProbePort())) }}
+	health := proxyHealth{probe: p.squidsAnswer}
 	var idleSince time.Time
 	for {
 		select {
@@ -759,7 +780,7 @@ func (p proxyVM) watch(ctx context.Context, b *proxyBoot, idle time.Duration) (s
 			}
 		}
 		if health.dead(clk.now()) {
-			sys.Warn("the proxy VM's Squid did not answer %d checks in a row; stopping the proxy VM", proxyHealthMisses)
+			sys.Warn("a Squid of the proxy VM did not answer %d checks in a row; stopping the proxy VM", proxyHealthMisses)
 			b.vm.forceStop()
 			return proxyCrashed, nil
 		}
@@ -791,7 +812,8 @@ const (
 	proxyHealthMisses = 3                // probes in a row without an answer that stop the proxy VM
 )
 
-// proxyHealth probes Squid through the relay every proxyHealthEvery and counts the probes in a row that got no answer.
+// proxyHealth probes the Squids through the relay every proxyHealthEvery and counts the probes in a row that one or
+// both did not answer.
 type proxyHealth struct {
 	probe  func() bool
 	last   time.Time
@@ -816,8 +838,10 @@ func (h *proxyHealth) dead(now time.Time) bool {
 // healthProbeHost is what squidAnswers CONNECTs to.
 const healthProbeHost = "emu-health.invalid:443"
 
-// healthProbePort is the listener the supervisor's probe reaches Squid on: the relay's first.
-func healthProbePort() int { return proxy.VMRelayPorts()[0] }
+// squidsAnswer reports whether every Squid of the proxy VM answers through the relay.
+func (p proxyVM) squidsAnswer() bool {
+	return !slices.ContainsFunc(proxy.VMHealthPorts(), func(port int) bool { return !squidAnswers(p.sock(port)) })
+}
 
 // squidAnswers reports whether Squid gives a status line, within 5 s, to a CONNECT through the relay's socket sock: the
 // host on no list gets 403 without a lookup (the .invalid name never resolves), so the probe needs no DNS and reaches

@@ -15,6 +15,12 @@ import (
 // not by the repo's history.
 const recentCommits = 1 << 14
 
+// SessionTips holds, by branch, the commits a session has where an import took the owner's uncommitted changes out of
+// them (DECISIONS D-730): refs/agent/<slug>/ has the commits made from them. SessionSeeds holds the temporary commit
+// each stands on. An import writes both, so the host still knows what the session has.
+func SessionTips(slug repo.Slug) string  { return "refs/emu/session/" + slug.String() }
+func SessionSeeds(slug repo.Slug) string { return "refs/emu/seed/" + slug.String() }
+
 // HostGit runs git on the host repo with stdin as its input and returns its stdout.
 type HostGit func(ctx context.Context, stdin string, args ...string) (string, error)
 
@@ -36,11 +42,24 @@ func GitOn(root string) HostGit {
 // commits: ProbeOutcome asks git about the few commits a probe returns.
 type HostView struct {
 	lacks    func(commits []string) (int, error) // how many of commits no ref or HEAD of the host reaches
-	wipTrees map[string]bool                     // trees of refs/agent/<slug>/emu-wip-export and emu-wip-worktree/*
+	wipTrees map[string]bool                     // trees of the wipRefs ReadHostView was given
+	seed     string                              // the temporary commit of the owner's uncommitted changes the workspace was seeded with; "" for none
+}
+
+// SeededWith is v for a workspace seeded with the temporary commit seed: it came from the host, so it is no work.
+func (v HostView) SeededWith(seed string) HostView {
+	v.seed = seed
+	return v
 }
 
 // lacking is how many of commits the host does not hold. A view without a reader holds none, so every commit counts.
 func (v HostView) lacking(commits []string) (int, error) {
+	if v.seed != "" {
+		commits = slices.DeleteFunc(slices.Clone(commits), func(c string) bool { return c == v.seed })
+	}
+	if len(commits) == 0 {
+		return 0, nil
+	}
 	if v.lacks == nil {
 		return len(commits), nil
 	}
@@ -68,7 +87,7 @@ func haves(tips, recent []string) []string {
 // ReadHostView reads from the host repo what a status probe and an export need: the haves, and the view ProbeOutcome
 // compares the probe's report with. The haves go to the workspace, whose scripts the session controls, so they name
 // only what the workspace was seeded from or imported back: the host's HEAD and its history, and slug's refs under
-// refs/agent/<slug>/. The ids of the host's other branches stay on the host; a workspace whose work builds on one of
+// refs/agent/<slug>/ and SessionTips. The ids of the host's other branches stay on the host; a workspace whose work builds on one of
 // them (a seed with --branch, or a HEAD that moved to another branch) exports those commits in full, unless hostHead
 // names them. It runs git on the tips, on at most recentCommits commits and on the trees of wipRefs (the imported WIP
 // branches of the workspace's slug; none for a caller that wants no trees). hostHead is the host commit the workspace
@@ -76,13 +95,13 @@ func haves(tips, recent []string) []string {
 // on by more than recentCommits still sends a have the workspace holds. A host that lost it (rewritten history)
 // sends none, and the commits it lacks are listed as work.
 func ReadHostView(ctx context.Context, git HostGit, slug repo.Slug, wipRefs []string, hostHead string) (HostView, []string, error) {
-	ns := "refs/agent/" + slug.String() + "/"
+	ns, own := "refs/agent/"+slug.String()+"/", SessionTips(slug)+"/"
 	head, _ := git(ctx, "", "rev-parse", "-q", "--verify", "HEAD^{commit}") // fails on an unborn HEAD
-	tips, err := git(ctx, "", "for-each-ref", "--format=%(objectname)", ns)
+	tips, err := git(ctx, "", "for-each-ref", "--format=%(objectname)", ns, own)
 	if err != nil {
 		return HostView{}, nil, err
 	}
-	revs := []string{"rev-list", "--max-count=" + strconv.Itoa(recentCommits), "--glob=" + ns + "*"}
+	revs := []string{"rev-list", "--max-count=" + strconv.Itoa(recentCommits), "--glob=" + ns + "*", "--glob=" + own + "*"}
 	if head = strings.TrimSpace(head); head != "" {
 		revs = append(revs, head)
 	}

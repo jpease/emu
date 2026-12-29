@@ -185,10 +185,13 @@ func (d Driver) verifyMounts(ctx context.Context, job importer.VerifyJob, stage 
 	return mounts, release, nil
 }
 
-// verifyImageReady says why ext's image (the base image when "") cannot run a verify now: Docker is not running, or
-// the image is not built. A stale extension runs, as a session would.
+// verifyImageReady says why ext's image (the base image when "") cannot run a verify now: Docker is not running, it
+// lacks the policy's container runtime, or the image is not built. A stale extension runs, as a session would.
 func verifyImageReady(ctx context.Context, c *config.Config, ext imageext.Name) error {
 	if err := dockercli.NeedDocker(ctx); err != nil {
+		return err
+	}
+	if err := checkRuntime(ctx, c); err != nil {
 		return err
 	}
 	if ext == "" {
@@ -217,6 +220,14 @@ func (d Driver) verifyMem(ctx context.Context, job importer.VerifyJob) (*slotfil
 		err = sys.Refuse(why+"; a verify run does not wait for it", driver.VerifyTry(job))
 	}
 	return held, err
+}
+
+// verifyEngine is the CPUs and the container runtime job's run gets.
+func (d Driver) verifyEngine(ctx context.Context, job importer.VerifyJob) (cpus cpuPlan, rt string, err error) {
+	if cpus, err = cpusetFor(ctx, job.CPUs); err == nil {
+		rt, err = containerRuntime(d.Config)
+	}
+	return cpus, rt, err
 }
 
 // Verify runs job in a verify container (verifyArgs) from the repo's session image, on a network of its own whose only
@@ -272,13 +283,14 @@ func (d Driver) Verify(ctx context.Context, job importer.VerifyJob) importer.Ver
 	if err != nil {
 		return job.NotRun(err.Error())
 	}
-	cpus, err := cpusetFor(ctx, job.CPUs)
+	cpus, rt, err := d.verifyEngine(ctx, job)
 	if err != nil {
 		return job.NotRun(err.Error())
 	}
 	job.Starting("a container whose only network reaches " + driver.VerifyReach(job))
 	start := time.Now()
-	r := runVerifyContainer(ctx, job, dockerDisk(d.Config.Image), image, name, verifyArgs(job, name, image, network, deadline, cpus, mounts))
+	r := runVerifyContainer(ctx, job, dockerDisk(d.Config.Image), image, name,
+		inRuntime(rt, verifyArgs(job, name, image, network, deadline, cpus, mounts)))
 	if r.Executed() && (r.Exit != 0 || r.TimedOut) {
 		r.FetchErrors = fetchErrors(ctx, subnet, start)
 	}

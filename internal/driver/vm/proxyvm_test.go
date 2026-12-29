@@ -32,11 +32,11 @@ import (
 	"github.com/jpease/emu/internal/tool"
 )
 
-// The proxy VM's filter lets nothing out of the uplink, opens the relay's egress forward to the Squid container alone,
+// The proxy VM's filter lets nothing out of the uplink, opens the relay's egress forward to the Squid containers alone,
 // ahead of the loopback's and the containers' accepts, and sends Squid's DNS to the relay (D-462, D-466).
 func TestProxyFilterLetsOnlySquidOut(t *testing.T) {
 	f := proxyFilter()
-	squid := proxy.VMSquidAddress.String()
+	squid := "{ 172.29.254.2, 172.29.254.3 }"
 	for _, l := range strings.Split(f, "\n") {
 		if l = strings.TrimSpace(l); strings.HasPrefix(l, `oifname "en*"`) && strings.HasSuffix(l, "accept") {
 			t.Errorf("the uplink lets something out: %q", l)
@@ -238,7 +238,7 @@ func TestLayersDigest(t *testing.T) {
 // emu denied does not show the supervisor's health probe, which Squid denies every 10 s, and shows every other line:
 // a session's denials, look-alike hosts, and the probe's host in another field or on another listener.
 func TestProxyVMLogDropsTheHealthProbes(t *testing.T) {
-	probe := strconv.Itoa(healthProbePort())
+	probe, second := strconv.Itoa(proxy.VMHealthPorts()[0]), strconv.Itoa(proxy.VMHealthPorts()[1])
 	line := func(method, url, user, port string) string {
 		return "1700000000.000 0 172.29.254.1 TCP_DENIED/403 0 " + method + " " + url + " " + user + " HIER_NONE/- - " + port + "\n"
 	}
@@ -248,6 +248,7 @@ func TestProxyVMLogDropsTheHealthProbes(t *testing.T) {
 	}{
 		{"the probe", line("CONNECT", healthProbeHost, "-", probe), true},
 		{"the probe, no trailing newline", strings.TrimSuffix(line("CONNECT", healthProbeHost, "-", probe), "\n"), true},
+		{"the second Squid's probe", line("CONNECT", healthProbeHost, "-", second), true},
 		{"a session's denial", line("CONNECT", "example.com:443", "-", probe), false},
 		{"a GET denial", line("GET", "http://example.com/", "-", "3141"), false},
 		{"another port of the host", line("CONNECT", "emu-health.invalid:8443", "-", probe), false},
@@ -301,6 +302,31 @@ func TestEmptyOnNoMatch(t *testing.T) {
 		}
 		if status != tc.status || out.String() != tc.out || stderr.String() != tc.stderr {
 			t.Errorf("%s: status %d, stdout %q, stderr %q; want %d, %q, %q", tc.name, status, out.String(), stderr.String(), tc.status, tc.out, tc.stderr)
+		}
+	}
+}
+
+// The proxy VM's log is both Squids'. A Squid without a match adds nothing, and either one's unreadable log fails the
+// read.
+func TestReadSquidLogs(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second string
+		out           string
+		ok            bool
+	}{
+		{"both", "echo a", "echo b", "a\nb\n", true},
+		{"no match in the first", "sh -c 'exit 1'", "echo b", "b\n", true},
+		{"no match in the second", "echo a", "sh -c 'exit 1'", "a\n", true},
+		{"the first is missing", "sh -c 'echo gone >&2; exit 1'", "echo b", "", false},
+		{"the second is missing", "echo a", "sh -c 'echo gone >&2; exit 1'", "a\n", false},
+	} {
+		read := readSquidLogs(func(c string) string {
+			return map[string]string{"emu-proxy": tc.first, "emu-proxy-2": tc.second}[c]
+		})
+		out, err := exec.Command("/bin/sh", "-c", read).Output()
+		if string(out) != tc.out || (err == nil) != tc.ok {
+			t.Errorf("%s: %q, %v; want %q, ok %v", tc.name, out, err, tc.out, tc.ok)
 		}
 	}
 }
@@ -864,6 +890,79 @@ func TestProxyHealthDead(t *testing.T) {
 	}
 	if probes != len(answers) {
 		t.Errorf("%d probes, want %d", probes, len(answers))
+	}
+}
+
+// The proxy VM is healthy only while both Squids answer through the relay: either one's silence fails the probe.
+func TestSquidsAnswerNeedsBoth(t *testing.T) {
+	tmp, err := os.MkdirTemp("/tmp", "emu-sock-") // a socket's path has at most 104 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	p := NewLinux(&config.Config{StateDir: t.TempDir(), TmpDir: tmp}).proxyVM()
+	if err := os.MkdirAll(p.sockDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	serve := func(port int) net.Listener {
+		l, err := net.Listen("unix", p.sock(port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Read(make([]byte, 512))
+				_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\n\r\n")
+				_ = c.Close()
+			}
+		}()
+		return l
+	}
+	first, second := serve(3132), serve(3250)
+	if !p.squidsAnswer() {
+		t.Error("both Squids answer and the probe fails")
+	}
+	_ = second.Close()
+	if p.squidsAnswer() {
+		t.Error("the second Squid is down and the probe passes")
+	}
+	_ = first.Close()
+	second = serve(3250)
+	defer func() { _ = second.Close() }()
+	if p.squidsAnswer() {
+		t.Error("the first Squid is down and the probe passes")
+	}
+}
+
+// The relay's ssh may open more files than its sockets need, where the supervisor started with macOS's soft limit of
+// 256. The child test is a process of its own, as the limit is the process's.
+func TestRaiseFileLimitReachesChildren(t *testing.T) {
+	const child = "EMU_TEST_FILE_LIMIT_CHILD"
+	if os.Getenv(child) != "" {
+		if err := raiseFileLimit(); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("/bin/sh", "-c", "ulimit -n").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("limit=%s", out)
+		return
+	}
+	cmd := exec.Command("/bin/sh", "-c", `ulimit -S -n 256 && exec "$0" -test.run='^TestRaiseFileLimitReachesChildren$' -test.v`, os.Args[0])
+	cmd.Env = append(os.Environ(), child+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	_, rest, _ := strings.Cut(string(out), "limit=")
+	line, _, _ := strings.Cut(rest, "\n")
+	if n, err := strconv.Atoi(line); err != nil || n < 4*len(proxy.VMRelayPorts()) {
+		t.Errorf("a child of the supervisor may open %q files; the relay alone listens on %d sockets", line, len(proxy.VMRelayPorts()))
 	}
 }
 

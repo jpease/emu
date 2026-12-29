@@ -79,6 +79,8 @@ Arguments after -- go to the tool; for shell they are the command to run instead
                    of the repo's own workspace: for a second session at the same time
   --yolo           pass the tool's "skip permission prompts" flag (the sandbox is the permission boundary)
   --branch NAME    seed the workspace from this branch instead of the checked-out one (first run or --fresh only)
+  --uncommitted    seed the uncommitted changes to tracked files too (first run or --fresh only); emu import leaves
+                   them out again
   --fresh          discard this repo's workspace and re-clone from the host repo, after asking
   --force          with --fresh: discard the workspace even when it holds unimported work, and do not ask
   --include PATH   copy an untracked or ignored path into the workspace (repeatable)
@@ -266,6 +268,7 @@ var RunFlags = map[string]runFlag{
 	"--pr":          valued(numberFlag("--pr", func(o *driver.RunOptions) *[]int { return &o.PRs })),
 	"--issues":      toggle(func(o driver.RunOptions) driver.RunOptions { o.IssueList = true; return o }),
 	"--yolo":        toggle(func(o driver.RunOptions) driver.RunOptions { o.Yolo = true; return o }),
+	"--uncommitted": toggle(func(o driver.RunOptions) driver.RunOptions { o.Uncommitted = true; return o }),
 	"--fresh":       toggle(func(o driver.RunOptions) driver.RunOptions { o.Fresh = true; return o }),
 	"--force":       toggle(func(o driver.RunOptions) driver.RunOptions { o.Force = true; return o }),
 	"--force-linux": toggle(func(o driver.RunOptions) driver.RunOptions { o.ForceLinux = true; return o }),
@@ -324,12 +327,18 @@ func finishRun(o driver.RunOptions, pos []string) (*driver.RunOptions, error) {
 	if o.Force && !o.Fresh {
 		return nil, sys.UsageError{Msg: "--force applies only to --fresh"}
 	}
+	if o.Uncommitted && o.Branch != nil {
+		return nil, sys.UsageError{Msg: "--uncommitted seeds the checked-out branch and takes no --branch"}
+	}
 	if len(pos) > 2 {
 		return nil, sys.UsageError{Msg: fmt.Sprintf("too many arguments: %s (emu run takes a tool and a repo)", strings.Join(pos, " "))}
 	}
 	o.RepoArg = "."
 	if o.Given == nil {
 		o.Given = map[string]bool{}
+	}
+	if o.Uncommitted {
+		o.Given["--uncommitted"] = true
 	}
 	if len(pos) > 0 {
 		tool, err := tool.ParseTool(pos[0])
@@ -705,7 +714,7 @@ func noteUse(c *config.Config, slug repopkg.Slug, k workspace.Kind, made bool, o
 	if err := errors.Join(herr, cerr); err != nil {
 		sys.Warn("cannot record how the workspace and HOME are used: %v", err)
 	}
-	if w := workspace.TaintWarning(home.WarnsFor(o.Net), clone.WarnsFor(o.Net), o.Workspace); w != "" {
+	if w := workspace.TaintWarning(c, slug, home.WarnsFor(o.Net), clone.WarnsFor(o.Net)); w != "" {
 		sys.Warn("%s", w)
 	}
 }
@@ -738,10 +747,10 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 	defer unstageLogin()
 	noteNoCredential(c, o, staged)
 	buildSize, seeded, err := seedSession(ctx, d, o, root, rp, idle)
-	if err == nil || seeded {
+	if err == nil || seeded != nil {
 		noteHostHead(ctx, c, o, root, rp.slug, d.Kind(), heads.now, heads.prev, seeded)
 		_, span = sys.StartSpan(ctx, spanUseNote)
-		noteUse(c, rp.slug, d.Kind(), seeded, o)
+		noteUse(c, rp.slug, d.Kind(), seeded != nil, o)
 		span.End(nil)
 	}
 	if err != nil {
@@ -754,17 +763,23 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 
 // seedSession seeds the workspace for the session and starts measuring its build size in the background; the returned
 // buildSizeWarn prints the warning. The seed bundles the policy base, else a task's default trunk (o.Trunk). seeded is
-// Driver.Seed's, also with an error.
-func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (size *buildSizeWarn, seeded bool, err error) {
+// the clone Driver.Seed made, nil for none, also with an error.
+func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (size *buildSizeWarn, seeded *newClone, err error) {
 	slug := rp.slug
 	spec := driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, Base: o.Base, Include: rp.include, Context: rp.context,
-		HomeSeed: rp.homeSeed, Siblings: rp.siblings, HostIdentity: o.HostGitIdentity}
+		HomeSeed: rp.homeSeed, Siblings: rp.siblings, HostIdentity: o.HostGitIdentity, Depth: o.SeedDepth}
 	if o.Base == nil && o.Trunk != nil {
 		spec.Base, spec.BaseFrom = o.Trunk, repopkg.BaseFromOriginHead
 	}
+	var clone newClone
+	if o.Uncommitted {
+		spec.WorkCommit = &clone.workSeed
+	}
 	err = sys.InSpan(ctx, spanSeed, func(ctx context.Context) error {
-		var err error
-		seeded, err = d.Seed(ctx, idle, spec)
+		made, err := d.Seed(ctx, idle, spec)
+		if made {
+			seeded = &clone
+		}
 		return err
 	})
 	if err != nil {
@@ -799,7 +814,7 @@ func runTool(c *config.Config, ctx context.Context, d driver.Driver, root repopk
 		return 0, "", err
 	}
 	sctx, span = sys.StartSpan(ctx, spanPrecheck)
-	pre, err := precheckPolicy(sctx, c, root)
+	pre, err := precheckPolicy(sctx, c, root, s.Slug, d.Kind())
 	span.End(err)
 	if err != nil {
 		return 0, "", err
@@ -854,7 +869,7 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	noteSmallMem(o, def)
 	o.ColorTerm = driver.HostColorTerm(os.Getenv("COLORTERM"))
 	if o.Docker {
-		if err := policy.DockerRefusal("docker", d.Kind()); err != nil {
+		if err := policy.DockerRefusal("docker", len(o.Services) > 0, d.Kind()); err != nil {
 			return resolvedRun{}, err
 		}
 	}
@@ -936,6 +951,12 @@ func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver
 		return err
 	}
 	if o.Fresh {
+		// Before anything is discarded: what the new clone would hold must be seedable.
+		if o.Uncommitted {
+			if err := checkUncommitted(ctx, c, root); err != nil {
+				return err
+			}
+		}
 		sctx, span = sys.StartSpan(ctx, spanFresh)
 		err = freshDiscard(c, sctx, d, o, root, w, idle, lock)
 		span.End(err)
@@ -944,6 +965,21 @@ func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver
 		}
 	}
 	return nil
+}
+
+// checkUncommitted refuses when the repo at root has uncommitted changes that a seed refuses (SeedSource.WithUncommitted).
+func checkUncommitted(ctx context.Context, c *config.Config, root repopkg.Path) error {
+	src, err := repopkg.ResolveSeedSource(ctx, root.String(), nil)
+	if err != nil {
+		return err
+	}
+	dir, err := c.MkTemp(config.TempSeed, 0o700)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	_, _, err = src.WithUncommitted(ctx, root.String(), dir)
+	return err
 }
 
 // freshTarget is a workspace --fresh discards: w on d, proven idle.

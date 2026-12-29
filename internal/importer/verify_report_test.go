@@ -381,6 +381,9 @@ func TestVerifyBaseReportIsCachedWithTheBase(t *testing.T) {
 	if len(f.baseJobs()) != 2 || f.baseJobs()[1].Report.Path != "other.xml" {
 		t.Errorf("a changed report path did not run the base again: %+v", f.baseJobs())
 	}
+	if (Verification{Command: "c"}).Key() == (Verification{Command: "c", Runtime: "runsc"}).Key() {
+		t.Error("another container runtime keeps the stored results")
+	}
 	if (Verification{Command: "c"}).Key() == (Verification{Command: "c", Report: junitSpec}).Key() {
 		t.Error("the key does not cover verify_report")
 	}

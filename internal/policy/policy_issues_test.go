@@ -7,6 +7,7 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/repo"
 )
 
 // issues_repo names the tracker --issue, --pr, --issues and emu outbox use; it comes only from the host's policy
@@ -83,6 +84,59 @@ func TestHostGitIdentityKey(t *testing.T) {
 	} {
 		if _, err := ParsePolicy("p.toml", tc.text); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err %v, want it to contain %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// seed_uncommitted is a per-repo opt-in for the checked-out branch: a run with --branch seeds commits only.
+func TestSeedUncommittedKey(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/r/app\"]\nseed_uncommitted = true\n[repo.\"/r/off\"]\nseed_uncommitted = false\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		root string
+		o    driver.RunOptions
+		want policySource // "" when only commits are seeded
+	}{
+		{"/r/app", driver.RunOptions{}, FromRepo},
+		{"/r/app", driver.RunOptions{Uncommitted: true, Given: map[string]bool{"--uncommitted": true}}, FromFlag},
+		{"/r/app", driver.RunOptions{Branch: &repo.BranchName{Name: "x"}}, ""},
+		{"/r/off", driver.RunOptions{}, ""},
+		{"/r/off", driver.RunOptions{Uncommitted: true, Given: map[string]bool{"--uncommitted": true}}, FromFlag},
+		{"/r/other", driver.RunOptions{}, ""},
+	} {
+		es := p.Apply(&tc.o, tc.root, driver.Defaults{})
+		shown := slices.Contains(es, Effective{"seed_uncommitted", "true", tc.want})
+		if tc.o.Uncommitted != (tc.want != "") || shown != (tc.want != "") {
+			t.Errorf("%s %+v: uncommitted %v, shown %v; want it from %q", tc.root, tc.o.Branch, tc.o.Uncommitted, shown, tc.want)
+		}
+	}
+	if _, err := ParsePolicy("p.toml", "seed_uncommitted = true"); err == nil || !strings.Contains(err.Error(), "seed_uncommitted: only allowed inside a [repo") {
+		t.Errorf("global: err %v", err)
+	}
+}
+
+// seed_depth is a repo's own number of commits, at least one.
+func TestSeedDepthKey(t *testing.T) {
+	p, err := ParsePolicy("p.toml", "[repo.\"/r/app\"]\nseed_depth = 50\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for root, want := range map[string]int{"/r/app": 50, "/r/other": 0} {
+		var o driver.RunOptions
+		es := p.Apply(&o, root, driver.Defaults{})
+		if o.SeedDepth != want || p.Repo(root).SeedDepth != want || slices.Contains(es, Effective{"seed_depth", "50", FromRepo}) != (want > 0) {
+			t.Errorf("%s: depth %d and %d, want %d; %v", root, o.SeedDepth, p.Repo(root).SeedDepth, want, es)
+		}
+	}
+	for text, want := range map[string]string{
+		"seed_depth = 5":                      "seed_depth: only allowed inside a [repo",
+		"[repo.\"/r\"]\nseed_depth = 0":       "seed_depth: must be 1 or more",
+		"[repo.\"/r\"]\nseed_depth = \"all\"": "seed_depth",
+	} {
+		if _, err := ParsePolicy("p.toml", text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err %v, want it to contain %q", text, err, want)
 		}
 	}
 }

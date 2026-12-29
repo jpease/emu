@@ -37,7 +37,7 @@ func TestRenderProxy(t *testing.T) {
 		// A credential host is added once, and a provider's host is not repeated.
 		"allow-keys.txt": "# The key forwarders' upstream hosts (internal/keyproxy) and the policy's [credential] hosts; emu writes this file.\napi.anthropic.com\napi.openai.com\ngenerativelanguage.googleapis.com\nchatgpt.com\napi.github.com\n",
 		"allow-goproxy.txt": "# The Go module proxy's upstream hosts (internal/goproxy); emu writes this file.\nproxy.golang.org\nsum.golang.org\nstorage.googleapis.com\nregistry.npmjs.org\npypi.org\nfiles.pythonhosted.org\nindex.crates.io\nstatic.crates.io\nrepo.hex.pm\nbuilds.hex.pm\nstatic.rust-lang.org\nrepo.maven.apache.org\nplugins.gradle.org\nplugins-artifacts.gradle.org\nrubygems.org\napi.nuget.org\nregistry-1.docker.io\nauth.docker.io\nproduction.cloudflare.docker.com\nproduction.cloudfront.docker.com\n" +
-			"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com\ngithub.com\ncodeload.github.com\nraw.githubusercontent.com\nobjects.githubusercontent.com\nrelease-assets.githubusercontent.com\n" +
+			"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com\nghcr.io\npkg-containers.githubusercontent.com\ngithub.com\ncodeload.github.com\nraw.githubusercontent.com\nobjects.githubusercontent.com\nrelease-assets.githubusercontent.com\n" +
 			"media.githubusercontent.com\ngithub-cloud.githubusercontent.com\ngithub-cloud.s3.amazonaws.com\n",
 		"allow-dev.txt":   "dev.example.com\n\n" + extrasHeader + "y.io\n",
 		"allow-swift.txt": "swift.example.com\n",
@@ -48,8 +48,13 @@ func TestRenderProxy(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got[name], w)
 		}
 	}
-	if len(got) != len(want)+1 || !strings.Contains(got["squid.conf"], "extra_llm_hosts") || !strings.Contains(got["squid.conf"], "mcp_hosts") {
-		t.Errorf("files %v; squid.conf must serve the allow_llm and mcp lists", slices.Sorted(maps.Keys(got)))
+	if len(got) != len(want)+len(SquidConfFiles) {
+		t.Errorf("files %v", slices.Sorted(maps.Keys(got)))
+	}
+	for _, name := range SquidConfFiles {
+		if !strings.Contains(got[name], "extra_llm_hosts") || !strings.Contains(got[name], "mcp_hosts") {
+			t.Errorf("%s must serve the allow_llm and mcp lists", name)
+		}
 	}
 	if _, err := RenderProxy(ProxyInputs{SquidTemplate: "no placeholders", Pools: ps}); err == nil {
 		t.Error("a template without placeholders must fail")
@@ -57,7 +62,8 @@ func TestRenderProxy(t *testing.T) {
 }
 
 // The checkout's template and allowlists render with the default pools, every placeholder is filled, and compose.yaml
-// mounts every rendered file where squid.conf reads it.
+// mounts every rendered file where squid.conf reads it, but the second Squid's configuration, which the proxy VM's
+// override mounts in squid.conf's place.
 func TestRenderProxyShippedFiles(t *testing.T) {
 	read := func(name string) string {
 		b, err := os.ReadFile(filepath.Join("..", "..", name))
@@ -83,6 +89,13 @@ func TestRenderProxyShippedFiles(t *testing.T) {
 	}
 	compose := read("compose.yaml")
 	for name := range got {
+		if name == SquidConfFiles[1] {
+			if mount := "${EMU_PROXY_DIR}/" + name + ":/etc/squid/squid.conf:ro"; !strings.Contains(VMComposeOverride("squid"), mount) ||
+				strings.Contains(compose, name) {
+				t.Errorf("%s must be mounted by the proxy VM's override alone (%s)", name, mount)
+			}
+			continue
+		}
 		mount := "${EMU_PROXY_DIR:-./proxy}/" + name + ":/etc/squid/" + name + ":ro"
 		if !strings.Contains(compose, mount) {
 			t.Errorf("compose.yaml does not mount %s (%s)", name, mount)

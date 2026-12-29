@@ -23,6 +23,7 @@ type containerHost struct {
 	creds []driver.Credential
 	// keyImage is the key forwarder image (KeyForwarderImage); a held key with none is an error.
 	keyImage string
+	runtime  string    // the Docker runtime (containerRuntime); "" is Docker's default
 	term     string    // TERM inside the container
 	tty      bool      // stdin and stdout are both terminals
 	pid      int       // emu run's pid, which names the session
@@ -95,8 +96,17 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 	}
 	a = append(a, image)
 	a = append(a, loginCommand(o.Tool, containerCommand(o, keys, mcp))...)
+	return containerPlan{id: id, deadline: deadline, class: proxy.ClassFor(o.Tool, held.Providers()), args: inRuntime(h.runtime, a), env: env,
+		keys: keys, mcp: mcp, banner: sessionBanner(o, id, image, h, held, keys, mcp), tty: h.tty}, nil
+}
+
+// sessionBanner is what emu run prints as the session starts: where it runs, its limits, and what is held outside it.
+func sessionBanner(o *driver.RunOptions, id SessionID, image string, h containerHost, held tool.HeldKeys, keys *keyPlan, mcp *mcpPlan) string {
 	banner := fmt.Sprintf("%s in %s (net=%s mem=%s cpus=%s timeout=%s min-free=%s)",
 		o.Tool, id, o.Net, o.MemOr(containerMem), o.CPUs, o.Timeout, o.MinFree)
+	if h.runtime != "" {
+		banner += " runtime=" + h.runtime
+	}
 	if o.Image != "" {
 		banner += " image=" + image
 	}
@@ -109,9 +119,7 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 	if mcp != nil {
 		banner += "\n  MCP servers " + strings.Join(mcp.plan.Names(), ", ") + " through " + mcp.name
 	}
-	banner += driver.RegistryBanner(o.Net, o.LLMRegistry) + driver.IdleBanner(o.IdleTimeout, h.tty)
-	return containerPlan{id: id, deadline: deadline, class: proxy.ClassFor(o.Tool, held.Providers()), args: a, env: env,
-		keys: keys, mcp: mcp, banner: banner, tty: h.tty}, nil
+	return banner + driver.RegistryBanner(o.Net, o.LLMRegistry) + driver.IdleBanner(o.IdleTimeout, h.tty)
 }
 
 // hostArgs are the session's `docker run` options from what emu run read or staged on the host: its CPU set, the
@@ -158,10 +166,11 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 	memBytes := int64(o.MemOr(containerMem))
 	no := noProxy(o.HasRegistry(), keys, mcp)
 	var keyEnv []string
-	var gitCreds [][2]string
+	var creds []driver.Credential
+	credsURL := ""
 	if keys != nil {
-		keyEnv = append(keys.keys.SessionEnv(keys.url), driver.CredentialEnv(keys.creds, keys.url)...)
-		gitCreds = driver.GitCredentialConfig(keys.creds, keys.url)
+		keyEnv = append(keys.keys.SessionEnv(keys.url), driver.CredentialEnv(keys.creds, keys.url, proxy.GoProxyURL)...)
+		creds, credsURL = keys.creds, keys.url
 	}
 	// gemini's MCP settings file carries the held-key auth selection too, so its variable replaces the forwarder's.
 	if mcpEnv := mcpSessionEnv(mcp); len(mcpEnv) > 0 {
@@ -188,7 +197,7 @@ func containerArgs(o *driver.RunOptions, env []string, term string, id SessionID
 	// registry and git settings unless policy sets them. The forwarder's variables replace any policy value: docker
 	// would pass both.
 	for _, kv := range slices.Concat(driver.SessionEnv(o, driver.RouteContainer, o.CPUs, memBytes),
-		driver.RegistryEnv(o, proxy.GoProxyURL), driver.GitConfigEnv(o, proxy.GoProxyURL, containerHooks, gitCreds)) {
+		driver.RegistryEnv(o, proxy.GoProxyURL), driver.GitConfigEnv(o, proxy.GoProxyURL, containerHooks, creds, credsURL)) {
 		if !setsName(keyEnv, kv) {
 			a = append(a, "-e", kv)
 		}

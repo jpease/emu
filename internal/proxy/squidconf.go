@@ -11,17 +11,18 @@ import (
 
 // proxy/squid.conf.in placeholders, filled by RenderSquidConf.
 const (
-	squidListeners = "@LISTENERS@" // http_port lines
-	squidSources   = "@SOURCES@"   // listener, source and vendor ACLs
-	squidBind      = "@BIND@"      // each listener refused to sources it does not serve
-	squidEgress    = "@EGRESS@"    // the held-key refusals, then what each class, profile and route reaches
+	squidListenersMark = "@LISTENERS@" // http_port lines
+	squidSources       = "@SOURCES@"   // listener, source and vendor ACLs
+	squidBind          = "@BIND@"      // each listener refused to sources it does not serve
+	squidEgress        = "@EGRESS@"    // the held-key refusals, then what each class, profile and route reaches
 )
 
-// RenderSquidConf fills the template's placeholders from the pools and the classes. extraLLM says whether the owner's
-// allow_llm list (allow-llm-extra.txt) has hosts, and mcp whether the MCP servers' list (allow-mcp.txt) has any; an
-// empty one is left out, as Squid warns about an empty ACL.
-func RenderSquidConf(tmpl string, ps Pools, extraLLM, mcp bool) (string, error) {
-	for _, ph := range []string{squidListeners, squidSources, squidBind, squidEgress} {
+// RenderSquidConf fills the template's placeholders from the pools, the listeners ls of the Squid it is for and the
+// classes. The rules name every Squid's listeners, so two Squids' files differ in their http_port lines alone. extraLLM
+// says whether the owner's allow_llm list (allow-llm-extra.txt) has hosts, and mcp whether the MCP servers' list
+// (allow-mcp.txt) has any; an empty one is left out, as Squid warns about an empty ACL.
+func RenderSquidConf(tmpl string, ps Pools, ls []Listener, extraLLM, mcp bool) (string, error) {
+	for _, ph := range []string{squidListenersMark, squidSources, squidBind, squidEgress} {
 		// Exactly once, alone on its line: a placeholder anywhere else (in a comment, say) would be replaced too and
 		// put live directives where Squid reads them as a comment's continuation or a bungled line.
 		if strings.Count(tmpl, ph) != 1 || !slices.Contains(strings.Split(tmpl, "\n"), ph) {
@@ -29,25 +30,37 @@ func RenderSquidConf(tmpl string, ps Pools, extraLLM, mcp bool) (string, error) 
 		}
 	}
 	return strings.NewReplacer(
-		squidListeners, squidListenerLines(),
+		squidListenersMark, squidListenerLines(ls),
 		squidSources, squidSourceLines(ps, extraLLM, mcp),
 		squidBind, squidBindLines(),
 		squidEgress, squidEgressLines(extraLLM, mcp),
 	).Replace(tmpl), nil
 }
 
-func squidListenerLines() string {
-	ls := []Listener{listenerLLM, listenerDev, ListenerKeys, ListenerMCP, listenerGoProxy}
-	for s := range VMSlots {
+// squidListeners are the first Squid's listeners: the fixed ones and those of the VM slots below firstSquidSlots.
+func squidListeners() []Listener {
+	return append([]Listener{listenerLLM, listenerDev, ListenerKeys, ListenerMCP, listenerGoProxy},
+		slotListeners(0, firstSquidSlots)...)
+}
+
+// secondSquidListeners are the second Squid's listeners: those of the other VM slots.
+func secondSquidListeners() []Listener { return slotListeners(firstSquidSlots, VMSlots) }
+
+// slotListeners are the listeners of the VM slots from first to before end: every VM listener, then the verify ones.
+func slotListeners(first, end int) []Listener {
+	var ls, verify []Listener
+	for s := first; s < end; s++ {
 		for _, p := range vmProfiles {
 			for _, c := range classes {
 				ls = append(ls, VMListener(s, p, c))
 			}
 		}
+		verify = append(verify, VMVerifyListener(s))
 	}
-	for s := range VMSlots {
-		ls = append(ls, VMVerifyListener(s))
-	}
+	return append(ls, verify...)
+}
+
+func squidListenerLines(ls []Listener) string {
 	var b strings.Builder
 	for i, l := range ls {
 		if i > 0 {

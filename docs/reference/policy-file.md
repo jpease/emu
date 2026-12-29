@@ -34,6 +34,7 @@ quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily w
 machine_cap = 2                 # task sessions and schedule ticks at once; global only
 task_notify = true              # notify (macOS) when a task waits, imports, is refused or ends; global or [repo]
 vm_mem = "24g"                  # memory all VMs (macOS, Linux, proxy) get at once, every instance's; global only
+container_runtime = "runsc"     # Linux host: the Docker runtime sessions run in; default Docker's own; global only
 unattended_overrides = ["allow"]   # emu denied --allow --yes may run without a terminal; global only
 home_seed = [                  # copied into the session's HOME at every start; global only
   { from = "~/.claude/CLAUDE.md" },
@@ -55,7 +56,10 @@ siblings = ["../../you/scripts"]      # read-only copies of directories beside t
 provider_tools = ["web_search"]          # provider-side tools the key forwarder lets through; repo only, both routes
 allow_betas = ["name-2026-01-01"]        # extra anthropic-beta values the key forwarder lets through; repo only, both routes
 base = "main"                            # trunk as refs/remotes/origin/main; repo only, container route
+seed_uncommitted = true                  # a new clone also gets uncommitted changes to tracked files; default false; repo only
+seed_depth = 50                          # a new clone gets this many commits of history; default all of it; repo only
 host_git_identity = true                 # a new clone commits with your git identity; default false; repo only
+allow_presets = ["docs"]                 # documentation hosts emu ships, for this repo's dev sessions; default none; repo only
 llm_registry = true                      # llm sessions reach the registry proxy, a slow channel out; default false; repo only
 raw_terminal = true                      # the tool's terminal output unfiltered, clipboard copy included; default false; repo only
 build_output = ["/output/", "/.venv/"]   # more build output; repo only
@@ -77,6 +81,7 @@ route = "container"                      # container | macos: replaces Apple-rep
 docker = true                            # a Docker engine for the repo's sessions and tasks; repo only; Linux VM route only
 verify_docker = true                     # a Docker engine for its verify runs; repo only, needs verify (not docker); likewise
 docker_mem = "4g"                        # that engine's memory, default the sessions' mem; repo only, needs docker or verify_docker
+services.redis = { image = "redis:8", port = 6379, ready = "redis-cli ping" }   # runs in that engine before the tool starts; repo only, needs docker or verify_docker
 allow_dev = ["repo.spring.io"]           # extra hosts for this repo's dev sessions alone; no reload needed
 mcp = ["tracker"]                        # the [mcp_server] tables this repo's sessions get; repo only
 task_net = "dev"                         # the profile of the repo's tasks (emu task start); default llm; repo only
@@ -136,6 +141,9 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `host_git_identity` (default `false`) gives the clone your `user.name` and `user.email`, as git reads them in the host repo.
   - Without it a session commits as `agent <agent@localhost>`, and imported commits carry that author ([Commit author](session-contents.md#commit-author)).
   - It applies at the first seed and with `--fresh`. An existing workspace keeps its identity.
+- `allow_presets` lists the host lists emu ships that the repo's `dev` sessions reach. The one preset is `docs`: see [Documentation hosts](allowlist.md#documentation-hosts-allow_presets).
+- `seed_uncommitted` (default `false`) seeds a new clone as `emu run --uncommitted` does ([Uncommitted changes](session-contents.md#uncommitted-changes)). A run with `--branch` and a task clone commits only.
+- `seed_depth` (unset: the whole history) gives a new clone the last N commits, N at least 1 ([History depth](session-contents.md#history-depth)). An existing workspace keeps its history until `--fresh`.
 - `llm_registry` (default `false`) gives the repo's `llm` sessions and tasks the read-only registry proxy and nothing else. It opens a channel out: see [Registries for llm sessions](allowlist.md#registries-for-llm-sessions).
 - `raw_terminal` (default `false`) turns off the filter on what a tool sends to your terminal, for a tool that needs clipboard copy: see [What the tool cannot send to your terminal](running.md#what-the-tool-cannot-send-to-your-terminal).
 - `accept_risky_paths` names paths whose changes `emu import` accepts although they would block it: git hooks, git checkout config (`.gitattributes`, `.lfsconfig`, `.gitmodules`), agent config, `.env` files and editor config (see [Reviewing imported work](review.md)).
@@ -160,6 +168,8 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
   - Neither switch goes with `route = "macos"`.
   - Only the Linux VM route (the Linux route on macOS) serves them ([Docker in a session](linux-vm-route.md#docker-in-a-session)). Elsewhere a run with a switch on is refused: `emu run`, tasks and schedules stop before anything is copied, and `emu import` and `emu verify` report verify as not run with the refusal as the reason. A Linux host has no isolated engine (the engine would share the host kernel) and no reaper to stop it at its deadline; the macOS VM route has none at all. Remove the key to run without Docker.
   - `emu policy show` lists a switch that is on as `true`, or `true (refused: only the Linux VM route has an engine)`, and `docker_mem` when set or its default (`6g (as mem)`) when a switch is on.
+- `services` declares containers that emu starts in that Docker engine, before the tool and before the verify command. It needs `docker` or `verify_docker`. See [Services a repo declares](linux-vm-route.md#services-a-repo-declares).
+  - The environment values are policy text. They are no place for a secret: every session of the repo can read them, and `emu policy show` prints them. A value that looks like a token is refused.
 - `verify` and the `verify_report`, `verify_timeout` and `verify_allow` keys (all need `verify`): see [Verifying imported branches](verify.md#verifying-imported-branches) and [Comparing with the base's report](verify.md#comparing-with-the-bases-report).
   - `verify` is one non-empty `bash -c` line with no NUL, newline or control character other than tab, read only from the host's policy file, so a branch can't choose its judge.
   - `verify_timeout` is `5m` to `4h` (`90m`, `2h`, or seconds), default 30m, for `emu import`, `emu verify` and the session's `emu-verify` on both routes. `emu policy show` lists the default when unset.
@@ -184,6 +194,7 @@ Each is an error inside a `[repo]` table.
 
 - `machine_cap` (global, 1 to 16, default 2): limits tasks and schedule ticks running at once ([Machine cap](delegated-tasks.md#machine-cap)). Interactive sessions and VMs do not count.
 - `vm_mem` (global, at least `1g`, default half the host's memory) caps the memory of all macOS, Linux and proxy VMs together ([Slots and the memory cap](linux-vm-route.md#slots-and-the-memory-cap)). Its old name `linux_vm_mem` is an error.
+- `container_runtime` (global, default Docker's own): the Docker runtime of a Linux host's session, verify and helper containers ([Container runtime](resource-limits.md#container-runtime)). `emu policy show` prints `(unset: Docker's default)` without it.
 - `task_net` (repo, `llm` or `dev`, default `llm`), `task_yolo` (repo, boolean, **default true**) and `task_tools` (repo): see [What a session runs](delegated-tasks.md#what-a-session-runs) and [Tool and model](delegated-tasks.md#tool-and-model). `net` does not apply to tasks, and no caller can set any of these.
 - `task_verify_retries` (repo, 0 to 5, default 0, needs `verify`): see [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back). No caller of a task can set it.
 - `task_notify` (global or repo, default `false`; the repo wins, so it can turn the global one off): see [Notifications](delegated-tasks.md#notifications). On Linux `emu policy show` marks it `true (unsupported: notifications need macOS)`.
@@ -225,13 +236,14 @@ Each is an error inside a `[repo]` table.
 
 `emu policy show [repo]` prints the settings `emu run` applies without flags, each with its source: `default`, `policy` (global) or `policy [repo]`. It lists:
 
-- the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `host_git_identity`, `llm_registry`, `raw_terminal`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set; path lists print as TOML arrays (`include ["My Dir", "vendor"]`), so a path with a space stays one entry;
+- the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `host_git_identity`, `seed_uncommitted`, `seed_depth`, `llm_registry`, `raw_terminal`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set; path lists print as TOML arrays (`include ["My Dir", "vendor"]`), so a path with a space stays one entry;
 - the global `home_seed`, when set (`home_seed ~/.claude/CLAUDE.md, /opt/team/AGENTS.md -> .omp/agent/AGENTS.md # policy`);
 - detected build-output patterns (`build_output [...] # default`);
 - `accept_risky_paths` and `verify`, when set;
 - `push_remote` and `push_repo` (with a note when only one is set), `push_allow_ci_changes` when true and `ci_paths`;
 - the route (`route container # policy [repo]`, `# flag` under `--force-linux`, `# default` when detected);
-- the repo's `allow_llm` and `allow_dev` (`allow_dev repo.spring.io # policy [repo]`), then the global extra hosts.
+- `docker`, `verify_docker` and `docker_mem`, and a `service.NAME` line for each of `services`;
+- the repo's `allow_llm`, `allow_dev` (`allow_dev repo.spring.io # policy [repo]`) and `allow_presets` with its hosts (`allow_presets docs (doc.rust-lang.org docs.python.org) # policy [repo]`), then the global extra hosts.
 
 `--json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 

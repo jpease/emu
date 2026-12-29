@@ -334,11 +334,12 @@ an earlier emu.
 ## Host credentials (`[credential]`)
 
 A `[credential.NAME]` table in the policy (global only) declares a token for one HTTPS host. The table below serves an
-HTTP API; [`kind = "git"`](#private-git-repositories-kind--git) fetches git repositories. The `--net dev` sessions
-of a repo that lists NAME in `credentials` use the token without ever holding it. Without that key a repo gets none.
-The session's key forwarder holds the value: the same `<session>-keys` container or proxy VM container as for provider
-keys, started for a credential alone too. The session gets a base URL at the forwarder and a placeholder. `llm`
-sessions get no credential.
+HTTP API; [`kind = "git"`](#private-git-repositories-kind--git) fetches git repositories, and [`kind = "npm"` and `kind
+= "pypi"`](#private-npm-and-python-registries-kind--npm-kind--pypi) install packages. The `--net dev` sessions of a repo
+that lists NAME in `credentials` use the token without ever holding it. Without that key a repo gets none. The session's
+key forwarder holds the value: the same `<session>-keys` container or proxy VM container as for provider keys, started
+for a credential alone too. The session gets a base URL at the forwarder and a placeholder. `llm` sessions get no
+credential.
 
 ```toml
 [credential.github]
@@ -430,3 +431,53 @@ credentials = ["private"]              # this repo's dev sessions get it
 - **Go modules.** Set `GOPRIVATE = "github.com/owner/lib"` in `[repo."...".env]`, so go fetches the module with git and
   does not ask the public proxy and checksum database for it.
 - **Verify runs.** The import's verify run gets no credential. Vendor what it needs.
+
+### Private npm and Python registries (`kind = "npm"`, `kind = "pypi"`)
+
+A table with one of these kinds lets a session install packages from a private registry. Publishing is refused.
+
+```toml
+[credential.acme]
+kind = "npm"
+host = "npm.pkg.github.com"
+source = "EMU_NPM_READ_TOKEN"          # the env-file variable holding the token
+paths = ["/@acme/", "/download/@acme/"]   # where the registry keeps the packages and their files
+scopes = ["@acme"]                     # npm asks this registry for these scopes alone
+
+[credential.wheels]
+kind = "pypi"
+host = "gitlab.example.com"
+source = "EMU_PYPI_READ_TOKEN"
+index = "/api/v4/projects/42/packages/pypi/simple/"   # default "/simple/"; for npm "/"
+paths = ["/api/v4/projects/42/packages/pypi/"]
+url_env = ["UV_INDEX"]                 # session variables set to the index's address at the forwarder
+# user = "__token__" is the default for pypi; npm sends the token as a bearer token unless user is set
+
+[repo."/abs/path/to/repo"]
+credentials = ["acme", "wheels"]
+```
+
+- **npm.** The session gets `npm_config_@acme:registry` for each scope, which replaces the address in the repo's
+  `.npmrc`. npm and pnpm 10 read it. Unscoped packages still come from emu's [registry
+  proxy](allowlist.md#npm-pypi-and-cratesio).
+  - `url_env` and `token_env` are optional. An `.npmrc` that names `${NPM_TOKEN}` needs it in `token_env`.
+- **Python.** No variable of pip or uv is set for you. Name the one you want in `url_env`:
+  - `UV_INDEX`: uv asks the private index first and does not look a package up elsewhere once it is found there.
+  - `PIP_EXTRA_INDEX_URL`: pip asks both indexes and takes the highest version. Anyone can publish a higher version of
+    your package's name on PyPI.
+- **What the forwarder sends.** `GET` and `HEAD` without a body, on `paths`, with the token. A package page or packument
+  comes back with every `https://HOST/` address in it pointed at the forwarder, which again allows `paths` only. A page
+  is at most 128 MiB and a file at most 2 GiB.
+- **What it refuses.** Every other method, so `npm publish`, `npm unpublish` and `twine upload` fail. So does an answer
+  that is a login page. An error of the registry keeps its status without its text.
+- **Redirects.** One to a path in `paths` leads back to the forwarder. One to another host, where some registries keep
+  their files, goes to the session, which reaches that host only if its own list allows it. When an install fails there,
+  `emu denied` shows the name to add to `allow_dev`.
+- **package-lock.json.** A session with an npm credential writes it without the `resolved` address of registry packages,
+  since that address would be the forwarder's. npm does not need the field.
+  - `npm ci` with a lockfile that holds the registry's own addresses goes there directly and fails. Rewrite the lockfile
+    once on the host: `npm install --package-lock-only --omit-lockfile-registry-resolved`.
+- **uv.lock.** It holds the forwarder's addresses in the work tree, and git stages it with the registry's.
+- **Not covered.** yarn, bun and pnpm 11 do not read the scope variable. A plain `sh` drops it, so an npm script that
+  itself runs npm does not see it.
+- **Verify runs.** They get no credential, as for git.

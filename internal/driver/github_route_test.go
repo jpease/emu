@@ -81,7 +81,7 @@ func TestDevSessionGitReadsGitHub(t *testing.T) {
 	defer fwd.Close()
 
 	held := []Credential{{Credential: keyproxy.Credential{Name: "x", Kind: keyproxy.KindGit, Host: "github.com", Paths: []string{"/owner/private"}}}}
-	env = GitConfigEnv(&RunOptions{Net: proxy.NetDev}, reg.URL, "", GitCredentialConfig(held, fwd.URL))
+	env = GitConfigEnv(&RunOptions{Net: proxy.NetDev}, reg.URL, "", held, fwd.URL)
 	clone := filepath.Join(dir, "clone")
 	must("clone", "-q", "https://github.com/owner/public.git", clone)
 	for _, remote := range []string{"https://github.com/owner/public", "ssh://git@github.com/owner/public.git", "git@github.com:owner/public.git"} {
@@ -106,7 +106,7 @@ func TestDevSessionGitReadsGitHub(t *testing.T) {
 		t.Errorf("a declared repository: %v, forwarder saw %q\n%s", err, toForwarder, out)
 	}
 
-	env = append(GitConfigEnv(&RunOptions{Net: proxy.NetLLM, LLMRegistry: true}, reg.URL, "", nil), "HTTPS_PROXY=http://127.0.0.1:9")
+	env = append(GitConfigEnv(&RunOptions{Net: proxy.NetLLM, LLMRegistry: true}, reg.URL, "", nil, ""), "HTTPS_PROXY=http://127.0.0.1:9")
 	if out, err := git("ls-remote", "https://github.com/owner/public"); err == nil {
 		t.Errorf("an llm session's git reached GitHub: %s", out)
 	}

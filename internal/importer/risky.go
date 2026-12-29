@@ -29,6 +29,9 @@ type Acceptance struct {
 	Doc func(ImportDoc)
 	// Source is the workspace the bundle comes from, which names the refs written.
 	Source Source
+	// Seed is the temporary commit of the owner's uncommitted changes the workspace was seeded with, which the import
+	// takes out (withoutSeed); "" for one seeded from commits.
+	Seed string
 
 	// Retry is what a refused bundle's error tells the owner to do next, for a route where importing again cannot
 	// help: the macOS VM's stored bundle was made at session end. Empty: run the import again.

@@ -6,6 +6,7 @@ emu review [--workspace NAME | --task NAME] [--branch NAME] [repo]
 
 Contents:
 
+- [A running session](#a-running-session)
 - [The branch view](#the-branch-view)
 - [The import report](#the-import-report)
 - [Limits on imported data](#limits-on-imported-data)
@@ -30,6 +31,28 @@ error: nothing imported for /path/to/repo yet (refs/agent/repo-67341f/* is empty
 ```
 
 Paths shortened: `/path/to/repo` stands for the repo's real path. The command exited 1.
+
+## A running session
+
+`emu diff [--workspace NAME | --task NAME] [repo]` shows the work of a session that is still running, against its seed. The session
+goes on. Nothing is imported, checked or recorded, so read the work again with `emu review` after the import.
+
+- It shows the commits on the checked-out branch, then one diff from the seed to the files on disk. Untracked files are
+  in it. Ignored files, build output and the policy's `context` copies are not.
+- The seed is the newest commit the branch shares with what the host gave the clone. Commits from `emu sync` that the
+  session merged are therefore not in the diff.
+- A linked worktree (`git worktree add`) with work of its own gets a section of its own.
+- The end names what is not shown: branches with commits that no work tree has checked out, and git repositories inside
+  a work tree.
+- A binary file is named without its content. So is a text file that the session marked binary in `.gitattributes`.
+- The first line names the route and the workspace. `--workspace NAME` picks a
+  [named workspace](workspaces.md#named-workspaces), and `--task NAME` a [task](delegated-tasks.md).
+- Control characters are escaped as in `emu review`, and a terminal gets git's pager.
+- The diff ends at 8 MiB, or at what one minute could read. A warning says so.
+- Without a running session it refuses and names `emu review`. While a session starts or ends, it refuses too.
+
+git runs inside the session's container or VM, as the session's own user. Everything below the first line is the
+session's text, and a hostile session can print anything there. The [import](import-controls.md) is what checks the work.
 
 ## The branch view
 
@@ -111,7 +134,7 @@ Every imported commit is still untrusted code (see [Model](../security.md#model)
 
 The bundle holds only what the host repo lacks:
 
-- emu gives the export host commit ids: the HEAD commit, a sample of its recent history, the workspace's imported `refs/agent/<slug>/` refs and the commit the workspace was last seeded or synced at.
+- emu gives the export host commit ids: the HEAD commit, a sample of its recent history, the workspace's imported `refs/agent/<slug>/` and `refs/emu/session/<slug>/` refs and the commit the workspace was last seeded or synced at.
 - The ids of the host's other branches are not sent, because the workspace's scripts are the session's to control. So work built on such a branch's commits is bundled in full.
 - The bundle packs only the commits on the workspace's branches that none of those ids reach, and names the commits they build on as prerequisites. `git bundle verify` refuses it unless the repository holds each one.
 - Every branch is still listed. One the host already holds is listed without objects.

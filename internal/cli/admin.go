@@ -11,6 +11,7 @@ usage: emu <command> [args]
   review [repo]                show imported branches and their diffs without running repo code
   land [--branch NAME] [repo]  bring one reviewed commit into the checked-out branch, after your confirmation
   ls                           list workspaces
+  setup                        take this host from an unpacked release to a first session
   doctor                       check what each route needs on this host
   version                      print the version (also emu --version)
 
@@ -27,10 +28,11 @@ usage: emu <command>   ('emu <command> --help' describes one)
 Every command takes --no-input: it never prompts, and a command that would ask fails with 'error:' and a 'try:' line naming the
 command to run instead. Without a terminal on stdin the same holds. 'emu --no-input <command>' and 'emu <command> --no-input' are the same.
   run [tool] [repo]   run an agent on a clone of the repo; the tool may come from policy.toml (see emu run --help)
-                      --workspace NAME runs a second session at once, in a workspace of its own; import, review, land, sync,
-                      verify, outbox, mcp, rm and clean take the flag too
+                      --workspace NAME runs a second session at once, in a workspace of its own; import, review, diff, land,
+                      sync, verify, outbox, mcp, rm and clean take the flag too
   import [--json] [--accept-risky] [--task NAME] [repo]   bring the agent's work back, or task NAME's (see emu import --help)
   review [--json] [--task NAME] [--branch NAME] [repo]   list imported branches (a task's with --task), or show one's commits and diff without running repo code
+  diff [--workspace NAME | --task NAME] [repo]   show what the running session of the repo has changed since its seed, committed or not; the session keeps running
   land [--json] --branch NAME [--task NAME] [--apply] [repo]   merge (or with --apply stage) one imported commit into the checked-out branch after
                    your confirmation in emu's own window (Touch ID or login password); land --abort [repo] undoes an interrupted one
   land --import [--new-branch] [repo]   import, print each ready branch's diff, then land them behind one confirmation
@@ -61,7 +63,9 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   secrets encrypt  encrypt the env file ~/.config/emu/env at rest with dotenvx, its private key in the login Keychain (once; see emu secrets encrypt --help)
   secrets set NAME set one secret in the encrypted env file from standard input
   reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
-  install [--dry-run]   macOS: copy emu and the binaries beside it into ~/.local/bin and load the reap LaunchAgent (just install runs this after building)
+  setup            take this host from an unpacked release to a first session: install, PATH, images, model key, doctor; skips what is done
+  upgrade          run from the new build: every step an upgrade needs on this host; stops first at live sessions and unexported VM work
+  install [--dry-run]   copy emu and the binaries beside it into ~/.local/bin; on macOS also load the reap LaunchAgent (just install runs this after building), on Linux print how to schedule emu reap
   doctor [--json] [--task REPO [--hooks]] [--legacy]  check what each route needs on this host (Docker with buildx and compose, the image; on macOS also emu-vm, vm-pf, srt, the reap LaunchAgent, and Xcode and Swift, which are optional: only a build from source needs them) and print the fix for each missing one; --task also checks that REPO's tasks can start and what their worker reaches, and --hooks tries its commit hooks in a session; exits 1 when a required check is missing
   completion <zsh|fish>   print a completion script (see emu completion --help)
   version          print the version, commit and embedded asset digest

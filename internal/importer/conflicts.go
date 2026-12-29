@@ -17,7 +17,7 @@ type merged struct {
 	paths      []string
 }
 
-// mergeTree works out the merge of b into a in the object store alone (git merge-tree), with drivers (hostDrivers)
+// mergeTree works out the merge of b into a in the object store alone (git merge-tree), with drivers (repo.DriversOff)
 // off as a landing's merge has them. base, when not "", is the merge base to use instead of the one git finds (git 2.40
 // or later). It writes objects and nothing else: no ref, index or work tree.
 func mergeTree(repo string, drivers []string, base, a, b string) (merged, error) {
@@ -64,7 +64,7 @@ type MergeAnswer struct {
 }
 
 // Merger works out merges of commits of one repo as emu land works out a landing: in the object store alone, with
-// the host's filters and merge drivers off (hostDrivers). It writes no ref, index or work tree. Its answers, failures
+// the host's filters and merge drivers off (repo.DriversOff). It writes no ref, index or work tree. Its answers, failures
 // git reported included, are kept in a pair cache (D-193), which Save writes; a timeout is not kept.
 type Merger struct {
 	repo    string
@@ -75,7 +75,7 @@ type Merger struct {
 
 // NewMerger is a Merger for repo whose answers are kept at cache ("" keeps none).
 func NewMerger(repo, cache string) (*Merger, error) {
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/homeseed"
+	"github.com/jpease/emu/internal/homewatch"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/workspace"
 )
@@ -147,6 +149,88 @@ func TestHomeSeedRefreshedEverySession(t *testing.T) {
 	}
 }
 
+// testTar is a tar of files, named as an export of a HOME or a clone names them.
+func testTar(t *testing.T, files map[string]string) string {
+	t.Helper()
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for _, n := range slices.Sorted(maps.Keys(files)) {
+		if err := tw.WriteHeader(&tar.Header{Name: n, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(files[n]))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(files[n])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// The guest's HOME and clone are listed after emu, the image and the seed have written to them and before the tool
+// starts. The next start names what the first session's tool changed, and nothing else.
+func TestSecondSessionNamesTheToolsChangesOnly(t *testing.T) {
+	r := newRig(t)
+	r.replies = map[string]string{
+		"list home":  testTar(t, map[string]string{"./.bashrc": "image", "./.zshrc": "image", "./.claude/CLAUDE.md": "guide"}),
+		"list clone": testTar(t, map[string]string{"./.git/config": "seed"}),
+		"tar repo":   testTar(t, map[string]string{"repo/.git/config": "seed", "repo/.git/hooks/pre-commit": "tool"}),
+	}
+	r.homeTar = testTar(t, map[string]string{"./.bashrc": "tool", "./.zshrc": "image", "./.claude/CLAUDE.md": "guide"})
+	start := func(pid int) string {
+		t.Helper()
+		r.d.pid = pid
+		return captureStderr(t, func() {
+			r.seed()
+			if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+				t.Errorf("rc %d, %v", rc, err)
+			}
+		})
+	}
+	if out := start(4242); strings.Contains(out, "changed since") {
+		t.Errorf("the first session:\n%s", out)
+	}
+	for _, l := range []string{"ssh list home", "ssh list clone"} {
+		if !ranBeforeTool(r.log(), l) || !inOrder(r.log(), []string{"ssh receive env", l}) || r.users[strings.TrimPrefix(l, "ssh ")] != "admin" {
+			t.Errorf("events %q: want %q after emu's writes, before the tool, over the admin's login", r.log(), l)
+		}
+	}
+	r.guestSeeded = false
+	var notes []string
+	for _, l := range strings.Split(start(4343), "\n") {
+		if strings.Contains(l, "changed since") {
+			notes = append(notes, l)
+		}
+	}
+	if want := []string{"note: HOME: ~/.bashrc changed since the last session start; this session loads it",
+		"note: workspace: .git/hooks/pre-commit changed since the last session start; this session's git loads it"}; !slices.Equal(notes, want) {
+		t.Errorf("the second session's notes %q, want %q", notes, want)
+	}
+}
+
+// A killed session's clone is exported before the start compares, so what its tool changed is named by that start.
+func TestKilledSessionsChangesAreNamed(t *testing.T) {
+	r := newRig(t)
+	r.replies = map[string]string{"list home": testTar(t, map[string]string{"./.bashrc": "image"}), "list clone": testTar(t, nil), "tar repo": testTar(t, nil)}
+	r.homeTar = testTar(t, map[string]string{"./.bashrc": "tool"})
+	r.seed()
+	if err := homewatch.Record(workspace.HomeManifestPath(r.c, r.slug), "macos", homewatch.Manifest{".bashrc": "f image 5"}); err != nil {
+		t.Fatal(err)
+	}
+	r.leftoverClone(999)
+	r.guestSeeded = true
+	out := captureStderr(t, func() {
+		r.seed()
+		if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+			t.Errorf("rc %d, %v", rc, err)
+		}
+	})
+	if !strings.Contains(out, "note: HOME: ~/.bashrc changed since the last session start") {
+		t.Errorf("the change of a killed session is not named:\n%s", out)
+	}
+}
+
 // A home.tar emu cannot read (a session wrote what it holds) is said at every start to leave HOME to be treated as
 // changed, and the stored manifest stays for the next comparison.
 func TestWatchHomeUnreadableTarSaysSo(t *testing.T) {
@@ -170,7 +254,10 @@ func TestWatchHomeUnreadableTarSaysSo(t *testing.T) {
 	if n := strings.Count(out, "note: HOME: could not check what changed; treat HOME as changed"); n != 2 {
 		t.Errorf("%d notes in:\n%s", n, out)
 	}
-	if b, err := os.ReadFile(manifest); err != nil || string(b) != stored {
+	if err := homewatch.Record(manifest, "macos", homewatch.Manifest{".bashrc": "f b 1"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(manifest); err != nil || !strings.Contains(string(b), `".bashrc":"f a 1"`) {
 		t.Errorf("manifest %q, %v", b, err)
 	}
 }

@@ -229,7 +229,7 @@ func revList(repo string, args ...string) ([]string, error) {
 }
 
 // pushRange is R, every commit the push of commit to remote adds to track (git rev-list commit ^track), once it is
-// known to be S too: no commit of it is reached by any host ref outside refs/agent/ (branches, tags, other
+// known to be S too: no commit of it is reached by any host ref outside refs/agent/ and refs/emu/ (branches, tags, other
 // remote-tracking refs, the stash) other than remote's emu/ tracking refs. A commit in R and not in S is one the owner
 // holds and the remote base lacks; the push refuses rather than publish it. remote's emu/ tracking refs are left out
 // because git push leaves one behind for each push: it holds only commits an earlier confirmed push published, and it
@@ -243,7 +243,7 @@ func pushRange(t LandTarget, remote, commit, track string) ([]string, error) {
 	if len(r) == 0 {
 		return nil, sys.RefuseNoTry(fmt.Sprintf("%s (%s) is already in %s; nothing to push", sys.SanitizeLine(t.Branch), short12(commit), strings.TrimPrefix(track, "refs/remotes/")))
 	}
-	s, err := revList(repo, commit, "--not", track, "--exclude=refs/agent/*", "--exclude="+trackingRef(remote, "emu/*"), "--all")
+	s, err := revList(repo, commit, "--not", track, "--exclude=refs/agent/*", "--exclude=refs/emu/*", "--exclude="+trackingRef(remote, "emu/*"), "--all")
 	if err != nil {
 		return nil, err
 	}

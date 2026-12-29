@@ -15,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -97,25 +98,32 @@ type RunOptions struct {
 	Force       bool             // --fresh discards unimported work
 	Branch      *repo.BranchName // nil: the branch the host repo has checked out
 	ForceLinux  bool
-	Wait        bool             // --wait: queue for a VM slot instead of being refused
-	Held        *slotfile.Held   // what a task or a tick took for the session before it (Driver.Room); nil: the session takes its own
-	Golden      string           // --golden: the trial golden a macOS VM session clones (emu vm golden provision --trial); "" is the newest golden
-	Include     []string         // --include paths
-	RepoInclude []string         // the repo's policy include, copied before the --include paths
-	Siblings    []string         // the repo's policy siblings: host directories beside it, copied read-only into the session
-	Docker      bool             // the repo's policy docker: in-session Docker, on the Linux VM route only (D-360, D-470)
-	DockerMem   *sys.Mem         // the repo's policy docker_mem: the Docker engine's memory; nil is the session's mem
-	Context     []string         // the repo's policy context: one-way copies refreshed every session (container and VM routes)
-	HomeSeed    []homeseed.Entry // the global policy home_seed: host files copied into HOME every session
-	Base        *repo.BranchName // the repo's policy base: trunk seeded as refs/remotes/origin/<base>
+	Wait        bool           // --wait: queue for a VM slot instead of being refused
+	Held        *slotfile.Held // what a task or a tick took for the session before it (Driver.Room); nil: the session takes its own
+	Golden      string         // --golden: the trial golden a macOS VM session clones (emu vm golden provision --trial); "" is the newest golden
+	Include     []string       // --include paths
+	RepoInclude []string       // the repo's policy include, copied before the --include paths
+	Siblings    []string       // the repo's policy siblings: host directories beside it, copied read-only into the session
+	Docker      bool           // the repo's policy docker: in-session Docker, on the Linux VM route only (D-360, D-470)
+	DockerMem   *sys.Mem       // the repo's policy docker_mem: the Docker engine's memory; nil is the session's mem
+	// Services are the repo's policy services, which that engine runs before the tool starts (D-747).
+	Services []service.Service
+	Context  []string         // the repo's policy context: one-way copies refreshed every session (container and VM routes)
+	HomeSeed []homeseed.Entry // the global policy home_seed: host files copied into HOME every session
+	Base     *repo.BranchName // the repo's policy base: trunk seeded as refs/remotes/origin/<base>
 	// Trunk is a task's default trunk (D-330): the branch origin/HEAD names (repo.DefaultTrunk), which its seed bundles
 	// when the repo's policy sets no Base. nil for any other session, and for a task with no such branch.
 	Trunk *repo.BranchName
 	// HostGitIdentity is the repo's policy host_git_identity: a new clone commits as the host repo does (D-631).
 	HostGitIdentity bool
-	BuildOutput     []string      // the repo's policy build_output patterns
-	Image           imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
-	IssuesRepo      ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
+	// Uncommitted is --uncommitted or the repo's policy seed_uncommitted: a new clone also gets the uncommitted changes to
+	// tracked files (D-730). With Branch set it is false.
+	Uncommitted bool
+	// SeedDepth is the repo's policy seed_depth: how many commits of history a new clone gets; 0 is all of it (D-733).
+	SeedDepth   int
+	BuildOutput []string      // the repo's policy build_output patterns
+	Image       imageext.Name // the repo's policy image extension: its container sessions run emu-<name>:latest
+	IssuesRepo  ghctx.Repo    // the repo's policy issues_repo: the GitHub tracker the three below read
 	// LLMRegistry is the repo's policy llm_registry: its llm sessions reach emu's registry proxy (HasRegistry).
 	LLMRegistry bool
 	// AllowPublicTracker is the repo's policy allow_public_tracker; GHHost the global gh_host ("" is github.com).
@@ -154,6 +162,8 @@ type RunOptions struct {
 	// repo's sessions alone (D-182, D-188; RepoHosts).
 	RepoAllowLLM []proxy.Host
 	RepoAllowDev []proxy.Host
+	// RepoPresets are the repo's policy allow_presets, whose hosts its dev sessions reach (D-745; RepoHosts).
+	RepoPresets []proxy.Preset
 	// AllowLLM and AllowDev are the global policy's allow_llm and allow_dev, which the proxy allows to every session of
 	// the profile (AllowedHosts).
 	AllowLLM []proxy.Host
@@ -164,16 +174,20 @@ type RunOptions struct {
 	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the
 	// conversation's id from the tool's structured output (tool.Capture), relaying the rest to its log.
 	Stdout io.Writer
-	Given  map[string]bool // valued flags given on the command line, and "tool" for the tool positional
+	Given  map[string]bool // valued flags and --uncommitted given on the command line, and "tool" for the tool positional
 }
 
 // RepoHosts are the repo's own hosts this session reaches (D-182): its allow_llm on either profile, and its allow_dev
-// on dev.
+// and allow_presets on dev.
 func (o *RunOptions) RepoHosts() []proxy.Host {
 	if o.Net != proxy.NetDev {
 		return o.RepoAllowLLM
 	}
-	return slices.Concat(o.RepoAllowLLM, o.RepoAllowDev)
+	hosts := slices.Concat(o.RepoAllowLLM, o.RepoAllowDev)
+	for _, p := range o.RepoPresets {
+		hosts = append(hosts, p.Hosts()...)
+	}
+	return hosts
 }
 
 // AllowedHosts are the hosts the owner's policy allows this session beyond the shipped lists: the global ones of its

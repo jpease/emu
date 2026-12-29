@@ -13,7 +13,12 @@ loads a pf firewall filter that accepts inbound traffic only from the host. Desi
 ### Host files never exposed
 
 The repo is **not mounted**. The agent works on a clone of one branch, seeded from a `git bundle`. Untracked files
-reach it only when you name them, and credential files from your home are refused.
+reach it only when you name them, and credential files from your home are refused. Uncommitted changes to tracked files
+reach it only with `emu run --uncommitted` or the policy key `seed_uncommitted`. A changed credential file then stops the
+run, judged by its name. emu does not scan the changes for secrets.
+
+The clone has the whole history of the branch, deleted files included. The policy key `seed_depth` limits it to the last
+commits ([History depth](reference/session-contents.md#history-depth)).
 [What the clone holds](reference/session-contents.md#host-files-never-exposed).
 
 ### No credentials
@@ -30,6 +35,7 @@ session's tool. A key in the env file or `emu login add` keeps the login on the 
 
 A `[credential]` table lets the `--net dev` sessions of the repos that list it use a host token, read-only, without
 holding it ([Host credentials](reference/logging-in.md#host-credentials-credential)).
+With `kind = "npm"` or `"pypi"` it installs from a private registry, and publishing is refused.
 With `kind = "git"` it fetches private git repositories. The forwarder then sends request bodies of up to 4 MiB to the
 declared host, on the declared repositories, and never a push. `paths` limits the repository URL, and a host that shares
 objects between forks may serve a related fork's commit by its SHA. Use a token scoped to the declared repositories.
@@ -70,6 +76,12 @@ host.
 `emu import` stores a session's commits as `refs/agent/<slug>/*` and checks nothing out. A change to git hooks or agent
 config, or a secret finding, blocks the import unless you pass `--accept-risky`.
 [What import blocks and lists](reference/import-controls.md#getting-work-out).
+
+`emu diff` shows a running session's work before any import. git runs inside the session's container or VM, as the
+session's user, because the clone's git configuration is the agent's. The host runs nothing from the clone, writes no
+ref or file, and escapes control characters in what comes back. A hostile session can forge that text, so it proves
+nothing about what an import will hold.
+[What it shows](reference/review.md#a-running-session).
 
 ### Risky-path acceptance
 
@@ -116,8 +128,8 @@ on the Mac, so they hold even with an administrator in the guest (`--admin`).
 
 ## What a session cannot do
 
-By default a session has no Docker daemon and no socket, and emu runs no supervised service containers. A repo that
-needs them either turns Docker on (below) or marks these stages host-only:
+By default a session has no Docker daemon and no socket, and emu runs no service containers. A repo that needs them
+either turns Docker on (below) or marks these stages host-only:
 
 - `docker compose` (up, config checks, e2e stacks);
 - `docker build`, `docker run`, `docker exec`, `docker info`;
@@ -125,7 +137,8 @@ needs them either turns Docker on (below) or marks these stages host-only:
   cross-platform checks, runner images.
 
 A database or other server a gate needs can run as a process inside the session, installed through the per-repo image
-extension. The `web-test` template's `emu-pg` starts PostgreSQL.
+extension. The `web-test` template's `emu-pg` starts PostgreSQL. On the Linux VM route, with Docker on, emu can start
+[services the repo declares](reference/linux-vm-route.md#services-a-repo-declares) instead.
 
 ### Docker in a session
 
@@ -136,6 +149,10 @@ verify runs. Only the Linux VM route on macOS serves it. Every other route refus
 - The VM is the boundary. Nested containers share only the session VM's kernel. They reach no other session and no host
   Docker. A kernel escape reaches only its own VM, which has no network device.
 - Nested containers leave only through the session's proxy and lists.
+- A service the repo's policy declares is such a container. Its environment is policy text that the session can read, so
+  put no secret there.
+- On `dev` the engine pulls public images of Docker Hub and `ghcr.io` through emu's read-only image route. A push fails:
+  the registries' hosts are on no list. The names of the images it asks for leave the host.
 - Nested `--memory` and `--cpus` are not enforced. The VM's memory, with `docker_mem` added, bounds everything.
 - What containers write is returned to the agent before export, so it reaches `emu import` like other work.
 
@@ -151,8 +168,10 @@ CI. One reason is the licence. The other is that a `dev` session can send any fi
 
 ### Submodules and Git LFS
 
-A session clones commits and the tags on them. Submodule contents do not arrive. Git LFS files have their content only when your repo
-has their objects. [Details](reference/session-contents.md#submodules-and-git-lfs).
+A session clones commits and the tags on them. A submodule arrives from your own copy of it, with the history of the
+commit your repo records and no remote. It is read-only: commits made in it are not imported. Submodules inside a
+submodule stay out. Git LFS files have their content only when your repo has their objects.
+[Details](reference/session-contents.md#submodules-and-git-lfs).
 
 ### What the allowlist does not stop
 
@@ -263,6 +282,12 @@ if the owner turns one on.
 On a Linux host the container route's sessions share the host's kernel with everything else on it: other containers,
 Squid, the host's own processes. A kernel escape from a session (no added capabilities, default seccomp, uid 1000) would
 reach all of it.
+
+By default these containers run in Docker's default runtime, `runc`. With the global policy key `container_runtime` the
+sessions, verify runs and helpers run in a runtime you installed, such as gVisor's `runsc`. An escape then has to get
+through that runtime's own kernel first. Squid, the registry proxy, the key forwarder and the MCP gateway stay in
+Docker's default. emu's tests do not cover a sandboxed runtime
+([Container runtime](reference/resource-limits.md#container-runtime)).
 
 The session network's bridge has no address in the host's root namespace (`gateway_mode_ipv4=isolated`). That keeps
 sessions off services listening there, but does not stop a kernel escape. That is why a Linux host's route refuses

@@ -1,13 +1,14 @@
 package goproxy
 
 import (
-	"bytes"
 	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/jpease/emu/internal/keyproxy"
 )
 
 // The registry hosts (D-117, D-181): what the read-only registry proxy fetches from. Squid's goproxy listener allows
@@ -133,58 +134,9 @@ func (s *Server) rewritten(w http.ResponseWriter, r *http.Request, u *url.URL, f
 	if r.Method == http.MethodHead {
 		return
 	}
-	n, err := replaceStream(w, resp.Body, []byte(from), []byte(to), maxIndex+1)
+	n, err := keyproxy.ReplaceStream(w, resp.Body, []byte(from), []byte(to), maxIndex+1)
 	if err != nil || n > maxIndex {
 		panic(http.ErrAbortHandler)
-	}
-}
-
-// replaceStream copies at most limit bytes of src to dst, replacing every from with to, and returns how many it read.
-// It keeps the last len(from)-1 bytes of each chunk back, so an occurrence split across two reads is still found.
-func replaceStream(dst io.Writer, src io.Reader, from, to []byte, limit int64) (int64, error) {
-	buf := make([]byte, 64<<10)
-	carry := 0
-	var read int64
-	src = io.LimitReader(src, limit)
-	for {
-		// Not io.ReadFull: it reports a source that was cut off the same way as one that ended.
-		n := carry
-		var rerr error
-		for n < len(buf) && rerr == nil {
-			var m int
-			m, rerr = src.Read(buf[n:])
-			n += m
-			read += int64(m)
-		}
-		if rerr != nil && rerr != io.EOF {
-			return read, rerr
-		}
-		data, eof := buf[:n], rerr == io.EOF
-		i := 0
-		for {
-			j := bytes.Index(data[i:], from)
-			if j < 0 {
-				break
-			}
-			if _, err := dst.Write(data[i : i+j]); err != nil {
-				return read, err
-			}
-			if _, err := dst.Write(to); err != nil {
-				return read, err
-			}
-			i += j + len(from)
-		}
-		keep := 0
-		if !eof {
-			keep = min(len(from)-1, len(data)-i)
-		}
-		if _, err := dst.Write(data[i : len(data)-keep]); err != nil {
-			return read, err
-		}
-		if eof {
-			return read, nil
-		}
-		carry = copy(buf, data[len(data)-keep:])
 	}
 }
 

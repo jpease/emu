@@ -58,6 +58,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
   machine_cap = 2                     # task sessions and schedule ticks running at once (1-16); global only
   vm_mem = "24g"                      # memory all VMs get at once, every instance's; global only; default half the host's
+  container_runtime = "runsc"         # Linux host: the Docker runtime of sessions, verify runs and helpers; default Docker's; global only
   unattended_overrides = ["allow"]    # emu denied --allow --yes may run without a terminal; global only
   vm_runtimes = ["27.2", "27.1"]      # simulator runtimes the golden carries ("watchOS 27.2" for watch); global only; default: the newest iOS
   home_seed = [                       # copied into each session's HOME, fresh at every start; global only
@@ -84,6 +85,13 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   source = "EMU_GIT_READ_TOKEN"
   paths = ["/owner/lib"]              # repositories; ending in / is every one below
 
+  [credential.acme]                   # kind = "npm" or "pypi": sessions install from a private registry; publishing is refused
+  kind = "npm"
+  host = "npm.example.com"
+  source = "EMU_NPM_READ_TOKEN"
+  paths = ["/@acme/"]                 # where its packages and files are
+  scopes = ["@acme"]                  # npm only; pypi takes url_env = ["UV_INDEX"]; index = "/simple/" is pypi's default
+
   [[vm_tools]]                  # the golden's pinned guest tool set, root-owned; global only; one table per tool
   name = "just"                 # kind = "archive" (default): the host downloads url and checks sha256
   version = "1.40.0"
@@ -96,10 +104,13 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   tool = "codex"
   timeout = "2h"
   allow_dev = ["repo.spring.io"]       # this repo's dev sessions alone; no reload
+  allow_presets = ["docs"]             # hosts emu ships for this repo's dev sessions: documentation that takes no uploads; default none
   llm_registry = true                  # llm sessions and tasks install packages; the names they ask for leave; default false
   include = ["vendor"]                 # copied into the workspace at every emu run, like --include; a flag adds
   context = ["AGENTS.md", ".claude"]   # untracked context: refreshed every session, git-ignored, never exported
   base = "main"                        # seed trunk as refs/remotes/origin/main (first seed, --fresh, emu sync)
+  seed_uncommitted = true              # a new clone also gets uncommitted changes to tracked files; default false
+  seed_depth = 50                      # a new clone gets this many commits of history; default all of it
   host_git_identity = true             # a new clone commits as you; default false: agent <agent@localhost>
   raw_terminal = true                  # pass the tool's terminal output unfiltered, clipboard copy included; default false
   build_output = ["/output/", "/.venv/"]   # extra build output: --max-build, emu clean, never work or exported
@@ -115,6 +126,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   docker = true                        # a Docker engine for the repo's sessions and tasks; Linux VM route only
   verify_docker = true                 # a Docker engine for its verify runs (needs verify, not docker); refused likewise
   docker_mem = "4g"                    # that engine's memory (default: the sessions' mem; needs docker or verify_docker)
+  services.redis = { image = "redis:8", port = 6379, ready = "redis-cli ping" }   # runs in that engine before the tool; env = {...} is no place for a secret
   verify = "just check-repo"           # emu import runs it on each imported branch, registry proxy only (both routes)
   verify_report = "junit:build/junit.xml"   # the test report verify writes; import compares it with the base's, flags only new failures
   verify_timeout = "2h"                # verify's time limit, 5m to 4h (default 30m), on both routes and in emu-verify
@@ -139,8 +151,8 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   [repo."/abs/path/to/repo".env]    # that repo's container sessions only; non-secret literals
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
-env, include, context, base, host_git_identity, llm_registry, raw_terminal, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
-apt, publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem,
+env, include, context, base, host_git_identity, seed_uncommitted, seed_depth, allow_presets, llm_registry, raw_terminal, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
+apt, publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem, services,
 provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:
 repo-only; must come before a [repo."PATH".env] table.
@@ -214,7 +226,7 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem), kind)...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
-		settingsItem(p.VMSettings()...), settingsItem(p.VMMemSetting()), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
+		settingsItem(p.VMSettings()...), settingsItem(p.VMMemSetting()), settingsItem(p.ContainerRuntimeSetting()), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
 		settingsItem(p.TaskNotifySetting(dir, runtime.GOOS)),
 		settingsItem(p.UnattendedSetting(dir)...))
 }

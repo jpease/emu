@@ -28,8 +28,9 @@ services:
       # egress, and the host's own MCP client for emu mcp tools and emu mcp file), one per VM slot, profile and class
       # for the VM tunnels (D-188) and one per VM slot for a verify run's verify_allow hosts (D-191). emu sets the host
       # ports from EMU_PORT_BASE (default 3128: ports 3130, 3131, 3132-3149 for macOS slot 0, 3152-3169 for macOS slot
-      # 1, 3170-3171 for those slots' verify runs, and 3172-3247 for the four Linux VM slots, each 18 listeners and
-      # its verify listener, D-400).
+      # 1, 3170-3171 for those slots' verify runs, and 3172-3247 for the first four Linux VM slots, each 18 listeners
+      # and its verify listener, D-400). The other Linux VM slots' listeners are a second Squid's, which runs in the
+      # proxy VM alone (internal/proxy/vmstack.go, D-755).
       - "127.0.0.1:${EMU_PORT_KEYS:-3130}:3130"
       - "127.0.0.1:${EMU_PORT_MCP:-3131}:3131"
       - "127.0.0.1:${EMU_PORT_VM0_FIRST:-3132}-${EMU_PORT_VM0_LAST:-3149}:3132-3149"
@@ -60,9 +61,10 @@ services:
     security_opt:
       - no-new-privileges:true
     # The check also bounds Squid's logs, as Squid has no size limit of its own (D-662): a log above 8 MiB is rotated to
-    # its .0 file (logfile_rotate 1 in squid.conf). The probe comes last, so its result is the check's.
+    # its .0 file (logfile_rotate 1 in squid.conf). The probe comes last, so its result is the check's. It asks the last
+    # listener of squid.conf, as Squid skips the last ones when it has too many (D-756).
     healthcheck:
-      test: ["CMD", "bash", "-c", "if [ -n \"$$(find /var/log/squid -name '*.log' -size +8192k)\" ]; then squid -k rotate; fi; exec 3<>/dev/tcp/127.0.0.1/3128"]
+      test: ["CMD", "bash", "-c", "if [ -n \"$$(find /var/log/squid -name '*.log' -size +8192k)\" ]; then squid -k rotate; fi; exec 3<>/dev/tcp/127.0.0.1/$${EMU_PROBE_PORT:-3247}"]
       interval: 5s
       timeout: 3s
       retries: 10

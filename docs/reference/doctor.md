@@ -6,7 +6,7 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
 
 | Host | Checks |
 |---|---|
-| Linux (container route) | The `docker` CLI, the daemon, `docker buildx`, `docker compose` (starts the proxy) and the image built from this binary's assets (`emu build refresh`). The fix names Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin` packages. |
+| Linux (container route) | The `docker` CLI, the daemon, `docker buildx`, `docker compose` (starts the proxy), the image built from this binary's assets (`emu build refresh`), and the [container runtime](resource-limits.md#container-runtime) sessions use. The fix names Docker Engine with its `docker-buildx-plugin` and `docker-compose-plugin` packages. |
 | macOS (Linux VM route, no Docker) | `emu-vm`, the Linux golden (`emu vm golden linux`) and the proxy VM's helper images (`emu-goproxy`, `emu-keyproxy`, `emu-mcpgw`), all required. The proxy VM's state is reported only. `VM memory cap` gives [`vm_mem`](linux-vm-route.md#slots-and-the-memory-cap) and how many sessions fit under it; it is missing, but not required, when none does. |
 
 - A helper image is missing when `image.pin` pins none for this binary's sources and `emu build` has not built one. The
@@ -30,10 +30,10 @@ prints the checks as a document (see [Exit codes](running.md#exit-codes)).
   `just install` binary's checkout has a `HEAD` (any branch) ahead of the binary's revision. It is `skipped`, never
   `missing`. No line appears for other builds, a binary without a VCS revision, or a checkout that is gone, lacks the
   revision or is at it.
-- On Linux emu installs no scheduler. doctor looks for a crontab entry or systemd user timer that runs `emu reap`. If
-  none exists, it gives a crontab line. A systemd user timer works too: `OnBootSec=10s`, `OnUnitActiveSec=10s`, service
-  `ExecStart=%h/.local/bin/emu reap`, enabled with `systemctl --user enable --now emu-reap.timer`. Give the job your
-  shell's `DOCKER_HOST`, `DOCKER_CONTEXT` and `EMU_*` environment.
+- On Linux emu installs no scheduler, and `emu install` prints the crontab line. doctor looks for a crontab entry or
+  systemd user timer that runs `emu reap`. If none exists, it gives a crontab line. A systemd user timer works too:
+  `OnBootSec=10s`, `OnUnitActiveSec=10s`, service `ExecStart=%h/.local/bin/emu reap`, enabled with `systemctl --user
+  enable --now emu-reap.timer`. Give the job your shell's `DOCKER_HOST`, `DOCKER_CONTEXT` and `EMU_*` environment.
 - The reaper checks never change the exit status. It is non-zero only when a container route check fails, or with
   `--task` the `task start` check.
 - A `credentials` line reports whether the env file (`$EMU_CONFIG/env`) exists, and its fix names what to put in it. It

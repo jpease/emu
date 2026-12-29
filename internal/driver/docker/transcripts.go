@@ -54,7 +54,7 @@ func snapshotHome(ctx context.Context, c *config.Config, src transcripts.Source,
 	if err != nil {
 		return err
 	}
-	h := newHelper(ctx, transcriptsArgs(home, c.Image))
+	h := newHelper(ctx, c, transcriptsArgs(home, c.Image))
 	pr, pw := io.Pipe()
 	h.Cmd.Stdout = pw
 	done := make(chan error, 1)

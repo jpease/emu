@@ -32,25 +32,25 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 ## Topics index
 
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
-- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725
-- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706
+- **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760
+- **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
-- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726
+- **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726, D-730, D-731, D-732, D-735
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
-- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-740
+- **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-730, D-733, D-736, D-740, D-745, D-747, D-748
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
-- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725
+- **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752, D-761
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
-- **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495
+- **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495, D-756
 
 ## Platform routing
 
@@ -223,6 +223,10 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   and the import's verify run get them the same way. They add no commit, so a private branch stays private, but their
   names and annotated messages reach the session. A tag on an unrelated branch stays out. There is no opt-out key. D-610
   says how export leaves them out.
+- **Amended (#451, owner):** on request the ref holds a temporary commit of the host's uncommitted changes on top of the
+  branch (D-730).
+- **Amended (#471, owner):** the bundle also holds the commits that the seeded trees' submodules are recorded at (D-732).
+- **Amended (#448):** the policy key `seed_depth` cuts the history the bundle holds (D-733).
 
 ### One session per repo {#D-009}
 
@@ -332,6 +336,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   Linux VM (D-470), on the Linux VM route only; the container route keeps refusing it.
 - **Superseded (#112, D-512):** emu on macOS no longer uses Docker Desktop: sessions, the proxy and the image builds
   run in emu's own Linux VMs (a VM per session, D-400; the proxy VM, D-460; the build VM).
+- **Amended (#445):** gVisor was rejected for Docker Desktop's VM. On a Linux host the owner can name a runtime that the
+  host's daemon has (D-736).
 
 ### Container deadline enforced by a LaunchAgent {#D-013}
 
@@ -477,6 +483,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
   a private address is still refused. `TestSquidConfDstOnlyAfterAllowlist` pins the order.
 - **Amended (#442):** `dev` no longer adds GitHub. Sessions read it through the registry proxy, which forwards no push
   (D-710). `dev` stays the default.
+- **Amended (#478):** a repo's `dev` sessions also reach the hosts of the presets its `allow_presets` names (D-745).
 
 ### No credentials and no git remote in the workspace {#D-020}
 
@@ -1303,6 +1310,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#111):** on the Linux VM route a repo's `docker = true` gives its sessions a rootless engine of the
   agent's own in their VM, outside the session container's profile, which stays unchanged (D-470). Every other session
   still has no daemon or socket.
+- **Amended (#473):** a repo with that engine can declare services, which emu starts in it before the tool (D-747).
 
 ### Licensed read-only datasets stay host-only (#89) {#D-047}
 
@@ -2706,6 +2714,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     shallow one failed in the guest, after its VM had booted (seen on the Linux VM route; the others not run). Every
     command that reads the identity refuses, `emu run` at `Admit`: before the record is written, with or without
     `--fresh`, and before any VM boots.
+    - **Amended (D-760):** a shallow clone is accepted, with the commits its history is cut at as its identity.
 - **Reason:** The slug is a basename plus 24 bits of a path hash. A new clone at an old path, or a deliberate
   collision, therefore started on another repository's clone, HOME and `refs/agent/<slug>` namespace. A HOME kept
   across `--fresh` carried the old repository's logins, caches and tool config into the new one.
@@ -2894,7 +2903,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#49):** it also drops the git config in the environment: `GIT_CONFIG_COUNT` with its
   `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`, and `GIT_CONFIG_PARAMETERS`. An emu session sets them for the registry
   filter and the commit hooks. Inside a session that filter cleaned a test repo's `uv.lock` on `git add`, so
-  `TestGitleaksFindsRegistryProxyURL` saw no proxy URL in it. `hostDrivers` listed the filter, so the merge line of
+  `TestGitleaksFindsRegistryProxyURL` saw no proxy URL in it. `repo.DriversOff` listed the filter, so the merge line of
   `TestReviewTextPinsMergeToTip` carried its `-c` overrides. The gitleaks version was not a cause. A third failure,
   `TestAnalysisCacheKeyCoversTheInputs/git_environment`, set `LC_ALL` to `C.UTF-8`, which a session already has; it now
   picks a value that differs from the current one.
@@ -2990,6 +2999,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   runs are not listed; the first start after the depth change only counts the files below 3 levels.
 - **Amended (D-722):** the clone's use is recorded and warned of too, and its git config and hooks are listed. The HOME's
   use is noted once the workspace is seeded, so that one warning covers both.
+- **Amended (D-759):** the manifest is taken twice at a start: to compare, and again just before the tool runs.
 
 ### Golden package installs run as `_emu-build`, script-free, under the vm-pf rules (#201) {#D-102}
 
@@ -3536,6 +3546,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#447):** a table without `paths` is an error, and a repo gets only the tables its `credentials` lists,
   none without the key (D-620).
 - **Amended (#472):** a table with `kind = "git"` fetches git repositories over smart HTTP, which needs `POST` (D-660).
+- **Amended (#472):** with `kind = "npm"` or `"pypi"` it rewrites the addresses in a registry's documents (D-748).
 - **Reason:** a session needed a GitHub read token (and later registry tokens) that it cannot read, the same property
   D-022 gives provider keys. TLS interception stays rejected, so clients reach the host by base URL.
 - **Consequence:**
@@ -3604,6 +3615,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#442):** the same container serves GitHub read-only to dev sessions (D-710). Golden provisioning gets the
   port without it, and no GitHub from the web proxy either (D-711).
 - **Amended (#475):** the proxy also serves Maven Central, the Gradle plugin portal, RubyGems and NuGet (D-741).
+- **Amended (#472):** a private registry needs a `[credential]`, whose forwarder holds the token (D-748).
 
 ### uv.lock goes through a git clean filter in dev sessions; proxy URLs stop the import (#243) {#D-118}
 
@@ -4662,6 +4674,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#290):** a tracked file, symlink or directory that the landing itself removes does not count as the work
   tree already holding something at an added path. A directory counts only when it holds an untracked or ignored file.
   `os.SameFile` decides what is the same file, so case-only renames land on case-insensitive volumes.
+- **Amended (#451):** a branch of a session seeded with the host's uncommitted changes lands over them (D-731).
 
 ### `emu task send` resumes the tool's conversation by id; a question leaves the task waiting, holding nothing (#259, #262, #271) {#D-151}
 
@@ -5696,6 +5709,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A universal or Intel build: Intel is untested.
 - **Amended (#112, D-511):** the tarball no longer holds `emu-keyproxy` or `emu-mcpgw`: the macOS VM route's key
   forwarder and MCP gateway run in the proxy VM.
+- **Amended (#428):** a release also has tarballs for `linux_amd64` and `linux_arm64`, and one job attaches all three
+  (D-750).
 
 ### `emu install` copies the binaries and loads the reaper LaunchAgent (#10) {#D-180}
 
@@ -5717,6 +5732,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   files, and the test keeps that list equal to the installed files followed by those two.
 - **Amended (#384):** the reaper's plist copies no `DOCKER_HOST` or `DOCKER_CONTEXT`: emu uses no Docker on macOS
   (D-512).
+- **Amended (#428):** on Linux it copies the files a container session needs and prints how to schedule `emu reap`
+  (D-750).
 
 ### Verify reaches emu's read-only registry proxy and nothing else (#15, replaces D-056's `--network none`) {#D-181}
 
@@ -6462,7 +6479,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     **Amended (#70):** the record also keeps `trunk_seed`, the policy `base` branch's commit at the same moment, and
     a branch at either seed is left out (D-220).
   - **How.** `importer.Merger` runs the merge `emu land` works out (`git merge-tree --write-tree`, the host's filters
-    and merge drivers off, `hostDrivers`), now shared with the landing's `mergeResult` and the landed check
+    and merge drivers off, `repo.DriversOff`), now shared with the landing's `mergeResult` and the landed check
     (`mergeTree`). The task branch is merged into the checked-out branch, and a later branch into an earlier one
     (tasks by name, branches by ref). Commits with no common history are a note, not a conflict.
   - **Output.** `--json` is `{repo, host, branches, seeds, conflicts, untrusted, notes}`; a side is `{host, task, branch,
@@ -7624,6 +7641,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Superseded in part (#112, D-512):** the switch is gone. On macOS the Linux route always runs in Linux VMs, and on a
   Linux host always in containers; `Registry.All` lists only the backends the host has.
 - **Amended (#112, D-512):** the images the goldens and the proxy VM load are no longer the host Docker's.
+- **Amended (#435, D-755):** the Linux slots are proxy slots 2 to 9. Slots 6 to 9 have container ports 3250-3325 in the
+  proxy VM alone, so the published span and `EMU_PORT_BASE` stay as they are.
 
 ### The Linux guest's layout, filter probe and self-check (#109) {#D-401}
 
@@ -7670,6 +7689,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   memory (D-601).
 - **Amended (#433, owner):** the cap covers macOS VMs too, and its key is `vm_mem` (D-650).
 - **Amended (#432, owner):** a task or tick takes its VM slot and memory together with its machine slot (D-651).
+- **Amended (#435, owner):** there are eight Linux slots, `linux-slots/{0..7}` (D-755).
 
 ### A Linux session VM's size defaults to the container route's (#109) {#D-403}
 
@@ -7913,6 +7933,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   mirror (D-471). It reaches the proxy VM's route through the relay's socket for port 3248 (D-463), so the port stays
   unpublished on the host.
 - **Amended (#442):** a third port serves GitHub in the proxy VM (D-711).
+- **Amended (#473):** the route also serves public images of `ghcr.io`, which a client names in the `ns` query, and
+  `/v2/NAME/referrers/DIGEST` (D-746).
+- **Amended (#435):** the port follows the last published listener. Further Linux slots have ports after it (D-755).
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 
@@ -8204,6 +8227,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   self-signed certificate); a public resolver (another party learns the names, and the host's resolver settings no
   longer apply); editing `compose.yaml` (the Docker stack's file stays as it is; the override carries the
   differences).
+- **Amended (#435):** the override adds a second Squid at 172.29.254.3. The filter's rules name both addresses, and
+  Docker gives other containers of the egress network addresses out of 172.29.254.4/30 (D-755).
 
 ### A Linux VM session reaches the proxy VM through the host's sockets; its key forwarder and MCP gateway run there (#110) {#D-463}
 
@@ -8281,6 +8306,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   loaded.
 - **Amended (#433):** a macOS VM session, verify run, `emu vm open` or golden provisioning counts its proxy VM's 2 GB
   too (D-650).
+- **Amended (#435):** the health probe asks both Squids, and one that does not answer counts as a miss (D-757). The
+  supervisor raises its open file limit for the relay (D-758).
 
 ### Per-session hosts reach the proxy VM's Squid by copying the files in, then parse and reconfigure (#110) {#D-465}
 
@@ -8298,6 +8325,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   tunnel opens, or the proxy VM's next boot.
 - **Amended (ready state):** the boot publishes it under the sessions lock, after sending what changed since its copy.
   A change made before that is applied by the boot, a later one by the session that makes it.
+- **Amended (#435):** both Squids parse the files before the first rereads them (D-757).
 
 ### The proxy VM gets no pf rule: Squid's upstream leaves through emu's forward on the host, over the relay's ssh (#110) {#D-466}
 
@@ -8392,6 +8420,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   an address whose SYN is dropped held the whole 20 s and the name's other addresses were never tried, though one of
   them would have answered. The addresses are still dialled in order, one at a time, and a dial that fails sooner
   (refused, no route) moves on at once.
+- **Amended (#435):** the guest's filter lets two addresses reach port 3127, one for each Squid (D-755).
 
 ### `emu vm proxy status|stop`, doctor, down, reload and reap cover the proxy VM (#110) {#D-467}
 
@@ -8491,6 +8520,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** publishing the route on the host at the port base plus 120 and forwarding to that port (this entry's
   first version, before #110): the Linux VM route no longer uses the Docker stack's proxy, and a host port is reachable
   by every local process.
+- **Amended (#473):** the engine also gets a `hosts.toml` for `ghcr.io`, whose images the route now serves (D-746).
 
 ### Nested containers reach the network only through the session's proxy, at slirp4netns's gateway (#111) {#D-472}
 
@@ -8538,6 +8568,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `busybox@sha256:…`; the same repo with the file the command tests removed was flagged.
 - **Consequence:** container and macOS VM routes leave a `verify_docker` run unready, as before (D-360). Tags resolve
   at run time, so the same commit can verify differently another day; the image list shows what it ran with.
+- **Amended (#473):** the run gets the repo's declared services too. One that is not ready makes it "not run" (D-747).
 
 ### `docker_mem` is added to the Linux VM's memory (#111) {#D-474}
 
@@ -8761,6 +8792,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** the host forwarders leaving through the proxy VM's `keys` and `mcp` listeners over relay sockets (the
   keys stay outside the VM boundary, and the relay would carry the listeners only the proxy VM's own sidecars should
   reach); a second proxy VM for the macOS route (a second Squid with the same rules, cache and boot cost).
+- **Amended (#435):** the proxy VM has two Squids, and `emu denied` and `emu allowed` read both logs (D-757).
 
 ### On macOS the Linux route runs in Linux VMs only, and emu needs no Docker there; a Linux host keeps containers (#112) {#D-512}
 
@@ -10040,6 +10072,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Rejected:** going on without emu's answer. The password prompt usually gives emu enough time to read the name. A
     miss leaves a guest that only a new install replaces.
 - **Amended (#398):** with `--ui-automation on` the account also logs in to the desktop automatically, once (D-579).
+- **Amended (#525, owner):** on a pull request `macos-27` runs only when a changed file can behave differently under the
+  macOS 27 SDK: `vm/**`, `internal/driver/vm/**`, `justfile` and `.github/workflows/**` (`ci/changes/macos-27.sh`). A
+  push to `main` always runs it.
+  - **Reason:** the `xcode-27` runner is scarce. A pull request waited over 45 minutes for it after `macos` had passed.
+  - **Consequence:** a macOS 27 failure outside those paths shows on `main`, after the merge.
 
 ### `emu down --purge` deletes a named instance's Docker objects, and only what is provably its own (#278) {#D-567}
 
@@ -10079,6 +10116,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     only copy of its files could be deleted. Refusing the deletion loses nothing.
   - **Rejected:** importing it as plain files or bundling its history: a feature that needs its own import checks.
   - **Rejected:** an exclude-file pattern: a `!` rule of the repo's `.gitignore` outranks it.
+- **Amended (#471):** a submodule the host seeded, untouched by the session, does not count (D-732).
 
 ### emu ignores the variables that tie git to one repository (#311) {#D-569}
 
@@ -10602,6 +10640,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** a credential helper in the session. It would hand the token to the agent.
 - **Amended (#442):** the registry proxy's GitHub route uses the same code for the two requests (`keyproxy.GitFetch`). A
   credential's paths win over it (D-710).
+- **Amended (#472):** private npm and PyPI registries are kinds of their own (D-748).
 
 ### The first attended run offers to seed the owner's instructions (#457) {#D-661}
 
@@ -10638,6 +10677,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - A rotation from `emu reap`. It would need a docker call, or an ssh into the proxy VM, every 10 s, and a host where
     the reaper is not scheduled would have none.
   - Keeping the host's rotation too. Two rotations at once would replace `access.log.0` with an almost empty log.
+- **Amended (#435):** the probe asks the last listener of the Squid's configuration (D-756), and each Squid of the proxy
+  VM has a log volume and a health check of its own (D-757).
 
 ### The key forwarder's request bodies share a memory budget {#D-663}
 
@@ -11003,13 +11044,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   session ran in the next `dev` session without a word.
 - **Consequence:**
   - The container route starts a second listing helper, beside the first.
-  - A new clone on a VM route is recorded as empty, since the guest makes it later. So its second session names
-    `.git/config` once.
   - Submodules' config and hooks, `.git/info/attributes` and build output are covered by the warning alone.
 - **Rejected:**
   - One record for all routes: `--fresh` drops the clone of one route, and the other's would lose its warning.
   - Naming `emu clean --home` when only the clone was used: it would delete logins for nothing.
   - Listing build output: every session changes it.
+- **Amended (D-759):** a new clone on a VM route is listed in the guest, so its second session no longer names
+  `.git/config`.
+- **Amended:** `.git/info/attributes` and `.git/info/exclude` are listed too, since attributes can name a filter that
+  runs a command. A manifest from before that knows of neither, so the first start after it does not name the excludes, which
+  every clone has.
 
 ### A repo can have named workspaces beside its own, each with a slug of its own (#454) {#D-725}
 
@@ -11041,8 +11085,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 ### A command acts on the repo's own workspace unless it names another, and says so when there are several (#454) {#D-726}
 
 - **Decision:**
-  - `run`, `import`, `review`, `land`, `sync`, `verify --branch`, `outbox`, `mcp log|queue|show|file|drop`, `rm` and
-    `clean` take `--workspace NAME`. Without it they mean the repo's own workspace. When the repo has others, a note
+  - `run`, `import`, `review`, `diff`, `land`, `sync`, `verify --branch`, `outbox`, `mcp log|queue|show|file|drop`,
+    `rm` and `clean` take `--workspace NAME`. Without it they mean the repo's own workspace. When the repo has others, a note
     names the one used and the others.
   - The commands emu prints or lists as next steps carry the flag. JSON documents carry `workspace_name`, `""` for the
     repo's own workspace, as `task` is.
@@ -11057,6 +11101,148 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   opens.
 - **Rejected:** offering a free workspace with a name the owner chose, which may be kept for other work. Offering one
   with `--fresh --force`, which would then discard that workspace's work instead.
+- **Amended (#453):** `emu diff` takes the flag too (D-735).
+
+### A seed takes uncommitted changes as a temporary commit, which import takes out again (#451) {#D-730}
+
+- **Decision (owner):** `emu run --uncommitted` and the repo-only key `seed_uncommitted`, both off by default, seed the
+  tracked files as they are in the work tree. The host's files, index, refs and reflogs stay as they are. Clean filters
+  do not run.
+- **Decision (implementer):**
+  - The commit is made in a bare repository under emu's temp directory that borrows the host's objects
+    (`repo.InitBorrowing`), and is bundled from there. The host's object store gets nothing either.
+  - A changed file with a filter attribute is seeded as the index has it, and named. Its raw bytes would undo what the
+    filter is for: LFS content in a git blob, or the plain text of an encrypted file.
+  - A changed path on the deny list (D-093) refuses. With `--fresh` this is checked before the old clone goes. gitleaks
+    does not scan the changes.
+  - The host's record names the commit, never the session. Only that commit is taken out.
+  - `emu import` makes the commits on top of it anew, on its parent. `refs/agent/<slug>/` then holds the session's work
+    alone, and review, verify, land and push need no rule of their own. Dates, author and message stay, so the same work
+    gives the same ids at every import.
+  - Where a commit changes the same lines as the owner did, git cannot tell the two apart. The new commit holds that file
+    whole, and the import names it.
+  - `refs/emu/session/<slug>/` keeps the session's own commits. They are haves for the next export, and they show that the
+    workspace has nothing unimported. `refs/emu/seed/<slug>/` keeps the temporary commit for D-731.
+  - `--branch` and tasks seed commits only. A delegated agent does not get the owner's unfinished work through a policy
+    key.
+- **Reason:** a user had to commit half-done work before an agent could see it.
+- **Consequence:** imported commits have other ids than in the session, and no signature. A session that rewrites the
+  temporary commit imports the owner's changes as its own. `refs/emu/` holds the owner's changes, so `git push --mirror`
+  would publish them, as it does `refs/agent/`.
+- **Rejected:**
+  - A patch applied in the session: import could not tell its lines from the session's.
+  - The temporary commit left in the imported history: a landing or push would publish the owner's changes.
+  - Refusing an import that cannot tell the two apart: the session's work would be stuck.
+
+### `emu land` lands over the uncommitted changes a session was seeded with (#451) {#D-731}
+
+- **Decision (implementer):** a branch with a ref under `refs/emu/session/` lands into a work tree with uncommitted changes.
+  Other branches, and `--apply`, still need a clean tree (D-150).
+  - emu works out each uncommitted change to a landed file on top of the landing, as a three-way merge, before it writes
+    anything. A conflict refuses.
+  - A file that still is what the seed held, landing as the session left it, becomes the session's version. It has the
+    owner's change in it already.
+  - The journal holds each such file's bytes, permissions and index entry. An abort or a failure puts them back.
+  - emu does the merge's steps itself (`read-tree -m -u`, then the branch's move), since `git merge` refuses a changed
+    file and any staged change.
+- **Reason:** the owner's changes are still uncommitted when the session ends. That is what the flag is for.
+- **Consequence:** a landing killed before its journal says `landed` is undone and not completed, because an uncommitted
+  change can still be set aside then.
+- **Rejected:** `git merge --autostash`: a conflict leaves the owner's changes in a stash entry and markers in files.
+
+### Submodules are seeded read-only from the host's own copies (#471) {#D-732}
+
+- **Decision (owner):** a seed carries each submodule at its recorded commit from the host's objects, with no remote URL,
+  and says that it is read-only. Nested submodules are named and left out. An unchanged seeded submodule is no unexported
+  work.
+- **Decision (implementer):**
+  - The seed's one bundle also holds the commits, under `refs/emu/submodule/`, so both routes, `--fresh` and `emu sync`
+    carry them with no file of their own. It is made in a throwaway repository that borrows the repo's objects and the
+    submodules' (`repo.BorrowSubmodules`). The import's verify seed is packed from the same.
+  - In the clone the commits stay in the pack they came in, which a `.keep` file protects from `git gc`. Each submodule's
+    `.git/modules/<name>` borrows the clone's objects by a relative path. A ref in the clone would put the submodules'
+    history into `git log --all`, and a second copy would double their size.
+  - The files lose their write permission. Directories keep it, so a build can write its output there.
+  - `emu-seeded` in the submodule's git directory lists what the host sent. The status probe and the export compare with
+    it. The session can edit it, which hides only its own work, as with D-610.
+  - A sync changes no work tree. A task's reset moves the untouched submodules, since an export would otherwise commit the
+    old pointers as the session's change.
+  - A shallow copy is cut at the same commits in the clone (`refs/emu/shallow/`).
+  - A submodule's name comes from `.gitmodules`, which an imported commit can have changed. A name that leaves
+    `modules/` is ignored, on the host and in the clone.
+- **Reason:** a repo that builds or tests against a submodule could not run its loop in a session.
+- **Consequence:** the whole history of the recorded commit reaches the session. A stored verify result of a repo with
+  submodules is from a run without them until its tree or its run key changes.
+- **Rejected:** bringing commits in submodules back as bundles of their own, for now: each would need its own review and
+  landing.
+
+### `seed_depth` cuts the history of a new clone, which git fetch makes from a cut bundle (#448) {#D-733}
+
+- **Decision (implementer):** the repo-only key `seed_depth = N` seeds the last N commits of the branch. Unset, a clone
+  has all of it.
+- **Whether git can do it:** `git clone` refuses a bundle whose history is cut, and `git clone --depth` of a full one
+  ignores the depth (`TestGitClonesNoCutBundle`). `git fetch` takes a cut bundle when `.git/shallow` lists the cuts
+  first. Checked with git 2.98 and Apple's 2.54. The in-container test runs with the image's git.
+- **How:**
+  - The host cuts the history in a throwaway repository that borrows the repo's objects, and bundles it from there. Refs
+    under `refs/emu/cut/` name the cuts. The clone script lists those in `.git/shallow` and fetches.
+  - The policy `base` gets a depth of its own and never lengthens the branch's history.
+  - A sync sends the commits since the recorded host head, however many, so the synced branch joins the clone's history. The
+    clone cuts only where it lacks a parent.
+  - An export names the parents that a cut commit lacks as prerequisites. `git bundle verify` on the host then says
+    what is missing, and `emu rm --archive` completes its bundle from the repo.
+- **Reason:** a file deleted from the branch long ago was still in every clone.
+- **Consequence:** history commands in the session stop at the cut. The import's verify run still starts from the whole
+  history, since it shares one object store between branches.
+- **Rejected:** a default depth: `git blame`, `git bisect` and merge bases would fail in repos that never asked for one.
+  A depth for submodules: the host's own copy says how much of their history there is.
+- **Amended (D-760):** the same path seeds from a host repo that is itself shallow, with or without a depth.
+
+### The diff of a running session is made inside it, and another emu process reaches its VM by a file in the clone's bundle (#453) {#D-735}
+
+- **Decision (owner):** `emu diff [repo]` shows a running session's commits and uncommitted changes against its seed. git
+  runs inside the session's VM or container with the export scripts' hardening. The output is bounded in size and time
+  and escaped as `emu review` does. The command takes no lock a session holds and writes nothing on the host. With no
+  running session it refuses and names `emu review`.
+- **Decision (implementer):**
+  - A VM session writes `reach.json` into its clone's bundle once the workspace is in the guest, and removes it when the
+    tool has ended. It holds the guest's address or the path of its VM's ssh socket (D-565). The other process pins the
+    host key that this boot made (D-078), so a stale file reaches no other guest.
+  - In a VM the script runs as the agent over the admin's login, without the agent's startup files. In a container it is
+    a `docker exec` without the session's environment.
+  - git reads through a copy of the index, in which untracked and unmerged paths have the empty blob for content. The
+    script so stores no file content: a container's `/tmp` is memory the session shares.
+  - The seed is the merge base of `HEAD` and what the host gave the clone: the commit in the clone's first reflog entry,
+    the host commit on record, `refs/host/` and `refs/remotes/origin/`.
+  - The script ends itself at 8 MiB or 60 seconds, since an ended `docker exec` client or ssh leaves the process
+    running. The host enforces the same limits. Neither limit was measured.
+- **Reason:** the repo is not mounted, and `emu import` waits for the session's end.
+- **Consequence:** the session can forge everything the command shows. The docs say so, and the import stays the check.
+- **Rejected:**
+  - A helper container with the volume mounted: the VM routes have no counterpart to it.
+  - The shared ssh connection of the session's start (`sshMux`): it is closed before the tool starts.
+  - `emu_tree`, which the export uses: it stores every changed file as an object.
+
+### A policy key names the Docker runtime of the containers that hold a session's work (#445; D-012 amended) {#D-736}
+
+- **Decision (owner):** the global key `container_runtime` names a Docker runtime, such as gVisor's `runsc`. It is off by
+  default and applies on a Linux host's container route alone, to sessions, verify runs and helpers. `emu run` refuses
+  when `docker info` does not list the runtime. `emu doctor` says which runtime sessions use.
+- **Decision (implementer):**
+  - The option is added where the container route starts a container. `HardenArgs` stays without it, since a Linux VM
+    session's container uses that list too (D-411).
+  - The key forwarder, the MCP gateway, Squid and the registry proxy keep Docker's default. They run emu's programs, and
+    the session reaches them over the network alone.
+  - The helper that reads Docker's free disk keeps it too. The disk floor must hold when the runtime is broken.
+  - A helper does not start when the policy cannot be read, because the key might be set.
+  - The key is part of a verify result's key.
+- **Not measured:** no test and no measurement used `runsc`. CI runs a session with the key set to
+  `io.containerd.runc.v2`, which Docker lists beside its default.
+- **Reason:** a kernel escape from a session on a Linux host reaches everything on it.
+- **Rejected:**
+  - `userns-remap` or rootless Docker: they are settings of the whole daemon, and emu could only report them.
+  - Falling back to the default when the runtime is missing: the owner would run without the isolation asked for.
+  - A `[repo]` key: a repo that fails in the sandbox would be the first to lose it.
 
 ### Debian packages a repo needs are a policy key, and emu writes the extension (#466) {#D-740}
 
@@ -11110,3 +11296,267 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `mirror.all` for Bundler and `RestoreSources` for NuGet: the first moves private sources too, the second loses the
     permission for plain HTTP when a repo's `nuget.config` clears its sources.
   - The settings files in the base image: it has none of these tools.
+
+### Documentation hosts are a preset a repo turns on, and a host needs proof to be on it (#478; D-019 amended) {#D-745}
+
+- **Decision (owner):** `allow_presets = ["docs"]` in a `[repo]` table, off by default. A host is on the list only when
+  its own documentation or an unauthenticated read shows that it takes no uploads and serves no user content.
+- **Decision (implementer):**
+  - The list is `doc.rust-lang.org` and `docs.python.org`. `docs/reference/allowlist.md` records how each was checked.
+  - `docs.rs`, `pkg.go.dev` and `hexdocs.pm` show text anyone can publish as a package. `pkg.go.dev` and
+    `developer.mozilla.org` also store what a visitor sends their playgrounds. All four stay off.
+  - The hosts reach the proxy as the repo's `allow_dev` hosts do (D-182, D-188), on `dev` alone.
+  - `emu policy check` and `emu policy show` name the preset.
+- **Reason:** with a held key the provider's web search is off by default, so a session could not look up a library.
+- **Consequence:** the list is part of the binary. A host that starts to take uploads stays on it until a release drops
+  it.
+- **Rejected:** `allow_dev` lines to copy from the documentation, which go stale in owners' files.
+
+### The image route serves ghcr.io too, chosen by the `ns` query (#473; D-430 amended) {#D-746}
+
+- **Decision (owner):** the image route also serves public images of `ghcr.io`: anonymous GET and HEAD alone, with the
+  token exchange inside the proxy and its scope limited to a pull.
+- **Decision (implementer):**
+  - containerd adds `ns=REGISTRY` to what it asks of a mirror. The route picks the registry by it. Without the query it
+    is Docker Hub; an unknown name, or two names, is 404.
+  - Kept tokens are filed by registry and repository, so one registry never gets the other's token.
+  - dockerd's `registry-mirrors` covers Docker Hub alone. For `ghcr.io` the session's engine gets
+    `certs.d/ghcr.io/hosts.toml`, with the capabilities `pull`, `resolve` and `referrers`. dockerd 29 reads it with the containerd
+    image store, its default for a new data directory. BuildKit in the engine reads it too.
+  - A rootless engine looks for `certs.d` below its `XDG_CONFIG_HOME`. That directory is now `/etc/emu-docker/config`,
+    root's, so nothing of the agent's chooses where the engine pulls from.
+  - `ghcr.io` and `pkg-containers.githubusercontent.com`, where it redirects blob downloads, join `allow-goproxy.txt`. A
+    `[repo]` table may no longer list them, as it may not list Docker Hub's (D-182).
+- **Consequence:** a `[repo]` table that lists `ghcr.io` fails to load. A private `ghcr.io` image needs the global
+  `allow_dev`, which also opens a push.
+- **Rejected:**
+  - A listener for each registry: another port through the proxy VM and the session's tunnel for each one.
+  - A path prefix for each registry (`override_path`): the `ns` query comes with every request already.
+- **Amended (#473):** `hosts.toml` names the route as the registry's `server`, so an engine asks no other host. The
+  route also answers `GET /v2/NAME/referrers/DIGEST`, which an engine asks for each attestation manifest. A 404 of the
+  registry becomes an empty index.
+
+### A repo declares services, which emu starts in the session's own Docker engine (#473; D-046 amended) {#D-747}
+
+- **Decision (owner):** `[repo."PATH".services.NAME]` with an image, a port, an environment and an optional readiness
+  command. The services run in the session's own engine, so they need `docker = true` and the Linux VM route. emu starts
+  them before the tool and says what is not ready. A verify run gets them with `verify_docker`. The environment is
+  policy text and holds no secret.
+- **Decision (implementer):**
+  - One script starts all services at once over the admin's login (`internal/service`). A service has 60 seconds to
+    become ready after its start, and its pull 10 minutes.
+  - Without a readiness command the port is asked. The engine's port forward accepts a connection while nothing listens
+    behind it and then closes it, so a service is ready once a connection stays open for a second or brings data.
+  - A session starts without a service that is not ready, with a warning. A verify run is not run, since its result
+    would say nothing about the commit.
+  - The declarations are part of the verify run's key.
+  - The secret rule of `env` refuses names such as `POSTGRES_PASSWORD`, which database images require. A
+    service's environment is checked for token-shaped values alone.
+  - One port, the same inside and outside, from 1024: the engine is the agent's, which may not listen below that.
+- **Reason:** the agent or the owner set the same database up again in each repo.
+- **Consequence:** an `llm` session has no image source, so its services do not start.
+- **Rejected:**
+  - A helper such as `emu-pg` for each service: it would serve every Linux route, at the cost of a program per service.
+  - Refusing the session when a service is not ready: the agent can often repair or do without it.
+  - Restarting a service that exits: the reason for the exit would be lost to the agent.
+
+### Private npm and PyPI registries are kinds of credential, and the forwarder rewrites their documents (#472; D-116, D-117, D-660 amended) {#D-748}
+
+- **Decision (owner):** a `[credential]` kind for private npm and PyPI registries. The absolute file URLs of an index
+  document are rewritten to the forwarder and limited to the declared host and paths. Bodies and trailers have the
+  bounds of the git kind. Publishing is refused.
+- **Decision (implementer):**
+  - Two kinds, `npm` and `pypi`. They differ in their documents' media types, in the encoded slash npm sends in a scoped
+    name, and in how the session's client is pointed at the forwarder.
+  - The forwarder makes each upstream request itself, from the path, the query and four headers. No body and no trailer
+    passes.
+  - An answer whose media type is an index document's is streamed with `https://HOST/` replaced by the credential's
+    address. The path rule then applies to every file the client asks for. Any other answer is a file and passes
+    unchanged.
+  - `scopes` is required for npm, and the session gets `npm_config_@SCOPE:registry`. Of npm's settings only this one
+    replaces an address in the repo's `.npmrc`. Its name is no shell identifier, so a VM session's tool script hands it
+    to `env`.
+  - The session gets no Python variable by itself. pip has no index per package, and an extra index lets a public
+    package of the same name win. The owner names the variable in `url_env`.
+  - npm would record the forwarder's address in `package-lock.json`, so such a session sets
+    `omit-lockfile-registry-resolved`. For `uv.lock` the clean filter of D-118 maps the address back.
+  - A redirect to another host goes to the client. The forwarder reaches the declared hosts alone.
+- **Measured:** npm 11, pnpm 10, pip 26 and uv installed from a fake registry through the forwarder's handler on the
+  development host. `npm publish` got the refusal. No real private registry was asked.
+- **Consequence:** `npm ci` fails on a lockfile that holds the registry's own addresses, until it is written again
+  without them.
+- **Rejected:**
+  - The registry proxy with a token: it is shared by every session of the instance, and its cache would hold private
+    packages.
+  - Reading the scopes from `paths`: a GitLab project's path names no scope.
+
+### Linux hosts get release tarballs, and `emu install` there schedules nothing (#428; D-179, D-180 amended) {#D-750}
+
+- **Decision (owner):** a release has a tarball for `linux_amd64` and one for `linux_arm64`, each with a checksum and an
+  attestation, and the docs name `just go-bins` for a build from source. `emu install` on Linux copies the files and
+  prints how to schedule `emu reap`. It installs no unit.
+- **Decision (implementer):**
+  - Each Linux tarball is built on a runner of its own architecture, which then runs it. The binaries are static
+    (`CGO_ENABLED=0`), so the runner's C library does not limit the distributions they run on.
+  - It holds `emu`, `emu-taskctl` and the two Linux `emu-precheck-*` helpers. The Swift tools and the macOS guest's
+    helper have no use there.
+  - One job attests and attaches every tarball after all builds passed. A release never holds a part of them, and the
+    build jobs need no write permission.
+- **Reason:** `go build ./...` with several packages writes no binary, and a bare `go build ./cmd/emu` lacks the helpers
+  that hold its hash. A Linux user had no documented way to a complete emu.
+- **Rejected:**
+  - Cross-compiling both on one runner: the arm64 binary would ship without having run.
+  - A systemd user timer installed by `emu install`: a host may use cron or neither, and the job needs the `DOCKER_*`
+    settings the owner's sessions use.
+
+### `emu setup` takes a new host to its first session, one skippable step at a time (#425) {#D-751}
+
+- **Decision (owner):** one command runs the steps a new user did by hand: install, `PATH`, images, model key, checks. A
+  step that is done is skipped, so a run that failed goes on where it stopped. The key prompt does not echo, and the env
+  file has mode 600 before anything is written to it. No shell file is edited without a yes. The macOS VM route, which
+  needs sudo, stays a separate setup.
+- **Decision (implementer):**
+  - Whether a step is done comes from the checks of `emu doctor` (`hostSteps`, shared with `emu upgrade`). No state file
+    records progress.
+  - After the install, each step runs the installed `emu` as a child, with the command an owner would type. A failure
+    shows the command to repeat.
+  - The image step starts with `emu vm golden linux` while no build bundle exists. With published images that is all. A
+    checkout gets the bundle alone, then `emu build refresh` and the golden.
+  - It works on Linux too, where the image step is `emu build refresh`.
+  - The key is recognized by its prefix: a Claude token or an Anthropic API key. Other agents have `emu login add` or a
+    line in the env file.
+  - Under `--no-input` the steps that need no answer run. The key step refuses.
+- **Reason:** the Quickstart had four stages and an env file to edit, against an install and a login for a bare CLI.
+- **Rejected:**
+  - `vm_dir` as a question: its default works on an APFS home volume, and `emu vm golden linux` says when it does not.
+  - Running the steps inside the process: the proxy VM's supervisor would run from the unpacked directory, which the
+    owner may delete.
+
+### `emu upgrade` runs from the new build and takes the steps whose inputs changed (#426) {#D-752}
+
+- **Decision (owner):** one command, run from the new build, does what an upgrade needs on this host. It looks for live
+  sessions and unexported work first and stops there. The step that uses sudo asks. It shares its steps and its checks
+  with `emu setup` and `emu doctor`. Fetching the new build stays manual.
+- **Decision (implementer):**
+  - The check for work comes before the install, so the emu that made a clone is still the installed one and can export
+    it. A clone with no record of its session's start stops the upgrade as well: an emu from before that record made
+    such clones, and the new reaper deletes them.
+  - The macOS golden is out of date when `emu vm golden provision` would make another (`MacGoldenStale`). That includes
+    a change of the host's Xcode. A host that cannot answer keeps its golden, with a warning.
+  - A no to sudo leaves out the pf helper and the provisioning that needs it. The rest of the upgrade runs.
+  - On macOS the proxy VM is stopped after any other step, because a running one keeps the images it booted with.
+  - Profiles of lead agents are left alone: `emu lead` writes them again at each launch.
+- **Reason:** the owner had to match the release to a list of steps, or run two more checks per repo to learn which
+  apply.
+- **Rejected:**
+  - Downloading the release: it needs a way to verify the download, and the clone and the tarball differ.
+  - Asking before the provisioning: `emu upgrade` was the request, and the run says how long it takes.
+- **Amended (D-761):** it asks before the provisioning after all, and restarts the proxy ahead of it.
+
+### Eight Linux VM slots, with a second Squid in the proxy VM for the last four (#435; D-400, D-402 amended) {#D-755}
+
+- **Decision (owner):** eight Linux VM slots, with the memory admission of `vm_mem` as the real limit. A count derived
+  from the host comes later.
+- **Decision (coordinator, reversible):** a second Squid beside the first has the listeners of the slots above the
+  fourth. Each listener keeps meaning one slot, profile and class (D-186, D-188).
+- **Decision (implementer):**
+  - The second Squid is a container of its own, the service `proxy-2` of the proxy VM's override. It extends the `proxy`
+    service of `compose.yaml` and replaces the configuration, the log volume, the address and the ports.
+  - One generator renders both configurations. The rules name every slot's listeners, so only the `http_port` lines
+    differ.
+  - It runs in the proxy VM alone, which serves both VM routes (D-511). A Linux host has no VM slots to use (D-512).
+  - Its listeners take the container ports 3250-3325, after the image route's 3248 and the GitHub route's 3249. No
+    port moves.
+- **Reason:** Squid opens at most 128 listeners, a constant compiled in (`MAXTCPLISTENPORTS`, `src/anyp/PortCfg.h` of
+  Squid 6.14, the version in the pinned image; Ubuntu's packaging does not set it). The six slots had 119 already.
+- **Consequence:**
+  - The host publishes no new port. `EMU_PORT_BASE` still takes 1024 to 65416.
+  - The proxy VM keeps its 2 GB. The second Squid has the first one's limits, 256 MB and half a CPU. Its idle memory
+    was not measured before this change; the integration test prints it. Docker runs a small forwarding process for each
+    published port, so 76 more.
+- **Rejected:**
+  - Fewer listeners for each slot, with the class set by a rule for each session: a session's class would be decided at
+    run time.
+  - A Squid built with a higher constant: emu would publish and update a Squid image of its own.
+  - Both processes in one container: one health check and one restart policy would stand for two processes.
+
+### A listener that Squid skips fails its health check (#435) {#D-756}
+
+- **Decision (implementer):** a unit test refuses a rendered configuration with more than 120 listeners. The health
+  check of each Squid asks the last listener of its configuration. The integration test on the pinned image connects to
+  every listener and fails on Squid's warning.
+- **Reason:** Squid logs a warning for each listener above its limit and goes on without it. The skipped ones are the
+  last ones of the file, so the old probe of the first port would have passed.
+- **Rejected:** a health check that greps Squid's log for the warning: the log is rotated away.
+
+### The proxy VM's two Squids are read, reloaded and watched as one (#435; D-464, D-465, D-511, D-662 amended) {#D-757}
+
+- **Decision (implementer):**
+  - Each Squid has a log volume of its own and rotates its own log. `emu denied` and `emu allowed` read both and sort
+    the entries by time. If one log cannot be read, the command fails.
+  - A change of the per-session hosts is parsed by both Squids before the first rereads its configuration.
+  - The supervisor's probe asks one listener of each. Three rounds in a row that either leaves unanswered stop the VM.
+- **Reason:**
+  - With one shared log, a rotation by one Squid would leave the other writing to the renamed file, which its own
+    rotation then replaces.
+  - A reload that failed on the second Squid after the first had taken it would leave a refused session's hosts on the
+    first.
+- **Consequence:** while one Squid is down, no session with repo hosts starts, whichever Squid serves its slot.
+
+### The proxy VM's supervisor raises the open file limit for the relay's ssh (#435) {#D-758}
+
+- **Decision (implementer):** `emu vm proxy serve` sets its soft limit of open files to 10240, which its children
+  inherit.
+- **Reason:** the relay is one ssh with a listening socket for each port of `proxy.VMRelayPorts`, now 193, and one more
+  descriptor for each connection of every session. macOS starts processes with a soft limit of 256. Go raises the limit
+  of its own process and gives a child the original one.
+- **Rejected:** a second relay ssh for the second Squid: each would still have the limit of 256.
+
+### The manifest of HOME and the clone is taken after emu's own writes, just before the tool runs {#D-759}
+
+- **Decision (implementer; D-101 and D-722 amended):** each start compares HOME and the clone with the manifest before it
+  writes to them. Once emu, the image and the seed have written, it takes the manifest again, and the next start
+  compares with that one.
+  - The container route lists HOME with a helper that runs the image's entrypoint first, since the entrypoint writes a
+    block into each tool's context file.
+  - A VM route reads a tar of the watched paths from the guest over the admin's login (`wsscript.WatchTarScript`). A
+    Linux guest runs one empty container of the session's image before that, for its entrypoint.
+  - The VM routes compare once a killed session's clone has been exported. Before that, the store still holds the HOME
+    that session began with, and its changes would become part of the new manifest unseen.
+  - A manifest that could not be compared stays until a comparison succeeds.
+  - `emu sync` on the container route lists the clone before and after, and adopts what the sync changed.
+- **Reason:** the manifest held neither the image's files nor emu's own, so the second session named seven files or more
+  that nobody had changed, and the owner learned to skip the list.
+- **Consequence:** a start runs one or two more short containers, or two more calls to the guest. If the second listing
+  fails, emu warns, and the next start may name files emu wrote.
+- **Rejected:**
+  - Leaving emu's files out by name: a session's change to `~/.bashrc` or `CLAUDE.md` would go unseen.
+  - Taking it at the session's end: the tool's changes would be part of it.
+
+### A host repo that is a shallow clone is seeded with the history it has (D-094 amended) {#D-760}
+
+- **Decision (owner):** a shallow host repo works: seed, sync, import and verify.
+- **Decision (implementer):**
+  - The seed is cut where the host is, by the path of `seed_depth` (D-733). A cut on a branch the seed does not hold
+    stays out. A throwaway repository that borrows the host's objects takes over its cuts (`InitBorrowing`).
+  - The identity of a shallow clone is `shallow:` and the commits its history is cut at. They change when it is deepened
+    or cut anew. So when either side is shallow, the repo is the recorded one if it holds each recorded commit. Two full
+    repositories still compare their root commits.
+  - When it lacks them, the refusal names `git fetch --unshallow`, which brings them back in the same repository.
+  - A verify run's checkout is cut too (`importer.VerifySeedCutsFile`).
+- **Reason:** hosts clone large repos with a depth, and emu refused those (#168).
+- **Consequence:** a workspace of a shallow clone is tied to the repository less firmly: any repository that holds the
+  recorded commits passes. A fork passed before.
+- **Rejected:** no identity for a shallow clone: another repository at the path would get the old clone and HOME.
+
+### `emu upgrade` asks before it provisions the macOS golden (D-752 amended) {#D-761}
+
+- **Decision (owner):** at a terminal `emu upgrade` asks before `emu vm golden provision`. Without one, or with
+  `--no-input`, it stops there and prints the command.
+- **Decision (implementer):** the proxy step runs ahead of the provisioning. An upgrade that stops there would otherwise
+  leave the proxy VM on the images it booted with, and the next run would find those images up to date and not restart
+  it. A no leaves the older golden in use, and the last line says that a step was left out.
+- **Reason:** the step holds the terminal for an hour or more, and the owner may want to choose when. The older golden
+  stays until a new one is made.
+- **Rejected:** asking at the start for all steps: whether the golden is out of date is known once the new build is
+  installed.

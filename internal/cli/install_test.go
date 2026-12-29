@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,11 +37,16 @@ func (r *recordingAgents) Env(string) (map[string]string, error) {
 }
 func (r *recordingAgents) Definition(l string) string { return "/LaunchAgents/" + l + ".plist" }
 
-// binDir makes a directory holding every installFile, each with its own name as content.
+// runInstall is emu install on a macOS host whose scheduler is a and whose log directory is /logs.
+func runInstall(w io.Writer, a schedule.Agents, srcDir, dstDir, path string, environ []string, dry bool) error {
+	return installer{w: w, goos: "darwin", agents: a, srcDir: srcDir, dstDir: dstDir, logDir: "/logs", path: path, environ: environ}.run(dry)
+}
+
+// binDir makes a directory holding every file a macOS install copies, each with its own name as content.
 func binDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, f := range installFiles {
+	for _, f := range installFiles("darwin") {
 		if err := os.WriteFile(filepath.Join(dir, f), []byte("binary "+f), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -58,10 +65,10 @@ func TestInstallCopiesTheBinariesAndLoadsTheReaperAfterUnloadingTheOldOne(t *tes
 	a := &recordingAgents{}
 	var out bytes.Buffer
 	env := []string{"DOCKER_HOST=unix:///d.sock", "EMU_STATE=/s", "EMU_TRACE=1", "HOME=/h", "EMU_PPROF=/p"}
-	if err := runInstall(&out, a, src, dst, "/logs", dst+":/usr/bin", env, false); err != nil {
+	if err := runInstall(&out, a, src, dst, dst+":/usr/bin", env, false); err != nil {
 		t.Fatalf("runInstall: %v", err)
 	}
-	for _, f := range installFiles {
+	for _, f := range installFiles("darwin") {
 		got, err := os.ReadFile(filepath.Join(dst, f))
 		if err != nil || string(got) != "binary "+f {
 			t.Errorf("%s = %q, %v", f, got, err)
@@ -97,7 +104,7 @@ func TestInstallNamesRetiredBinaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := runInstall(&out, &recordingAgents{}, src, dst, "/logs", dst, nil, false); err != nil {
+	if err := runInstall(&out, &recordingAgents{}, src, dst, dst, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "rm "+old) || strings.Contains(out.String(), "emu-mcpgw") {
@@ -112,14 +119,28 @@ func TestInstallFromTheInstalledDirectoryCopiesNothingButReloadsTheReaper(t *tes
 	dir := binDir(t)
 	a := &recordingAgents{}
 	var out bytes.Buffer
-	if err := runInstall(&out, a, dir, dir, "/logs", "/usr/bin", nil, false); err != nil {
+	if err := runInstall(&out, a, dir, dir, "/usr/bin", nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != len(installFiles) {
-		t.Errorf("the directory holds %d entries, want %d: no temporary file left behind", len(entries), len(installFiles))
+	if entries, _ := os.ReadDir(dir); len(entries) != len(installFiles("darwin")) {
+		t.Errorf("the directory holds %d entries, want %d: no temporary file left behind", len(entries), len(installFiles("darwin")))
 	}
 	if len(a.calls) != 2 || !strings.Contains(out.String(), "add "+dir+" to PATH") {
 		t.Errorf("calls %v, output:\n%s", a.calls, out.String())
+	}
+}
+
+// The next command after an install depends on whether an emu was there before it.
+func TestInstallNamesTheNextCommand(t *testing.T) {
+	src, dst := binDir(t), filepath.Join(t.TempDir(), "bin")
+	for _, want := range []string{"emu setup", "emu upgrade"} {
+		var out bytes.Buffer
+		if err := runInstall(&out, &recordingAgents{}, src, dst, dst, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(out.String(), "try: "+want+"\n") {
+			t.Errorf("the output does not end by naming %s:\n%s", want, out.String())
+		}
 	}
 }
 
@@ -127,7 +148,7 @@ func TestInstallDryRunChangesNothingAndShowsTheAgent(t *testing.T) {
 	src, dst := binDir(t), filepath.Join(t.TempDir(), "bin")
 	a := &recordingAgents{}
 	var out bytes.Buffer
-	if err := runInstall(&out, a, src, dst, "/logs", "/usr/bin", []string{"EMU_STATE=/s"}, true); err != nil {
+	if err := runInstall(&out, a, src, dst, "/usr/bin", []string{"EMU_STATE=/s"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dst); err == nil {
@@ -152,7 +173,7 @@ func TestInstallRefusesBeforeChangingAnythingWhenABinaryIsMissing(t *testing.T) 
 		t.Fatal(err)
 	}
 	a := &recordingAgents{}
-	err := runInstall(&bytes.Buffer{}, a, src, dst, "/logs", "/usr/bin", nil, false)
+	err := runInstall(&bytes.Buffer{}, a, src, dst, "/usr/bin", nil, false)
 	if err == nil || !strings.Contains(err.Error(), "emu-taskctl is missing") {
 		t.Fatalf("error = %v, want it to name emu-taskctl", err)
 	}
@@ -163,11 +184,11 @@ func TestInstallRefusesBeforeChangingAnythingWhenABinaryIsMissing(t *testing.T) 
 
 // The reaper's LaunchAgent serves the default instance only: a named instance is refused, naming how to install it.
 func TestInstallServesTheDefaultInstanceOnly(t *testing.T) {
-	if err := defaultInstanceOnly(""); err != nil {
+	if err := defaultInstanceOnly("emu install", ""); err != nil {
 		t.Errorf("default instance: %v", err)
 	}
 	var r sys.Refusal
-	if err := defaultInstanceOnly("it"); !errors.As(err, &r) || !strings.Contains(r.What, "EMU_INSTANCE=it") || r.Try != "EMU_INSTANCE= emu install" {
+	if err := defaultInstanceOnly("emu install", "it"); !errors.As(err, &r) || !strings.Contains(r.What, "EMU_INSTANCE=it") || r.Try != "EMU_INSTANCE= emu install" {
 		t.Errorf("named instance: %v, want a refusal naming EMU_INSTANCE and emu install", err)
 	}
 }
@@ -175,7 +196,7 @@ func TestInstallServesTheDefaultInstanceOnly(t *testing.T) {
 func TestInstallRefusesAnEnvironmentAPropertyListCannotCarry(t *testing.T) {
 	src := binDir(t)
 	a := &recordingAgents{}
-	err := runInstall(&bytes.Buffer{}, a, src, t.TempDir(), "/logs", "/usr/bin", []string{"EMU_STATE=a\x01b"}, false)
+	err := runInstall(&bytes.Buffer{}, a, src, t.TempDir(), "/usr/bin", []string{"EMU_STATE=a\x01b"}, false)
 	if err == nil || len(a.calls) != 0 {
 		t.Errorf("error %v, calls %v: want a refusal before anything is loaded", err, a.calls)
 	}
@@ -206,8 +227,48 @@ func TestInstallFilesAreTheFilesJustUninstallRemoves(t *testing.T) {
 		t.Fatal("no `for f in emu ...` loop in the justfile")
 	}
 	for _, loop := range m {
-		if got, want := strings.Fields(loop[1]), slices.Concat(installFiles, retiredFiles); !slices.Equal(got, want) {
+		if got, want := strings.Fields(loop[1]), slices.Concat(installFiles("darwin"), retiredFiles); !slices.Equal(got, want) {
 			t.Errorf("justfile loop lists %v, want installFiles then retiredFiles %v", got, want)
+		}
+	}
+}
+
+// A Linux host gets the binaries a container session needs and no scheduler: emu names the line that schedules emu reap
+// and leaves it to the owner. A host that schedules it already is told nothing.
+func TestInstallOnLinuxCopiesAndSaysHowToScheduleTheReaper(t *testing.T) {
+	src := t.TempDir()
+	want := []string{"emu", "emu-taskctl", "emu-precheck-linux-arm64", "emu-precheck-linux-amd64"}
+	for _, f := range want {
+		if err := os.WriteFile(filepath.Join(src, f), []byte("binary "+f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scheduled := range []bool{false, true} {
+		dst := filepath.Join(t.TempDir(), ".local", "bin")
+		var out bytes.Buffer
+		i := installer{w: &out, goos: "linux", srcDir: src, dstDir: dst, path: dst,
+			reapScheduled: func(context.Context) bool { return scheduled }}
+		if err := i.run(true); err != nil || !strings.Contains(out.String(), "Would copy 4 files") {
+			t.Errorf("dry run: %v\n%s", err, out.String())
+		}
+		if _, err := os.Stat(dst); err == nil {
+			t.Error("a dry run created the destination")
+		}
+		out.Reset()
+		if err := i.run(false); err != nil {
+			t.Fatal(err)
+		}
+		entries, _ := os.ReadDir(dst)
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Name())
+		}
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("installed %v, want %v", got, want)
+		}
+		if named := strings.Contains(out.String(), reapCronLine); named == scheduled {
+			t.Errorf("reaper scheduled %v, yet the output names the crontab line: %v\n%s", scheduled, named, out.String())
 		}
 	}
 }

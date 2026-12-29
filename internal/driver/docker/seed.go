@@ -77,40 +77,35 @@ func checkVolumeRepo(ctx context.Context, repo string, slug repopkg.Slug, ws str
 	if err != nil {
 		return err
 	}
-	return volumeIdentityError(slug, labels, current)
+	return volumeIdentityError(ctx, slug, labels, repo, current)
 }
 
-// volumeIdentityError is the refusal when the volume's labels name another repository than the one with root
+// volumeIdentityError is the refusal when the volume's labels name another repository than the one at repo, with root
 // commits current; nil when they agree or the volume carries no identity.
-func volumeIdentityError(slug repopkg.Slug, labels map[string]string, current string) error {
+func volumeIdentityError(ctx context.Context, slug repopkg.Slug, labels map[string]string, repo, current string) error {
 	recordedRepo := labels["emu.repo"]
 	if recordedRepo == "" {
 		recordedRepo = "another path"
 	}
-	_, err := repopkg.CheckIdentity(slug, recordedRepo, labels[rootsLabel], current)
+	_, err := repopkg.CheckIdentity(ctx, slug, recordedRepo, labels[rootsLabel], repo, current)
 	return err
 }
 
 func workspaceSeeded(c *config.Config, ctx context.Context, ws string) (bool, error) {
 	dargs := helperArgs()
 	dargs = append(dargs, "-v", ws+":/work:ro", c.Image, "bash", "-c", wsscript.SeededProbe)
-	return seededFromStatus(sys.StatusOf(newHelper(ctx, dargs).Run()))
+	return seededFromStatus(sys.StatusOf(newHelper(ctx, c, dargs).Run()))
 }
 
 // seedVolume clones s.Root's commits into ws; with create it makes the volume first. A volume this call made is
 // removed again on failure; a pre-existing one is left for the next attempt.
 func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedSpec, create bool) (err error) {
 	repo := s.Root.String()
-	if repopkg.HasUncommitted(ctx, repo) {
-		sys.Note("uncommitted changes are not cloned: %s", repo)
-	}
-	src, err := repopkg.ResolveSeedSource(ctx, repo, s.Branch)
+	src, done, err := driver.SeedSource(ctx, c, s)
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBaseFrom(ctx, repo, s.Base, s.BaseFrom); err != nil {
-		return err
-	}
+	defer done()
 	seed, err := c.MkTemp(config.TempSeed, 0o755)
 	if err != nil {
 		return err
@@ -122,8 +117,8 @@ func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedS
 			_ = dockercli.DockerQuiet(ctx, "volume", "rm", ws)
 		}
 	}()
-	sys.Info("seeding %s from %s (%s, commits only)", ws, repo, src.BundleRef())
-	repopkg.NoteSeedLimits(ctx, repo, src)
+	sys.Info("seeding %s from %s (%s)", ws, repo, src)
+	repopkg.NoteSubmodules(ctx, repo, src, false)
 	bundle := seed + "/seed.bundle"
 	if err := repopkg.MakeBundle(ctx, repo, src, bundle); err != nil {
 		return err
@@ -131,7 +126,7 @@ func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedS
 	if err := os.Chmod(bundle, 0o644); err != nil {
 		return err
 	}
-	lfs := repopkg.StageLFS(ctx, repo, src.Tips(), seed+"/lfs.tar", ws)
+	lfs := repopkg.StageLFS(ctx, repo, src, seed+"/lfs.tar", ws)
 	roots, err := repopkg.RootCommits(ctx, repo)
 	if err != nil {
 		return err
@@ -149,5 +144,5 @@ func seedVolume(c *config.Config, ctx context.Context, ws string, s driver.SeedS
 		"-e", "GIT_NAME="+name, "-e", "GIT_EMAIL="+email, "-e", "BRANCH="+src.Branch(), "-e", "BASE="+src.Base())
 	dargs = append(dargs, lfsTarArgs(lfs)...)
 	dargs = append(dargs, c.Image, "bash", "-c", wsscript.SeedScript)
-	return runHelper(ctx, "seeding", dargs)
+	return runHelper(ctx, c, "seeding", dargs)
 }

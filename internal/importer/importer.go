@@ -44,7 +44,7 @@ type ImportOptions struct {
 // ParseImport parses [--json] [--accept-risky] [--workspace NAME | --task NAME] [repo], flags in any position.
 func ParseImport(args []string) (ImportOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
-	args, task, err := takeTask(args)
+	args, task, err := repo.TakeTask(args)
 	if err != nil {
 		return ImportOptions{}, err
 	}
@@ -232,6 +232,7 @@ func assess(cs []change, a Acceptance) verdict {
 // (withVerify); nil in import's own report, which runs verify after the refs are written.
 type head struct {
 	branch, sha string
+	session     string // the session's own commit where the import made sha from it (withoutSeed); "" where they are one
 	tree        string // the commit's tree; set for an imported branch (importedHeads), "" for a bundle's
 	verify      *VerifyResult
 	status      *BranchStatus // emu review's report shows it (withStatus); nil in import's own
@@ -485,7 +486,7 @@ func blockedRefusal(repo string, blocked []head, cause blockCause, env string) e
 
 // importedText closes a finished import; refs is the `git for-each-ref` listing of ns, heads the imported tips and
 // notes the refs the import moved or deleted and the branch moved since its review, drivers the repo's filters and
-// merge drivers the merge turns off (hostDrivers); sc is the workspace the commands name. Merging is by full commit, never by ref name: a later import can
+// merge drivers the merge turns off (repo.DriversOff); sc is the workspace the commands name. Merging is by full commit, never by ref name: a later import can
 // move the ref.
 func importedText(repo, ns, refs string, sc scope, s headState, heads []head, notes string, drivers []string) string {
 	var b strings.Builder
@@ -530,7 +531,7 @@ func landLine(sc scope, repo, branch string) string {
 var landAvailable = runtime.GOOS == "darwin"
 
 // mergeCommand merges the full commit sha, which stays what was reviewed when a later import moves the ref, with hooks
-// and drivers (hostDrivers) off.
+// and drivers (repo.DriversOff) off.
 func mergeCommand(repo, sha string, drivers []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "git -C %s -c core.hooksPath=/dev/null", sys.ShellQuote(repo))
@@ -544,7 +545,7 @@ func mergeCommand(repo, sha string, drivers []string) string {
 // confirm it: the merge command emu review --branch prints for each commit, in c's order. When c.Into is not the
 // checked-out branch, it is the one emu land --new-branch would make, and the command makes it first.
 func MergeByHand(c Confirmation) (string, error) {
-	drivers, err := hostDrivers(c.Repo)
+	drivers, err := repo.DriversOff(c.Repo)
 	if err != nil {
 		return "", err
 	}

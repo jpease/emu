@@ -28,6 +28,7 @@ import (
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
 )
@@ -59,6 +60,8 @@ type policySettings struct {
 	// that repo's sessions alone (D-182, D-188).
 	AllowDev []string `toml:"allow_dev"`
 	AllowLLM []string `toml:"allow_llm"`
+	// AllowPresets are the shipped host lists the repo's dev sessions reach (policy_presets.go); per repo only.
+	AllowPresets []string `toml:"allow_presets"`
 	// The rest are per repo only. Env: literal non-secret NAME = "value" pairs for that repo's container sessions.
 	Env         map[string]string `toml:"env"`
 	Include     []string          `toml:"include"`      // copied into the workspace like --include
@@ -67,6 +70,10 @@ type policySettings struct {
 	BuildOutput []string          `toml:"build_output"` // extra gitignore directory patterns of build output
 	// HostGitIdentity gives a new clone the host repo's user.name and user.email (D-631).
 	HostGitIdentity *bool `toml:"host_git_identity"`
+	// SeedUncommitted gives a new clone the uncommitted changes to tracked files (D-730).
+	SeedUncommitted *bool `toml:"seed_uncommitted"`
+	// SeedDepth cuts the history of a new clone to this many commits (D-733).
+	SeedDepth *int `toml:"seed_depth"`
 	// LLMRegistry lets the repo's llm sessions reach emu's registry proxy (D-641).
 	LLMRegistry *bool `toml:"llm_registry"`
 
@@ -109,6 +116,8 @@ type policySettings struct {
 	Docker       *bool   `toml:"docker"`
 	VerifyDocker *bool   `toml:"verify_docker"`
 	DockerMem    *string `toml:"docker_mem"`
+	// Services are the containers emu starts in that engine before the tool or the verify command (policy_services.go).
+	Services map[string]serviceDoc `toml:"services"`
 
 	Siblings []string `toml:"siblings"` // host directories beside the repo, copied read-only into the session (policy_siblings.go)
 
@@ -144,13 +153,15 @@ func repoOnlyKeys(s policySettings) []string {
 		name string
 		set  bool
 	}{{"env", len(s.Env) > 0}, {"include", s.Include != nil}, {"context", s.Context != nil}, {"base", s.Base != nil}, {"host_git_identity", s.HostGitIdentity != nil},
+		{"allow_presets", s.AllowPresets != nil},
+		{"seed_uncommitted", s.SeedUncommitted != nil}, {"seed_depth", s.SeedDepth != nil},
 		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
 		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"apt", s.Apt != nil}, {"publish", s.Publish != nil},
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
 		{"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
 		{"route", s.Route != nil}, {"siblings", s.Siblings != nil},
-		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil},
+		{"docker", s.Docker != nil}, {"verify_docker", s.VerifyDocker != nil}, {"docker_mem", s.DockerMem != nil}, {"services", s.Services != nil},
 		{"provider_tools", s.ProviderTools != nil}, {"allow_betas", s.AllowBetas != nil}, {"mcp", s.MCP != nil}, {"mcp_dev", s.MCPDev != nil}, {"mcp_pins", s.MCPPins != nil},
 		{"credentials", s.Credentials != nil}, {"credential_paths", s.CredentialPaths != nil}, {"task_net", s.TaskNet != nil},
 		{"task_yolo", s.TaskYolo != nil}, {"task_verify_retries", s.TaskVerifyRetries != nil}, {"task_tools", s.TaskTools != nil}, {"push_remote", s.PushRemote != nil}, {"push_repo", s.PushRepo != nil},
@@ -177,6 +188,7 @@ type policyDoc struct {
 	MCPServer  map[string]mcpServerDoc   `toml:"mcp_server"`
 	Credential map[string]credentialDoc  `toml:"credential"`
 	MachineCap *int                      `toml:"machine_cap"`
+	Runtime    *string                   `toml:"container_runtime"`
 	Repo       map[string]toml.Primitive `toml:"repo"` // each decoded by itself (decodeRepoTables)
 }
 
@@ -212,6 +224,9 @@ type Policy struct {
 	// credentials are the [credential.NAME] tables by name; a repo gets those its credentials key lists (Credentials).
 	credentials map[string]driver.Credential
 	machineCap  int // machine_cap; 0: unset (policy_task.go)
+	// ContainerRuntime is container_runtime, the Docker runtime of a Linux host's container route; "" is Docker's
+	// default. Global only: which isolation a session gets is never a repo's choice (policy_runtime.go).
+	ContainerRuntime string
 }
 
 // settings holds the values one level sets; nil is "not set here".
@@ -232,6 +247,8 @@ type settings struct {
 	context       []string
 	base          *repo.BranchName
 	hostIdentity  bool // host_git_identity
+	uncommitted   bool // seed_uncommitted
+	seedDepth     int  // seed_depth; 0 when unset
 	llmRegistry   bool // llm_registry
 	rawTerminal   bool // raw_terminal
 	buildOut      []string
@@ -251,6 +268,7 @@ type settings struct {
 	docker        bool                           // docker = true (policy_docker.go)
 	verifyDocker  bool                           // verify_docker = true
 	dockerMem     *sys.Mem                       // docker_mem; nil when unset
+	services      []service.Service              // services, checked, by name
 	siblings      []string                       // cleaned, relative to the repo root
 	unattended    []string                       // unattended_overrides, checked for the level
 	tools         []keyproxy.ProviderTool        // provider_tools, in vocabulary order
@@ -268,6 +286,7 @@ type settings struct {
 	taskTools     map[string][]string            // task_tools, checked; nil: unset
 	allowLLM      []proxy.Host                   // a [repo] table's allow_llm, checked (D-182); the global one is Policy.AllowLLM
 	allowDev      []proxy.Host                   // a [repo] table's allow_dev, checked (D-182); the global one is Policy.AllowDev
+	presets       []proxy.Preset                 // allow_presets, checked
 	pushRemote    string                         // push_remote, checked; "" when unset
 	pushRepo      ghctx.Repo                     // push_repo; zero when unset
 	pushAllowCI   bool                           // push_allow_ci_changes
@@ -404,7 +423,7 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 	errs = append(append(append(errs, p.parseVM(name, doc.vmDoc)...), p.parseHomeSeed(name, doc.HomeSeed)...), p.parseQuiet(name, doc.Quiet)...)
 	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
 	errs = append(errs, p.parseCLIMatch(name, doc.CLIMatch)...)
-	errs = append(errs, p.parseMachineCap(name, doc.MachineCap)...)
+	errs = append(append(errs, p.parseMachineCap(name, doc.MachineCap)...), p.parseContainerRuntime(name, doc.Runtime)...)
 	errs = append(errs, p.parseMCPServers(name, doc.MCPServer)...)
 	errs = append(append(errs, p.parseCredentials(name, doc.Credential)...), p.checkRepoNames(name, concerns)...)
 	if err := errors.Join(errs...); err != nil {
@@ -561,7 +580,10 @@ func (p *Policy) RepoAllow(root string) (llm, dev []proxy.Host) {
 // resolveRepoOnly validates the repo-only keys with their own checks into r.
 func resolveRepoOnly(s policySettings, r *settings, check func(key string, err error)) {
 	r.hostIdentity = s.HostGitIdentity != nil && *s.HostGitIdentity
+	r.uncommitted = s.SeedUncommitted != nil && *s.SeedUncommitted
+	r.seedDepth = resolveSeedDepth(s.SeedDepth, check)
 	r.llmRegistry = s.LLMRegistry != nil && *s.LLMRegistry
+	r.presets = resolvePresets(s.AllowPresets, check)
 	r.rawTerminal = s.RawTerminal != nil && *s.RawTerminal
 	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
 	r.block = resolveRiskyPaths("block_paths", s.BlockPaths, check)
@@ -967,6 +989,7 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	list(PathList, "build_output", o.BuildOutput, FromRepo)
 	list(hostList, "allow_llm", hostNames(o.RepoAllowLLM), FromRepo)
 	list(hostList, "allow_dev", hostNames(o.RepoAllowDev), FromRepo)
+	out = append(out, presetEffective(o.RepoPresets)...)
 	out = append(append(append(append(out, switchEffective(o)...), p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
@@ -988,7 +1011,18 @@ func switchEffective(o *driver.RunOptions) []Effective {
 	return out
 }
 
-// seedEffective lists what shapes a new clone, base and host_git_identity, as `emu policy show` prints it.
+// resolveSeedDepth checks seed_depth: a number of commits, at least one. 0 stands for an unset key.
+func resolveSeedDepth(v *int, check func(key string, err error)) int {
+	if v == nil {
+		return 0
+	}
+	if *v < 1 {
+		check("seed_depth", fmt.Errorf("must be 1 or more commits, got %d", *v))
+	}
+	return *v
+}
+
+// seedEffective lists what shapes a new clone, base, host_git_identity, seed_uncommitted and seed_depth, as `emu policy show` prints it.
 func seedEffective(o *driver.RunOptions) []Effective {
 	var out []Effective
 	if o.Base != nil {
@@ -997,12 +1031,24 @@ func seedEffective(o *driver.RunOptions) []Effective {
 	if o.HostGitIdentity {
 		out = append(out, Effective{"host_git_identity", "true", FromRepo})
 	}
+	if o.Uncommitted {
+		src := FromRepo
+		if o.Given["--uncommitted"] {
+			src = FromFlag
+		}
+		out = append(out, Effective{"seed_uncommitted", "true", src})
+	}
+	if o.SeedDepth > 0 {
+		out = append(out, Effective{"seed_depth", strconv.Itoa(o.SeedDepth), FromRepo})
+	}
 	return out
 }
 
 // applyRepoTable sets o's repo-only settings from the repo's table and returns its env as applyEnv lists it.
 func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.RepoInclude, o.Context, o.Base, o.BuildOutput = table.include, table.context, table.base, table.buildOut
+	o.Uncommitted = o.Uncommitted || table.uncommitted && o.Branch == nil
+	o.SeedDepth = table.seedDepth
 	o.HostGitIdentity, o.LLMRegistry, o.RawTerminal = table.hostIdentity, table.llmRegistry, table.rawTerminal
 	o.IssuesRepo = table.issues
 	o.AllowPublicTracker = table.publicTracker
@@ -1010,10 +1056,13 @@ func applyRepoTable(o *driver.RunOptions, table settings) []Effective {
 	o.RepoPublish = table.publish
 	o.Siblings = table.siblings
 	o.Docker, o.DockerMem = table.docker, table.dockerMem
+	if table.docker {
+		o.Services = table.services
+	}
 	o.ProviderTools = table.tools
 	o.AllowBetas = table.betas
 	o.Verify, o.VerifyTimeout, o.VerifyAllow = table.verify, table.verifyTimeout.Duration(), table.verifyAllow
-	o.RepoAllowLLM, o.RepoAllowDev = table.allowLLM, table.allowDev
+	o.RepoAllowLLM, o.RepoAllowDev, o.RepoPresets = table.allowLLM, table.allowDev, table.presets
 	return applyEnv(o, table.env)
 }
 
@@ -1047,6 +1096,7 @@ func applyEnv(o *driver.RunOptions, env map[string]string) []Effective {
 // and build_output to tell work from copies and build output, emu sync needs base, import and review
 // accept_risky_paths and verify.
 type RepoKeys struct {
+	SeedDepth        int // seed_depth; 0 when unset
 	Context          []string
 	Base             *repo.BranchName
 	BuildOutput      []string
@@ -1064,13 +1114,19 @@ type RepoKeys struct {
 	CIPaths          []string     // ci_paths: CI configuration besides .github/workflows and .github/actions
 	VerifyDocker     bool         // verify_docker: the verify command asks for a Docker engine (the Linux VM route only, D-470)
 	DockerMem        *sys.Mem     // docker_mem: that engine's memory; nil when unset (the repo's mem)
+	// VerifyServices are services, when verify_docker gives the verify runs an engine to start them in.
+	VerifyServices []service.Service
 }
 
 // Repo is root's repo-only keys; root is the repo's resolved root.
 func (p *Policy) Repo(root string) RepoKeys {
 	t := p.table(root)
-	return RepoKeys{Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
-		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem,
+	var services []service.Service
+	if t.verifyDocker {
+		services = t.services
+	}
+	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
+		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem, VerifyServices: services,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
 

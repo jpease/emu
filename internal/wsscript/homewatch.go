@@ -1,5 +1,26 @@
 package wsscript
 
+// WatchTarScript writes a tar of the watched paths ($2...) of a tree ($1: HOME or the clone) in a VM route's guest to
+// stdout, for the host's manifest (homewatch.FromTar): members are named ./PATH as home.tar names them, and a linked
+// directory above a watched path is a member itself. Names match in any letter case, since the macOS guest's volume
+// folds it, and the host's reading decides. No watched path is over three names deep. It runs with the tools of both
+// guests (Bash 3.2, BSD and GNU find and tar). Nothing is followed or written.
+const WatchTarScript = `
+set -e -o pipefail
+cd -- "$1"
+shift
+m=()
+for p; do
+  m+=(-o -ipath "./$p")
+  while [[ $p == */* ]]; do
+    p=${p%/*}
+    m+=(-o -ipath "./$p" -type l)
+  done
+done
+{ /usr/bin/find . -maxdepth 3 \( -path ./Library -o -path ./work -o -path ./.emu \) -prune -o \( "${m[@]:1}" \) -print0 2>/dev/null || :; } |
+  COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs --null -T - -cf -
+`
+
 // WatchScript lists the watched files of a tree ($1: HOME or the clone) for the host's manifest (internal/homewatch), at
 // every container session start: for each file or symlink under the watched paths ($2...; directories at most 8 levels deep:
 // homewatch.MaxDepth; at most 500 entries each: homewatch.MaxEntries) one NUL-terminated record, kind TAB digest TAB

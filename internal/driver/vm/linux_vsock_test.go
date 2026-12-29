@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jpease/emu/internal/homewatch"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/workspace"
 )
 
 // A Linux VM boots with an ssh socket of its own and every connection goes through it; nothing of the macOS guest's
@@ -68,6 +70,42 @@ func TestSSHViaQuotesItsPaths(t *testing.T) {
 	if strings.Contains(strings.ReplaceAll(sshVia(exe, sock), "%%", ""), "%") {
 		t.Errorf("%s: a lone %% is left for ssh to expand", sshVia(exe, sock))
 	}
+}
+
+// The image's entrypoint writes into the tools' context files when a container starts, so a Linux guest runs one before
+// its HOME is listed.
+func TestLinuxGuestIsListedAfterTheEntrypoint(t *testing.T) {
+	r := newRig(t)
+	r.useTmp(shortTmp(t))
+	r.d.plat = &linux
+	p := sessionPlan{slug: r.slug, vmDir: r.vmDir, golden: filepath.Join(r.vmDir, testLinuxGolden), size: vmSize{cpus: 2, memGB: 2},
+		deadline: r.clk.now(), admin: login{user: linuxAdmin, key: "/k"}, image: "sha256:x", ghContext: "/ctx", tty: true, docker: true}
+	c := p.container()
+	c.tty, c.docker = false, false
+	r.labels[linuxLayout.filterProbe()] = "ssh ready"
+	r.labels[linuxSessionID] = "give id"
+	r.labels[linuxLayout.containerCommand(c, []string{"/bin/true"})] = "entrypoint"
+	r.labels[linuxLayout.watchedCommand(homewatch.Home)] = "list home"
+	r.labels[linuxLayout.watchedCommand(homewatch.Clone)] = "list clone"
+	r.replies = map[string]string{"give id": goldenHostKey + " emu-session\n", "list home": testTar(t, map[string]string{"./.bashrc": "image"}), "list clone": testTar(t, nil)}
+	s := r.d.newSession(context.Background(), p)
+	defer s.close()
+	if err := s.boot(context.Background(), "", "session", false); err != nil {
+		t.Fatal(err)
+	}
+	s.push = s.g
+	if err := s.listWatched(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.recordWatched()
+	if !inOrder(r.log(), []string{"ssh entrypoint", "ssh list home", "ssh list clone"}) {
+		t.Errorf("events %q", r.log())
+	}
+	b, err := os.ReadFile(workspace.HomeManifestPath(r.c, r.slug))
+	if err != nil || !strings.Contains(string(b), `"linux-vm"`) || !strings.Contains(string(b), ".bashrc") {
+		t.Errorf("manifest %s, %v", b, err)
+	}
+	s.teardown(context.Background(), false)
 }
 
 // A session clone whose guest answers only over a network device still holds the session's work: the recovery refuses

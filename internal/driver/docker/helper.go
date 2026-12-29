@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jpease/emu/internal/config"
 	dockercli "github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/sys"
@@ -91,7 +92,20 @@ type helper struct {
 
 // newHelper prepares the docker client for args (from helperArgs, fitted to the engine's CPUs), with stderr on the owner's terminal through
 // sys.Sanitize, and, once started, stops the container when helperTimeout passes. A helper whose emu is gone is stopped by emu reap through the deadline label.
-func newHelper(ctx context.Context, args []string) *helper {
+// It runs in the policy's container runtime, and not at all when the policy cannot be read.
+func newHelper(ctx context.Context, c *config.Config, args []string) *helper {
+	rt, err := containerRuntime(c)
+	h := newHelperIn(ctx, rt, args)
+	if err != nil {
+		sys.Say(os.Stderr, sys.ErrorLine, "%v", err)
+		h.Cmd.Err = err
+	}
+	return h
+}
+
+// newHelperIn is newHelper in the runtime rt, "" for Docker's default.
+func newHelperIn(ctx context.Context, rt string, args []string) *helper {
+	args = inRuntime(rt, args)
 	fitHelperCPUs(ctx, args)
 	h := &helper{Cmd: reapable(dockercli.DockerContext(ctx, args...)), ctx: ctx, name: helperNameOf(args), done: make(chan struct{}),
 		errw: &sys.LineSanitizer{W: os.Stderr}}
@@ -156,8 +170,8 @@ func (h *helper) Fail(what string) error {
 }
 
 // runHelper runs args as a helper with its sanitized stderr on the terminal and returns the failure as Fail words it.
-func runHelper(ctx context.Context, what string, args []string) error {
-	h := newHelper(ctx, args)
+func runHelper(ctx context.Context, c *config.Config, what string, args []string) error {
+	h := newHelper(ctx, c, args)
 	if h.Run() != nil {
 		return h.Fail(what)
 	}

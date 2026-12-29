@@ -17,6 +17,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/imageext"
 	repopkg "github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/service"
 	"github.com/jpease/emu/internal/siblings"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -55,6 +56,9 @@ type VerifyJob struct {
 	// docker_mem; 0 is Mem). Only the Linux VM route runs such a job; the others leave it unready (D-360).
 	Docker    bool
 	DockerMem sys.Mem
+	// Services are policy services, which that engine runs before the command starts (D-747); nil without Docker. A run
+	// with one that is not ready is not run: its result would say nothing about the commit.
+	Services []service.Service
 	// Seed is the history the run starts from, prepared once per import: the backend sends the commits of Ref that are
 	// not in Seed.Tips, not the whole history. Zero for a run that is sent the whole history of Ref.
 	Seed VerifySeed
@@ -331,6 +335,10 @@ type Verification struct {
 	// Engine names the sources of the Docker engine a verify_docker run gets: the Linux image's asset digest (D-473);
 	// "" without verify_docker.
 	Engine string
+	// Runtime is policy container_runtime, "" when unset. It is keyed on every host, though only a container uses it.
+	Runtime string
+	// Services are policy services with verify_docker; nil without it.
+	Services []service.Service
 	// Host-checked forms of the above, import and emu verify only (Trunk is the base). Unready, when set, is why they
 	// could not be made: the run does not happen and says so.
 	Include  []repopkg.IncludePath
@@ -344,9 +352,9 @@ type Verification struct {
 const verifyNet = "registry-proxy"
 
 // Key is what identifies a run of v's command: the command, the image and every policy input of the run (include
-// paths, env, siblings, base, shm, time limit, Docker and its engine), and what its network reaches, so a stored
-// result is reused only while all of them are unchanged. It names inputs, not their contents: an edited vendor/ with
-// the same include key does not run again.
+// paths, env, siblings, base, shm, time limit, Docker, its engine and services), and what its network reaches, so a
+// stored result is reused only while all of them are unchanged. It names inputs, not their contents: an edited vendor/
+// with the same include key does not run again.
 func (v Verification) Key() string {
 	b, _ := json.Marshal(struct {
 		Command, Image, Base   string
@@ -366,7 +374,11 @@ func (v Verification) Key() string {
 		// Engine is the Docker engine's sources (D-473), left out without one: a result stored by another engine is
 		// never reused.
 		Engine string `json:",omitempty"`
-	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts, v.Docker, v.Engine})
+		// Runtime is container_runtime (D-736), left out when unset like Report: a sandboxed kernel can change a result.
+		Runtime string `json:",omitempty"`
+		// Services are what the run finds running (D-747), left out without any.
+		Services []service.Service `json:",omitempty"`
+	}{v.Command, string(v.Image), v.Trunk, v.IncludeRels, v.Env, v.SiblingRels, v.Shm, v.Report.String(), verifyNet, v.Timeout, v.Hosts, v.Docker, v.Engine, v.Runtime, v.Services})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -429,7 +441,7 @@ func progressEvery(interval time.Duration, say func(elapsed time.Duration)) (sto
 func (v Verification) job(repo string, slug repopkg.Slug, ref, branch, commit string) VerifyJob {
 	return VerifyJob{Repo: repo, Slug: slug, Ref: ref, Branch: branch, Commit: commit, Tree: treeOf(repo, commit), Command: v.Command,
 		Image: v.Image, CPUs: v.CPUs, Mem: v.Mem, MinFree: v.MinFree, Include: v.Include, Env: v.Env, Siblings: v.Siblings, Base: v.Trunk, Shm: v.Shm,
-		Report: v.Report, Key: v.Key(), Timeout: v.Timeout, Hosts: v.Hosts, Docker: v.Docker, DockerMem: v.DockerMem}
+		Report: v.Report, Key: v.Key(), Timeout: v.Timeout, Hosts: v.Hosts, Docker: v.Docker, DockerMem: v.DockerMem, Services: v.Services}
 }
 
 // treeOf is commit's tree in repo; "" when git cannot name it.

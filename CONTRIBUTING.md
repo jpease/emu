@@ -24,6 +24,7 @@ just vm-check      # print bin/emu-vm's signature; fails without com.apple.secur
 ```
 
 `just build` starts with `scripts/preflight.sh`, which exits on any system but macOS, so the build runs on macOS only.
+`just go-bins` builds the Go binaries alone, on any host: all that emu on Linux needs.
 The checkout's path must not contain a single quote: `just build` refuses it before it builds anything, because the path goes into `bin/emu`'s `-ldflags` value (#230). Clone the repo to a path without one.
 It makes:
 
@@ -40,7 +41,7 @@ It makes:
 - Add a user-visible change to Unreleased in [CHANGELOG.md](CHANGELOG.md). Before tagging a release, rename that
   section to the version and date and add its compare link: the release workflow publishes the tag's section as the
   release notes and fails without one.
-- Publish a release's images before tagging it, so its tarball pulls them (DECISIONS D-528):
+- Publish a release's images before tagging it, so its tarballs pull them (DECISIONS D-528):
   1. On `main`, run the release-image workflow and the release-linux-image workflow by hand (Actions, Run workflow;
      for release-linux-image, uncheck `build_only`).
   2. Copy the lines their summaries print into `image.pin` and `linux-image.pin`, and commit them on `main`. A

@@ -478,7 +478,6 @@ func (d *Driver) Seed(ctx context.Context, idle workspace.Idle, s driver.SeedSpe
 	if err := sys.InSpan(ctx, "queue.home-seed", func(context.Context) error { return queueHomeSeed(w, s.HomeSeed) }); err != nil {
 		return seeded, err
 	}
-	_ = sys.InSpan(ctx, "changes", func(context.Context) error { d.noteChanges(w, s.Slug); return nil })
 	return seeded, sys.InSpan(ctx, "queue.siblings", func(context.Context) error { return d.plat.lay.queueSiblings(w, s.Siblings) })
 }
 
@@ -490,7 +489,7 @@ func (d *Driver) recordIdentity(ctx context.Context, w wsDir, m *meta, s driver.
 		return err
 	}
 	if w.seeded() || leftover {
-		if _, err := repo.CheckIdentity(s.Slug, m.Repo, m.Roots, roots); err != nil {
+		if _, err := repo.CheckIdentity(ctx, s.Slug, m.Repo, m.Roots, s.Root.String(), roots); err != nil {
 			return err
 		}
 	}
@@ -500,16 +499,11 @@ func (d *Driver) recordIdentity(ctx context.Context, w wsDir, m *meta, s driver.
 
 func (d *Driver) queueSeed(ctx context.Context, w wsDir, s driver.SeedSpec) error {
 	root := s.Root.String()
-	if repo.HasUncommitted(ctx, root) {
-		sys.Note("%s has uncommitted changes; only commits are cloned", root)
-	}
-	src, err := repo.ResolveSeedSource(ctx, root, s.Branch)
+	src, done, err := driver.SeedSource(ctx, d.c, s)
 	if err != nil {
 		return err
 	}
-	if src, err = src.WithBaseFrom(ctx, root, s.Base, s.BaseFrom); err != nil {
-		return err
-	}
+	defer done()
 	info := seedInfo{Branch: src.Branch(), Base: src.Base()}
 	info.Name, info.Email = repo.CloneIdentity(ctx, root, s.HostIdentity)
 	b, err := jsonLine(info)
@@ -519,9 +513,9 @@ func (d *Driver) queueSeed(ctx context.Context, w wsDir, s driver.SeedSpec) erro
 	if err := config.WriteAtomic(w.pending(seedFile), b, 0o600); err != nil {
 		return err
 	}
-	sys.Info("seeding %s from %s (%s, commits only) at the session's start", filepath.Base(string(w)), root, src.BundleRef())
-	repo.NoteSeedLimits(ctx, root, src)
-	repo.StageLFS(ctx, root, src.Tips(), w.pending(lfsTar), filepath.Base(string(w)))
+	sys.Info("seeding %s from %s (%s) at the session's start", filepath.Base(string(w)), root, src)
+	repo.NoteSubmodules(ctx, root, src, false)
+	repo.StageLFS(ctx, root, src, w.pending(lfsTar), filepath.Base(string(w)))
 	tmp := w.pending(seedBundle + ".tmp")
 	if err := repo.MakeBundle(ctx, root, src, tmp); err != nil {
 		_ = os.Remove(tmp)
@@ -599,8 +593,9 @@ func (d *Driver) Sync(ctx context.Context, idle workspace.Idle, root repo.Path, 
 		_ = os.Remove(tmp)
 		return sys.InterruptOr(ctx, err)
 	}
+	repo.NoteSubmodules(ctx, root.String(), src, true)
 	// The objects are in place before the bundle that names them, whose presence queues the sync.
-	repo.StageLFS(ctx, root.String(), src.Tips(), syncLFS(w.pending(name)), idle.Slug.String())
+	repo.StageLFS(ctx, root.String(), src, syncLFS(w.pending(name)), idle.Slug.String())
 	spec := w.pending(strings.TrimSuffix(name, syncSuffix) + ".refspec")
 	specs := src.Refspec() + "\n"
 	if src.Base() != "" {
@@ -664,7 +659,7 @@ func (d *Driver) Export(ctx context.Context, idle workspace.Idle, job importer.E
 			if ctx.Err() != nil || interrupted(err) {
 				return err
 			}
-			return leftoverFailure(sc.leftover[0], workspace.NameOf(d.c, idle.Slug), "its recovery failed", err, "emu import tries it again", "")
+			return d.leftoverFailure(sc.leftover[0], idle.Slug, "its recovery failed", err, d.importCommand(idle.Slug)+" tries it again", "")
 		}
 	}
 	w := d.ws(job.Slug)
@@ -805,7 +800,7 @@ func (d *Driver) Destroy(_ context.Context, idle workspace.Idle, scope driver.Sc
 		if err := d.settle(idle.Slug); err != nil {
 			return err
 		}
-		if err := sc.refuseHome(idle.Slug, workspace.NameOf(d.c, idle.Slug)); err != nil {
+		if err := sc.refuseHome(idle.Slug, d.importCommand(idle.Slug)); err != nil {
 			return err
 		}
 	}

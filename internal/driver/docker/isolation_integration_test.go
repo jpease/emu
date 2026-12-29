@@ -3,7 +3,10 @@
 package docker
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -40,6 +43,101 @@ if touch "$(readlink -f /usr/local/bin/claude)" 2>/dev/null; then echo cli=writa
 	}
 }
 
+// emu run --uncommitted gives a session the uncommitted changes of tracked files, and nothing git does not track. The
+// import has the session's commit alone, and the host's changes stay as they were. A staged credential file stops the
+// run.
+func TestContainerSeedsUncommittedChanges(t *testing.T) {
+	needContainerRoute(t)
+	repo := newRepo(t, "go.mod")
+	for f, body := range map[string]string{"go.mod": "edited\n", "untracked": "x\n", ".env": "K=v\n"} {
+		if err := os.WriteFile(filepath.Join(repo, f), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, repo, "add", ".env")
+	if r := run(t, repo, "run", "--uncommitted", "--timeout", "5m", "shell", "--", "true"); r.rc == 0 || !strings.Contains(r.out, ".env") {
+		t.Fatalf("a staged .env: rc=%d\n%s", r.rc, r.out)
+	}
+	gitIn(t, repo, "rm", "-q", "--cached", ".env")
+	r := run(t, repo, "run", "--uncommitted", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo "mod=$(cat go.mod)"; echo "files=$(ls -A | grep -v '^.git$' | tr '\n' ' ')"; echo work > work.txt; git add -A; git commit -qm "from the session"`)
+	if mod, files := line(r.out, "mod="), line(r.out, "files="); r.rc != 0 || mod != "edited" || files != "go.mod" {
+		t.Fatalf("rc=%d go.mod=%q files=%q\n%s", r.rc, mod, files, r.out)
+	}
+	if r = run(t, repo, "import"); r.rc != 0 {
+		t.Fatalf("import: rc=%d\n%s", r.rc, r.out)
+	}
+	slug, err := slugString(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, repo, "diff", "--name-only", "HEAD", "refs/agent/"+slug+"/main"); got != "work.txt" {
+		t.Errorf("imported changes = %q, want work.txt alone", got)
+	}
+	if got := gitIn(t, repo, "status", "--porcelain", "--untracked-files=no"); got != "M go.mod" {
+		t.Errorf("host status = %q", got)
+	}
+	checkNothingToLose(t, repo)
+}
+
+// A session has the submodule's files at the recorded commit, and emu rm needs no --force while they are untouched.
+func TestContainerSeedsSubmodules(t *testing.T) {
+	needContainerRoute(t)
+	repo, lib := newRepo(t, "go.mod"), t.TempDir()
+	gitIn(t, lib, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(lib, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, lib, "add", "-A")
+	gitIn(t, lib, "commit", "-qm", "lib")
+	gitIn(t, repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "vendor/lib")
+	gitIn(t, repo, "commit", "-qm", "submodule")
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo "lib=$(cat vendor/lib/lib.txt)"; echo "at=$(git -C vendor/lib rev-parse HEAD)"; echo "remotes=$(git -C vendor/lib remote)"; if echo x >> vendor/lib/lib.txt; then echo write=yes; else echo write=no; fi`)
+	if r.rc != 0 || line(r.out, "lib=") != "lib" || line(r.out, "at=") != gitIn(t, lib, "rev-parse", "HEAD") || line(r.out, "remotes=") != "" || line(r.out, "write=") != "no" {
+		t.Fatalf("rc=%d\n%s", r.rc, r.out)
+	}
+	checkNothingToLose(t, repo)
+}
+
+// checkNothingToLose checks that emu rm names no unimported work in repo's workspace: without a terminal it stops only
+// at its question.
+func checkNothingToLose(t *testing.T, repo string) {
+	t.Helper()
+	r := run(t, repo, "rm")
+	if r.rc == 0 || !strings.Contains(r.out, "needs a confirmation") || strings.Contains(r.out, "holds") {
+		t.Errorf("emu rm: rc=%d, want its question alone\n%s", r.rc, r.out)
+	}
+}
+
+// With the policy's seed_depth a session has that many commits, and its work imports.
+func TestContainerSeedDepth(t *testing.T) {
+	needContainerRoute(t)
+	repo, cfg := newRepo(t, "go.mod"), t.TempDir()
+	for _, m := range []string{"two", "three", "four"} {
+		gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", m)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "policy.toml"), []byte("[repo."+strconv.Quote(repo)+"]\nseed_depth = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMU_CONFIG", cfg)
+	r := run(t, repo, "run", "--timeout", "5m", "shell", "--", "bash", "-c",
+		`echo "commits=$(git rev-list --count HEAD)"; echo work > work.txt; git add -A; git commit -qm work`)
+	if got := line(r.out, "commits="); r.rc != 0 || got != "2" {
+		t.Fatalf("rc=%d commits=%s\n%s", r.rc, got, r.out)
+	}
+	if r = run(t, repo, "import"); r.rc != 0 {
+		t.Fatalf("import: rc=%d\n%s", r.rc, r.out)
+	}
+	slug, err := slugString(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, repo, "rev-list", "--count", "refs/agent/"+slug+"/main"); got != "5" {
+		t.Errorf("the imported branch has %s commits, want the session's on the repo's four", got)
+	}
+}
+
 // Two sessions on one repo run at once, one in a named workspace (D-725): each sees its own clone and HOME, and their
 // commits import to distinct refs. emu rm of one leaves the other's volumes.
 func TestContainerSecondWorkspace(t *testing.T) {
@@ -47,7 +145,7 @@ func TestContainerSecondWorkspace(t *testing.T) {
 	repo := newRepo(t, "go.mod")
 	t.Cleanup(func() { run(t, repo, "rm", "--force", "--workspace", "two") })
 	stop := startSession(t, repo) // it leaves ./live-marker in its own clone
-	r := run(t, repo, "run", "--workspace", "two", "--timeout", "5m", "shell", "--", "bash", "-c",
+	r := run(t, repo, "run", "--workspace", "two", "--mem", "1g", "--timeout", "5m", "shell", "--", "bash", "-c",
 		`if [ -e live-marker ]; then echo clone=shared; else echo clone=own; fi; echo two > two.txt; git add -A; git commit -qm "from two"`)
 	if got := line(r.out, "clone="); r.rc != 0 || got != "own" {
 		t.Fatalf("the second session: rc=%d clone=%s\n%s", r.rc, got, r.out)

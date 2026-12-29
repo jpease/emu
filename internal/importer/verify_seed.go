@@ -20,9 +20,18 @@ const VerifySeedBaseFile = "base"
 // "<object> <refname>" lines; absent when there are none. A run gets them as a session's clone does (#470).
 const VerifySeedTagsFile = "tags"
 
+// VerifySeedSubmodulesFile is the file in a VerifySeed's directory that says it holds the submodules that the trees of its
+// Tips record (repo.BorrowSubmodules), as a session's clone does (#471). It lists the commits whose parents the host
+// lacks, one a line; absent when there are no submodules.
+const VerifySeedSubmodulesFile = "submodules"
+
+// VerifySeedCutsFile is the file in a VerifySeed's directory that lists the commits of its history whose parents the host
+// repo, a shallow clone, lacks, one a line; absent when it lacks none. A run's checkout is cut there too (D-760).
+const VerifySeedCutsFile = "cuts"
+
 // VerifySeed is the object store the verify runs of one import (or one emu verify) start from, so a run is sent only
 // the commits of its own branch rather than the repo's history. Dir is a host directory with objects/pack, one pack of
-// the history of Tips and their tags, VerifySeedBaseFile and VerifySeedTagsFile; a backend mounts it read-only in the
+// the history of Tips, their tags and submodules, and the VerifySeed*File files; a backend mounts it read-only in the
 // run, which names its objects/ as an alternate object store of the checkout. Tips are the commits whose history Dir
 // holds: the host repo's HEAD and the policy base branch. A run sees exactly those histories, and its own branch's
 // commits that are not in them.
@@ -109,7 +118,37 @@ func BuildVerifySeed(repo, base string, mkdir func() (string, error)) (seed Veri
 	if err != nil {
 		return seed, err
 	}
-	return seed, packSeed(repo, filepath.Join(seed.Dir, "objects"), slices.Concat(seed.Tips, tags))
+	if err = writeSeedCuts(ctx, repo, seed); err != nil {
+		return seed, err
+	}
+	return seed, packHistory(ctx, repo, seed, tags)
+}
+
+// writeSeedCuts writes seed's VerifySeedCutsFile when repo's history is cut.
+func writeSeedCuts(ctx context.Context, repo string, seed VerifySeed) error {
+	cuts, err := repopkg.CutsOf(ctx, repo, seed.Tips)
+	if err != nil || len(cuts) == 0 {
+		return err
+	}
+	return os.WriteFile(filepath.Join(seed.Dir, VerifySeedCutsFile), []byte(strings.Join(append(cuts, ""), "\n")), 0o644)
+}
+
+// packHistory packs the history of seed's Tips, of tags and of the submodules the Tips record into seed, and writes its
+// VerifySeedSubmodulesFile when there are submodules.
+func packHistory(ctx context.Context, repo string, seed VerifySeed, tags []string) error {
+	subs, err := repopkg.BorrowSubmodules(ctx, repo, repo, seed.Tips)
+	if err != nil {
+		return err
+	}
+	defer subs.Remove()
+	if subs.Dir != "" {
+		repo = subs.Dir
+		cut := strings.Join(append(subs.Shallow, ""), "\n")
+		if err := os.WriteFile(filepath.Join(seed.Dir, VerifySeedSubmodulesFile), []byte(cut), 0o644); err != nil {
+			return err
+		}
+	}
+	return packSeed(repo, filepath.Join(seed.Dir, "objects"), slices.Concat(seed.Tips, tags, subs.Commits))
 }
 
 // writeSeedTags writes seed's VerifySeedTagsFile, when repo has tags on the history of its Tips, and returns the objects

@@ -8,6 +8,23 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- emu works in a repo that is itself a shallow clone.
+- `emu setup` takes a host from an unpacked release to a first session. After a failure it goes on where it stopped (#425).
+- `emu upgrade`, run from a new build, does every step an upgrade needs on this host. It stops first at live sessions and
+  unexported work (#426).
+- Releases have Linux tarballs (x86-64 and arm64), and `emu install` works on Linux: it copies the files and prints how
+  to schedule `emu reap` (#428).
+- `emu diff` shows what a running session or task has changed so far, committed or not, without stopping it (#453).
+- On a Linux host, `container_runtime` in `policy.toml` runs sessions, verify runs and helpers in a Docker runtime you
+  installed, such as gVisor's `runsc` (#445).
+- `emu run --uncommitted` (policy `seed_uncommitted`) starts a session from your uncommitted changes to tracked files.
+  Import leaves them out, and `emu land` keeps them (#451).
+- Sessions and verify runs have your submodules' files, read-only, from your own copies (#471).
+- The policy key `seed_depth` gives a new clone only the last N commits (#448).
+- A repo can declare services such as Redis (`[repo."PATH".services.NAME]`). They start in the session's Docker engine
+  before the tool, on the Linux VM route with `docker = true`. `dev` Docker sessions pull public `ghcr.io` images (#473).
+- `allow_presets = ["docs"]` lets a repo's `dev` sessions read the Rust and Python documentation sites (#478).
+- A `[credential]` of kind `npm` or `pypi` installs from a private registry. The session does not hold the token (#472).
 - `apt = ["NAME"]` in a `[repo]` table adds Debian packages to that repo's sessions. `emu run` offers to build the image,
   and `emu build --print NAME` shows its Dockerfile (#466).
 - Image extension templates for Java (Maven, Gradle), Ruby and .NET. Their packages come through emu's read-only registry
@@ -68,6 +85,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
+- Up to eight Linux VM sessions run at once on macOS, up from four, as far as `vm_mem` allows (#435).
+- **Breaking:** a `[repo]` table can no longer list `ghcr.io` or `pkg-containers.githubusercontent.com`: the image route
+  serves their public images.
 - **Breaking:** a `[repo]` table can no longer list `plugins.gradle.org`, `rubygems.org`, `www.nuget.org`,
   `central.sonatype.com` or `ossrh-staging-api.central.sonatype.com`: the registry proxy serves their packages.
 - `emu down --purge` names the instance's `vm_dir` among the directories it leaves.
@@ -135,6 +155,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A session start no longer lists files that emu or the image wrote as changed, and it names a changed
+  `.git/info/attributes` or `.git/info/exclude`. Its hints for a task name the task's workspace.
+- A `vm_tools` name or version with `..` is refused when the policy loads.
+- The recovery hints for a task's VM workspace name the task, so they no longer act on the repo's own workspace.
 - npm no longer warns about an unknown `nodedir` setting in sessions (#484).
 - On the VM routes the first Ctrl-C during an export no longer ends it. Ctrl-C in a session without a terminal ends the
   tool and still exports its work (#517).

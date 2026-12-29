@@ -144,13 +144,13 @@ var registryHosts = []Host{"registry.npmjs.org", "registry.yarnpkg.com", "pypi.o
 	"crates.io", "index.crates.io", "static.crates.io", "hex.pm", "central.sonatype.com",
 	"ossrh-staging-api.central.sonatype.com", goproxy.GradlePluginsHost, goproxy.RubyGemsHost, "www.nuget.org"}
 
-// imageHosts are the image registry's hosts (D-430): emu's read-only image route serves them, so a Docker engine pulls
-// from them without being able to push there.
+// imageHosts are the hosts of the image registries emu's read-only image route serves, Docker Hub and ghcr.io (D-430,
+// D-746), so a Docker engine pulls from them without being able to push there.
 var imageHosts = []Host{goproxy.ImageHost, goproxy.ImageTokenHost, goproxy.ImageCDNHost, goproxy.ImageCloudFrontHost,
-	goproxy.ImageR2Host}
+	goproxy.ImageR2Host, goproxy.GHCRHost, goproxy.GHCRBlobHost}
 
 // RegistryHost reports whether h is one of the registry hosts D-117 keeps off every session's list, or one of the
-// image registry's hosts the image route serves (D-430). A repo table may not list one (D-182): a session that reached
+// image registries' hosts the image route serves (D-430). A repo table may not list one (D-182): a session that reached
 // it directly could publish or push to it.
 func RegistryHost(h Host) bool {
 	return slices.Contains(registryHosts, h) || slices.Contains(imageHosts, h)

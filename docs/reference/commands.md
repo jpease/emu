@@ -32,6 +32,7 @@ Contents:
 | Command | What it does | Section |
 | --- | --- | --- |
 | `review [--json] [--workspace NAME \| --task NAME] [--branch NAME] [repo]` | Lists imported branches or shows one's commits and diff, running no repo code. | [Reviewing imported work](review.md#the-branch-view) |
+| `diff [--workspace NAME \| --task NAME] [repo]` | Shows what a running session has changed since its seed, committed or not; the session keeps running. | [A running session](review.md#a-running-session) |
 | `verify [--json] [--workspace NAME \| --task NAME] [--branch NAME] [repo]` | Runs `verify` on `HEAD` or an imported branch; exits 1 when flagged. | [Verifying imported branches](verify.md#verifying-imported-branches) |
 | `verify --suggest [repo]` | Prints policy lines for a `verify` command from the repo's justfile; runs and writes nothing. | [Finding a command](verify.md#finding-a-command-emu-verify---suggest) |
 | `log [--json] [repo]` | Prints the repo's session record. | [Reading the record](session-record.md#reading-the-record) |
@@ -97,7 +98,9 @@ Contents:
 | `policy init` | Writes a starter `policy.toml` in the config directory with every default commented out; refuses to overwrite a file. | [Policy file](policy-file.md) |
 | `policy show [--json] [repo]` | Prints the run defaults `policy.toml` gives the repo, with their sources. | [Checking the result](policy-file.md#checking-the-result-emu-policy-show) |
 | `reap` | Stops containers past `--timeout` or below `--min-free`, removes orphan forwarders and exported macOS clones. | [Session watchers](environment.md#session-watchers) |
-| `install [--dry-run]` | On macOS, copies emu and the binaries beside it into `~/.local/bin` and loads the reap LaunchAgent. | [Installing](../install.md#installing) |
+| `setup` | Takes this host from an unpacked release to a first session: install, `PATH`, images, model key, `doctor`. Skips the steps that are done. | [Setting up](../install.md#setting-up-emu-setup) |
+| `upgrade` | Run from a new build, brings this host up to date with it: binaries, pf helper, images, goldens, proxy. Stops first at live sessions and unexported VM work. | [Upgrading](../install.md#upgrading) |
+| `install [--dry-run]` | Copies emu and the binaries beside it into `~/.local/bin`. On macOS it also loads the reap LaunchAgent; on Linux it prints how to schedule `emu reap`. | [Installing](../install.md#installing) |
 | `completion zsh\|fish` | Prints a shell completion script. | [Shell completion](environment.md#shell-completion) |
 | `version` | Prints the version, commit and embedded asset digest. | [Implementation and environment](environment.md#implementation-and-environment) |
 

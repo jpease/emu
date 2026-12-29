@@ -137,7 +137,7 @@ type LogQuery struct {
 // LogSource is the host's Squid access log: on macOS the proxy VM's, which both VM routes use (D-511), on Linux the
 // Docker stack's (D-512).
 type LogSource struct {
-	Read func() ([]byte, error) // the lines of the query's kind, as readLogArgs's grep prints them
+	Read func() ([]byte, error) // the lines of the query's kind as readLogArgs's grep prints them, Squid after Squid
 	Who  SessionOf              // names each entry's session; nil names none
 	Fix  string                 // the command that brings the log back when Read fails
 }
@@ -180,16 +180,16 @@ const AccessLogDir = "/var/log/squid"
 // the lines are the same. kind is the script's $0, not part of its text.
 func readLogArgs(dir, kind string) []string { return ReadLogArgs(ProxyContainer(), dir, kind) }
 
-// ReadLogArgs is readLogArgs for the proxy container named container: the proxy VM's is emu-proxy whatever the
+// ReadLogArgs is readLogArgs for the proxy container named container: the proxy VM's are VMSquidContainers whatever the
 // instance (D-462).
 func ReadLogArgs(container, dir, kind string) []string {
 	script := `a=` + dir + `/access.log; if [ -e "$a.0" ]; then set -- "$a.0" "$a"; else set -- "$a"; fi; exec grep -haE "$0" "$@"`
 	return []string{"exec", container, "sh", "-c", script, kind}
 }
 
-// printProxyLog prints what src returns, the grep of its log, as q selects it, and reports how many entries it
-// dropped as VM background traffic, and whether one it printed names a GitHub host. now decides which entries print
-// their date.
+// printProxyLog prints what src returns, the grep of its logs, in time order as q selects it, and reports how many
+// entries it dropped as VM background traffic, and whether one it printed names a GitHub host. now decides which
+// entries print their date.
 func printProxyLog(w io.Writer, src LogSource, q LogQuery, now time.Time) (hidden int, gitHub bool, err error) {
 	b, rerr := src.Read()
 	out, err := logOutput(b, rerr, src.Fix)
@@ -197,6 +197,7 @@ func printProxyLog(w io.Writer, src LogSource, q LogQuery, now time.Time) (hidde
 		return 0, false, err
 	}
 	all := ParseLog(out, math.MaxInt)
+	slices.SortStableFunc(all, func(a, b LogEntry) int { return a.Time.Compare(b.Time) })
 	if src.Who != nil {
 		for i, e := range all {
 			all[i].Session = src.Who(e.Client, e.Port, e.Time)

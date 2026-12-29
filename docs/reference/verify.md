@@ -47,7 +47,7 @@ verify = "just check-repo"
 - Those volumes have no size limit. emu kills the run when free space on Docker's disk drops below the repo's `min_free` (10 GiB when unset), as it does a session, and reports it as not run. `emu reap` enforces the floor if `emu import` is gone.
 - emu starts the proxy first. When it can't (or refuses to restart it while sessions are live), there is no run and the report says why.
 - No host path is mounted except, read-only:
-  - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history with its tags, made once per import;
+  - `/seed`: a temporary directory holding one pack of HEAD's and the base branch's history with its tags and [submodules](session-contents.md#submodules-in-a-session), made once per import;
   - `/in`: a temporary directory with the include tar and the host's Git LFS objects of the commit's tree, copied and checked as a seed copies them ([Git LFS in a session](workspaces.md#git-lfs-in-a-session)) and installed before the checkout;
   - each sibling's staged copy.
 
@@ -180,7 +180,7 @@ A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch 
 **In the session.** When the repo sets `verify`, the session has `$EMU_CONTEXT/emu-verify` (`/emu-context/emu-verify`, or `/private/var/emu-context/emu-verify` on the macOS VM route), read-only and executable. Run it inside the repo's work tree.
 
 - It takes no arguments and runs the command written beside it, never one named in the environment or the repo.
-- It fetches HEAD into a clean clone beside the repo (`.emu-verify-repo` on the work volume, not `/tmp`), adds the policy `base` as `origin/<base>`, and copies the `include` paths from the working copy. Uncommitted changes are not in it.
+- It fetches HEAD into a clean clone beside the repo (`.emu-verify-repo` on the work volume, not `/tmp`), adds the policy `base` as `origin/<base>` and the seeded submodules, and copies the `include` paths from the working copy. Uncommitted changes are not in it.
 - It runs the command with `bash -c`, an empty scratch HOME and `EMU_VERIFY=1`, under the session's own caps, in a process group of its own.
 - The command starts with the import run's registry settings, `RUSTUP_DIST_SERVER` included, and with no web proxy and none of the session's git and [GitHub](allowlist.md#github) settings. So a fetch from GitHub or another host outside the registries fails here as it does at import. `[repo.env]` overrides the registry settings, as at import.
 - With `verify_allow`, the command keeps the session's web proxy.
@@ -194,6 +194,8 @@ A SIGINT, SIGTERM or SIGHUP during an import's verify run stops it. That branch 
   - `GOPROXY` has no `direct`. With GitHub in `verify_allow`, a fetch from it fails here in a session whose own list lacks it, and can pass at import.
   - The session's other variables stay set, such as `CARGO_BUILD_JOBS`.
   - With `docker` and no `verify_docker`, the command reaches the session's Docker engine.
+  - With declared [services](linux-vm-route.md#services-a-repo-declares) it reaches those of the session, with the data the
+    agent left in them.
   - On the macOS VM route HOME is empty. Import's run has the golden's HOME.
   - The include paths are the session's copies, and nothing is stored or reviewed.
 - Its status is the command's. 124: stopped at the time limit. 125: it could not start the command (no verify command, time limit or environment file, outside a repo, another run holds the lock, a clone step failed). 2: usage error.

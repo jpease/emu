@@ -198,7 +198,7 @@ func isAncestor(repo, sha, tip string) bool {
 }
 
 // inBranch reports whether tip holds sha: sha is an ancestor of tip, merging sha into tip with drivers off
-// (hostDrivers) would change nothing (git merge-tree leaves tip's own tree), as after an `emu land --apply` the owner
+// (repo.DriversOff) would change nothing (git merge-tree leaves tip's own tree), as after an `emu land --apply` the owner
 // committed, a cherry-pick or a squash, tip holds sha's commits or their squash under the same patch ids
 // (PatchesHeld, #71): a rebase or squash that later commits of tip changed again, or one commit of tip closes an issue
 // sha's commits close, or names name, and changes every path sha changes (closedIn, #98): a squash of a branch the host
@@ -232,7 +232,7 @@ func inBranchNow(repo, sha, tip, name string) bool {
 	if isAncestor(repo, sha, tip) {
 		return true
 	}
-	drivers, err := hostDrivers(repo)
+	drivers, err := repopkg.DriversOff(repo)
 	if err != nil {
 		return false
 	}

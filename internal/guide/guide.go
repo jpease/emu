@@ -64,8 +64,9 @@ const linuxTools = `- There is no ` + "`gh`, `sudo`" + ` or apt (no root, no pac
 - When $DOCKER_HOST is set, this session has a Docker engine of its own: ` + "`docker`, `docker compose`" + `
   and ` + "`docker build`" + ` work, and ports you publish answer on 127.0.0.1. Containers you start reach the network only
   through the session's proxy, as you do; a stack whose services call each other by name lists those names in its own
-  NO_PROXY. On ` + "`dev`" + ` images come from emu's image route (public Docker Hub images only); on ` + "`llm`" + ` a pull fails
-  unless the owner allowed the registry's hosts.
+  NO_PROXY. On ` + "`dev`" + ` images come from emu's image route (public Docker Hub and ghcr.io images only); on ` + "`llm`" + ` a pull fails
+  unless the owner allowed the registry's hosts. Services the owner declared for this repo run in that engine already, as
+  ` + "`emu-service-NAME`" + `, each on its port at 127.0.0.1: see ` + "`docker ps -a`" + `.
 `
 
 const macOSTools = `- There is no ` + "`gh`, `sudo` or `docker`" + `, no root and no system package manager. The machine always has Xcode with its
@@ -77,8 +78,10 @@ const macOSTools = `- There is no ` + "`gh`, `sudo` or `docker`" + `, no root an
 
 const lfsNote = `- Git LFS files have their content when the owner's repo had their objects; ` + "`git-lfs`" + ` reads them locally and has no
   server, so ` + "`git lfs fetch`, `pull` and `push`" + ` fail, and a file whose object was not copied in stays pointer text.
-  Commit LFS files as usual: commits carry pointers, and emu import copies the new objects. Submodule directories are
-  empty and are not fetched here.
+  Commit LFS files as usual: commits carry pointers, and emu import copies the new objects. Submodules hold the commit the
+  owner's repo records, read-only; one the owner's repo has no copy of, or inside another submodule, is an empty
+  directory. A commit you make in one stays here and is lost, so do the work in the main repo. After a merge or rebase that
+  moves one, run ` + "`git submodule update`" + `.
 `
 
 const linuxMachine = `- /proc/meminfo reports the machine under the sandbox, not your memory cap. ` + "`nproc`" + ` reports your CPU cap

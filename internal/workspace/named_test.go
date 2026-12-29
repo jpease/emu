@@ -101,9 +101,6 @@ func TestNamedWorkspaceIsShown(t *testing.T) {
 	if !strings.HasSuffix(lines[0], "NAME") || !strings.HasSuffix(lines[1], "-") || !strings.HasSuffix(lines[2], "two") {
 		t.Errorf("table %q", lines)
 	}
-	if w := TaintWarning(true, true, ws[1].Name); !strings.Contains(w, "emu clean --home --workspace two") || !strings.Contains(w, "emu run --fresh --workspace two") {
-		t.Errorf("the warning's commands act on another workspace: %q", w)
-	}
 	if got := importCmd(ws[1]); got != "emu import --workspace two /r/app" {
 		t.Errorf("import command %q", got)
 	}

@@ -22,7 +22,8 @@ const (
 //
 // It verifies the repo of the working directory: it fetches that repo's HEAD into a new repository beside it
 // (.emu-verify-repo in the repo's parent, the work volume, not /tmp, and at the repo's depth, so relative sibling
-// paths resolve as they do from the repo), checks it out under the current branch's name, adds the policy base as
+// paths resolve as they do from the repo), checks it out under the current branch's name, with the submodules the host
+// seeded, adds the policy base as
 // refs/remotes/origin/<base> and the host's tags (hosttags.go), and copies the include paths from the working copy over
 // it, as VerifyScript does at import. When the repo has the Git LFS filter, the clone reads LFS objects from the repo's
 // own store (lfs.storage, D-185), as emu import's run gets the host's. It runs the command there with bash -c, stdin
@@ -44,6 +45,7 @@ const (
 const VerifySessionScript = `#!/bin/bash -p
 set -u -o pipefail
 unset BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+` + SubmoduleFuncs + `
 say() { echo "emu-verify: $*" >&2; }
 nostart() { say "error: could not start the verify command: $*"; exit 125; }
 differs() {
@@ -86,12 +88,12 @@ scrub
 mkdir "$home" || nostart "cannot make the scratch HOME $home"
 git -c init.defaultBranch=emu-verify init -q "$clone" || nostart "cannot make the clone $clone"
 cd "$clone" || nostart "cannot enter $clone"
-git fetch -q --no-tags "$top" HEAD || nostart "cannot fetch HEAD from $top"
+git fetch -q --update-shallow --no-tags "$top" HEAD || nostart "cannot fetch HEAD from $top"
 [ "$(git rev-parse FETCH_HEAD)" = "$head" ] || nostart "HEAD moved while it was fetched; run it again"
 if [ -f "$dir/verify-base" ]; then
   base=$(<"$dir/verify-base")
   if git -C "$top" rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null; then
-    git fetch -q --no-tags "$top" "+refs/remotes/origin/$base:refs/remotes/origin/$base" || nostart "cannot fetch origin/$base from $top"
+    git fetch -q --update-shallow --no-tags "$top" "+refs/remotes/origin/$base:refs/remotes/origin/$base" || nostart "cannot fetch origin/$base from $top"
   else
     say "note: $top has no origin/$base, which emu import's run has from the host"
   fi
@@ -101,7 +103,7 @@ if [ -s "$sent" ]; then
   git -C "$top" for-each-ref --format='%(objectname) %(refname)' refs/tags |
     awk 'NR == FNR { sent[$0]; next } $0 in sent { print "+" $2 ":" $2 }' "$sent" - >.git/emu-tags || nostart "cannot list the tags of $top"
   if [ -s .git/emu-tags ]; then
-    git fetch -q --no-tags --stdin "$top" <.git/emu-tags || say "warning: some of the host's tags are missing from the clone"
+    git fetch -q --update-shallow --no-tags --stdin "$top" <.git/emu-tags || say "warning: some of the host's tags are missing from the clone"
   fi
 fi
 if command -v git-lfs >/dev/null 2>&1 && git -C "$top" config --get filter.lfs.process >/dev/null 2>&1; then
@@ -113,6 +115,12 @@ if [ -n "$branch" ]; then
   git checkout -q -B "$branch" "$head" || nostart "cannot check out $head"
 else
   git checkout -q --detach "$head" || nostart "cannot check out $head"
+fi
+# As in emu import's run, only what the host sent is there: a commit made in a submodule is not.
+if [ -d "${sent%/*}/modules" ]; then
+  echo "${sent%/*}/objects" >>.git/objects/info/alternates
+  find "${sent%/*}/modules" -name shallow -type f -exec cat {} + >.git/emu-shallow
+  emu_submodules HEAD .git/emu-shallow 1 || say "warning: a submodule is missing from the clone"
 fi
 if [ -f "$dir/verify-include" ]; then
   while IFS= read -r -d '' p; do

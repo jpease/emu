@@ -70,7 +70,8 @@ func sourceOf(w workspace.Info, given *repopkg.Path) (repopkg.Path, string) {
 // HostView and the haves for a status probe (see workspace.ReadHostView). hostHead is the host commit the workspace was
 // last seeded or synced at, "" when not recorded.
 func readHost(ctx context.Context, repo repopkg.Path, slug repopkg.Slug, hostHead string) (workspace.HostView, []string, error) {
-	return workspace.ReadHostView(ctx, workspace.GitOn(repo.String()), slug, importer.WipRefs("refs/agent/"+slug.String()+"/"), hostHead)
+	wip := append(importer.WipRefs("refs/agent/"+slug.String()+"/"), importer.WipRefs(workspace.SessionTips(slug)+"/")...)
+	return workspace.ReadHostView(ctx, workspace.GitOn(repo.String()), slug, wip, hostHead)
 }
 
 // hostProbe is the host's side of one workspace's status probe.
@@ -94,7 +95,7 @@ func readHostProbe(ctx context.Context, w workspace.Info, given *repopkg.Path, p
 		return hostProbe{}, "cannot read the repo's refs"
 	}
 	job := driver.StatusJob{Slug: w.Slug, Patterns: notWork(src.String(), p.Repo(src.String())), Haves: hv}
-	return hostProbe{host: host, job: job}, ""
+	return hostProbe{host: host.SeededWith(w.WorkSeed), job: job}, ""
 }
 
 // notWork is what export and the status probe leave out of a workspace of repo (driver.NotWork), from its policy.

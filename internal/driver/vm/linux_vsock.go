@@ -86,13 +86,13 @@ func checkVsock(bundle string) error {
 }
 
 // checkVsockClone refuses to recover such a session clone: nothing of this emu's reaches its guest, and the clone, which
-// holds the session's work, stays for the emu that made it.
-func checkVsockClone(clone string) error {
+// holds the session's work, stays for the emu that made it. imp is the emu import of the clone's workspace.
+func checkVsockClone(clone, imp string) error {
 	if sshOverVsock(clone) {
 		return nil
 	}
-	return sys.Errorf("%s\n  its work is still in it: run emu import with the emu that made it (0.5.0, not this one)",
-		noVsockWhy(clone))
+	return sys.Errorf("%s\n  its work is still in it: run %s with the emu that made it (0.5.0, not this one)",
+		noVsockWhy(clone), imp)
 }
 
 // linuxUplinks defines the shell function uplinks ROOT, which prints a line for each thing in a Linux guest that leads

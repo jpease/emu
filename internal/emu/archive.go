@@ -289,7 +289,7 @@ func copyNew(from, to string) (err error) {
 
 // selfContained is the bundle at path, or a copy of it that names no prerequisite, which git fetch reads in any
 // repository; thin says why the bundle at path is kept although it names some. A container export is made with no
-// haves and names none. The macOS VM store's bundle was made when its session ended, with the host's haves then, so it
+// haves and names none, unless the clone's history is cut (policy seed_depth). The macOS VM store's bundle was made when its session ended, with the host's haves then, so it
 // names the host commits it builds on. When the repo at host still holds them all, they are added from there: the
 // bundle is fetched, hooks off and fsck on, into a scratch repository borrowing host's objects, which is then bundled
 // whole, its output cut off at limit. A completed bundle over limit is dropped for the one at path.

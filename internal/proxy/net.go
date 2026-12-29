@@ -40,8 +40,9 @@ const (
 )
 
 // HostPorts are the 127.0.0.1 ports the proxy's compose project publishes for the macOS VM route and the host: the
-// keys and mcp listeners, every VM slot's VM listeners and the Go module proxy (goproxy.Port), each at the port base
-// plus its container port's distance from SquidPortLLM. The default base publishes each on its own number.
+// keys and mcp listeners, the VM listeners of the slots below firstSquidSlots and the Go module proxy (goproxy.Port),
+// each at the port base plus its container port's distance from SquidPortLLM. The default base publishes each on its
+// own number. The second Squid's listeners have no host port, as it runs in the proxy VM alone.
 type HostPorts struct{ base int }
 
 const DefaultPortBase = SquidPortLLM
@@ -68,7 +69,7 @@ const (
 )
 
 // vmPortEnvs names the compose.yaml variables holding the first and last published port of macOS slot slot's VM
-// listeners. The Linux slots' listeners are one range, proxyPortVMLinuxFirstEnv to proxyPortVMLinuxLastEnv.
+// listeners. The first Squid's Linux slots' are one range, proxyPortVMLinuxFirstEnv to proxyPortVMLinuxLastEnv.
 func vmPortEnvs(slot int) (first, last string) {
 	n := strconv.Itoa(slot)
 	return "EMU_PORT_VM" + n + "_FIRST", "EMU_PORT_VM" + n + "_LAST"

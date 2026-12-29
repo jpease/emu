@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jpease/emu/internal/repo"
 )
 
 // hostFilters makes the owner's global git config define a smudge filter and a long-running process filter that each
@@ -107,7 +109,7 @@ func TestPrintedMergeRunsNoHostFilter(t *testing.T) {
 	tip := f.commit(t, "x.txt")
 	marks := hostFilters(t)
 	gitT(t, f.host, "config", "merge.drv.driver", "touch '"+marks+"/merge'; cp %B %A")
-	drivers, err := hostDrivers(f.host)
+	drivers, err := repo.DriversOff(f.host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +131,7 @@ func TestHostDriversRefusesAnUnnamableDriver(t *testing.T) {
 	t.Parallel()
 	host, _ := agentClone(t)
 	gitT(t, host, "config", "filter.a=b.smudge", "tr a-z A-Z")
-	if _, err := hostDrivers(host); err == nil || !strings.Contains(err.Error(), "cannot turn off") {
+	if _, err := repo.DriversOff(host); err == nil || !strings.Contains(err.Error(), "cannot turn off") {
 		t.Errorf("err = %v", err)
 	}
 }
