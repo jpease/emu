@@ -9656,6 +9656,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   rebuild every image extension the current golden holds and that is still defined, before the new golden is made. A
   golden made without one would refuse that repo's sessions. When one cannot be rebuilt, the old golden is kept and
   the extension named. A match then puts every tag back.
+- **Amended (#539):** the `--before` cutoff is the latest publish time of the matched version and its linux-arm64,
+  linux-x64 and darwin-arm64 platform packages (claude-code's, codex's `v-PLATFORM` versions, omp's `pi-natives`),
+  which can be published after it: npm leaves out a newer optional dependency without an error. A lock lacking one is
+  refused for codex and omp too, as for claude-code. The later cutoff also admits other packages published in that
+  window.
 
 ### The lead agent reads what a task can run and reach with `task_info`, from the policy at each call (#246; D-525 amended) {#D-557}
 

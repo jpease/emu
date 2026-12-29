@@ -79,8 +79,9 @@ The steps:
 
 1. **Lock.** emu generates a new `package-lock.json` inside the build environment (a container of the pinned Node image
    on Linux, the build VM on macOS), never with the host's npm. It starts from the current lock with an empty user config,
-   the public npm registry, `--ignore-scripts` and `--before=<the matched version's publish time>` in place of the 7-day cooldown
-   of [Updating pins](pins.md): you already run that version.
+   the public npm registry, `--ignore-scripts` and `--before` in place of the 7-day cooldown of [Updating pins](pins.md):
+   you already run that version. The cutoff is when the last of that version and its linux-arm64, linux-x64 and
+   darwin-arm64 packages was published.
 2. **Summary.** emu prints what the lock changes by package, and any new install script. Install scripts still do not
    run, except claude-code's own.
 3. **Build.** Everything the session needs is built and each matched CLI's `--version` checked. The override is written
@@ -122,14 +123,14 @@ A match is refused when:
 - npm has no such version, or npm fails in the build environment;
 - the new lock is not `lockfileVersion` 3, lacks an integrity value, links a package to a local path, or resolves a
   package from another registry;
-- a new claude-code does not list its linux-arm64, linux-x64 and darwin-arm64 packages at its own version (its install
-  script places the native binary from them);
+- a new claude-code, codex or omp does not list its linux-arm64, linux-x64 and darwin-arm64 packages at its own
+  version, or the new lock lacks one;
 - a new omp declares an `engines.bun` range emu cannot read, or one the pinned Bun is above;
 - the pins in use changed while it built: another `emu run` (of any instance) matched a CLI, or `emu pins reset` ran.
   The match writes nothing rather than undo that; run `emu run` again to match on top of it.
 
 When the pinned Bun is below a new omp's `engines.bun` floor, the three `@oven/bun-*` pins move to that floor, and the
-`--before` cutoff becomes the later of the omp's and that Bun's publish times. The macOS golden's Bun moves with them.
+`--before` cutoff also covers that Bun's publish times. The macOS golden's Bun moves with them.
 
 ## Other routes and stale artifacts
 
