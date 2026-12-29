@@ -96,10 +96,8 @@ public final class SSHSocket {
     /// the end of the connection before the guest's first byte (D-565).
     func hold(_ client: Int32, _ guest: GuestConnection) {
         let src = DispatchSource.makeReadSource(fileDescriptor: client, queue: queue)
-        src.setEventHandler { [weak self, unowned src] in
-            src.cancel()
-            self?.held[client] = nil
-        }
+        // Not through src: once deinit has let go of the sources, an event that was on its way would find it gone.
+        src.setEventHandler { [weak self] in self?.held.removeValue(forKey: client)?.cancel() }
         src.setCancelHandler {
             guest.close()
             Darwin.close(client)
