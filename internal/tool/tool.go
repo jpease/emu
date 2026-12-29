@@ -221,7 +221,8 @@ func (t Tool) providerKeys() []string {
 const TrustWorkspaceEnv = "GEMINI_CLI_TRUST_WORKSPACE"
 
 // OmpSettingsFile is omp's settings overlay in the image and the golden (image/omp-settings.yml): no update or plugin
-// check, and no model discovery for the providers emu does not configure, whose hosts the session cannot reach.
+// check, no model discovery for the providers emu does not configure, whose hosts the session cannot reach, and no
+// first-run setup.
 const OmpSettingsFile = "/etc/emu-omp-settings.yml"
 
 // SandboxEnv is what the sandboxed routes (the container and the macOS VM) set in every session of t, whatever its login
@@ -260,8 +261,8 @@ type Forwarding struct {
 	// NoWebSearch are arguments the tool gets ahead of its own when the host policy does not allow the provider's web
 	// search (provider_tools), so a plain turn never asks for the tool the forwarder refuses.
 	NoWebSearch []string
-	// Files are the session's files that point the tool at the forwarder at url, for a tool that takes the base URL
-	// from a file only; the route stages them with the shared login's (login.Stage), and the link step places them.
+	// Files are the session's files that point the tool at the forwarder at url or hold its placeholder, for a tool that
+	// takes either from a file only; the route stages them (login.Stage), and the link step places them.
 	Files func(url string) []login.SessionFile
 }
 
@@ -312,9 +313,10 @@ var forwardings = map[Tool]Forwarding{
 	// capture against a listener refusing the upgrade, after seven WebSocket attempts). Neither goes to
 	// api.openai.com directly. Its top-level config key web_search takes live, indexed, cached or disabled (the
 	// binary's own help text); the hosted search it turns on is a provider-side tool, so a session whose policy does
-	// not allow web_search gets it disabled.
+	// not allow web_search gets it disabled. codex 0.173.0 at a terminal opens its sign-in screen whatever
+	// OPENAI_API_KEY holds, unless auth.json has a credential, so the session gets the shared login's auth.json too.
 	ToolCodex: {Provider: keyproxy.OpenAI, Keys: []string{"OPENAI_API_KEY"}, Placeholders: []string{"OPENAI_API_KEY"},
-		ConfigKey: codexBaseURL, URLPath: "/v1", NoWebSearch: codexNoWebSearch},
+		ConfigKey: codexBaseURL, URLPath: "/v1", NoWebSearch: codexNoWebSearch, Files: codexFiles},
 	// omp 19.3.0 reads ANTHROPIC_BASE_URL for its first-party Anthropic provider, and ANTHROPIC_OAUTH_TOKEN before
 	// ANTHROPIC_API_KEY (pi-ai providers/anthropic-state.ts, registry/hooks/env.ts). A held subscription token gives the
 	// session ANTHROPIC_OAUTH_TOKEN=OmpOAuthPlaceholder; omp then sends Claude Code's OAuth headers, which the forwarder
@@ -334,6 +336,9 @@ const codexBaseURL = "openai_base_url"
 // codexNoWebSearch turns codex's hosted web search off.
 var codexNoWebSearch = []string{"-c", `web_search="disabled"`}
 
+// codexFiles are a held-key codex session's files, whether the forwarder holds a key or the shared login.
+func codexFiles(string) []login.SessionFile { return []login.SessionFile{login.CodexAuth()} }
+
 // loginForwardings are each tool's shared login (internal/login), which the forwarder holds: the session gets the
 // forwarder's URL and no token.
 //
@@ -351,7 +356,7 @@ var codexNoWebSearch = []string{"-c", `web_search="disabled"`}
 // a JWT, which the forwarder adds from the held token.
 var loginForwardings = map[Tool]Forwarding{
 	ToolCodex: {Provider: keyproxy.ChatGPT, ConfigKey: codexBaseURL, URLPath: "/backend-api/codex", NoWebSearch: codexNoWebSearch,
-		Files: func(string) []login.SessionFile { return []login.SessionFile{login.CodexAuth()} }},
+		Files: codexFiles},
 	ToolOmp: {Provider: keyproxy.ChatGPT, SessionVars: []string{"PI_CODEX_WEBSOCKET=0"},
 		Files: func(url string) []login.SessionFile { return []login.SessionFile{login.OmpModels(url)} }},
 }
@@ -566,6 +571,11 @@ func (ks HeldKeys) Providers() []keyproxy.Provider {
 	}
 	return out
 }
+
+// SkipsClaudeWelcome reports whether a session of t gets Claude Code's welcome screens marked as done
+// (wsscript.ClaudeWelcomeScript). With a subscription token, those of 2.1.334 ask api.anthropic.com for an answer,
+// whatever ANTHROPIC_BASE_URL says, and exit without one. A session whose key is held does not reach that host.
+func (ks HeldKeys) SkipsClaudeWelcome(t Tool) bool { return t == ToolClaude && len(ks) > 0 }
 
 // Names names the held keys without their values, for a banner.
 func (ks HeldKeys) Names() string {

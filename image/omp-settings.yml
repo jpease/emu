@@ -2,6 +2,10 @@
 # the repo's own settings, never written. The session reaches only the hosts of the providers emu configures for it
 # (Anthropic and the ChatGPT login, both through the key forwarder), so the checks and catalog fetches below would only
 # be refused by the proxy (#180: registry.npmjs.org and the model catalogs of unused providers in `emu denied`).
+#
+# The first-run setup counts as done: it opens with a sign-in at hosts the session cannot reach. omp opens it while this
+# number is below its own (CURRENT_SETUP_VERSION, 3 in 19.4.1), so the number is above any it will have.
+setupVersion: 9999
 startup:
   checkUpdate: false # the npm registry check at startup
 update:

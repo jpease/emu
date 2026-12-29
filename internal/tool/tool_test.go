@@ -179,6 +179,10 @@ func TestCodexForwarding(t *testing.T) {
 	if got, want := k.SessionArgs("http://s-keys:8080"), []string{"-c", `openai_base_url="http://s-keys:8080/v1"`}; !slices.Equal(got, want) {
 		t.Errorf("SessionArgs with web_search allowed = %q, want %q", got, want)
 	}
+	files := k.SessionFiles("http://s-keys:8080")
+	if len(files) != 1 || files[0].Home != ".codex/auth.json" || !strings.Contains(string(files[0].Data), PlaceholderKey) {
+		t.Errorf("session files %+v, want an auth.json with the placeholder", files)
+	}
 	// The other tools take their URL from a variable and add no arguments.
 	c, _, _ := HoldKey(ToolClaude, []string{"ANTHROPIC_API_KEY=sk-a"})
 	if got := c.SessionArgs("http://s-keys:8080"); got != nil {
@@ -215,6 +219,27 @@ func TestKeyDisplacesLogin(t *testing.T) {
 	for tl, want := range map[Tool]bool{ToolCodex: true, ToolOmp: false, ToolClaude: false} {
 		if got := KeyDisplacesLogin(tl); got != want {
 			t.Errorf("KeyDisplacesLogin(%s) = %v, want %v", tl, got, want)
+		}
+	}
+}
+
+// Only a claude session whose key is held needs its welcome screens skipped: they check api.anthropic.com, which that
+// session does not reach.
+func TestSkipsClaudeWelcome(t *testing.T) {
+	for _, tc := range []struct {
+		tool Tool
+		env  []string
+		want bool
+	}{
+		{ToolClaude, []string{"CLAUDE_CODE_OAUTH_TOKEN=t"}, true},
+		{ToolClaude, []string{"ANTHROPIC_API_KEY=k"}, true},
+		{ToolClaude, nil, false},
+		{ToolOmp, []string{"ANTHROPIC_API_KEY=k"}, false},
+		{ToolCodex, []string{"OPENAI_API_KEY=k"}, false},
+	} {
+		ks, _ := HoldKeys(tc.tool, tc.env, nil)
+		if got := ks.SkipsClaudeWelcome(tc.tool); got != tc.want {
+			t.Errorf("%s with %q: %v, want %v", tc.tool, tc.env, got, tc.want)
 		}
 	}
 }

@@ -376,6 +376,9 @@ func TestPlanContainerCodex(t *testing.T) {
 	if v := env["NO_PROXY"]; len(v) != 1 || !strings.HasSuffix(v[0], ","+name) {
 		t.Errorf("NO_PROXY %q lacks the forwarder", v)
 	}
+	if fs := p.keys.keys.SessionFiles(p.keys.url); len(fs) != 1 || fs[0].Home != ".codex/auth.json" {
+		t.Errorf("session files %+v, want codex's auth.json", fs)
+	}
 	// The base URL is a config argument ahead of codex's own, which keep their order; codex's web search is off
 	// because the policy allows no provider-side tool.
 	i := slices.Index(p.args, "img")

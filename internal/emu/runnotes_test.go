@@ -48,7 +48,7 @@ func TestNoteNoCredential(t *testing.T) {
 }
 
 // A login file in HOME gets one warning that names it and what keeps the login on the host. A HOME without one gets
-// nothing, and neither does a codex session whose staged login replaces the file.
+// nothing, and neither does a codex session whose staged auth.json replaces the file.
 func TestWarnHomeLogin(t *testing.T) {
 	c := &config.Config{ConfigDir: t.TempDir()}
 	env := filepath.Join(c.ConfigDir, "env")
@@ -72,7 +72,7 @@ func TestWarnHomeLogin(t *testing.T) {
 			want: []string{"~/.claude/.credentials.json", "this session does not use it", "emu clean --home " + slug.String()}},
 		{name: "no login", tool: tool.ToolClaude},
 		{name: "another tool's login", tool: tool.ToolClaude, held: ".codex/auth.json"},
-		{name: "the staged codex login replaces it", tool: tool.ToolCodex, st: stagedLogin{dir: "/x"}, held: ".codex/auth.json"},
+		{name: "the staged codex auth.json replaces it", tool: tool.ToolCodex, st: stagedLogin{dir: "/x"}, held: ".codex/auth.json"},
 		{name: "shell", tool: tool.ToolShell, held: ".claude/.credentials.json"},
 		{name: "omp", tool: tool.ToolOmp, held: ".omp/agent/agent.db"},
 		{name: "a failed look", tool: tool.ToolClaude, fail: errors.New("no volume"), want: []string{"no volume"}},

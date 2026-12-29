@@ -37,8 +37,8 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748
-- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-762, D-763
+- **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717, D-763, D-764
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726, D-730, D-731, D-732, D-735
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
@@ -3235,6 +3235,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   match prompt says.
 - **Amended (#443, D-716):** the vendor hosts of the providers its forwarder holds are no longer in an omp session's
   reach. The classes stay, each with the upstream hosts it refuses.
+- **Amended (D-764):** the overlay marks omp's first-run setup as done too.
 
 ### omp's ChatGPT login is held on the host and by the key forwarder (#180) {#D-107}
 
@@ -10957,6 +10958,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `"auth_mode": "chatgptAuthTokens"` with a made-up JWT: codex asks `chatgpt.com` itself for the workspace's backend
     before each request and fails without an answer.
   - `auth.openai.com` left open for a login inside the session: such a login would sit in the session's HOME.
+- **Amended (D-763):** a session with a held `OPENAI_API_KEY` gets the same `auth.json`.
 
 ### A held-key session reaches no vendor host (#443) {#D-716}
 
@@ -10976,6 +10978,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** a sign-in inside a held-key session fails.
 - **Rejected:** refusing the vendor's hosts ahead of `allow_llm` too: a CLI that turns out to need one would have no way
   out but a release of emu.
+- **Amended (D-762, D-763, D-764):** at a terminal claude, codex and omp each opened a first screen that needs a vendor
+  host. emu now answers those screens ahead of the start.
 
 ### `emu run` warns about a login in HOME and does not remove it (#444) {#D-717}
 
@@ -10993,6 +10997,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Refusing the session, or deleting the file: the per-repo login is documented and may be the owner's only one.
   - Watching the path as homewatch does: its manifest holds a hash of the content, which would mean reading the login.
+- **Amended (D-763):** a codex session with a held key gets no warning either, since the link step replaces the file.
 
 ### The lead agent cannot read the repo's git data {#D-720}
 
@@ -11560,3 +11565,49 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   stays until a new one is made.
 - **Rejected:** asking at the start for all steps: whether the golden is out of date is known once the new build is
   installed.
+
+### Claude Code's welcome screens count as done in a session whose key is held {#D-762}
+
+- **Decision (owner):** emu sets `hasCompletedOnboarding` in the session's `~/.claude.json` when the key is absent, on
+  every route.
+- **Decision (implementer):**
+  - The step (`wsscript.ClaudeWelcomeScript`) runs at each start, before HOME is listed (D-759). It adds the key to the
+    text and keeps every other byte. A file that is no JSON object, or a link, is left alone.
+  - It runs whichever variable holds the key. Only a subscription token makes the screens check the network.
+  - A failure is a warning, since `claude -p` needs none of it.
+- **Reason:** the welcome screens of claude 2.1.334 ask `api.anthropic.com` for an answer, whatever `ANTHROPIC_BASE_URL`
+  says. A session with a held key does not reach that host (D-716), so claude ended there with `ERR_PROXY_TUNNEL`.
+- **Checked:** claude 2.1.334 ran in a pseudo-terminal behind emu's key forwarder, with a made-up token and every other
+  host refused. Without the key it ended at the screen, also after a `claude -p` in the same HOME. With it, claude asked
+  about the folder and answered a prompt. Its other requests (`api.anthropic.com`, `downloads.claude.ai`, `github.com`,
+  `raw.githubusercontent.com`) were refused and did not hold it up.
+- **Consequence:** the user sees no welcome and picks a theme with `/theme`. A start of such a session on the container
+  route runs one more short container.
+- **Rejected:**
+  - Letting the session reach `api.anthropic.com`: it takes data under any account (D-716).
+  - Writing the file in the image's entrypoint: a macOS guest has none.
+  - Rewriting the file from its parsed form: numbers and the order of keys may change.
+
+### A codex session with a held key gets the placeholder in `auth.json` too {#D-763}
+
+- **Decision (implementer; D-715 and D-717 amended):** a held `OPENAI_API_KEY` gives the session the read-only
+  `~/.codex/auth.json` of the shared login, which holds `emu-proxy-held` as an API key.
+- **Reason:** codex 0.173.0 at a terminal reads no key from `OPENAI_API_KEY`. It opened a sign-in screen whose first
+  choice, ChatGPT, needs hosts the session does not reach. `codex exec` was not affected.
+- **Checked:** codex 0.173.0 ran in a pseudo-terminal behind emu's key forwarder, with a made-up key and every other
+  host refused. With the file it opened at its prompt and answered one, at a first and a second start.
+- **Consequence:** the link step removes a login made inside a session of the repo, as it does for the shared login.
+  Such a login fails in a held-key session, as codex asks `chatgpt.com` about it (D-715).
+- **Rejected:** leaving a login of the repo's own in place: codex would prefer it to the held key and fail.
+
+### omp's first-run setup counts as done in every session {#D-764}
+
+- **Decision (implementer; D-106 amended):** the settings overlay `image/omp-settings.yml` sets `setupVersion` to 9999.
+- **Reason:** omp 19.4.1 opened a setup of six steps at a terminal, the first a sign-in with providers whose hosts the
+  session does not reach. It did so with a held Anthropic key or token and with the held ChatGPT login. omp opens the
+  setup while the number is below its own, 3 in 19.4.1, so a high one also covers an omp matched to the host's (D-556).
+- **Checked:** omp 19.4.1 ran in a pseudo-terminal behind emu's key forwarder, with a made-up key, token and login, and
+  every other host refused. With the overlay it opened at its prompt and answered one with each.
+- **Consequence:** omp's settings are chosen with `/settings`. The fix needs a rebuilt image, or on macOS a new golden.
+- **Rejected:** a second overlay for held-key sessions alone: a session without a key reaches no sign-in host either
+  (D-106).
