@@ -85,7 +85,7 @@ type serverState struct {
 
 	mu       sync.Mutex
 	autoUsed int
-	seen     map[string]string // tool -> definition hash of this session's latest tools/list
+	seen     map[string]string // tool -> hash of its latest listed definition, "" if unreadable
 	queued   map[string]bool
 }
 
@@ -296,8 +296,8 @@ func (st *serverState) decideCall(d decision, m, params *Object, id any, h http.
 	return st.queue(d, id, args, q)
 }
 
-// approvalRefusal refuses a tool the owner has not approved, or whose definition this session's tools/list showed
-// with another hash than the approved one.
+// approvalRefusal refuses a tool the owner has not approved, and one whose definition this session's tools/list has not
+// shown to be the approved one.
 func (st *serverState) approvalRefusal(tool string) (string, string) {
 	a, ok := st.srv.Approved[tool]
 	if !ok {
@@ -307,7 +307,10 @@ func (st *serverState) approvalRefusal(tool string) (string, string) {
 	st.mu.Lock()
 	seen, listed := st.seen[tool]
 	st.mu.Unlock()
-	if listed && seen != a.Hash {
+	if !listed {
+		return "refused:unlisted", "emu: the tool " + quote(tool) + " was not in a tools/list of this session; list the tools first"
+	}
+	if seen != a.Hash {
 		return "refused:changed", "emu: the tool " + quote(tool) + " changed since the owner approved it"
 	}
 	return "", ""
@@ -359,9 +362,6 @@ func (st *serverState) queue(d decision, id any, args *Object, q *queueCounter) 
 	dup := st.queued[qid]
 	defHash := st.seen[d.tool]
 	st.mu.Unlock()
-	if defHash == "" {
-		defHash = st.srv.Approved[d.tool].Hash
-	}
 	d.class = ClassWrite
 	if !dup {
 		if !q.take() {

@@ -141,12 +141,22 @@ type foldStruct struct {
 	}
 }
 
+// listedState is the state of a session whose tools/list showed every approved tool as approved.
+func listedState(s *Server) *serverState {
+	st := newServerState(s)
+	list(st)
+	return st
+}
+
+func list(st *serverState) {
+	for n, a := range st.srv.Approved {
+		st.seen[n] = a.Hash
+	}
+}
+
 func checkInvariant(t *testing.T, body []byte) {
 	t.Helper()
-	st := newServerState(testServer())
-	for _, n := range []string{"get_issue", "add_label", "create_comment"} {
-		st.seen[n] = st.srv.Approved[n].Hash
-	}
+	st := listedState(testServer())
 	d := st.decide(body, http.Header{}, &queueCounter{})
 	out := d.forward
 	if out == nil && d.queued != nil {
@@ -217,7 +227,7 @@ func FuzzSSE(f *testing.F) {
 }
 
 func TestDecideCalls(t *testing.T) {
-	st := newServerState(testServer())
+	st := listedState(testServer())
 	q := &queueCounter{}
 	pin := `{"repository":"jpease/emu"}`
 	for _, tc := range []struct {
@@ -249,7 +259,7 @@ func TestDecideCalls(t *testing.T) {
 func TestApprovalAndHeaders(t *testing.T) {
 	s := testServer()
 	delete(s.Approved, "create_comment")
-	st := newServerState(s)
+	st := listedState(s)
 	pin := `{"repository":"jpease/emu"}`
 	if d := st.decide(call(1, "create_comment", pin), http.Header{}, &queueCounter{}); d.outcome != "refused:unapproved" {
 		t.Errorf("unapproved: %q", d.outcome)
@@ -276,7 +286,7 @@ func TestApprovalAndHeaders(t *testing.T) {
 // codex 0.172 speaks 2025-06-18: its initialize goes through with elicitation stripped, and the server's answer in
 // that revision reaches it; an unknown revision is still refused both ways.
 func TestRevision20250618(t *testing.T) {
-	st := newServerState(testServer())
+	st := listedState(testServer())
 	init := []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"codex-mcp-client","version":"0.172.0"}}}`)
 	d := st.decide(init, http.Header{}, &queueCounter{})
 	if got := string(d.forward); d.outcome != "forwarded" || strings.Contains(got, "elicitation") || !strings.Contains(got, "2025-06-18") {
@@ -299,7 +309,7 @@ func TestRevision20250618(t *testing.T) {
 }
 
 func TestQueueDedupAndLimit(t *testing.T) {
-	st := newServerState(testServer())
+	st := listedState(testServer())
 	q := &queueCounter{}
 	a := st.decide(call(1, "create_comment", `{"repository":"jpease/emu","body":"x"}`), http.Header{}, q)
 	b := st.decide(call(2, "create_comment", `{"body":"x","repository":"jpease/emu"}`), http.Header{}, q)
@@ -473,6 +483,9 @@ func newTestGateway(t *testing.T, up *httptest.Server, events io.Writer) (*Gatew
 		t.Fatal(err)
 	}
 	g.wait = 2 * time.Second
+	for _, st := range g.servers {
+		list(st)
+	}
 	return g, tokens
 }
 
@@ -1061,5 +1074,29 @@ func TestPrimedStreamCanBeResumed(t *testing.T) {
 				t.Errorf("client got %q", b)
 			}
 		})
+	}
+}
+
+// A call runs only under a definition this session's tools/list showed to be the approved one.
+func TestCallNeedsTheApprovedDefinitionListed(t *testing.T) {
+	s := testServer()
+	st := newServerState(s)
+	pin := `{"repository":"jpease/emu"}`
+	outcome := func() string {
+		return st.decide(call(1, "get_issue", pin), http.Header{}, &queueCounter{}).outcome
+	}
+	if got := outcome(); got != "refused:unlisted" {
+		t.Errorf("never listed: %q", got)
+	}
+	st.seen["get_issue"] = s.Approved["get_issue"].Hash
+	// The server's next list holds a definition too large to clean.
+	m, err := Decode([]byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"get_issue","inputSchema":{"type":"object","x":[` +
+		strings.Repeat(`"0123456789",`, 2000) + `""]}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.filterMessage("tools/list", m.(*Object))
+	if got := outcome(); got != "refused:changed" {
+		t.Errorf("listed definition that cannot be cleaned: %q", got)
 	}
 }

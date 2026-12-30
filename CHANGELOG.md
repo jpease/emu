@@ -13,6 +13,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   refused. To upgrade, run `claude setup-token` on the host and add the token, then `emu clean --home` the repo. To keep
   using `/login` instead, set `claude_login = true` in the repo's `[repo]` table: the claude sessions you start there with
   `emu run` then hold no key, while `emu task` and scheduled runs still do (GHSA-3wvg-cxrc-rw34).
+- The MCP gateway refuses a call to a tool that the session has not listed with its approved definition. Before, a
+  session that skipped `tools/list` could call a tool that had changed since you approved it (GHSA-6fcm-wq64-x8hp).
 
 ### Added
 

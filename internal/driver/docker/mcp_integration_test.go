@@ -114,6 +114,7 @@ call() {
     -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-11-25' -d "$2"
 }
 for i in $(seq 90); do
+  call fake '{"jsonrpc":"2.0","id":0,"method":"tools/list"}' >/dev/null
   out=$(call fake '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_item","arguments":{"id":"7"}}}')
   case $out in *fake-read-result*) break;; esac
   sleep 1
