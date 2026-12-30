@@ -2,5 +2,6 @@
 # No session reaches them.
 www.postgresql.org
 apt.postgresql.org
-# cdn.playwright.dev redirects some browser downloads here.
+# Playwright's browsers. cdn.playwright.dev redirects some downloads to storage.googleapis.com.
+cdn.playwright.dev
 storage.googleapis.com

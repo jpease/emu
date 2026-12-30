@@ -70,6 +70,27 @@ func TestAllowDevHasNoGoHosts(t *testing.T) {
 	}
 }
 
+// The web-test extension's build downloads Playwright's browsers through the build VM's proxy. No dev session needs that
+// host by default, so the extension names it for its build alone.
+func TestPlaywrightHostIsTheBuildsAlone(t *testing.T) {
+	const host = "cdn.playwright.dev"
+	dev, err := os.ReadFile("../../proxy/allow-dev.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if covered(baseEntries(string(dev)), host) {
+		t.Errorf("allow-dev.txt allows %s", host)
+	}
+	const file = "../../image/extensions/web-test/build-hosts"
+	build, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hosts, err := ParseHosts(file, string(build)); err != nil || !slices.Contains(hosts, host) {
+		t.Errorf("web-test's build hosts %v lack %s (%v)", hosts, host, err)
+	}
+}
+
 // The registry proxy serves GitHub to the dev sessions' networks alone: not to the llm pool, whose sessions may have the
 // registries (D-641), and not to the verify runs' slice. compose.yaml's default names no client.
 func TestGitHubClients(t *testing.T) {

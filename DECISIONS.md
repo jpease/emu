@@ -10244,6 +10244,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - The hosts in `allow_dev`: every dev session reaches them, and Google Storage accepts uploads.
   - The hosts on every build VM's slot, as the Debian archive is: a host one extension needs would open to all.
+- **Amended (#549):** `cdn.playwright.dev` leaves the shipped dev list, as no default image or template needs it in a
+  session, so `web-test` names it in its `build-hosts`. A repo whose sessions download browsers adds it with `allow_dev`.
 
 ### emu lead offers a profile's missing login, and starts nothing without one {#D-576}
 
