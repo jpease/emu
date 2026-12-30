@@ -256,6 +256,23 @@ func TestDecideCalls(t *testing.T) {
 	}
 }
 
+// A pin some tools declare restricts those and passes a tool that does not declare it.
+func TestPinPassesAToolWithoutTheArgument(t *testing.T) {
+	s := testServer()
+	s.Read = append(s.Read, "whoami")
+	s.Approved["whoami"] = Approval{Hash: "h"}
+	st := listedState(s)
+	for _, tc := range []struct{ tool, args, outcome string }{
+		{"whoami", `{}`, "forwarded"},
+		{"whoami", `{"repository":"other/repo"}`, "refused:pin"},
+		{"get_issue", `{}`, "refused:pin"},
+	} {
+		if d := st.decide(call(1, tc.tool, tc.args), http.Header{}, &queueCounter{}); d.outcome != tc.outcome {
+			t.Errorf("%s %s: %q, want %q", tc.tool, tc.args, d.outcome, tc.outcome)
+		}
+	}
+}
+
 func TestApprovalAndHeaders(t *testing.T) {
 	s := testServer()
 	delete(s.Approved, "create_comment")

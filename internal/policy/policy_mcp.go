@@ -233,6 +233,17 @@ func (p *Policy) MCP(root string) MCPRepo {
 	return out
 }
 
+// MCPPins are the argument pins for server by the path of the [repo] table that sets them.
+func (p *Policy) MCPPins(server string) map[string]map[string][]string {
+	out := map[string]map[string][]string{}
+	for path, r := range p.repos {
+		if pins := r.mcpPins[server]; len(pins) > 0 {
+			out[path] = pins
+		}
+	}
+	return out
+}
+
 // mcpEffective lists root's servers as `emu policy show` prints them, one line each with the tool counts, and mcp_dev.
 func (p *Policy) mcpEffective(root string) []Effective {
 	r := p.MCP(root)

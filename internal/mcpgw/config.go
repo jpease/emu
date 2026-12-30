@@ -7,6 +7,7 @@ package mcpgw
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"regexp"
@@ -137,6 +138,33 @@ func (s *Server) Class(tool string) Class {
 		return ClassWrite
 	}
 	return ClassHidden
+}
+
+// PinWarnings names each pinned argument that no approved tool of s declares, as a misspelled one: pinRefusal lets a
+// call without it pass. There are none while no tool a session can call is approved.
+func (s *Server) PinWarnings() []string {
+	declared := map[string]bool{}
+	callable := false
+	for t, a := range s.Approved {
+		if s.Class(t) == ClassHidden {
+			continue
+		}
+		callable = true
+		for _, k := range a.Props {
+			declared[k] = true
+		}
+	}
+	if !callable {
+		return nil
+	}
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(s.Pins)) {
+		if !declared[k] {
+			out = append(out, fmt.Sprintf("%s: no approved tool declares the pinned argument %q, so the pin restricts none of them; check its spelling in mcp_pins.%s of policy.toml",
+				s.Name, k, s.Name))
+		}
+	}
+	return out
 }
 
 // budget is s's auto budget.

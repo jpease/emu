@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/mcpgw"
+	"github.com/jpease/emu/internal/policy"
 )
 
 func toolObjects(t *testing.T, js ...string) []*mcpgw.Object {
@@ -18,6 +19,31 @@ func toolObjects(t *testing.T, js ...string) []*mcpgw.Object {
 		out = append(out, v.(*mcpgw.Object))
 	}
 	return out
+}
+
+// Approving a server's tools names each repo whose pins miss them all.
+func TestPinWarningsNameTheRepo(t *testing.T) {
+	p, err := policy.ParsePolicy("p.toml", `
+[mcp_server.tracker]
+url = "https://mcp.example.com/mcp"
+read = ["get_issue", "whoami"]
+[repo."/a"]
+mcp = ["tracker"]
+[repo."/a".mcp_pins.tracker]
+repository = ["x/a"]
+[repo."/b"]
+mcp = ["tracker"]
+[repo."/b".mcp_pins.tracker]
+repositry = ["x/b"]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := map[string]mcpgw.Approval{"get_issue": {Hash: "h", Props: []string{"repository"}}, "whoami": {Hash: "h"}}
+	got := pinWarnings(p, "tracker", approved)
+	if len(got) != 1 || !strings.Contains(got[0], `[repo."/b"]`) || !strings.Contains(got[0], `"repositry"`) {
+		t.Errorf("warnings %q: want one, for /b", got)
+	}
 }
 
 func TestMCPToolList(t *testing.T) {

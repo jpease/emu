@@ -535,6 +535,10 @@ each pinned argument name:
 - a call that carries the argument with another value is refused whatever the schema says (`refused:pin`);
 - a tool whose schema does not declare the argument passes.
 
+A pinned name that no approved tool of the server declares, as a misspelled one, restricts none of them. `emu run`
+warns of it before the session starts, and `emu mcp tools NAME --approve` warns of it for every repo that pins it.
+Neither refuses: the tool that declares the argument may not be approved yet.
+
 Pins do not parse free text, so an argument such as a search query can still name another project.
 
 **`dev` sessions.** A `dev` session can send what a read tool returns to any allowlisted host. So `emu run --net dev`
