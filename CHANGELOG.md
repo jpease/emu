@@ -15,6 +15,31 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `emu run` then hold no key, while `emu task` and scheduled runs still do (GHSA-3wvg-cxrc-rw34).
 - The MCP gateway refuses a call to a tool that the session has not listed with its approved definition. Before, a
   session that skipped `tools/list` could call a tool that had changed since you approved it (GHSA-6fcm-wq64-x8hp).
+- A global `allow_dev` or `allow_llm` that names a package or image registry host now warns, and so does
+  `emu denied --allow`, since a session that reaches one directly can publish there (GHSA-vwg7-hgxp-p3wq).
+- **Breaking:** a `[repo]` table or `verify_allow` that lists `upload.pypi.org` or `test.pypi.org` is refused. To
+  upgrade, remove the host (GHSA-vwg7-hgxp-p3wq).
+- **Breaking:** `--net llm` no longer exempts a session from the public-tracker check when `provider_tools` has
+  `web_search` or `web_fetch`, or the session uses its own login through `claude_login`. Such a `--yolo` run, task or
+  schedule is refused unless an owner, member or collaborator wrote all the named text. To upgrade, set
+  `allow_public_tracker`, or drop the key that widens the session (GHSA-gr3w-m74w-pvgx).
+- `emu run` and `emu mcp tools NAME --approve` warn when `mcp_pins` names an argument that no approved tool declares,
+  such as a misspelled one (GHSA-c6xc-c4h5-fvhf).
+- The MCP gateway records an `auto` call before it sends it, refuses the call when its log is full, and waits for the
+  calls in flight when a session ends (GHSA-f3c5-4664-ww8v).
+- `emu import` limits the memory git may allocate for one object of a session's bundle to 1 GiB (GHSA-w8j2-wj52-c2mp).
+- A container session can no longer reach the image route, which only the Linux VM route's Docker engine uses
+  (GHSA-v5c3-2cw9-c288).
+- The terminal filter drops an escape sequence that a pause splits before it could be judged, so a query cannot reach
+  the terminal that way (GHSA-q9m2-85wx-r828).
+- A Git LFS batch request that is slow to arrive no longer holds up other sessions' downloads, and may be at most
+  128 KiB (GHSA-mjj8-cm89-64hc).
+- `cdn.playwright.dev` is no longer on the `dev` allowlist. A repo whose sessions download Playwright's browsers adds
+  it with `allow_dev`; a copy of the `web-test` extension adds it to its `build-hosts` (#549).
+- On a Linux host the proxy publishes ports 3130, 3131 and 3150 only; the VM slots' listeners are in the proxy VM
+  alone. `EMU_PORT_BASE` accepts 1024 to 65513, and a named instance keeps clear of 3128-3150 (#551).
+- A Linux VM has no memory balloon device, and `emu-vm run` no longer takes `--balloon` (#550).
+- emu warns about a `[repo]` table whose path is not the root of a git repo, which applied to no session (#552).
 
 ### Added
 
