@@ -429,8 +429,8 @@ llm_registry = true
   settings of the sections above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to.
   Private Hex organizations fail.
 - **What stays closed.** GitHub and the proxy's [GitHub route](#github), every registry's own host and the hosts on
-  `allow-dev.txt` are refused as before. Dependencies fetched by git fail. The [image route](#container-images) refuses
-  these sessions.
+  `allow-dev.txt` are refused as before. Dependencies fetched by git fail. These
+  sessions have no [image route](#container-images).
 - **The channel it opens.** The session chooses the package names and versions it asks for, and the requests reach the
   upstream registries. An injected agent can encode data in them. A Go module path also names a host, and the public Go
   proxy asks that host for a module it does not hold
@@ -442,11 +442,11 @@ llm_registry = true
 
 ## Container images
 
-The same `emu-goproxy` container serves container images read-only, for a Docker daemon's `registry-mirrors`, on a
-listener of its own (container port 3248) whose root is the registry API's `/v2/`, since a mirror takes no path. The
-port is not published on the host. The Linux VM route's proxy VM publishes it on its own loopback, and a Linux VM
-session or verify run with Docker on `dev` uses it as its engine's registry mirror
-([Linux VM route](linux-vm-route.md#linux-vm-route)).
+In the proxy VM, the same `emu-goproxy` program serves container images read-only, for a Docker daemon's
+`registry-mirrors`, on a listener of its own (container port 3248) whose root is the registry API's `/v2/`, since a
+mirror takes no path. The port is published on the proxy VM's loopback only. A Linux VM session or verify run with
+Docker on `dev` uses it as its engine's registry mirror ([Linux VM route](linux-vm-route.md#linux-vm-route)). On a Linux
+host, whose sessions run in containers, nothing listens on the port.
 
 - Two registries: Docker Hub and `ghcr.io`. A client names the registry in the `ns` query, as containerd does for a
   mirror. Without one it is Docker Hub, and any other name is 404. The session's engine is set up for both.
@@ -657,5 +657,5 @@ The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev s
 3131 to it. Inside the proxy VM the container has a second port, 3249, which also serves [GitHub](#github). A `dev`
 session's tunnel ends there; the tunnels of verify runs, `llm` sessions and golden provisioning end at 3150.
 `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must
-set it, and the pools, clear of the default instance's (3128-3247). The image route listens on container port 3248 (see
-[Container images](#container-images)) and is not published.
+set it, and the pools, clear of the default instance's (3128-3247). The image route listens on container port 3248 in the
+proxy VM alone (see [Container images](#container-images)).

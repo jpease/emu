@@ -7957,6 +7957,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#473):** the route also serves public images of `ghcr.io`, which a client names in the `ns` query, and
   `/v2/NAME/referrers/DIGEST` (D-746).
 - **Amended (#435):** the port follows the last published listener. Further Linux slots have ports after it (D-755).
+- **Amended (GHSA-v5c3-2cw9-c288):** `emu-goproxy` serves the route only when `--image-port` is given, which the proxy
+  VM's override alone does. The Docker stack's container is on session networks, and no session there uses the route: it
+  gave them image reads, the shared cache and a slow way out through image names. The override's health check asks both
+  listeners, `compose.yaml`'s the first alone.
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 
@@ -10561,6 +10565,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** filling HOME on the host from the lockfile before the session. It opens no path out, but the agent could
   not add a dependency.
 - **Amended (#442):** the registry proxy also reads GitHub, for dev sessions only. It refuses an `llm` session (D-711).
+- **Amended (GHSA-v5c3-2cw9-c288):** the image route no longer refuses the llm pool's addresses, as it is not served on
+  the container route at all (D-430).
 
 ### The session image has node's headers, so native npm addons compile with no download (#464) {#D-642}
 

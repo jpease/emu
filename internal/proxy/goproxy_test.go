@@ -127,12 +127,16 @@ func TestGoProxySubnet(t *testing.T) {
 		"HTTPS_PROXY: http://emu-proxy-goproxy:" + strconv.Itoa(SquidPortGoProxy),
 		`"127.0.0.1:${` + ProxyPortGoProxyEnv + ":-" + strconv.Itoa(PortsAt(DefaultPortBase).GoProxy()) + "}:" + strconv.Itoa(goproxy.Port) + `"`,
 		"${" + GoProxyImageEnv + ":-", "${" + goProxyCacheEnv + ":-", "${" + goProxyUserEnv + ":-",
-		goProxyRefuseEnv + ": ${" + goProxyRefuseEnv + ":-" + ps.LLM.String() + "}",
+		"test: [\"CMD\", \"/emu-goproxy\", \"--check\"]",
 		"container_name: ${" + objectPrefixEnv + ":-emu-}goproxy", "\n  " + goProxyService + ":\n", "pull_policy: never",
 	} {
 		if !strings.Contains(string(compose), want) {
 			t.Errorf("compose.yaml lacks %q", want)
 		}
+	}
+	// Its container is on session networks, which must not reach the image route.
+	if strings.Contains(string(compose), "--image-port") {
+		t.Error("compose.yaml serves the image route in the Docker stack")
 	}
 }
 

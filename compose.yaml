@@ -75,8 +75,8 @@ services:
   # so that its port can be published for the macOS VM route's tunnels. The cache is $EMU_STATE/gomod, written as the
   # host user. mem_limit holds because the proxy streams index rewrites and runs at most 8 fills at once (#351); the
   # image route's manifests, the only answers it holds whole, are at most 4 MiB each and held only while fetched in
-  # those slots. The image route listens on container port 3248 (D-430), not published. It refuses the llm pool's
-  # addresses: a container session with llm_registry gets the package registries alone (D-641).
+  # those slots. The image route (D-430) is served in the proxy VM alone, whose override gives it a port: nothing on the
+  # container route uses it.
   # It serves GitHub read-only to the dev sessions' networks, which emu lists; without the list to none (D-711). A git
   # fetch holds its request, at most 4 MiB, until that has been sent, and at most 16 run at once.
   goproxy:
@@ -87,7 +87,6 @@ services:
     user: "${EMU_GOPROXY_USER:-65532:65532}"
     environment:
       HTTPS_PROXY: http://emu-proxy-goproxy:3151
-      EMU_GOPROXY_NO_IMAGES: ${EMU_GOPROXY_NO_IMAGES:-172.30.64.0/18}
       EMU_GOPROXY_GITHUB_CLIENTS: ${EMU_GOPROXY_GITHUB_CLIENTS:-}
     networks:
       - goproxy

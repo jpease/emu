@@ -13,7 +13,6 @@ import (
 	"hash"
 	"io"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -33,8 +32,8 @@ import (
 // passes through uncached, its manifest checked against its digest before it is served. A list of referrers passes
 // through uncached too.
 
-// ImagePort is the image route's TCP port in the proxy's container: the port after the last listener that emu publishes
-// on the host (D-400), so a host port derived from the port base, as for Port, would not collide with them.
+// ImagePort is the image route's TCP port in the proxy VM's container, which alone listens on it: the Docker stack's
+// container is on session networks, and no session there uses the route.
 const ImagePort = 3248
 
 // Docker Hub's hosts (D-430): its API, its token service, and where its API redirects blob downloads. Squid's
@@ -249,16 +248,10 @@ func (q imageRequest) path() string {
 	return "/v2/"
 }
 
-// Images is the image route's handler, which cmd/emu-goproxy serves on ImagePort. It logs each request as ServeHTTP
-// does, and refuses clients in Config.NoImages (403).
+// Images is the image route's handler, which cmd/emu-goproxy serves on ImagePort in the proxy VM. It logs each request as
+// ServeHTTP does.
 func (s *Server) Images() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if a, err := netip.ParseAddrPort(r.RemoteAddr); err == nil && s.cfg.NoImages.Contains(a.Addr().Unmap()) {
-			s.logged(w, r, func(w http.ResponseWriter, _ *http.Request) {
-				http.Error(w, "this session has no image route", http.StatusForbidden)
-			})
-			return
-		}
 		s.logged(w, r, s.serveImage)
 	})
 }

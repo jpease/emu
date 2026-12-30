@@ -114,11 +114,13 @@ func CheckVMEgress(ps Pools) error {
 // local tag: the guest's Docker holds no registry digest for it) and is never pulled, resolves names through the
 // egress network's gateway (the guest's filter sends that DNS to emu's relay, D-462) and has the first of
 // VMSquidAddresses on the egress network, whose subnet is VMEgressSubnet; the Go module proxy also listens on
-// goproxy.GitHubPort, and that port and its image route's are published on the guest's loopback for the relay.
+// goproxy.GitHubPort and serves its image route on goproxy.ImagePort, which its health check then asks too, and both
+// ports are published on the guest's loopback for the relay.
 //
 // The service proxy-2 is the second Squid (D-755): the proxy service of compose.yaml with its own configuration, log
 // volume, address and ports. EMU_PROBE_PORT is the listener its health check asks.
 func VMComposeOverride(squid string) string {
+	gitHub, images := strconv.Itoa(goproxy.GitHubPort), strconv.Itoa(goproxy.ImagePort)
 	first, last := strconv.Itoa(secondSquidFirst), strconv.Itoa(VMVerifyListener(VMSlots-1).Port)
 	guest := "    image: " + squid + "\n" +
 		"    pull_policy: never\n" +
@@ -148,10 +150,12 @@ func VMComposeOverride(squid string) string {
 		"      - ${" + ProxyDirEnv + "}/" + SquidConfFiles[1] + ":/etc/squid/squid.conf:ro\n" +
 		"      - proxy-2-log:" + AccessLogDir + "\n" +
 		"  goproxy:\n" +
-		"    command: [\"--github-port\", \"" + strconv.Itoa(goproxy.GitHubPort) + "\"]\n" +
+		"    command: [\"--github-port\", \"" + gitHub + "\", \"--image-port\", \"" + images + "\"]\n" +
+		"    healthcheck:\n" +
+		"      test: [\"CMD\", \"/emu-goproxy\", \"--check\", \"--image-port\", \"" + images + "\"]\n" +
 		"    ports:\n" +
-		"      - \"127.0.0.1:" + strconv.Itoa(goproxy.GitHubPort) + ":" + strconv.Itoa(goproxy.GitHubPort) + "\"\n" +
-		"      - \"127.0.0.1:" + strconv.Itoa(goproxy.ImagePort) + ":" + strconv.Itoa(goproxy.ImagePort) + "\"\n" +
+		"      - \"127.0.0.1:" + gitHub + ":" + gitHub + "\"\n" +
+		"      - \"127.0.0.1:" + images + ":" + images + "\"\n" +
 		"networks:\n" +
 		"  egress:\n" +
 		"    ipam:\n" +
@@ -166,7 +170,7 @@ func VMComposeOverride(squid string) string {
 
 // VMComposeEnv is the proxy VM's compose variables (an --env-file): the default instance's object names (the guest
 // holds one stack), the rendered files in dir with their digest, every port at the default base, and the Go module
-// proxy's image (its guest tag), subnet (the pools', which squid.conf names), cache, user and refused pool.
+// proxy's image (its guest tag), subnet (the pools', which squid.conf names), cache and user.
 func VMComposeEnv(ps Pools, dir, digest, goproxyImage, cache, user string) string {
 	env := map[string]string{
 		objectPrefixEnv:   "emu-",
@@ -177,7 +181,6 @@ func VMComposeEnv(ps Pools, dir, digest, goproxyImage, cache, user string) strin
 		goProxySubnetEnv:  ps.GoProxy().String(),
 		goProxyCacheEnv:   cache,
 		goProxyUserEnv:    user,
-		goProxyRefuseEnv:  ps.LLM.String(),
 	}
 	for k, v := range portEnv(PortsAt(DefaultPortBase)) {
 		env[k] = strconv.Itoa(v)

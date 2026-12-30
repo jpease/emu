@@ -773,6 +773,8 @@ same under (A) and (B); each option adds its own track before the keys are allow
   - **Daemon check done (#111, D-471):** Docker Engine 29.10.1 with the containerd store takes the route as its
     mirror through the tunnel and pulls through it; an image of another registry never reaches the route. The route
     gained the blob host the registry actually redirected to, and its port is published for the tunnels.
+  - **Since GHSA-v5c3-2cw9-c288** the proxy VM alone serves the route. The Docker stack's `emu-goproxy` has no listener for
+    it.
 - **C7. Verify stage (M).** Needs C5, C6. `verifyArgs` and `createVerifyNet` start the sidecar on the run's network
   when `verify_docker` is set; the "not run" rule of decision 8; the run key and the pulled digests of the D-130
   amendment.

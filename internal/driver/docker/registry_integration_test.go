@@ -18,8 +18,8 @@ const npmLock = `{"name":"t","version":"1.0.0","lockfileVersion":3,"requires":tr
 `
 
 // With the repo's llm_registry an llm session installs from the lockfile through emu's registry proxy (D-641), and
-// GitHub, the proxy's GitHub route and its image route still refuse it. Without the key it reaches neither the registry proxy nor
-// GitHub.
+// GitHub and the proxy's GitHub route still refuse it. The proxy serves no image route here. Without the key it reaches
+// neither the registry proxy nor GitHub.
 func TestLLMRegistryOpensTheRegistriesAlone(t *testing.T) {
 	needContainerRoute(t)
 	const script = `
@@ -35,7 +35,7 @@ echo "npmjs=$(curl -sS -m 10 -o /dev/null -w '%{http_connect}' https://registry.
 		want      map[string]string
 	}{
 		{"with the key", "llm_registry = true\n", map[string]string{"goproxy=": "http://emu-goproxy:3150", "npm=": "true", "registry=": "200",
-			"images=": "403", "github=": "403", "route=": "403", "npmjs=": "403"}},
+			"images=": "000", "github=": "403", "route=": "403", "npmjs=": "403"}},
 		{"without it", "", map[string]string{"goproxy=": "", "npm=": "", "registry=": "000", "images=": "000", "github=": "403", "route=": "000", "npmjs=": "403"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,7 +73,7 @@ echo "npmjs=$(curl -sS -m 10 -o /dev/null -w '%{http_connect}' https://registry.
 
 // A dev session reads GitHub through the registry proxy (#442): git clones a public repository by its own address, and
 // an archive and a release asset download, while a push to the same address, with a token the session brings, is
-// refused by the proxy, and a CONNECT to github.com by the allowlist.
+// refused by the proxy, and a CONNECT to github.com by the allowlist. Nothing answers on the image route's port.
 func TestDevSessionReadsGitHubOnly(t *testing.T) {
 	needContainerRoute(t)
 	const script = `
@@ -83,12 +83,13 @@ echo "archive=$(curl -fsS -m 60 $EMU_GITHUB_URL/octocat/Hello-World/archive/refs
 echo "asset=$(curl -fsS -m 60 $EMU_GITHUB_URL/casey/just/releases/download/1.40.0/SHA256SUMS | grep -c just-1.40.0)"
 git -C r commit -q --allow-empty -m x
 echo "push=$(git -C r -c http.extraHeader='Authorization: Basic eDp4' push origin HEAD:refs/heads/x 2>&1 | grep -o 'dev reads GitHub only' | head -1)"
-echo "connect=$(curl -sS -m 10 -o /dev/null -w '%{http_connect}' https://github.com 2>/dev/null)"`
+echo "connect=$(curl -sS -m 10 -o /dev/null -w '%{http_connect}' https://github.com 2>/dev/null)"
+echo "images=$(curl -sS --noproxy '*' -m 10 -o /dev/null -w '%{http_code}' http://emu-goproxy:3248/v2/ 2>/dev/null)"`
 	r := run(t, newRepo(t, "go.mod"), "run", "--net", "dev", "--timeout", "5m", "shell", "--", "bash", "-c", script)
 	if r.rc != 0 {
 		t.Fatalf("session failed (%d)\n%s", r.rc, r.out)
 	}
-	for k, want := range map[string]string{"clone=": "true", "archive=": "Hello-World-master/", "push=": "dev reads GitHub only", "connect=": "403"} {
+	for k, want := range map[string]string{"clone=": "true", "archive=": "Hello-World-master/", "push=": "dev reads GitHub only", "connect=": "403", "images=": "000"} {
 		if got := line(r.out, k); got != want {
 			t.Errorf("%s%s, want %q\n%s", k, got, want, r.out)
 		}

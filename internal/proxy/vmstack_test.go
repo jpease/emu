@@ -92,7 +92,6 @@ func TestVMComposeEnv(t *testing.T) {
 	for _, line := range []string{
 		"EMU_OBJECT_PREFIX=emu-", "COMPOSE_PROJECT_NAME=emu", "EMU_PROXY_DIR=/g/proxy", "EMU_PROXY_DIGEST=d16",
 		"EMU_GOPROXY_IMAGE=emu-proxyvm/goproxy:loaded", "EMU_GOPROXY_SUBNET=" + ps.GoProxy().String(), "EMU_GOPROXY_CACHE=/g/gomod",
-		"EMU_GOPROXY_NO_IMAGES=10.210.64.0/18",
 		"EMU_GOPROXY_USER=65532:65532", "EMU_PORT_KEYS=" + strconv.Itoa(SquidPortKeys), "EMU_PORT_GOPROXY=" + strconv.Itoa(goproxy.Port),
 		"EMU_PORT_VMLINUX_FIRST=" + strconv.Itoa(vmLinuxFirst),
 	} {
@@ -105,7 +104,8 @@ func TestVMComposeEnv(t *testing.T) {
 		"ipv4_address: " + VMSquidAddresses[0].String(), "subnet: " + VMEgressSubnet.String(),
 		`"127.0.0.1:` + strconv.Itoa(goproxy.ImagePort) + ":" + strconv.Itoa(goproxy.ImagePort) + `"`,
 		`"127.0.0.1:` + strconv.Itoa(goproxy.GitHubPort) + ":" + strconv.Itoa(goproxy.GitHubPort) + `"`,
-		`command: ["--github-port", "` + strconv.Itoa(goproxy.GitHubPort) + `"]`} {
+		`command: ["--github-port", "` + strconv.Itoa(goproxy.GitHubPort) + `", "--image-port", "` + strconv.Itoa(goproxy.ImagePort) + `"]`,
+		`test: ["CMD", "/emu-goproxy", "--check", "--image-port", "` + strconv.Itoa(goproxy.ImagePort) + `"]`} {
 		if !strings.Contains(o, want) {
 			t.Errorf("the override lacks %q:\n%s", want, o)
 		}
