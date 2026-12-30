@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jpease/emu/internal/sys"
 )
 
 // Rate and size limits of one session's gateway (design section 9, decision 10).
@@ -18,6 +20,7 @@ const (
 	capReserve = 1 << 10
 	// coalesceWindow is how long refusals of one kind fold into one line.
 	coalesceWindow = time.Second
+	maxLogName     = 128 // as long as a tool name policy accepts
 )
 
 // Event is one line the gateway writes on stdout for emu run: an audit entry, a queued call, a request for a fresh
@@ -44,6 +47,21 @@ type Event struct {
 	Count     int           `json:"count,omitempty"` // refusals this line stands for, when more than one
 	Tools     []toolVerdict `json:"tools,omitempty"`
 	Queued    *Queued       `json:"queued,omitempty"`
+}
+
+// Line is ev as the line both the gateway's stdout and emu run's audit log hold, so the two count the same bytes
+// toward the cap. Nothing is HTML-escaped: a queued call's arguments stay as the gateway encoded them.
+func (ev Event) Line() []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(ev) // an Event always marshals; Encode ends the line
+	return buf.Bytes()
+}
+
+// LogName is s, a name the session chose, as an event holds it: printable and at most 128 bytes.
+func LogName(s string) string {
+	return cut(sys.SanitizeLine(cut(s, maxLogName)), maxLogName)
 }
 
 // Limiter is a token bucket: rate requests a second, at most burst at once.
@@ -149,12 +167,7 @@ func (e *Emitter) flushLocked(t time.Time, all bool) {
 
 func (e *Emitter) writeLocked(t time.Time, ev Event) bool {
 	ev.Time = t.UTC().Format(time.RFC3339)
-	// No HTML escaping, so a queued call's arguments arrive as the gateway encoded them.
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(ev) // an Event always marshals; Encode ends the line
-	b := buf.Bytes()
+	b := ev.Line()
 	if e.written+len(b) > e.max-capReserve {
 		e.capped = true
 		c, _ := json.Marshal(Event{Time: ev.Time, Event: "capped", Session: ev.Session, Outcome: "capped"})

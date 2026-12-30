@@ -521,7 +521,8 @@ change what the gateway does.
 Decision 7: **three classes.** `read` is for tools that change nothing. A low-risk write the owner wants to run
 unattended goes on `auto`, never on `read`.
 
-- An `auto` call is forwarded like a read, but its audit line says `auto`, with the argument checksum.
+- An `auto` call is forwarded like a read, but its audit line says `auto`, with the argument checksum. A first line,
+  `sending`, is written before the call goes out; when it cannot be written, the call is refused and not sent.
 - The gateway runs at most `auto_budget` (default 20) `auto` calls per server per session. Later ones are queued as
   writes.
 
@@ -689,8 +690,9 @@ go to `$EMU_STATE/mcp/audit/auth/YYYY-MM.jsonl`. A task's session logs under its
 - **Fields:**
   - time (RFC 3339), session ID, route, server, JSON-RPC method, tool name;
   - class (`read`, `auto`, `write`, `hidden`);
-  - outcome (`forwarded`, `queued`, `refused:<reason>`, `filed`, `failed`, `declined`, `dropped`, `login`,
-    `refresh`, `refresh-failed`, `capped`);
+  - outcome (`sending`, `forwarded`, `queued`, `refused:<reason>`, `filed`, `failed`, `declined`, `dropped`, `login`,
+    `refresh`, `refresh-failed`, `capped`). An `auto` call with `sending` and then `refused:upstream` or no second
+    line may have run;
   - upstream HTTP status, JSON-RPC error code, duration, request and response sizes;
   - the argument checksum (calls only) and the queue ID (writes only);
   - for `tools/list`, the definition hash of each kept tool.
@@ -698,8 +700,9 @@ go to `$EMU_STATE/mcp/audit/auth/YYYY-MM.jsonl`. A task's session logs under its
   can hold the service's data or a secret the agent read. The checksum is enough to match a log line to a queued
   call. The gateway's stderr follows the key forwarder's rule: method, path and status only.
 - **Who writes it:** `emu run` appends what the gateway prints on stdout. The sidecar has no host mount, and one
-  writer keeps the routes alike. If `emu run` is SIGKILLed, events still in the pipe are lost. The gateway exits when
-  its stdin closes, so nothing goes unlogged after that.
+  writer keeps the routes alike. If `emu run` is SIGKILLed, events still in the pipe are lost. When its stdin closes,
+  the gateway takes no more requests, cancels those in flight, waits up to 3 seconds for them to write their lines, and
+  exits.
 - **Retention:** 90 days. `emu run` and `emu mcp log` delete month files whose month ended more than 90 days ago.
   There is no policy key for it, following the fixed limits of `verify` (#96).
 - **Reading:** `emu mcp log [repo] [--json]` prints the entries, newest last, in the format of `emu denied`.
@@ -708,8 +711,10 @@ go to `$EMU_STATE/mcp/audit/auth/YYYY-MM.jsonl`. A task's session logs under its
   - the gateway admits at most 20 requests a second per session, with a burst of 100; a request beyond that gets a
     JSON-RPC error;
   - refusals for the same reason within one second are merged into one line with a count;
+  - a line holds at most 128 bytes of a method or tool name, which the session chooses;
   - the gateway counts the bytes of the events it writes. At 8 MiB per session it writes one `capped` line and
-    refuses every later request (fails closed) until the session ends;
+    refuses every later request (fails closed) until the session ends. An `auto` call already admitted is refused too
+    when its `sending` line no longer fits;
   - `emu run` enforces the same cap on what it appends, so a gateway that ignores the cap cannot fill the disk
     either.
 

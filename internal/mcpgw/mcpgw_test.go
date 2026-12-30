@@ -634,6 +634,68 @@ func TestGatewayFailsClosedAtCap(t *testing.T) {
 	}
 }
 
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+var addLabel = call(9, "add_label", `{"repository":"jpease/emu"}`)
+
+// An auto call is in the log before the server gets it; a read call has its one line after.
+func TestAutoCallIsRecordedBeforeItIsSent(t *testing.T) {
+	up := httptest.NewServer(http.NotFoundHandler())
+	defer up.Close()
+	var events bytes.Buffer
+	g, _ := newTestGateway(t, up, &events)
+	sent := ""
+	g.client.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		sent = events.String()
+		return nil, io.ErrUnexpectedEOF
+	})
+	post(g, "/tracker/mcp", addLabel, nil)
+	if !strings.Contains(sent, `"tool":"add_label","class":"auto","outcome":"sending"`) || !strings.Contains(sent, `"args_sha256"`) {
+		t.Errorf("log when the auto call went out: %q", sent)
+	}
+	if !strings.Contains(events.String(), `"outcome":"refused:upstream"`) {
+		t.Errorf("no outcome line: %s", events.String())
+	}
+	events.Reset()
+	post(g, "/tracker/mcp", getIssue, nil)
+	if strings.Contains(events.String(), "sending") {
+		t.Errorf("a read call: %s", events.String())
+	}
+}
+
+// The log can fill between a request's arrival and its forwarding: an auto call that does not fit is not sent.
+func TestAutoCallWithAFullLogIsRefused(t *testing.T) {
+	fake := &fakeMCP{}
+	up := httptest.NewServer(fake)
+	defer up.Close()
+	g, _ := newTestGateway(t, up, io.Discard)
+	g.events = NewEmitter(io.Discard, capReserve+100, time.Now) // not capped yet, but no call's line fits
+	w := post(g, "/tracker/mcp", addLabel, nil)
+	if !strings.Contains(w.Body.String(), "NOT RUN") || !strings.Contains(w.Body.String(), `"id":9,"error"`) {
+		t.Errorf("answer: %d %s", w.Code, w.Body.String())
+	}
+	if len(fake.bodies) != 0 {
+		t.Errorf("the server got %q", fake.bodies)
+	}
+}
+
+// A session chooses the method and tool names, so an event holds neither at its full length.
+func TestEventNamesAreBounded(t *testing.T) {
+	up := httptest.NewServer(&fakeMCP{})
+	defer up.Close()
+	var events bytes.Buffer
+	g, _ := newTestGateway(t, up, &events)
+	long := strings.Repeat("é", 200<<10)
+	post(g, "/tracker/mcp", []byte(`{"jsonrpc":"2.0","id":1,"method":"`+long+`"}`), nil)
+	post(g, "/tracker/mcp", call(2, long, `{}`), nil)
+	g.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(strings.Repeat("A", 200<<10), "/tracker/mcp", nil))
+	if n := strings.Count(events.String(), "\n"); n != 2 || events.Len() > 2048 {
+		t.Errorf("%d events of %d bytes together", n, events.Len())
+	}
+}
+
 func TestGatewayRateLimit(t *testing.T) {
 	up := httptest.NewServer(&fakeMCP{})
 	defer up.Close()

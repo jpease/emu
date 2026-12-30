@@ -976,6 +976,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Amended (items 6 and 9):** a request that repeats a header the gateway checks or relies on is refused. Tool lists
   and results are filtered on every stream by what they hold, so a definition that differs from the approval stays
   hidden wherever it arrives. Answers to a server's own requests are limited to 8 in flight per server.
+- **Amended (#548, items 7 and 10):** an `auto` call is recorded as `sending` before it is forwarded, and refused when
+  that line cannot be written. When the session ends, the gateway cancels the requests in flight and waits up to 3
+  seconds for their audit lines. A line holds at most 128 bytes of a method or tool name.
 
 ## Import
 

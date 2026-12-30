@@ -60,6 +60,10 @@ type Gateway struct {
 	logTo   *log.Logger
 	now     func() time.Time
 	wait    time.Duration
+
+	stopMu  sync.Mutex
+	stopped bool           // Drain has begun: no request starts
+	running sync.WaitGroup // requests being handled; Add only under stopMu while stopped is false
 }
 
 // New is a gateway for cfg that sends through rt, takes tokens from tokens and writes events to events. logTo gets
@@ -100,10 +104,46 @@ func egressTransport(egress *url.URL) *http.Transport {
 	}
 }
 
+// Drain refuses every request from now on and waits up to d for the ones being handled, each of which writes its audit
+// line before it ends. It reports whether all ended.
+func (g *Gateway) Drain(d time.Duration) bool {
+	g.stopMu.Lock()
+	g.stopped = true
+	g.stopMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		g.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// begin counts a request that Drain waits for, unless Drain has begun.
+func (g *Gateway) begin() bool {
+	g.stopMu.Lock()
+	defer g.stopMu.Unlock()
+	if g.stopped {
+		return false
+	}
+	g.running.Add(1)
+	return true
+}
+
 // ServeHTTP routes /NAME/mcp; every other path, /.well-known/ included, is 404.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sw := &statusWriter{ResponseWriter: w}
 	defer func() { g.logTo.Printf("%s %s %d", sanitizeLog(r.Method), sanitizeLog(r.URL.Path), sw.code()) }()
+	if !g.begin() {
+		abandonBody(w)
+		http.Error(sw, "emu: the gateway is stopping", http.StatusServiceUnavailable)
+		return
+	}
+	defer g.running.Done()
 	name, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/mcp")
 	st := g.servers[name]
 	if !ok || st == nil || strings.Contains(name, "/") {
@@ -234,7 +274,8 @@ type relayed struct {
 	outcome string
 }
 
-// forward sends a decided request upstream and filters the answer back to the client.
+// forward sends a decided request upstream and filters the answer back to the client. An auto call, a write no one
+// confirms, is recorded first and not sent when it cannot be.
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, st *serverState, d decision, ev *Event) {
 	stream := d.method == "subscriptions/listen"
 	release, ok := g.acquire(st.srv.Name, stream)
@@ -247,6 +288,15 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, st *serverStat
 	ctx, cancel := g.callContext(r.Context(), stream)
 	defer cancel()
 	id, hasID := decodeObj(d.forward).Get("id")
+	if d.class == ClassAuto {
+		sending := *ev
+		sending.Outcome = "sending"
+		if !g.audit(st, sending) {
+			ev.Outcome, ev.Status = "refused:capped", http.StatusOK
+			ev.RespBytes = writeJSON(w, errorReply(id, codeRefused, "emu: NOT RUN. The gateway could not record the call."))
+			return
+		}
+	}
 	resp, err := g.send(ctx, st, http.MethodPost, d.forward, r.Header)
 	if err != nil {
 		ev.Outcome, ev.Status = "refused:upstream", http.StatusBadGateway
@@ -545,9 +595,11 @@ func (g *Gateway) answerServer(st *serverState, h http.Header, m *Object) {
 	}()
 }
 
-func (g *Gateway) audit(st *serverState, ev Event) {
+// audit writes ev as an audit event of st, and reports whether it was written.
+func (g *Gateway) audit(st *serverState, ev Event) bool {
 	ev.Event, ev.Session, ev.Route, ev.Server = "audit", g.cfg.Session, g.cfg.Route, st.srv.Name
-	g.events.Emit(ev)
+	ev.Method, ev.Tool = LogName(ev.Method), LogName(ev.Tool)
+	return g.events.Emit(ev)
 }
 
 func writeJSON(w http.ResponseWriter, m *Object) int {
