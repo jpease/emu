@@ -7442,6 +7442,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   could disagree with the bundle).
 - **Amended (#135):** the platform also picks how disk images are attached: a Linux bundle's disk and seed are
   attached with `cachingMode: .cached` and `synchronizationMode: .full`, a macOS bundle's disk as before (D-500).
+- **Amended (#550, owner):** there is no `--balloon` flag (D-381).
 
 ### The balloon target is read from a file on SIGUSR2 (#107) {#D-381}
 
@@ -7461,6 +7462,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   process hold more memory, not less. emu must not count on it to return idle memory until a later measurement
   shows the host reclaiming ballooned pages; stopping an idle VM is the dependable way.
 - **Rejected:** a `run` flag for a fixed target (no change while running); a stdin control channel (above).
+- **Amended (#550, owner):** the balloon is removed. A Linux VM has no balloon device, `run` takes no `--balloon`
+  flag and handles no SIGUSR2. No session ever drove it, and the measurement above showed no memory going back to the
+  host, so it was a device the guest could reach for no gain. A VM's memory returns when it stops (D-402). A Linux
+  state saved by `--save` with the balloon attached does not match the new configuration; emu itself saves none.
 
 ### The Linux console goes to a file rotated at a cap (#107) {#D-382}
 
@@ -7711,6 +7716,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** host memory, not the VZ limit, bounds Linux VMs (about 0.4-0.5 GB of host memory per idle 2 GB guest,
   more under load). D-381 measured that inflating the balloon made the VM process hold more host memory, not less.
 - **Rejected:** a count cap alone (a 16 GB session counts like a 2 GB one); the balloon (D-381).
+- **Amended (#550, owner):** no Linux VM has a balloon device, session or not (D-381).
 - **Amended (#266, D-565):** these slots have no MACs, and Linux VMs neither load the vm-pf rules nor keep them loaded.
 - **Amended (#434):** the machine cap counts neither pool (D-600). The slots and `linux_vm_mem` are what limits VMs.
 - **Amended (#437):** a start also reads the host's memory pressure, and warns when `linux_vm_mem` is above the host's

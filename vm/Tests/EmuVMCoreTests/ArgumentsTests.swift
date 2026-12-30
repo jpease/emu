@@ -50,11 +50,10 @@ final class ArgumentsTests: XCTestCase {
 
     func testRunLinuxFlags() throws {
         let c = try parse(["run", "b", "--cpus", "2", "--mem-gb", "2", "--console", "/l/console.log",
-                           "--console-max", "65536", "--balloon", "/l/balloon", "--ssh-socket", "/t/ssh.sock"])
+                           "--console-max", "65536", "--ssh-socket", "/t/ssh.sock"])
         var want = RunOptions(bundle: "b", cpus: 2, memGB: 2)
         want.console = "/l/console.log"
         want.consoleMax = 65536
-        want.balloon = "/l/balloon"
         want.sshSocket = "/t/ssh.sock"
         XCTAssertEqual(c, .run(want))
         guard case .run(let o) = try parse(["run", "b", "--cpus", "2", "--mem-gb", "2", "--console", "c"]) else {
@@ -65,7 +64,7 @@ final class ArgumentsTests: XCTestCase {
                        "--console-max needs --console")
         XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--console", "c", "--console-max", "0"]),
                        "--console-max needs a positive integer, got 0")
-        XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--balloon"]), "--balloon needs a value")
+        XCTAssertEqual(usageError(["run", "b", "--cpus", "1", "--mem-gb", "1", "--balloon", "f"]), "run: unknown flag --balloon")
     }
 
     func testPlatformFlags() throws {
@@ -81,11 +80,10 @@ final class ArgumentsTests: XCTestCase {
 
         var linux = RunOptions(bundle: "b", cpus: 1, memGB: 1)
         linux.console = "c"
-        linux.balloon = "f"
         linux.sshSocket = "s"
         XCTAssertNoThrow(try checkPlatformFlags(linux, .linux))
         XCTAssertThrowsError(try checkPlatformFlags(linux, .macOS)) {
-            XCTAssertEqual("\($0)", "a macOS bundle takes no --console, --balloon, --ssh-socket")
+            XCTAssertEqual("\($0)", "a macOS bundle takes no --console, --ssh-socket")
         }
         // The flags both platforms take.
         var both = RunOptions(bundle: "b", cpus: 1, memGB: 1)
