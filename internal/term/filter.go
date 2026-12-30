@@ -40,7 +40,8 @@ const (
 // SOS string, the answerback request, a switch out of UTF-8 and the 8-bit C1 controls).
 //
 // An incomplete sequence is held until it is judged. flush lets the terminal have it early; a sequence that is then
-// dropped is ended with CAN.
+// dropped is ended with CAN. An OSC string that is judged at its end never goes out early, since some terminals run a
+// string that CAN ends: flush drops it.
 type stream struct {
 	pass  bool // everything goes through unchanged; the stream only keeps its place
 	state state
@@ -89,10 +90,16 @@ func (s *stream) filtered(p []byte) []byte {
 // holds reports whether an incomplete sequence waits that the terminal has not had.
 func (s *stream) holds() bool { return !s.pass && s.sent < len(s.seq) }
 
-// flush returns what holds reports, for the terminal.
+// flush returns what holds reports, for the terminal. An OSC string not yet judged is dropped instead, and what flush
+// returns, valid until the next write, ends what the terminal had of it.
 func (s *stream) flush() []byte {
 	if s.pass {
 		return nil
+	}
+	if s.state == strHold {
+		s.out = s.out[:0]
+		s.skipString()
+		return s.out
 	}
 	held := s.seq[s.sent:]
 	s.sent = len(s.seq)

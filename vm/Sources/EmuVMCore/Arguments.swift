@@ -26,7 +26,7 @@ commands:
       BUNDLE, answer for this emu-vm and this host only.
   run BUNDLE --cpus N --mem-gb N [--deadline UNIX] [--min-free BYTES] [--grace SECONDS] [--slot-fd FD]
              [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui] [--provision USER [--auto-login]]
-             [--console FILE] [--console-max BYTES] [--balloon FILE] [--ssh-socket PATH]
+             [--console FILE] [--console-max BYTES] [--ssh-socket PATH]
       Boot BUNDLE, or resume it from STATE with --restore, and wait for the guest to stop.
   ssh-connect PATH
       ssh's ProxyCommand for a Linux guest, with ProxyUseFdpass=yes: take a connection to the guest's sshd from the
@@ -54,9 +54,6 @@ Linux only:
   --console FILE    write the guest's virtio console (hvc0, output only) to FILE, created 0600 and appended to
   --console-max BYTES
                     the most FILE holds (default 8388608); a full FILE becomes FILE.1, replacing the older one
-  --balloon FILE    on SIGUSR2, read a whole number of MiB from FILE and set the guest's memory balloon to it: the
-                    guest returns the memory above it to the host. The target is kept between the platform's
-                    minimum and --mem-gb; a missing or bad FILE leaves it unchanged. It starts at --mem-gb.
   --ssh-socket PATH make PATH, an owner-only Unix socket that hands out connections to vsock port 22 of the guest
                     (ssh-connect). PATH must not exist; without the flag nothing reaches the guest.
 
@@ -139,7 +136,6 @@ public struct RunOptions: Equatable {
     public var autoLogin = false
     public var console: String?
     public var consoleMax: UInt64 = 8 << 20
-    public var balloon: String?
     public var sshSocket: String?
 }
 
@@ -150,7 +146,6 @@ public func checkPlatformFlags(_ o: RunOptions, _ p: Platform) throws {
     switch p {
     case .macOS:
         if o.console != nil { wrong.append("--console") }
-        if o.balloon != nil { wrong.append("--balloon") }
         if o.sshSocket != nil { wrong.append("--ssh-socket") }
     case .linux:
         if !o.shares.isEmpty { wrong.append("--share") }
@@ -179,7 +174,7 @@ let linuxCreateUsage = "usage: emu-vm linux-create BUNDLE RAW [--disk-gb N] [--s
 let cloneUsage = "usage: emu-vm clone GOLDEN SESSION [--mac MAC]"
 let runUsage = "usage: emu-vm run BUNDLE --cpus N --mem-gb N [--deadline UNIX] [--min-free BYTES] [--grace SECONDS] " +
     "[--slot-fd FD] [--share TAG=PATH[:ro]]... [--save STATE] [--restore STATE] [--gui] [--provision USER [--auto-login]] " +
-    "[--console FILE] [--console-max BYTES] [--balloon FILE] [--ssh-socket PATH]"
+    "[--console FILE] [--console-max BYTES] [--ssh-socket PATH]"
 let canProvisionUsage = "usage: emu-vm can-provision [BUNDLE]"
 let sshConnectUsage = "usage: emu-vm ssh-connect PATH"
 
@@ -221,7 +216,7 @@ public func parse(_ args: [String]) throws -> Command {
     case "run":
         let f = try Flags(rest, command: cmd,
                           valued: ["--cpus", "--mem-gb", "--deadline", "--min-free", "--grace", "--slot-fd", "--share",
-                                   "--save", "--restore", "--console", "--console-max", "--balloon", "--ssh-socket",
+                                   "--save", "--restore", "--console", "--console-max", "--ssh-socket",
                                    "--provision"],
                           switches: ["--gui", "--auto-login"])
         if f.help { return .help }
@@ -247,7 +242,6 @@ public func parse(_ args: [String]) throws -> Command {
             guard o.console != nil else { throw UsageError("--console-max needs --console") }
             o.consoleMax = try positive("--console-max", v)
         }
-        o.balloon = try f.one("--balloon")
         o.sshSocket = try f.one("--ssh-socket")
         o.provision = try f.one("--provision")
         guard o.provision == nil || o.restore == nil else {

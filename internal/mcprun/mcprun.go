@@ -73,7 +73,8 @@ func (p *Plan) Names() []string {
 
 // Prepare decides a session's gateway from the servers the repo's policy enables: nil when there are none, when
 // the session is a --net dev one (dev) and the policy lacks mcp_dev (devAllowed), or when no server has a valid
-// login. Each server left out is reported through note, which never receives a token.
+// login. Each server left out, and each pin no approved tool declares, is reported through note, which never receives
+// a token.
 func Prepare(ctx context.Context, stateDir string, slug repo.Slug, servers []Server, dev, devAllowed bool,
 	rf *mcpauth.Refresher, note func(string)) (*Plan, error) {
 	if len(servers) == 0 {
@@ -102,6 +103,9 @@ func Prepare(ctx context.Context, stateDir string, slug repo.Slug, servers []Ser
 		}
 		g := s.Gateway
 		g.Approved = approved
+		for _, w := range g.PinWarnings() {
+			note(w)
+		}
 		plan.Config.Servers = append(plan.Config.Servers, g)
 		plan.auth[name] = s.Auth
 		plan.records[name] = rec

@@ -686,12 +686,18 @@ func LoadPolicy(dir string) (*Policy, error) { return loadPolicy(dir, "") }
 // repo.
 func LoadPolicyFor(dir, root string) (*Policy, error) { return loadPolicy(dir, filepath.Clean(root)) }
 
-// Load is LoadPolicy of c's policy file, scoped to c.PolicyRepo (LoadPolicyFor) when that is set.
+// Load is LoadPolicy of c's policy file, scoped to c.PolicyRepo (LoadPolicyFor) when that is set. The first load of a
+// file in a process prints its warnings.
 func Load(c *config.Config) (*Policy, error) {
+	only := ""
 	if c.PolicyRepo != "" {
-		return LoadPolicyFor(c.ConfigDir, c.PolicyRepo)
+		only = filepath.Clean(c.PolicyRepo)
 	}
-	return LoadPolicy(c.ConfigDir)
+	p, err := loadPolicy(c.ConfigDir, only)
+	if err == nil {
+		p.warnOnce()
+	}
+	return p, err
 }
 
 // concernsRepo returns a test for whether any of the given [repo] paths is the repo at only, or the main repo of the
@@ -1111,7 +1117,8 @@ type RepoKeys struct {
 	AcceptRiskyPaths []string
 	BlockPaths       []string
 	IssuesRepo       ghctx.Repo
-	PublicTracker    bool // allow_public_tracker
+	PublicTracker    bool                    // allow_public_tracker
+	ProviderTools    []keyproxy.ProviderTool // provider_tools
 	Verify           string
 	VerifyReport     importer.ReportSpec
 	VerifyTimeout    sys.Timeout  // verify_timeout; 0 when unset (driver.VerifyTimeout)
@@ -1133,7 +1140,7 @@ func (p *Policy) Repo(root string) RepoKeys {
 	if t.verifyDocker {
 		services = t.services
 	}
-	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
+	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker, ProviderTools: t.tools,
 		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem, VerifyServices: services,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }

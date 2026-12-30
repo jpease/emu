@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/mcpgw"
-	"github.com/jpease/emu/internal/sys"
 )
 
 // maxEventLine bounds one line of the gateway's stdout: a queue event carries at most 64 KiB of arguments, which JSON
@@ -114,22 +113,13 @@ func (rec *Recorder) handle(line []byte) {
 		rec.queue(ev, len(line))
 	case "audit", "capped":
 		ev.Queued = nil
-		ev.Tool = cleanField(ev.Tool)
-		ev.Method = cleanField(ev.Method)
-		ev.Outcome = cleanField(ev.Outcome)
+		ev.Tool = mcpgw.LogName(ev.Tool)
+		ev.Method = mcpgw.LogName(ev.Method)
+		ev.Outcome = mcpgw.LogName(ev.Outcome)
 		rec.append(ev)
 	default:
 		rec.warn("refused an event of an unknown kind from the MCP gateway")
 	}
-}
-
-// cleanField keeps a field the gateway reports printable and short.
-func cleanField(s string) string {
-	s = sys.SanitizeLine(s)
-	if len(s) > 128 {
-		s = s[:128]
-	}
-	return s
 }
 
 // append writes an audit entry within the cap.

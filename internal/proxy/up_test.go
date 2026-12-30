@@ -27,20 +27,16 @@ func TestParsePortBase(t *testing.T) {
 }
 
 // Each published port sits at the base plus its container port's distance from 3128, so the default base publishes
-// each on its own number: slot 0's VM listeners at 3132-3149, the Go module proxy at 3150, slot 1's VM listeners at
-// 3152-3169, the macOS slots' verify listeners at 3170-3171 (D-191) and the first Squid's Linux slots' at 3172-3247
-// (D-400). The last of these, the highest, is 65535 at the highest base.
+// each on its own number.
 func TestHostPortsFor(t *testing.T) {
-	shell := ClassOf("shell", false)
 	for _, tc := range []struct {
-		env                                                       string
-		keys, vm, vmLast, goproxy, vm1, vm1Last, verify0, verify1 int
-		ok                                                        bool
+		env                string
+		keys, mcp, goproxy int
+		ok                 bool
 	}{
-		{"", 3130, 3132, 3149, 3150, 3152, 3169, 3170, 3171, true},
-		{"4000", 4002, 4004, 4021, 4022, 4024, 4041, 4042, 4043, true},
-		{strconv.Itoa(maxPortBase), maxPortBase + 2, maxPortBase + 4, maxPortBase + 21, maxPortBase + 22, maxPortBase + 24, maxPortBase + 41, maxPortBase + 42, maxPortBase + 43, true},
-		{"80", 0, 0, 0, 0, 0, 0, 0, 0, false},
+		{"", 3130, 3131, 3150, true},
+		{"4000", 4002, 4003, 4022, true},
+		{"80", 0, 0, 0, false},
 	} {
 		h, err := HostPortsFromEnv(func(k string) string {
 			if k != portBaseEnv {
@@ -55,16 +51,8 @@ func TestHostPortsFor(t *testing.T) {
 		if !tc.ok {
 			continue
 		}
-		got := []int{h.Of(ListenerKeys), h.Of(VMListener(0, NetLLM, ClassOf("claude", false))), h.Of(VMListener(0, NetDev, shell)),
-			h.GoProxy(), h.Of(VMListener(1, NetLLM, ClassOf("claude", false))), h.Of(VMListener(1, NetDev, shell)),
-			h.Of(VMVerifyListener(0)), h.Of(VMVerifyListener(1))}
-		if want := []int{tc.keys, tc.vm, tc.vmLast, tc.goproxy, tc.vm1, tc.vm1Last, tc.verify0, tc.verify1}; !slices.Equal(got, want) {
-			t.Errorf("base %q: keys, slot 0's first and last VM, Go module proxy, slot 1's first and last VM, the slots' verify = %v; want %v", tc.env, got, want)
-		}
-		if tc.env == strconv.Itoa(maxPortBase) {
-			if top := h.Of(VMVerifyListener(firstSquidSlots - 1)); top != 65535 {
-				t.Errorf("the highest published listener at the highest base is %d, want 65535", top)
-			}
+		if got, want := []int{h.Of(ListenerKeys), h.Of(ListenerMCP), h.GoProxy()}, []int{tc.keys, tc.mcp, tc.goproxy}; !slices.Equal(got, want) {
+			t.Errorf("base %q: keys, mcp and the Go module proxy = %v; want %v", tc.env, got, want)
 		}
 	}
 }

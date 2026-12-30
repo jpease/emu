@@ -229,8 +229,8 @@ const (
 	VMSlots      = MacVMSlots + LinuxVMSlots
 )
 
-// firstSquidSlots is how many VM slots, from slot 0, have their listeners on the first Squid. A second Squid in the
-// proxy VM has those of the rest (D-755), as one Squid opens at most 128 listeners.
+// firstSquidSlots is how many VM slots, from slot 0, have their listeners on the proxy VM's first Squid. Its second has
+// those of the rest (D-755), as one Squid opens at most 128 listeners.
 const firstSquidSlots = 6
 
 // vmSlotFirst is the container port of slot's first VM listener; each profile has one per class after it. Slot 0's
@@ -293,8 +293,7 @@ func VMVerifyListener(slot int) Listener {
 	return Listener{"vm" + strconv.Itoa(slot) + "-verify", port}
 }
 
-// vmLinuxLast is the container port of the last listener of the first Squid's Linux slots, the highest that
-// compose.yaml publishes.
+// vmLinuxLast is the container port of the last listener of the first Squid's Linux slots.
 func vmLinuxLast() int { return VMVerifyListener(firstSquidSlots - 1).Port }
 
 // VMSlotOf is the VM slot whose listener, a session's or a verify run's, has container port port; ok is false for a

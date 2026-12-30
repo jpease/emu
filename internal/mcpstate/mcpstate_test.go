@@ -132,6 +132,36 @@ func TestRecorderRefusesForgedQueueEvents(t *testing.T) {
 	}
 }
 
+// emu run's log has room for every line the gateway found room for, so a call the gateway forwards is recorded.
+func TestRecorderKeepsWhatTheGatewayEmits(t *testing.T) {
+	const limit = 16 << 10
+	state := t.TempDir()
+	rec, _, _ := recorder(t, state, limit)
+	var out bytes.Buffer
+	e := mcpgw.NewEmitter(&out, limit, func() time.Time { return t0 })
+	emitted := 0
+	for e.Emit(mcpgw.Event{Event: "audit", Session: rec.Session, Route: rec.Route, Server: "tracker",
+		Method: strings.Repeat("<", 100), Outcome: "forwarded"}) {
+		emitted++
+	}
+	if err := rec.Consume(&out); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := ReadAudit(AuditDir(state, slug))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := 0
+	for _, ev := range evs {
+		if ev.Event == "audit" {
+			kept++
+		}
+	}
+	if emitted == 0 || kept != emitted {
+		t.Errorf("the gateway emitted %d calls, the log holds %d", emitted, kept)
+	}
+}
+
 // emu run's byte cap covers audit lines and queue files: past it, one capped line and then nothing, whatever the
 // gateway sends.
 func TestRecorderByteCap(t *testing.T) {

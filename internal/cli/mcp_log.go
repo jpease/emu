@@ -15,7 +15,8 @@ import (
 const mcpLogUsage = `usage: emu mcp log [REPO] [--workspace NAME | --task NAME] [--json]
 
 Print the MCP gateway's audit log of REPO, oldest first: one line per request a session's gateway handled, and per
-queued call filed, declined or dropped. It never shows arguments, results or tokens.
+queued call filed, declined or dropped. An auto call has a line "sending" before the one with its outcome. It never
+shows arguments, results or tokens.
 
   REPO         the git repository (default: the one containing the current directory)
   --workspace NAME  the log of the workspace emu run --workspace NAME made

@@ -27,7 +27,7 @@ type vmStack struct {
 // both Squids are healthy. It differs from the guest's in three ways: the objects have names of the test's own, the
 // Squids go out directly by Docker's resolver, as no supervisor answers their DNS or serves their parent, and the Go
 // module proxy is left out. compose.yaml's ports have a base of their own, clear of the emu instances that run beside
-// the test.
+// the test. The VM listeners keep their container ports, which no other instance publishes.
 func startVMStack(t *testing.T) *vmStack {
 	t.Helper()
 	needDocker(t)
@@ -112,8 +112,8 @@ func (s *vmStack) docker(args ...string) string {
 	return string(out)
 }
 
-// connect is the status Squid gives a CONNECT to port 443 of host on container port port, which the second Squid's
-// listeners have on the host too.
+// connect is the status Squid gives a CONNECT to port 443 of host on port, which a VM listener has in its container
+// and on the host.
 func (s *vmStack) connect(port int, host Host) string {
 	out, _ := exec.Command("curl", "-sk", "-m", "20", "-o", "/dev/null", "-w", "%{http_connect}", "-x",
 		"http://127.0.0.1:"+strconv.Itoa(port), "https://"+string(host)+"/").Output()
@@ -133,7 +133,7 @@ for p in $(sed -n 's/^http_port \([0-9]*\) .*/\1/p' /etc/squid/squid.conf); do
 	n=$((n+1))
 done
 [ "$n" -eq "$1" ] || { echo "$n listeners, want $1"; exit 1; }`, "bash",
-			strconv.Itoa(len([][]Listener{squidListeners(), secondSquidListeners()}[i])))
+			strconv.Itoa(len([][]Listener{firstSquidListeners(), secondSquidListeners()}[i])))
 		log := s.docker("exec", c, "cat", AccessLogDir+"/cache.log")
 		if !strings.Contains(log, "Accepting HTTP Socket connections") || strings.Contains(log, "You have too many") {
 			t.Errorf("%s: its log must show its listeners and no warning about their number:\n%s", c, log)
@@ -171,7 +171,6 @@ done
 		s.docker(args...)
 	}
 	first := VMListener(2, NetDev, shell)
-	first.Port = PortsAt(6128).Of(first)
 	for _, tc := range []struct {
 		l    Listener
 		host Host

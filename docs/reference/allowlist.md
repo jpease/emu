@@ -64,6 +64,11 @@ rejected, and the error names the file and key. Duplicates are dropped, and so a
 list already allows. A host that one repo needs belongs in that repo's table instead
 ([Hosts for one repo](#hosts-for-one-repo)).
 
+emu warns about a [package or image registry's host](#hosts-for-one-repo) in either key and still allows it, since these
+lists are yours. A session that reaches such a host directly can publish there with any token it finds. Installs need
+none of them: they go through emu's read-only registry proxy. Each command that reads `policy.toml` warns once, on
+stderr.
+
 ```sh
 $ cat ~/.config/emu/policy.toml
 # private package index
@@ -88,9 +93,9 @@ allow_llm = ["huggingface.co"]
 - The hosts are checked like the global keys.
 - A registry host that emu's read-only registry proxy serves is refused: `registry.npmjs.org`, `registry.yarnpkg.com`,
   `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io`, `static.crates.io`, `hex.pm`,
-  `plugins.gradle.org`, `rubygems.org`, and the hosts that only take uploads: `central.sonatype.com`,
-  `ossrh-staging-api.central.sonatype.com` and `www.nuget.org`. A session that reached one directly could also publish
-  there.
+  `plugins.gradle.org`, `rubygems.org`, the separate index `test.pypi.org`, and the hosts that only take uploads:
+  `upload.pypi.org`, `central.sonatype.com`, `ossrh-staging-api.central.sonatype.com` and `www.nuget.org`. A session
+  that reached one directly could also publish there.
 - The hosts of the image registries that emu's read-only image route serves ([Container images](#container-images)) are
   refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
   `production.cloudfront.docker.com`, `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`,
@@ -102,7 +107,7 @@ allow_llm = ["huggingface.co"]
 - A held-key session's own provider API host stays refused, as for the global keys.
 - Squid allows a container session's repo hosts from that session's own /28 ([Session subnets](#session-subnets)). Every
   macOS VM session has the same address, so Squid tells the two VM slots apart by listener
-  ([Published ports](#published-ports)).
+  ([The proxy VM's ports](#the-proxy-vms-ports)).
 - The rule is added when the session starts and removed when it ends, with `squid -k reconfigure`
   ([Per-session hosts](#per-session-hosts)). No `emu reload` is needed and other sessions keep their connections.
 - Each session gets the table's hosts as they were when it started. An edit reaches the repo's next session.
@@ -183,7 +188,7 @@ keeps the rest of `policy.toml` (comments, other keys) as written.
 
 - It refuses a host every session of that profile already reaches (with `--repo`, the repo's table included). A host on
   one vendor's list only can still be added, for every tool.
-- With `--repo` it also refuses the registry hosts above.
+- With `--repo` it also refuses the registry hosts above. Without `--repo` it warns about them before the question.
 - Without a terminal or with `--no-input` it refuses, naming `emu policy check HOST --net NET` (with `--repo PATH`).
 - `--yes` skips the question but is a security override: it too needs a terminal on stdin and stdout, unless the global
   `unattended_overrides` names `allow` ([Unattended use](../guides/unattended-use.md)).
@@ -377,7 +382,8 @@ other method. The refusal says that dev reads GitHub only.
   `github-cloud.githubusercontent.com` or `github-cloud.s3.amazonaws.com`.
 - **Bounds.** A git request is at most 4 MiB. At most 16 git fetches and 8 downloads run at once for all sessions.
   Another waits up to 30 s, then gets 503. A client that reads nothing for 20 s loses the connection. A download is at
-  most 2 GiB. LFS objects are checked against their hash and cached; nothing else of GitHub is.
+  most 2 GiB. LFS objects are checked against their hash and cached; nothing else of GitHub is. git-lfs's request for its
+  objects' addresses is at most 128 KiB and takes no download slot.
 - **Who has it.** `dev` sessions and [`emu vm open`](../apple.md#opening-a-vm-by-hand). A verify run and an `llm`
   session with [`llm_registry`](#registries-for-llm-sessions) reach the same container and are refused with 403. A
   golden's provisioning has the registries only.
@@ -423,8 +429,8 @@ llm_registry = true
   settings of the sections above. `GOPROXY` has no `direct`, since an `llm` session has no GitHub to fall back to.
   Private Hex organizations fail.
 - **What stays closed.** GitHub and the proxy's [GitHub route](#github), every registry's own host and the hosts on
-  `allow-dev.txt` are refused as before. Dependencies fetched by git fail. The [image route](#container-images) refuses
-  these sessions.
+  `allow-dev.txt` are refused as before. Dependencies fetched by git fail. These
+  sessions have no [image route](#container-images).
 - **The channel it opens.** The session chooses the package names and versions it asks for, and the requests reach the
   upstream registries. An injected agent can encode data in them. A Go module path also names a host, and the public Go
   proxy asks that host for a module it does not hold
@@ -436,11 +442,11 @@ llm_registry = true
 
 ## Container images
 
-The same `emu-goproxy` container serves container images read-only, for a Docker daemon's `registry-mirrors`, on a
-listener of its own (container port 3248) whose root is the registry API's `/v2/`, since a mirror takes no path. The
-port is not published on the host. The Linux VM route's proxy VM publishes it on its own loopback, and a Linux VM
-session or verify run with Docker on `dev` uses it as its engine's registry mirror
-([Linux VM route](linux-vm-route.md#linux-vm-route)).
+In the proxy VM, the same `emu-goproxy` program serves container images read-only, for a Docker daemon's
+`registry-mirrors`, on a listener of its own (container port 3248) whose root is the registry API's `/v2/`, since a
+mirror takes no path. The port is published on the proxy VM's loopback only. A Linux VM session or verify run with
+Docker on `dev` uses it as its engine's registry mirror ([Linux VM route](linux-vm-route.md#linux-vm-route)). On a Linux
+host, whose sessions run in containers, nothing listens on the port.
 
 - Two registries: Docker Hub and `ghcr.io`. A client names the registry in the `ns` query, as containerd does for a
   mirror. Without one it is Docker Hub, and any other name is 404. The session's engine is set up for both.
@@ -520,8 +526,8 @@ instead ([The proxy VM](linux-vm-route.md#the-proxy-vm)), which stops again afte
 `emu reload` applies an edit of the global `allow_dev` or `allow_llm`. A `[repo]` table's hosts need no reload.
 
 `emu up`, `emu run` and `emu reload` render `squid.conf` and the allowlists into `$EMU_STATE/proxy/` (default
-`~/.local/state/emu/proxy/`), which `compose.yaml` mounts. `squid-2.conf` beside them is for the proxy VM's second
-Squid. It differs in its listeners alone. The allowlists are the shipped vendor, dev and Swift lists,
+`~/.local/state/emu/proxy/`), which `compose.yaml` mounts. `squid-1.conf` and `squid-2.conf` beside them are for the
+proxy VM's two Squids. They differ from `squid.conf` in their listeners alone. The allowlists are the shipped vendor, dev and Swift lists,
 `allow-llm-extra.txt` holding `allow_llm`, `allow-dev.txt` with `allow_dev` merged in, `allow-keys.txt`,
 `allow-goproxy.txt`, and `allow-mcp.txt` holding the hosts of the `[mcp_server]` urls.
 
@@ -627,29 +633,37 @@ proxy access after the pools change.
 
 ## Published ports
 
-For the macOS VM route and the host, the proxy publishes these listeners on `127.0.0.1`:
+On a Linux host, whose sessions run in containers, the proxy publishes these ports on `127.0.0.1`:
+
+| Port | Listener |
+|---|---|
+| 3130 | `keys`: the key forwarders' egress. No session may use it. |
+| 3131 | `mcp`: the egress of the MCP gateways and of the host's own MCP client in `emu mcp tools` and `emu mcp file`. Its allowlist is `allow-mcp.txt`, and no session and no key forwarder may use it. |
+| 3150 | The Go module proxy, in the container `emu-goproxy`. |
+
+`EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65513). A named instance (`EMU_INSTANCE`) must set it, and
+the pools, clear of the default instance's (3128-3150).
+
+## The proxy VM's ports
+
+On macOS the [proxy VM](linux-vm-route.md#the-proxy-vm) has those listeners at the same ports, and one for each VM slot,
+profile and class. All of them are on the VM's own loopback. `EMU_PORT_BASE` does not move them, and no named instance
+has to keep clear of them.
 
 | Ports | Listener |
 |---|---|
-| 3130 | `keys`. |
-| 3131 | `mcp`: the egress of the VM route's MCP gateway and of the host's own MCP client in `emu mcp tools` and `emu mcp file`. Its allowlist is `allow-mcp.txt`, and no session and no key forwarder may use it. |
 | 3132-3149 | VM slot 0, one listener per profile and class (`vm0-llm-claude` 3132, `vm0-llm-claude-held` 3133, ... `vm0-llm-omp-codex` 3138, `vm0-llm-omp-claude-codex` 3139, `vm0-llm-shell` 3140, `vm0-dev-claude` 3141, ... `vm0-dev-shell` 3149). |
 | 3152-3169 | VM slot 1 (`vm1-llm-claude` 3152, ... `vm1-dev-shell` 3169). |
 | 3170, 3171 | `vm0-verify`, `vm1-verify`: a macOS VM verify run with `verify_allow` reaches its slot's, which allows those hosts alone. |
 | 3172-3247 | The Linux VM route's first four slots (VM slots 2 to 5), each with 18 `vmN-<profile>-<tool>` listeners and then `vmN-verify`. Their dev listeners serve what a container's dev profile reaches, without the Swift list. |
-
-The Linux VM route's other four slots (VM slots 6 to 9) have the same listeners at 3250-3325, on the
-[second Squid](linux-vm-route.md#the-proxy-vm). These ports exist inside the proxy VM alone, so `EMU_PORT_BASE` does not
-move them and no named instance has to keep clear of them.
+| 3248 | `emu-goproxy`'s image route ([Container images](#container-images)). |
+| 3249 | `emu-goproxy` with [GitHub](#github). |
+| 3250-3325 | The Linux VM route's other four slots (VM slots 6 to 9), on the [second Squid](linux-vm-route.md#the-proxy-vm). |
 
 A session's tunnel reaches the listener for its slot, profile, tool and key state. At most two macOS VMs run at once,
 counting sessions, verify runs and [`emu vm open`](../apple.md#opening-a-vm-by-hand), which uses its slot's `dev`
 `shell` listener. `emu vm open` is no session in the record, so `emu denied` counts its requests as background ones and
 shows them with `--all`.
 
-The Go module proxy (`emu-goproxy`, not Squid) is published at 3150, and a dev session's tunnel forwards its guest port
-3131 to it. Inside the proxy VM the container has a second port, 3249, which also serves [GitHub](#github). A `dev`
-session's tunnel ends there; the tunnels of verify runs, `llm` sessions and golden provisioning end at 3150.
-`EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65416). A named instance (`EMU_INSTANCE`) must
-set it, and the pools, clear of the default instance's (3128-3247). The image route listens on container port 3248 (see
-[Container images](#container-images)) and is not published.
+A session's tunnel that has the registry proxy forwards its guest port 3131 to `emu-goproxy`: a `dev` session's to 3249,
+and that of a verify run, an `llm` session or golden provisioning to 3150.

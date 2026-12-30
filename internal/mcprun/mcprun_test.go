@@ -53,6 +53,12 @@ func server(name string) Server {
 // prepare runs Prepare with a store holding a valid login for each name in logged, and returns its notes.
 func prepare(t *testing.T, servers []Server, logged []string, dev, devAllowed bool) (*Plan, []string) {
 	t.Helper()
+	return prepareIn(t, t.TempDir(), servers, logged, dev, devAllowed)
+}
+
+// prepareIn is prepare with the state directory dir.
+func prepareIn(t *testing.T, dir string, servers []Server, logged []string, dev, devAllowed bool) (*Plan, []string) {
+	t.Helper()
 	st := &memStore{m: map[string]string{}}
 	for _, n := range logged {
 		r := mcpauth.Record{URL: "https://" + n + ".example.com/mcp", AccessToken: fakeToken, Issued: time.Now()}
@@ -60,7 +66,6 @@ func prepare(t *testing.T, servers []Server, logged []string, dev, devAllowed bo
 			t.Fatal(err)
 		}
 	}
-	dir := t.TempDir()
 	rf := &mcpauth.Refresher{Store: st, StateDir: dir, Now: time.Now}
 	var notes []string
 	p, err := Prepare(context.Background(), dir, repo.SlugFor("/r/s"), servers, dev, devAllowed, rf,
@@ -96,6 +101,35 @@ func TestPrepare(t *testing.T) {
 	}
 	if p, notes := prepare(t, both, nil, false, false); p != nil || len(notes) != 2 {
 		t.Errorf("no logins: plan %v, notes %q", p, notes)
+	}
+}
+
+// A pinned argument that no approved tool the session can call declares is noted; the session still gets the server.
+func TestPrepareNotesPinsNoToolDeclares(t *testing.T) {
+	dir := t.TempDir()
+	s := server("alpha")
+	s.Gateway.Read = []string{"get", "whoami"}
+	s.Gateway.Pins = map[string][]string{"repo": {"a/b"}, "reop": {"a/b"}, "old": {"x"}}
+	pinNotes := func() []string {
+		t.Helper()
+		p, notes := prepareIn(t, dir, []Server{s}, []string{"alpha"}, false, false)
+		if p == nil {
+			t.Fatal("the server was left out")
+		}
+		return notes
+	}
+	if notes := pinNotes(); len(notes) != 0 {
+		t.Errorf("no approved tool, so nothing a pin could miss: notes %q", notes)
+	}
+	if err := mcpstate.SaveApprovals(dir, "alpha", map[string]mcpgw.Approval{
+		"get": {Hash: "h", Props: []string{"repo", "n"}}, "whoami": {Hash: "h"},
+		"unlisted": {Hash: "h", Props: []string{"old"}}, // approved once, in no policy list now
+	}); err != nil {
+		t.Fatal(err)
+	}
+	notes := pinNotes()
+	if len(notes) != 2 || !strings.Contains(notes[0], `"old"`) || !strings.Contains(notes[1], `"reop"`) {
+		t.Errorf("notes %q: want one for old and one for reop", notes)
 	}
 }
 

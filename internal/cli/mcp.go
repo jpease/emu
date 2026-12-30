@@ -60,18 +60,18 @@ Docs: {docs}/reference/mcp-servers.md#remote-servers-through-the-mcp-gateway
 `
 )
 
-// mcpServer finds name among the policy's [mcp_server] tables.
-func mcpServer(c *config.Config, name string) (policy.MCPServer, error) {
+// mcpServer finds name among the [mcp_server] tables of the policy, which it returns too.
+func mcpServer(c *config.Config, name string) (*policy.Policy, policy.MCPServer, error) {
 	p, err := policy.Load(c)
 	if err != nil {
-		return policy.MCPServer{}, err
+		return nil, policy.MCPServer{}, err
 	}
 	s, ok := p.MCPServers[name]
 	if !ok {
-		return policy.MCPServer{}, sys.Refuse(fmt.Sprintf("%s has no [mcp_server.%s] table",
+		return nil, policy.MCPServer{}, sys.Refuse(fmt.Sprintf("%s has no [mcp_server.%s] table",
 			filepath.Join(c.ConfigDir, policy.PolicyFile), name), "emu policy show")
 	}
-	return s, nil
+	return p, s, nil
 }
 
 type mcpLoginCommand struct {
@@ -92,7 +92,7 @@ func parseMCPLogin(args []string) (Command, error) {
 }
 
 func (o mcpLoginCommand) Exec(c *config.Config) error {
-	s, err := mcpServer(c, o.name)
+	_, s, err := mcpServer(c, o.name)
 	if err != nil {
 		return err
 	}

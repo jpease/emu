@@ -63,6 +63,7 @@ call() {
   curl -sS --noproxy '*' -m 20 -X POST "http://` + guestMCP + `/$1/mcp" -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-11-25' -d "$2"
 }
+call fake '{"jsonrpc":"2.0","id":0,"method":"tools/list"}' >/dev/null
 out=$(call fake '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_item","arguments":{"id":"7"}}}')
 case $out in *fake-read-result*) ;; *) echo "READ: $out"; exit 11;; esac
 out=$(call fake '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_item","arguments":{"title":"t"}}}')

@@ -69,11 +69,7 @@ func (a *AuditLog) Append(ev mcpgw.Event) (bool, error) {
 	if ev.Time == "" {
 		ev.Time = t.Format(time.RFC3339)
 	}
-	b, err := json.Marshal(ev)
-	if err != nil {
-		return false, err
-	}
-	b = append(b, '\n')
+	b := ev.Line()
 	if ok, err := a.takeLocked(t, len(b), ev.Session, ev.Route); !ok {
 		return false, err
 	}

@@ -277,7 +277,7 @@ func (b *proxyBoot) stopVM(ctx context.Context, why string) {
 
 // setUp copies the proxy's configuration into the guest over the admin's ssh, as one tar on the command's stdin
 // (proxyConfigTar), and runs proxySetupScript as root: the guest's proxy filter, the files under proxyGuestDir (the
-// Docker stack's, with each Squid sending everything through the host's egress forward, proxy.VMSquidConf) and the
+// Docker stack's, with each of the guest's Squids sending everything through the host's egress forward, proxy.VMSquidConf) and the
 // compose project up and healthy. The per-session files are read and copied under the sessions lock, so no session
 // start or end changes them between the copy and Squid's start (D-465); announce sends what changes after that.
 func (p proxyVM) setUp(ctx context.Context, b *proxyBoot, want proxyImages) error {
@@ -289,7 +289,7 @@ func (p proxyVM) setUp(ctx context.Context, b *proxyBoot, want proxyImages) erro
 	// Of the files as the policy renders them, which is what a start and the CLI compare with; VMSquidConf only
 	// appends constant text.
 	b.digest = proxy.FilesDigest(files)
-	for _, name := range proxy.SquidConfFiles {
+	for _, name := range proxy.VMSquidConfFiles {
 		files[name] = proxy.VMSquidConf(files[name])
 	}
 	compose, err := os.ReadFile(proxy.ComposeFile(c))

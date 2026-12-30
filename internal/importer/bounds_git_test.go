@@ -1,15 +1,21 @@
 package importer
 
 import (
+	"bytes"
+	"compress/zlib"
+	"crypto/sha1"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
 
 func setCaps(t *testing.T, heads, rawLen, entries int) {
@@ -169,6 +175,77 @@ func TestFetchBundleRefusesThinPack(t *testing.T) {
 	}
 	if heads, err := fetchBundle(host, full, "run the import again"); err != nil || len(heads) != 1 {
 		t.Fatalf("self-contained incremental bundle: %v, %v", heads, err)
+	}
+}
+
+// The pack's one delta expands to twice the allocation limit, far more than the bundle's own size.
+func TestFetchBundleRefusesAnOversizedDelta(t *testing.T) {
+	old := maxGitAlloc
+	maxGitAlloc = 4 * sys.MiB
+	t.Cleanup(func() { maxGitAlloc = old })
+	host := filepath.Join(t.TempDir(), "host")
+	gitT(t, filepath.Dir(host), "init", "-q", "--object-format=sha1", host)
+	bundle := filepath.Join(t.TempDir(), "export.bundle")
+	writeDeltaBundle(t, bundle, 128)
+	before := gitT(t, host, "count-objects", "-v")
+	if _, err := fetchBundle(host, bundle, "run the import again"); err == nil {
+		t.Fatal("a delta over the allocation limit was unpacked")
+	}
+	if after := gitT(t, host, "count-objects", "-v"); after != before {
+		t.Errorf("objects changed by a refused bundle:\nbefore %s\nafter %s", before, after)
+	}
+	// The same bundle within the limit imports.
+	maxGitAlloc = 16 * sys.MiB
+	if heads, err := fetchBundle(host, bundle, "run the import again"); err != nil || len(heads) != 1 {
+		t.Fatalf("within the limit: %v, %v", heads, err)
+	}
+}
+
+// writeDeltaBundle writes a sha1 bundle of one commit whose file is a delta: a 64 KiB blob repeated copies times.
+func writeDeltaBundle(t *testing.T, path string, copies int) {
+	t.Helper()
+	oid := func(typ string, data []byte) []byte {
+		h := sha1.New()
+		_, _ = fmt.Fprintf(h, "%s %d\x00", typ, len(data))
+		h.Write(data)
+		return h.Sum(nil)
+	}
+	const (
+		commitObj, treeObj, blobObj, refDelta = 1, 2, 3, 7
+	)
+	var pack bytes.Buffer
+	pack.WriteString("PACK\x00\x00\x00\x02\x00\x00\x00\x04")
+	add := func(typ byte, size int, base, data []byte) {
+		b := typ<<4 | byte(size&15)
+		for size >>= 4; size > 0; size >>= 7 {
+			pack.WriteByte(b | 0x80)
+			b = byte(size & 0x7f)
+		}
+		pack.WriteByte(b)
+		pack.Write(base)
+		z := zlib.NewWriter(&pack)
+		_, _ = z.Write(data)
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := bytes.Repeat([]byte("emu\n"), 16<<10)
+	result := bytes.Repeat(base, copies)
+	// A delta is the base's size, the result's, then instructions; 0x80 alone copies 64 KiB from the base's start.
+	delta := binary.AppendUvarint(binary.AppendUvarint(nil, uint64(len(base))), uint64(len(result)))
+	delta = append(delta, bytes.Repeat([]byte{0x80}, copies)...)
+	var tree []byte
+	tree = append(append(tree, "100644 base\x00"...), oid("blob", base)...)
+	tree = append(append(tree, "100644 big\x00"...), oid("blob", result)...)
+	commit := fmt.Appendf(nil, "tree %x\nauthor a <a@b> 0 +0000\ncommitter a <a@b> 0 +0000\n\nbig\n", oid("tree", tree))
+	add(blobObj, len(base), nil, base)
+	add(refDelta, len(delta), oid("blob", base), delta)
+	add(treeObj, len(tree), nil, tree)
+	add(commitObj, len(commit), nil, commit)
+	sum := sha1.Sum(pack.Bytes())
+	header := fmt.Sprintf("# v2 git bundle\n%x refs/heads/big\n\n", oid("commit", commit))
+	if err := os.WriteFile(path, slices.Concat([]byte(header), pack.Bytes(), sum[:]), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

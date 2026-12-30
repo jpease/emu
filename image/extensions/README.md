@@ -157,10 +157,10 @@ still install it in its extension: `/usr/local/bin` is the extension's to overwr
 looks for its own browser build in the read-only `/opt/ms-playwright` and fails. You have two fixes:
 
 - Bump the pin and rebuild. This works for any Playwright version (see the next note).
-- Only for a repo on Playwright 1.60 or later: give the repo
-  `PLAYWRIGHT_BROWSERS_PATH = "/home/agent/.cache/ms-playwright"` in its policy `env`. Then
-  `npx playwright install chromium` downloads into HOME from `cdn.playwright.dev`, which is already allowed.
-  Playwright's fallback hosts are not allowed.
+- Only for a repo on Playwright 1.60 or later: in the repo's policy table, set `allow_dev = ["cdn.playwright.dev"]` and
+  give `env` the line `PLAYWRIGHT_BROWSERS_PATH = "/home/agent/.cache/ms-playwright"`. Then
+  `npx playwright install chromium` downloads into HOME from that host in a `dev` session. emu's own allowlist does not
+  have it, and Playwright's fallback hosts stay refused.
 
 Don't use that in-session install for Playwright 1.59 or earlier. The session's Node is 26, and those versions hang
 forever extracting the downloaded archive. For them, build the extension with the repo's `PLAYWRIGHT_VERSION`
@@ -307,5 +307,7 @@ How the three reach their registries, and what does not work, is in
 
 ## Hosts
 
-No template needs a host beyond `proxy/allow-dev.txt` at session time. Every install happens at build time, which runs
-on the host's network, not through emu's proxy. Check `emu denied` after the first sessions.
+No template needs a host beyond `proxy/allow-dev.txt` at session time, except for the in-session browser install in the
+[web-test notes](#web-test-notes). Every other install happens at build time. On a Linux host it uses the host's network.
+On macOS it goes through the proxy VM, which allows the extension's `build-hosts` besides the dev list. Check
+`emu denied` after the first sessions.

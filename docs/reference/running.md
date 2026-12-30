@@ -161,6 +161,8 @@ What you may notice:
 - Copying inside a tool does not reach your clipboard. Select with the mouse instead (most terminals: hold Shift or
   Option).
 - Images are not shown.
+- An OSC that emu reads to its end before judging it, such as a colour setting, is left out when the tool pauses for 50 ms
+  partway through it.
 
 To pass everything unchanged for one repo, set `raw_terminal = true` in its `[repo]` table. A session can then read and
 write your clipboard as far as your terminal allows it.

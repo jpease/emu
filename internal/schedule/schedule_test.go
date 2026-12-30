@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -580,29 +581,32 @@ func TestAddWarnsOrRefusesOnPublicTracker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := "issues_repo acme/tracker is public: anyone can write its text (--net dev; use --net llm)"
+	const line = "issues_repo acme/tracker is public: anyone can write its text ("
+	web := []keyproxy.ProviderTool{keyproxy.WebSearch}
 	for _, tc := range []struct {
 		name   string
 		args   []string
 		vis    string
 		allow  bool
-		look   bool // the tracker is looked up
+		tools  []keyproxy.ProviderTool
+		look   bool // the tracker's visibility is looked up
 		warn   bool
 		refuse bool
 	}{
-		{"default llm", []string{"--issues", "claude"}, "PUBLIC", false, false, false, false},
-		{"dev public refused", []string{"--net", "dev", "--issues", "claude"}, "PUBLIC", false, true, true, true},
-		{"dev public yolo refused", []string{"--net", "dev", "--yolo", "--issue", "3", "claude"}, "PUBLIC", false, true, true, true},
-		{"dev public opted in", []string{"--net", "dev", "--pr", "3", "claude"}, "PUBLIC", true, true, true, false},
-		{"dev private", []string{"--net", "dev", "--issues", "claude"}, "PRIVATE", false, true, false, false},
-		{"dev without context", []string{"--net", "dev", "claude"}, "PUBLIC", false, false, false, false},
+		{"default llm", []string{"--issues", "claude"}, "PUBLIC", false, nil, false, false, false},
+		{"default llm with a web tool", []string{"--issues", "claude"}, "PUBLIC", false, web, true, true, true},
+		{"default llm with a web tool, opted in", []string{"--issues", "claude"}, "PUBLIC", true, web, true, true, false},
+		{"dev public refused", []string{"--net", "dev", "--issues", "claude"}, "PUBLIC", false, nil, true, true, true},
+		{"dev public yolo refused", []string{"--net", "dev", "--yolo", "--issue", "3", "claude"}, "PUBLIC", false, nil, true, true, true},
+		{"dev public opted in", []string{"--net", "dev", "--pr", "3", "claude"}, "PUBLIC", true, nil, true, true, false},
+		{"dev private", []string{"--net", "dev", "--issues", "claude"}, "PRIVATE", false, nil, true, false, false},
+		{"dev without context", []string{"--net", "dev", "claude"}, "PUBLIC", false, nil, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, fl, out := testHost(t)
 			looked := false
 			h.Tracker = func(string) (Tracker, error) {
-				looked = true
-				return Tracker{Repo: tracker, Visibility: tc.vis, Allowed: tc.allow}, nil
+				return Tracker{Repo: tracker, Visibility: func() string { looked = true; return tc.vis }, Allowed: tc.allow, Tools: tc.tools}, nil
 			}
 			o := mustParseAdd(t, append([]string{"s", "--every", "6h", "--yes", "--"}, tc.args...)...)
 			err := Add(h, o)
@@ -614,7 +618,10 @@ func TestAddWarnsOrRefusesOnPublicTracker(t *testing.T) {
 			}
 			if tc.refuse {
 				if err == nil || len(fl.calls) != 0 || exists(filepath.Join(h.StateDir, "schedules", "s.json")) {
-					t.Errorf("want a refusal that installs nothing: err %v, launchctl %q", err, fl.calls)
+					t.Fatalf("want a refusal that installs nothing: err %v, launchctl %q", err, fl.calls)
+				}
+				if said := out.String() + err.Error(); strings.Contains(said, "use --net llm") == (tc.tools != nil) || strings.Contains(said, "remove web_search from provider_tools") != (tc.tools != nil) {
+					t.Errorf("the way out does not fit the session: %q", said)
 				}
 			} else if err != nil {
 				t.Errorf("Add: %v", err)

@@ -141,12 +141,22 @@ type foldStruct struct {
 	}
 }
 
+// listedState is the state of a session whose tools/list showed every approved tool as approved.
+func listedState(s *Server) *serverState {
+	st := newServerState(s)
+	list(st)
+	return st
+}
+
+func list(st *serverState) {
+	for n, a := range st.srv.Approved {
+		st.seen[n] = a.Hash
+	}
+}
+
 func checkInvariant(t *testing.T, body []byte) {
 	t.Helper()
-	st := newServerState(testServer())
-	for _, n := range []string{"get_issue", "add_label", "create_comment"} {
-		st.seen[n] = st.srv.Approved[n].Hash
-	}
+	st := listedState(testServer())
 	d := st.decide(body, http.Header{}, &queueCounter{})
 	out := d.forward
 	if out == nil && d.queued != nil {
@@ -217,7 +227,7 @@ func FuzzSSE(f *testing.F) {
 }
 
 func TestDecideCalls(t *testing.T) {
-	st := newServerState(testServer())
+	st := listedState(testServer())
 	q := &queueCounter{}
 	pin := `{"repository":"jpease/emu"}`
 	for _, tc := range []struct {
@@ -246,10 +256,27 @@ func TestDecideCalls(t *testing.T) {
 	}
 }
 
+// A pin some tools declare restricts those and passes a tool that does not declare it.
+func TestPinPassesAToolWithoutTheArgument(t *testing.T) {
+	s := testServer()
+	s.Read = append(s.Read, "whoami")
+	s.Approved["whoami"] = Approval{Hash: "h"}
+	st := listedState(s)
+	for _, tc := range []struct{ tool, args, outcome string }{
+		{"whoami", `{}`, "forwarded"},
+		{"whoami", `{"repository":"other/repo"}`, "refused:pin"},
+		{"get_issue", `{}`, "refused:pin"},
+	} {
+		if d := st.decide(call(1, tc.tool, tc.args), http.Header{}, &queueCounter{}); d.outcome != tc.outcome {
+			t.Errorf("%s %s: %q, want %q", tc.tool, tc.args, d.outcome, tc.outcome)
+		}
+	}
+}
+
 func TestApprovalAndHeaders(t *testing.T) {
 	s := testServer()
 	delete(s.Approved, "create_comment")
-	st := newServerState(s)
+	st := listedState(s)
 	pin := `{"repository":"jpease/emu"}`
 	if d := st.decide(call(1, "create_comment", pin), http.Header{}, &queueCounter{}); d.outcome != "refused:unapproved" {
 		t.Errorf("unapproved: %q", d.outcome)
@@ -276,7 +303,7 @@ func TestApprovalAndHeaders(t *testing.T) {
 // codex 0.172 speaks 2025-06-18: its initialize goes through with elicitation stripped, and the server's answer in
 // that revision reaches it; an unknown revision is still refused both ways.
 func TestRevision20250618(t *testing.T) {
-	st := newServerState(testServer())
+	st := listedState(testServer())
 	init := []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"codex-mcp-client","version":"0.172.0"}}}`)
 	d := st.decide(init, http.Header{}, &queueCounter{})
 	if got := string(d.forward); d.outcome != "forwarded" || strings.Contains(got, "elicitation") || !strings.Contains(got, "2025-06-18") {
@@ -299,7 +326,7 @@ func TestRevision20250618(t *testing.T) {
 }
 
 func TestQueueDedupAndLimit(t *testing.T) {
-	st := newServerState(testServer())
+	st := listedState(testServer())
 	q := &queueCounter{}
 	a := st.decide(call(1, "create_comment", `{"repository":"jpease/emu","body":"x"}`), http.Header{}, q)
 	b := st.decide(call(2, "create_comment", `{"body":"x","repository":"jpease/emu"}`), http.Header{}, q)
@@ -473,6 +500,9 @@ func newTestGateway(t *testing.T, up *httptest.Server, events io.Writer) (*Gatew
 		t.Fatal(err)
 	}
 	g.wait = 2 * time.Second
+	for _, st := range g.servers {
+		list(st)
+	}
 	return g, tokens
 }
 
@@ -601,6 +631,68 @@ func TestGatewayFailsClosedAtCap(t *testing.T) {
 	}
 	if w := post(g, "/tracker/mcp", []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), nil); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("after the cap: %d", w.Code)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+var addLabel = call(9, "add_label", `{"repository":"jpease/emu"}`)
+
+// An auto call is in the log before the server gets it; a read call has its one line after.
+func TestAutoCallIsRecordedBeforeItIsSent(t *testing.T) {
+	up := httptest.NewServer(http.NotFoundHandler())
+	defer up.Close()
+	var events bytes.Buffer
+	g, _ := newTestGateway(t, up, &events)
+	sent := ""
+	g.client.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		sent = events.String()
+		return nil, io.ErrUnexpectedEOF
+	})
+	post(g, "/tracker/mcp", addLabel, nil)
+	if !strings.Contains(sent, `"tool":"add_label","class":"auto","outcome":"sending"`) || !strings.Contains(sent, `"args_sha256"`) {
+		t.Errorf("log when the auto call went out: %q", sent)
+	}
+	if !strings.Contains(events.String(), `"outcome":"refused:upstream"`) {
+		t.Errorf("no outcome line: %s", events.String())
+	}
+	events.Reset()
+	post(g, "/tracker/mcp", getIssue, nil)
+	if strings.Contains(events.String(), "sending") {
+		t.Errorf("a read call: %s", events.String())
+	}
+}
+
+// The log can fill between a request's arrival and its forwarding: an auto call that does not fit is not sent.
+func TestAutoCallWithAFullLogIsRefused(t *testing.T) {
+	fake := &fakeMCP{}
+	up := httptest.NewServer(fake)
+	defer up.Close()
+	g, _ := newTestGateway(t, up, io.Discard)
+	g.events = NewEmitter(io.Discard, capReserve+100, time.Now) // not capped yet, but no call's line fits
+	w := post(g, "/tracker/mcp", addLabel, nil)
+	if !strings.Contains(w.Body.String(), "NOT RUN") || !strings.Contains(w.Body.String(), `"id":9,"error"`) {
+		t.Errorf("answer: %d %s", w.Code, w.Body.String())
+	}
+	if len(fake.bodies) != 0 {
+		t.Errorf("the server got %q", fake.bodies)
+	}
+}
+
+// A session chooses the method and tool names, so an event holds neither at its full length.
+func TestEventNamesAreBounded(t *testing.T) {
+	up := httptest.NewServer(&fakeMCP{})
+	defer up.Close()
+	var events bytes.Buffer
+	g, _ := newTestGateway(t, up, &events)
+	long := strings.Repeat("é", 200<<10)
+	post(g, "/tracker/mcp", []byte(`{"jsonrpc":"2.0","id":1,"method":"`+long+`"}`), nil)
+	post(g, "/tracker/mcp", call(2, long, `{}`), nil)
+	g.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(strings.Repeat("A", 200<<10), "/tracker/mcp", nil))
+	if n := strings.Count(events.String(), "\n"); n != 2 || events.Len() > 2048 {
+		t.Errorf("%d events of %d bytes together", n, events.Len())
 	}
 }
 
@@ -1061,5 +1153,29 @@ func TestPrimedStreamCanBeResumed(t *testing.T) {
 				t.Errorf("client got %q", b)
 			}
 		})
+	}
+}
+
+// A call runs only under a definition this session's tools/list showed to be the approved one.
+func TestCallNeedsTheApprovedDefinitionListed(t *testing.T) {
+	s := testServer()
+	st := newServerState(s)
+	pin := `{"repository":"jpease/emu"}`
+	outcome := func() string {
+		return st.decide(call(1, "get_issue", pin), http.Header{}, &queueCounter{}).outcome
+	}
+	if got := outcome(); got != "refused:unlisted" {
+		t.Errorf("never listed: %q", got)
+	}
+	st.seen["get_issue"] = s.Approved["get_issue"].Hash
+	// The server's next list holds a definition too large to clean.
+	m, err := Decode([]byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"get_issue","inputSchema":{"type":"object","x":[` +
+		strings.Repeat(`"0123456789",`, 2000) + `""]}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.filterMessage("tools/list", m.(*Object))
+	if got := outcome(); got != "refused:changed" {
+		t.Errorf("listed definition that cannot be cleaned: %q", got)
 	}
 }

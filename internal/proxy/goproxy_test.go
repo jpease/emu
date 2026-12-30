@@ -70,6 +70,27 @@ func TestAllowDevHasNoGoHosts(t *testing.T) {
 	}
 }
 
+// The web-test extension's build downloads Playwright's browsers through the build VM's proxy. No dev session needs that
+// host by default, so the extension names it for its build alone.
+func TestPlaywrightHostIsTheBuildsAlone(t *testing.T) {
+	const host = "cdn.playwright.dev"
+	dev, err := os.ReadFile("../../proxy/allow-dev.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if covered(baseEntries(string(dev)), host) {
+		t.Errorf("allow-dev.txt allows %s", host)
+	}
+	const file = "../../image/extensions/web-test/build-hosts"
+	build, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hosts, err := ParseHosts(file, string(build)); err != nil || !slices.Contains(hosts, host) {
+		t.Errorf("web-test's build hosts %v lack %s (%v)", hosts, host, err)
+	}
+}
+
 // The registry proxy serves GitHub to the dev sessions' networks alone: not to the llm pool, whose sessions may have the
 // registries (D-641), and not to the verify runs' slice. compose.yaml's default names no client.
 func TestGitHubClients(t *testing.T) {
@@ -127,12 +148,16 @@ func TestGoProxySubnet(t *testing.T) {
 		"HTTPS_PROXY: http://emu-proxy-goproxy:" + strconv.Itoa(SquidPortGoProxy),
 		`"127.0.0.1:${` + ProxyPortGoProxyEnv + ":-" + strconv.Itoa(PortsAt(DefaultPortBase).GoProxy()) + "}:" + strconv.Itoa(goproxy.Port) + `"`,
 		"${" + GoProxyImageEnv + ":-", "${" + goProxyCacheEnv + ":-", "${" + goProxyUserEnv + ":-",
-		goProxyRefuseEnv + ": ${" + goProxyRefuseEnv + ":-" + ps.LLM.String() + "}",
+		"test: [\"CMD\", \"/emu-goproxy\", \"--check\"]",
 		"container_name: ${" + objectPrefixEnv + ":-emu-}goproxy", "\n  " + goProxyService + ":\n", "pull_policy: never",
 	} {
 		if !strings.Contains(string(compose), want) {
 			t.Errorf("compose.yaml lacks %q", want)
 		}
+	}
+	// Its container is on session networks, which must not reach the image route.
+	if strings.Contains(string(compose), "--image-port") {
+		t.Error("compose.yaml serves the image route in the Docker stack")
 	}
 }
 

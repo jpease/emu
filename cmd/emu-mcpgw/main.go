@@ -12,6 +12,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -30,6 +31,9 @@ import (
 
 // Port is the gateway's TCP port in its container.
 const Port = 8080
+
+// drainFor bounds the wait for cancelled requests: emu run kills a gateway 5 seconds after it closes stdin.
+const drainFor = 3 * time.Second
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -72,16 +76,31 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: g, ReadHeaderTimeout: 10 * time.Second}
+	return serve(g, ln, func() error { return mcpgw.ReadTokens(stdin, cfg, tokens) })
+}
+
+// serve runs g on ln until the server fails or readTokens returns, as it does when stdin ends. It then cancels the
+// requests in flight and waits for them, so that each is recorded.
+func serve(g *mcpgw.Gateway, ln net.Listener, readTokens func() error) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := &http.Server{Handler: g, ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan error, 1)
 	go func() {
-		done <- mcpgw.ReadTokens(stdin, cfg, tokens)
+		done <- readTokens()
+		cancel()
 		_ = srv.Close()
 	}()
-	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-		return err
+	err := srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		err = <-done
 	}
-	return <-done
+	cancel()
+	if !g.Drain(drainFor) {
+		err = errors.Join(err, fmt.Errorf("requests were still running %s after the end", drainFor))
+	}
+	return err
 }
 
 // listen opens the TCP port on all interfaces of the container, or, with socket set, a mode 600 Unix socket in a

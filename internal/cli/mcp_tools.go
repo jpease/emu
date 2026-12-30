@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -100,7 +101,7 @@ func withMCPClient(ctx context.Context, c *config.Config, s policy.MCPServer, f 
 }
 
 func (o mcpToolsCommand) Exec(c *config.Config) error {
-	s, err := mcpServer(c, o.name)
+	p, s, err := mcpServer(c, o.name)
 	if err != nil {
 		return err
 	}
@@ -129,6 +130,9 @@ func (o mcpToolsCommand) Exec(c *config.Config) error {
 			return err
 		}
 		sys.Info("%s: approved %s", o.name, strings.Join(names, ", "))
+		for _, w := range pinWarnings(p, o.name, approved) {
+			sys.Warn("%s", w)
+		}
 	}
 	writeToolList(os.Stdout, tools, s.Gateway, approved)
 	return nil
@@ -168,6 +172,21 @@ func approveTools(tools []*mcpgw.Object, s mcpgw.Server, approved map[string]mcp
 		return nil, sys.Errorf("%s: policy lists none of the server's tools", s.Name)
 	}
 	return names, nil
+}
+
+// pinWarnings are the pins of server, in any repo's table of p, that none of its approved tools declares.
+func pinWarnings(p *policy.Policy, server string, approved map[string]mcpgw.Approval) []string {
+	s := p.MCPServers[server].Gateway
+	s.Approved = approved
+	pins := p.MCPPins(server)
+	var out []string
+	for _, path := range slices.Sorted(maps.Keys(pins)) {
+		s.Pins = pins[path]
+		for _, w := range s.PinWarnings() {
+			out = append(out, fmt.Sprintf("[repo.%q]: %s", path, w))
+		}
+	}
+	return out
 }
 
 func toolName(t *mcpgw.Object) string {

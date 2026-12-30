@@ -58,21 +58,30 @@ func TestFilterMixed(t *testing.T) {
 	}
 }
 
-// An incomplete sequence goes out when it is flushed, a lone ESC too. One that turns out to be dropped is ended.
+// An incomplete sequence goes out when it is flushed, a lone ESC too. One that turns out to be dropped is ended. An
+// OSC string that is judged at its end is dropped instead, as it may be a query.
 func TestFlush(t *testing.T) {
-	for _, tc := range []struct{ first, flushed, rest, want string }{
-		{"a\x1b", "\x1b", "", ""},
-		{"\x1b[3", "\x1b[3", "1mred", "1mred"},
-		{"\x1b", "\x1b", "]52;c;aGk=\ab", "\x18b"},
-		{"\x1b]5", "\x1b]5", "2;c;aGk=\ab", "\x18b"},
-		{"\x1b]12;", "\x1b]12;", "?\ab", "\x18b"},
-		{"\x1b]0;t\x1b", "\x1b", "\\b", "\\b"},
-		{"\x1b]0;t\x1b", "\x1b", "[31mb", "\\\x1b[31mb"},
-		{"\x1b]52;c;aGk", "", "=\ab", "b"},
+	for _, tc := range []struct {
+		first         string
+		holds         bool
+		flushed, rest string
+		want          string
+	}{
+		{"a\x1b", true, "\x1b", "", ""},
+		{"\x1b[3", true, "\x1b[3", "1mred", "1mred"},
+		{"\x1b", true, "\x1b", "]52;c;aGk=\ab", "\x18b"},
+		{"\x1b]5", true, "\x1b]5", "2;c;aGk=\ab", "\x18b"},
+		{"\x1b]12;", true, "", "?\ab", "b"},
+		{"\x1b]4;1;?", true, "", "\ab", "b"},
+		{"\x1b]4;1;?\x1b", true, "", "\\b", "b"},
+		{"\x1b]4;1;?\x1b", true, "", "[31mb", "\x1b[31mb"},
+		{"\x1b]0;t\x1b", true, "\x1b", "\\b", "\\b"},
+		{"\x1b]0;t\x1b", true, "\x1b", "[31mb", "\\\x1b[31mb"},
+		{"\x1b]52;c;aGk", false, "", "=\ab", "b"},
 	} {
 		s := &stream{}
 		s.write([]byte(tc.first))
-		if s.holds() != (tc.flushed != "") {
+		if s.holds() != tc.holds {
 			t.Errorf("%q: holds %v", tc.first, s.holds())
 		}
 		if got := string(s.flush()); got != tc.flushed {
@@ -84,6 +93,19 @@ func TestFlush(t *testing.T) {
 		if got := string(s.write([]byte(tc.rest))); got != tc.want {
 			t.Errorf("%q then %q gave %q, want %q", tc.first, tc.rest, got, tc.want)
 		}
+	}
+}
+
+// A query whose number went out before its text came is ended at the next flush, and no more of it goes out.
+func TestFlushAfterTheOSCNumber(t *testing.T) {
+	s := &stream{}
+	s.write([]byte("\x1b]4"))
+	got := string(s.flush())
+	got += string(s.write([]byte(";1;?")))
+	got += string(s.flush())
+	got += string(s.write([]byte("\ab")))
+	if want := "\x1b]4\x18b"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

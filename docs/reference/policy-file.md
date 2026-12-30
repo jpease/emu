@@ -67,7 +67,7 @@ build_output = ["/output/", "/.venv/"]   # more build output; repo only
 accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through; repo only
 unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky, outbox --file --yes without a terminal
 issues_repo = "owner/tracker"            # GitHub tracker of --issue/--pr/--issues and emu outbox; repo only
-allow_public_tracker = true              # a --yolo or scheduled run may stage a public tracker's text outside --net llm; repo only
+allow_public_tracker = true              # a --yolo or scheduled run may stage a public tracker's text outside --net llm, or on it with a web tool; repo only
 gh_host = "github.example.com"           # the GitHub host the host's gh is pinned to; global only, default github.com
 image = "web-test"                       # sessions run emu-web-test:latest; repo only, container and Linux VM routes
 # apt = ["libasound2-dev"]               # instead of image: Debian packages in an image emu builds; repo only, same routes
@@ -109,6 +109,7 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 - Write the path in the letter case of the directory's name on disk. On a case-insensitive volume, the macOS default, another case fails the load, and the error gives the spelling to use.
 - Unknown keys, keys at the wrong level (such as `vm_dir` in a `[repo]` table) and invalid values are errors naming the table and key.
 - Loading fails on a `[repo]` table whose path is missing or not a directory (an unmounted volume included), so every interactive command fails until you fix it. It also fails on two tables naming one directory.
+- A `[repo]` table whose directory is not the root of a git repo, such as the directory above a repo or one inside it, applies to no session. Each command that reads the file warns about it once, on stderr. A linked worktree's root counts as a root.
 - A schedule's tick (its `emu run` and `emu import`) reads only its repo's table (with its main repo's, for a linked worktree) and the global keys, so another repo's faulty table does not stop it.
 - `emu policy show` says in one line when tables exist and none matches the repo.
 - A linked worktree (`git worktree add`) without its own table uses its main repo's, every key included, in `emu run`, `policy show`, import, `ls`, `rm`, `gc`, `clean`, `sync`, review and schedules. It still has its own workspace.
@@ -179,7 +180,7 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `commit_hook` and `commit_msg_hook` are one line each, checked as `verify` is ([Commit hooks in the session](review.md#commit-hooks-in-the-session)).
 - `mcp`, `mcp_dev` and `mcp_pins`: see [MCP servers](mcp-servers.md). `credentials` and `credential_paths`: see [Host credentials](logging-in.md#host-credentials-credential). `task_net`, `task_yolo` and `task_tools`: see [Tasks and unattended runs](#tasks-and-unattended-runs).
 
-`allow_dev` and `allow_llm` work at both levels: top-level hosts apply to every session, `[repo]` hosts to that repo's sessions alone, on both routes. A `[repo]` table refuses registry hosts the read-only registry proxy or image route serves. See [Adding hosts](allowlist.md#adding-hosts) and [Hosts for one repo](allowlist.md#hosts-for-one-repo).
+`allow_dev` and `allow_llm` work at both levels: top-level hosts apply to every session, `[repo]` hosts to that repo's sessions alone, on both routes. A `[repo]` table refuses registry hosts the read-only registry proxy or image route serves; the top-level keys take them with a warning. See [Adding hosts](allowlist.md#adding-hosts) and [Hosts for one repo](allowlist.md#hosts-for-one-repo).
 
 ## Global-only keys
 

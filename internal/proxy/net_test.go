@@ -3,8 +3,13 @@ package proxy
 import (
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jpease/emu/internal/goproxy"
 )
 
 func TestParseNetProfile(t *testing.T) {
@@ -20,31 +25,20 @@ func TestParseNetProfile(t *testing.T) {
 	}
 }
 
-// compose.yaml publishes the keys listener, each VM slot's listeners and the slots' verify listeners at their default
-// host ports and probes squid.conf's last listener, which Squid would skip first if it had too many; the ports must be
-// the constants, and the variables those setPortEnv sets.
+// compose.yaml publishes the keys and mcp listeners at their default host ports, no VM slot's, and probes the last
+// listener of squid.conf, which Squid would skip first if it had too many. The variables are those portEnv sets.
 func TestListenerPortsPinned(t *testing.T) {
-	h := PortsAt(DefaultPortBase)
-	first, last := VMVerifyListener(0), VMVerifyListener(MacVMSlots-1)
-	ls := squidListeners()
-	wants := []string{
-		fmt.Sprintf(`"127.0.0.1:${%s:-%d}:%d"`, ProxyPortKeysEnv, h.Of(ListenerKeys), SquidPortKeys),
-		fmt.Sprintf("/dev/tcp/127.0.0.1/$${EMU_PROBE_PORT:-%d}", ls[len(ls)-1].Port),
-		fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, proxyPortVMVerifyFirstEnv, h.Of(first), proxyPortVMVerifyLastEnv, h.Of(last),
-			first.Port, last.Port),
-		fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, proxyPortVMLinuxFirstEnv, h.Of(Listener{Port: vmLinuxFirst}),
-			proxyPortVMLinuxLastEnv, h.Of(Listener{Port: vmLinuxLast()}), vmLinuxFirst, vmLinuxLast()),
-	}
-	for s := range MacVMSlots {
-		first, last := vmPortEnvs(s)
-		wants = append(wants, fmt.Sprintf(`"127.0.0.1:${%s:-%d}-${%s:-%d}:%d-%d"`, first, h.Of(Listener{Port: vmSlotFirst(s)}),
-			last, h.Of(Listener{Port: vmSlotLast(s)}), vmSlotFirst(s), vmSlotLast(s)))
-	}
 	b, err := os.ReadFile("../../compose.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range wants {
+	h := PortsAt(DefaultPortBase)
+	ls := stackListeners()
+	for _, w := range []string{
+		fmt.Sprintf(`"127.0.0.1:${%s:-%d}:%d"`, ProxyPortKeysEnv, h.Of(ListenerKeys), SquidPortKeys),
+		fmt.Sprintf(`"127.0.0.1:${%s:-%d}:%d"`, ProxyPortMCPEnv, h.Of(ListenerMCP), SquidPortMCP),
+		fmt.Sprintf("/dev/tcp/127.0.0.1/$${EMU_PROBE_PORT:-%d}", ls[len(ls)-1].Port),
+	} {
 		if !strings.Contains(string(b), w) {
 			t.Errorf("compose.yaml lacks %q", w)
 		}
@@ -54,30 +48,41 @@ func TestListenerPortsPinned(t *testing.T) {
 			t.Errorf("compose.yaml does not read %s", k)
 		}
 	}
+	want := []int{SquidPortKeys, SquidPortMCP, goproxy.Port}
+	if got := publishedPorts(t, string(b)); !slices.Equal(got, want) {
+		t.Errorf("compose.yaml publishes the container ports %v, want %v", got, want)
+	}
 }
 
-// The second Squid runs in the proxy VM alone, so raising the number of slots moves no host port: every port that
-// compose.yaml publishes belongs to the first Squid's listeners or the Go module proxy and lies within portSpan of the
-// base, and the second's ports are above them all.
-func TestSecondSquidHasNoHostPort(t *testing.T) {
-	if portSpan != 119 || maxPortBase != 65416 {
-		t.Errorf("span %d, highest base %d; want 119 and 65416, which the docs name", portSpan, maxPortBase)
-	}
-	h := PortsAt(maxPortBase)
-	for _, l := range squidListeners() {
-		if p := h.Of(l); p < maxPortBase || p > 65535 {
-			t.Errorf("%s is published at %d with the highest base", l, p)
+// publishedPorts are the container ports that the ports entries of the compose file or service compose publish on
+// 127.0.0.1, in order.
+func publishedPorts(t *testing.T, compose string) []int {
+	t.Helper()
+	var out []int
+	for _, m := range regexp.MustCompile(`(?m)^      - "127\.0\.0\.1:.*:(\d+)(?:-(\d+))?"$`).FindAllStringSubmatch(compose, -1) {
+		first, _ := strconv.Atoi(m[1])
+		last := first
+		if m[2] != "" {
+			last, _ = strconv.Atoi(m[2])
+		}
+		for p := first; p <= last; p++ {
+			out = append(out, p)
 		}
 	}
-	for _, p := range portEnv(PortsAt(DefaultPortBase)) {
-		if p > DefaultPortBase+portSpan {
-			t.Errorf("port %d is published above the span", p)
-		}
+	return out
+}
+
+// Every host port lies within portSpan of the base, and the highest is 65535 at the highest base.
+func TestPortSpan(t *testing.T) {
+	if portSpan != 22 || maxPortBase != 65513 {
+		t.Errorf("span %d, highest base %d; want 22 and 65513, which the docs name", portSpan, maxPortBase)
 	}
-	for _, l := range secondSquidListeners() {
-		if l.Port <= DefaultPortBase+portSpan {
-			t.Errorf("%s of the second Squid is within the published span", l)
-		}
+	highest := 0
+	for _, p := range portEnv(PortsAt(maxPortBase)) {
+		highest = max(highest, p)
+	}
+	if highest != 65535 {
+		t.Errorf("the highest host port at the highest base is %d, want 65535", highest)
 	}
 }
 

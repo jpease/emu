@@ -185,7 +185,7 @@ func TestSessionNetworksIsolate(t *testing.T) {
 		{"llm session on the dev listener", "emu-proxytest-llm-a", "3129", "dns.google", "403"},
 		{"llm session on the keys listener", "emu-proxytest-llm-a", "3130", "api.anthropic.com", "403"},
 		{"held session on the keys listener", "emu-proxytest-held", "3130", "api.anthropic.com", "403"},
-		{"llm session on a VM listener", "emu-proxytest-llm-a", "3132", "dns.google", "403"},
+		{"llm session on a VM listener", "emu-proxytest-llm-a", "3132", "dns.google", "000"},
 		{"dev session on the llm listener", "emu-proxytest-dev-a", "3128", "dns.google", "403"},
 		{"dev session on the keys listener", "emu-proxytest-dev-a", "3130", "api.anthropic.com", "403"},
 		{"forwarder network on the llm listener", "emu-proxytest-keys", "3128", "dns.google", "403"},
@@ -360,7 +360,7 @@ func TestSquidDoesNotResolveNamesOffTheAllowlist(t *testing.T) {
 	}
 	// Every listener, from a source it serves and from ones it refuses: a name off the list is refused, unresolved.
 	for _, tc := range []struct{ from, port string }{
-		{sessions["llm"], "3128"}, {sessions["llm"], "3129"}, {sessions["llm"], "3130"}, {sessions["llm"], "3131"}, {sessions["llm"], "3132"},
+		{sessions["llm"], "3128"}, {sessions["llm"], "3129"}, {sessions["llm"], "3130"}, {sessions["llm"], "3131"},
 		{sessions["dev"], "3128"}, {sessions["dev"], "3129"}, {sessions["dev"], "3130"}, {sessions["dev"], "3131"}, {sessions["dev"], "3151"},
 	} {
 		name := "exfil-" + tc.from[len(tc.from)-3:] + tc.port + ".x.example"

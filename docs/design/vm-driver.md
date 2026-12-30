@@ -948,7 +948,7 @@ sections 2 to 5.
      (`Controller`, driving a `Machine` protocol that a fake stands in for in the tests), the 1-second
      `Supervisor`, `run`'s process setup and host watch (`prepareRun`, `watchHost`), the locks, `statfs`, the
      start line, the bundle's files and platform (`clone`, and `linux-create` with the framework calls passed in),
-     the busy-storage retry, the console log and the balloon file. The tests boot no VM. The test-only executable
+     the busy-storage retry and the console log. The tests boot no VM. The test-only executable
      `emu-vm-fake` runs that setup and watch around a fake guest, so the tests start it in each launch shape below
      and kill its parent; `just build` neither copies nor signs it.
    - Exit statuses: 0 the guest shut down (or its state was saved), 1 error, 2 usage, 3 deadline, 4 disk floor, 5
@@ -1014,14 +1014,12 @@ sections 2 to 5.
      - `run` configures the generic platform: EFI boot with the bundle's variable store, the raw disk (and the seed,
        read-only) on virtio-blk with the framework's `.cached` caching mode and `.full` synchronization (D-500; a
        macOS disk keeps the default),
-       entropy, a traditional memory balloon, and the virtio console and socket devices when asked. There are no
-       network device, shares, display or input devices: `--share` and `--gui` are refused for a Linux bundle, and
-       `--console`, `--console-max`, `--balloon` and `--ssh-socket` for a macOS one (status 2).
+       entropy, and the virtio console and socket devices when asked. There are no network device, memory balloon,
+       shares, display or input devices: `--share` and `--gui` are refused for a Linux bundle, and `--console`,
+       `--console-max` and `--ssh-socket` for a macOS one (status 2).
      - `--ssh-socket PATH` is ssh's only way in (5.9); `ssh-connect PATH` is the ProxyCommand that uses it.
      - `--console FILE` writes the guest's console output (hvc0; no input is attached) to FILE, created `0600`, and
        rotates it to `FILE.1` at `--console-max` bytes (default 8 MiB), so it holds at most twice that (D-382).
-     - `--balloon FILE`: on SIGUSR2, `run` reads a whole number of MiB from FILE and sets the balloon's target to it,
-       kept between the framework's minimum and `--mem-gb` (D-381).
      - SIGTERM, SIGINT and the parent's exit ask the guest to shut down, as for macOS; a Debian guest powers off
        cleanly and `run` exits 0 (6 after the parent's exit). The deadline and the floor pause and stop it (3, 4).
      - A start or restore that meets the bundle's platform storage still held by the framework (the macOS auxiliary
@@ -1673,8 +1671,7 @@ reaper.
 1. A slot of the Linux pool, held only while every running VM's memory and this one's fit under `vm_mem` (default half
    the host's memory, D-650); refused naming the holders, or queued with `--wait`.
 2. `emu-vm clone` of the newest Linux golden, then `emu-vm run` with the size, the deadline plus the export grace, the
-   floor, the slot's descriptor, `--ssh-socket $EMU_TMP/vm-sock-*/ssh.sock` and `--console <clone>/console.log`. No
-   balloon (D-381, D-402).
+   floor, the slot's descriptor, `--ssh-socket $EMU_TMP/vm-sock-*/ssh.sock` and `--console <clone>/console.log`.
 3. ssh as `agent` through that socket (5.9) with the golden's pin, whose first probe also asks whether the guest
    filter's unit is active.
 4. The identity: 32 random bytes to `sudo -n guest.sh session-id` as `admin`. The guest records them, rotates its
@@ -1808,7 +1805,7 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 ```
 
 - The session's tunnel keeps its guest ports and its slot, profile and class (D-188, D-411); only the host end of each
-  forward changes, from a port the Docker stack publishes to the relay's socket for that listener (`tunnelMode`).
+  forward changes, from a port the Docker stack published to the relay's socket for that listener (`tunnelMode`).
   A Docker session's or `verify_docker` run's tunnel adds the guest's 3132, its engine's registry mirror, to the
   image route's socket (#111, D-471).
 - The relay (`proxyBoot.startRelay`) is one ssh as the proxy VM's admin: a `-L` per VM slot listener (each slot's
@@ -1821,7 +1818,8 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   port 443 of a host name's public IPv4 addresses for each CONNECT, trying a failed lookup or dial again each second
   for up to 20 s (#139). Stopping a boot closes every connection it carries.
 - Two Squids share the listeners (D-755): `emu-proxy` has those of the proxy slots 0 to 5, `emu-proxy-2` those of 6 to 9
-  at 3250-3325. Only the `http_port` lines of their configurations differ. Each has a log volume and an address of its
+  at 3250-3325. Only the `http_port` lines of their configurations differ, from each other and from the Docker stack's,
+  whose Squid has no VM listener. Each has a log volume and an address of its
   own (172.29.254.2 and 172.29.254.3), and both leave through the same parent.
 - In the proxy VM: the compose project from `compose.yaml` plus `compose.vm.yaml` (`proxy.VMComposeOverride`) and
   the variables of `proxy.VMComposeEnv`, all under `/var/lib/emu-proxy`; the key forwarders and MCP gateways as

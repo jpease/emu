@@ -95,7 +95,6 @@ type Config struct {
 	GitHubRedirects, GitHubLFS []string
 	// GitHubClients are the clients ServeHTTP serves GitHub to; none by default.
 	GitHubClients []netip.Prefix
-	NoImages      netip.Prefix      // clients Images() refuses: the sessions that get the package registries alone
 	Transport     http.RoundTripper // nil: http.DefaultTransport
 	CacheDir      string
 	CacheCap      int64

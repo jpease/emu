@@ -12,8 +12,8 @@ static.rust-lang.org
 
 # Go: no host here. Dev sessions fetch modules and checksums through emu's Go module proxy (GOPROXY, #237).
 
-# TypeScript / Node: packages come through emu's registry proxy (npm_config_registry, #243).
-cdn.playwright.dev
+# TypeScript / Node: no host here. Packages come through emu's registry proxy (npm_config_registry, #243). A repo whose
+# sessions download Playwright's browsers lists cdn.playwright.dev in its allow_dev.
 
 # Elixir: no host here. Hex comes through emu's registry proxy (HEX_MIRROR); hex.pm takes uploads.
 

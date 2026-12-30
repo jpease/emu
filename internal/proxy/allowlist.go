@@ -139,8 +139,10 @@ const extrasHeader = "# Added from allow_dev / allow_llm in the user's policy.to
 
 // registryHosts are the hosts D-117 took off the dev list, and those of Hex (D-714), Maven Central, the Gradle plugin
 // portal, RubyGems and NuGet (D-741) that take uploads: the read-only registry proxy serves their packages, so a session
-// installs from them without being able to publish there.
+// installs from them without being able to publish there. upload.pypi.org is where PyPI takes uploads; test.pypi.org is
+// a second index that takes its own.
 var registryHosts = []Host{"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
+	"upload.pypi.org", "test.pypi.org",
 	"crates.io", "index.crates.io", "static.crates.io", "hex.pm", "central.sonatype.com",
 	"ossrh-staging-api.central.sonatype.com", goproxy.GradlePluginsHost, goproxy.RubyGemsHost, "www.nuget.org"}
 
@@ -161,7 +163,16 @@ func RegistryHostError(h Host) error {
 	if slices.Contains(imageHosts, h) {
 		return fmt.Errorf("%s is an image registry host; a repo table may not list it\n  pull through emu's read-only image route, with the docker key", h)
 	}
-	return fmt.Errorf("%s is a registry host; a repo table may not list it\n  sessions reach it through emu's read-only registry proxy", h)
+	return fmt.Errorf("%s is a registry host; a repo table may not list it\n  sessions install packages through emu's read-only registry proxy", h)
+}
+
+// RegistryHostWarning is what listing registry host h in the global allow_dev or allow_llm opens, in words. The owner
+// may list one there (D-182).
+func RegistryHostWarning(h Host) string {
+	if slices.Contains(imageHosts, h) {
+		return fmt.Sprintf("%s is an image registry host; a session that reaches it directly can push there with any token it finds\n  the docker key pulls through emu's read-only image route without it", h)
+	}
+	return fmt.Sprintf("%s is a registry host; a session that reaches it directly can publish there with any token it finds\n  sessions install packages through emu's read-only registry proxy without it", h)
 }
 
 // gitHubHosts are GitHub's hosts, which the registry proxy reads for dev sessions (D-710). Unlike a registry host, the

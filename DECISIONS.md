@@ -43,7 +43,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726, D-730, D-731, D-732, D-735
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-730, D-733, D-736, D-740, D-745, D-747, D-748
-- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726, D-773
+- **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726, D-773, D-774
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752, D-761
@@ -976,6 +976,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Amended (items 6 and 9):** a request that repeats a header the gateway checks or relies on is refused. Tool lists
   and results are filtered on every stream by what they hold, so a definition that differs from the approval stays
   hidden wherever it arrives. Answers to a server's own requests are limited to 8 in flight per server.
+- **Amended (#548, items 7 and 10):** an `auto` call is recorded as `sending` before it is forwarded, and refused when
+  that line cannot be written. When the session ends, the gateway cancels the requests in flight and waits up to 3
+  seconds for their audit lines. A line holds at most 128 bytes of a method or tool name.
 
 ## Import
 
@@ -2947,6 +2950,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   was built on a VM per session instead: the kernel a Docker session reaches is its own VM's, which holds no key and
   no other session (D-476), and its nested containers leave only through the session's proxy (D-472). On `llm` the
   rule stays silent with or without the key.
+- **Amended (owner, #548, GHSA-gr3w-m74w-pvgx):** an `llm` session is treated like a `dev` one when the repo's
+  `provider_tools` has `web_fetch` or `web_search`, or when `claude_login` is in effect for it (D-772: an `emu run`
+  claude session, never a task or a schedule's tick).
+  - **Reason:** the provider runs both tools on its own machines and a claude login can start work there, so neither is
+    held by the `llm` allowlist.
+  - `llm_registry` stays exempt (D-641), and `code_execution` alone does not count.
+  - The messages name the widening key. They offer `--net llm` only to a session on `dev`, and to a widened one only
+    together with removing the key.
 
 ### A repo's HOME can be reset alone, and reopening it wider than its narrowest use warns (#206) {#D-101}
 
@@ -5560,6 +5571,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `git bundle create` from a range is thin and does not import; emu's export never makes one.
 - **Rejected:** counting the pack's bytes after the fetch (the disk is already written); capping the large-file list at
   its largest entries (the report's "and N more" would then be wrong).
+- **Amended:** the git commands that unpack the bundle's pack (that index-pack and the fetch) run with
+  `GIT_ALLOC_LIMIT` of 1 GiB, so a delta cannot expand without bound in the host's memory. They also pin
+  `core.bigFileThreshold` to git's default of 512 MiB, past which git streams a blob and makes no delta of one, so
+  the limit refuses no bundle git makes at its defaults. A session that raised the threshold and committed a delta
+  result over 1 GiB cannot be imported, whatever the free disk space allows.
 
 ### The landing's own status checks run the host's clean filters, an accepted read-only limit (#408) {#D-175}
 
@@ -5832,6 +5848,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Reason:** a session that reached one directly could publish there with an attacker's token, which D-117 closed.
   - **Rejected:** refusing them in the global lists too: out of this issue's scope, and the global keys are the
     owner's explicit, every-session choice.
+  - **Amended (#548, GHSA-vwg7-hgxp-p3wq):** a registry or image registry host in a global list warns, at the first
+    load of the policy file in a process and in `emu denied --allow`. `upload.pypi.org` and `test.pypi.org` count as
+    registry hosts.
 - **Decision (implementer):** The per-session state lives in `$EMU_STATE/proxy/sessions/`, which `compose.yaml` mounts
   as a directory: `sessions.json` (each session network's subnet and hosts), `sessions.conf` (a `src` ACL, a
   `dstdomain -n` ACL on the session's own `<network>.txt` list, and an allow rule ending in the private-address ACLs, per
@@ -7423,6 +7442,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   could disagree with the bundle).
 - **Amended (#135):** the platform also picks how disk images are attached: a Linux bundle's disk and seed are
   attached with `cachingMode: .cached` and `synchronizationMode: .full`, a macOS bundle's disk as before (D-500).
+- **Amended (#550, owner):** there is no `--balloon` flag (D-381).
 
 ### The balloon target is read from a file on SIGUSR2 (#107) {#D-381}
 
@@ -7442,6 +7462,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   process hold more memory, not less. emu must not count on it to return idle memory until a later measurement
   shows the host reclaiming ballooned pages; stopping an idle VM is the dependable way.
 - **Rejected:** a `run` flag for a fixed target (no change while running); a stdin control channel (above).
+- **Amended (#550, owner):** the balloon is removed. A Linux VM has no balloon device, `run` takes no `--balloon`
+  flag and handles no SIGUSR2. No session ever drove it, and the measurement above showed no memory going back to the
+  host, so it was a device the guest could reach for no gain. A VM's memory returns when it stops (D-402). A Linux
+  state saved by `--save` with the balloon attached does not match the new configuration; emu itself saves none.
 
 ### The Linux console goes to a file rotated at a cap (#107) {#D-382}
 
@@ -7650,6 +7674,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#112, D-512):** the images the goldens and the proxy VM load are no longer the host Docker's.
 - **Amended (#435, D-755):** the Linux slots are proxy slots 2 to 9. Slots 6 to 9 have container ports 3250-3325 in the
   proxy VM alone, so the published span and `EMU_PORT_BASE` stay as they are.
+- **Amended (#551, D-755):** the Docker stack neither has nor publishes the VM slots' listeners. The highest published
+  port is the Go module proxy's, so `EMU_PORT_BASE` takes 1024 to 65513 and a named instance keeps clear of 3128-3150.
 
 ### The Linux guest's layout, filter probe and self-check (#109) {#D-401}
 
@@ -7690,6 +7716,7 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** host memory, not the VZ limit, bounds Linux VMs (about 0.4-0.5 GB of host memory per idle 2 GB guest,
   more under load). D-381 measured that inflating the balloon made the VM process hold more host memory, not less.
 - **Rejected:** a count cap alone (a 16 GB session counts like a 2 GB one); the balloon (D-381).
+- **Amended (#550, owner):** no Linux VM has a balloon device, session or not (D-381).
 - **Amended (#266, D-565):** these slots have no MACs, and Linux VMs neither load the vm-pf rules nor keep them loaded.
 - **Amended (#434):** the machine cap counts neither pool (D-600). The slots and `linux_vm_mem` are what limits VMs.
 - **Amended (#437):** a start also reads the host's memory pressure, and warns when `linux_vm_mem` is above the host's
@@ -7943,6 +7970,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#473):** the route also serves public images of `ghcr.io`, which a client names in the `ns` query, and
   `/v2/NAME/referrers/DIGEST` (D-746).
 - **Amended (#435):** the port follows the last published listener. Further Linux slots have ports after it (D-755).
+- **Amended (GHSA-v5c3-2cw9-c288):** `emu-goproxy` serves the route only when `--image-port` is given, which the proxy
+  VM's override alone does. The Docker stack's container is on session networks, and no session there uses the route: it
+  gave them image reads, the shared cache and a slow way out through image names. The override's health check asks both
+  listeners, `compose.yaml`'s the first alone.
 
 ### The image route fetches with its own anonymous pull token and sends nothing of the client's request (#64) {#D-431}
 
@@ -8941,7 +8972,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     At most 20 numbers (`ghctx.MaxTaskIssues`), each once, each a positive integer.
   - The public-tracker rule of D-100 (`checkTracker`) is reused and not changed (**amended by D-524:** issues by an
     owner, member or collaborator alone pass without the key). On `--net llm` (the `task_net`
-    default) nothing is checked; on dev a public tracker, or one whose visibility `gh` cannot state, is refused
+    default) nothing is checked (**amended by D-100, #548:** a web tool in `provider_tools` is checked as dev is); on
+    dev a public tracker, or one whose visibility `gh` cannot state, is refused
     unless the repo's policy sets `allow_public_tracker`. A task has no terminal, so it is always `unattended`.
   - The task's record keeps the numbers (`issues`), never the text. A session reads them from the record: the first
     session, a queued one that starts when a slot frees, and the resumed session of every `task send`, which has a
@@ -10223,6 +10255,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - The hosts in `allow_dev`: every dev session reaches them, and Google Storage accepts uploads.
   - The hosts on every build VM's slot, as the Debian archive is: a host one extension needs would open to all.
+- **Amended (#549):** `cdn.playwright.dev` leaves the shipped dev list, as no default image or template needs it in a
+  session, so `web-test` names it in its `build-hosts`. A repo whose sessions download browsers adds it with `allow_dev`.
 
 ### emu lead offers a profile's missing login, and starts nothing without one {#D-576}
 
@@ -10546,6 +10580,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:** filling HOME on the host from the lockfile before the session. It opens no path out, but the agent could
   not add a dependency.
 - **Amended (#442):** the registry proxy also reads GitHub, for dev sessions only. It refuses an `llm` session (D-711).
+- **Amended (GHSA-v5c3-2cw9-c288):** the image route no longer refuses the llm pool's addresses, as it is not served on
+  the container route at all (D-430).
 
 ### The session image has node's headers, so native npm addons compile with no download (#464) {#D-642}
 
@@ -10813,6 +10849,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     number emu does not know is dropped too.
   - A string that another sequence cuts short is closed first, since terminals differ on where it ends.
   - A sequence that went out in part and is then dropped is ended with CAN.
+  - **Amended:** an OSC held to its end never goes out early. When it is not whole after the 50 ms flush delay, it is
+    dropped, since some terminals run a string that CAN ends.
 - **What the pinned CLIs ask** (read in their published source, or for claude in the text of its program; none was run):
   - claude 2.1.334: name and version, keyboard flags, mode 2026, cursor position, cell size, background colour, kitty
     graphics, OSC 7501. It writes the clipboard with OSC 52.
@@ -10919,6 +10957,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** one request to GitHub per object. The two store names come from GitHub's documentation and git-lfs
   clients; no real LFS download has been run through the route.
 - **Rejected:** passing the request and rewriting the answer.
+- **Amended (GHSA-mjj8-cm89-64hc):** a batch request takes no download slot, since it asks no upstream and its body may
+  be slow to arrive. The proxy holds the body in memory, so it may be 128 KiB, about 1200 objects, where git-lfs sends
+  100 by default. A count of its own for batch requests was rejected: slow ones would keep other sessions' LFS downloads
+  waiting.
 
 ### A build VM reaches GitHub's download hosts (#442; D-512 amended) {#D-713}
 
@@ -11498,6 +11540,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     run time.
   - A Squid built with a higher constant: emu would publish and update a Squid image of its own.
   - Both processes in one container: one health check and one restart policy would stand for two processes.
+- **Amended (#551, implementer):** the Docker stack's Squid has the five fixed listeners alone (`llm`, `dev`, `keys`,
+  `mcp`, `goproxy`). Every VM slot's are the proxy VM's Squids', whose files are `squid-1.conf` and `squid-2.conf`.
+  - The override mounts the first Squid's file over `squid.conf`, publishes its VM ports and sets its health check's port,
+    as it does for the second.
+  - **Reason:** both VM routes leave through the proxy VM (D-511), so in the Docker stack these listeners served nobody.
+    Rules refused them to container sessions, and one wrong rule would have widened a session's egress.
+  - The rules still name every listener in all three files, so one generator and one set of tests cover them.
+  - **Consequence:** the Docker stack publishes 3130, 3131 and 3150 alone (D-400). The first start after the upgrade
+    recreates the proxy, or is refused while sessions are live.
 
 ### A listener that Squid skips fails its health check (#435) {#D-756}
 
@@ -11670,6 +11721,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - A time limit on the whole response (`http.Server.WriteTimeout`): a large clone over a slow link takes long.
   - The bound on every response: one that holds no slot keeps nobody else waiting.
+- **Amended (GHSA-mjj8-cm89-64hc):** the Git LFS batch answer no longer holds a slot (D-712). It keeps the bound, as the
+  proxy holds it in memory.
 
 ### HOME is watched for everything claude loads, of its plugin directory the code and the lists (D-101 amended) {#D-768}
 
@@ -11745,3 +11798,13 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   workspaces only).
 - **Consequence:** New storage that can grow gets a row in `emu disk`. The report probes no workspace, so it says
   nothing about unimported work; `emu gc` does.
+
+### An accepted option that has no effect warns or is refused {#D-774}
+
+- **Decision (owner):** when emu accepts a policy key, flag or list entry that cannot take effect, or that opens more
+  than its name says, it warns, or refuses where no working setup depends on it.
+- **Reason:** an audit (#548) found a `[repo]` table that applied to nothing and an `mcp_pins` argument name that
+  restricted nothing, both accepted in silence.
+- **Consequence:** a change that adds an option says what happens when it has no effect.
+- **Rejected:** refusing in every case, which breaks setups that work today.
+

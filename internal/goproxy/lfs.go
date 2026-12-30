@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jpease/emu/internal/keyproxy"
 )
 
 // Git LFS on the GitHub route (D-712). git-lfs asks for its objects' addresses with a POST, the batch request, and
@@ -24,8 +26,11 @@ import (
 const (
 	lfsType    = "application/vnd.git-lfs+json"
 	lfsObjects = "info/lfs/objects/"
-	// maxLFSBatch bounds a batch request and GitHub's answer to one. git-lfs asks for at most 100 objects at once.
-	maxLFSBatch = 1 << 20
+	// maxLFSRequest bounds a client's batch request, which the proxy holds in memory without a slot. git-lfs asks for 100
+	// objects at once unless told otherwise, about 11 KiB.
+	maxLFSRequest = 128 << 10
+	// maxLFSAnswer bounds GitHub's answer to a batch request.
+	maxLFSAnswer = 1 << 20
 	// lfsBodyTime is how long a batch request may take to arrive.
 	lfsBodyTime = time.Minute
 )
@@ -76,20 +81,17 @@ func refuseLFS(w http.ResponseWriter, code int, why string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"message": "emu-goproxy: " + why})
 }
 
-// lfsBatch answers a client's batch request for objects of repo.
+// lfsBatch answers a client's batch request for objects of repo. It asks no upstream, so it takes no slot: a client that
+// is slow to send its request keeps no other from downloading. The answer is held in memory, so each write of it is
+// bounded by writeWait.
 func (s *Server) lfsBatch(w http.ResponseWriter, r *http.Request, repo string) {
-	held, release, refused := s.hold(w, r, s.downloads)
-	if refused != nil {
-		refuseLFS(w, refused.status, refused.text)
-		return
-	}
-	defer release()
-	w = held
+	w, done := keyproxy.WithWriteWait(w, s.writeWait)
+	defer done()
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(lfsBodyTime)) // unsupported on a recorder; a real connection supports it
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLFSBatch))
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLFSRequest))
 	if err != nil {
-		refuseLFS(w, http.StatusRequestEntityTooLarge, "the batch request is over 1 MiB or did not arrive")
+		refuseLFS(w, http.StatusRequestEntityTooLarge, "the batch request is over 128 KiB or did not arrive")
 		return
 	}
 	_ = rc.SetReadDeadline(time.Time{})
@@ -192,7 +194,7 @@ func (s *Server) lfsLookup(ctx context.Context, repo string, o lfsPointer) (*lfs
 		return nil, upstreamFailure(resp, err)
 	}
 	var a lfsAnswer
-	if json.NewDecoder(io.LimitReader(resp.Body, maxLFSBatch)).Decode(&a) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, maxLFSAnswer)).Decode(&a) != nil {
 		return nil, &failure{http.StatusBadGateway, "upstream failed"}
 	}
 	for _, d := range a.Objects {

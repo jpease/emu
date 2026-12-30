@@ -21,6 +21,8 @@ func TestParsePolicyRejects(t *testing.T) {
 		{"bad host in a repo table", "[repo.\"/r\"]\nallow_dev = [\"*.x.io\"]", `[repo."/r"]: allow_dev: "*.x.io": wildcards`},
 		{"registry host in a repo table", "[repo.\"/r\"]\nallow_dev = [\"registry.npmjs.org\"]", `[repo."/r"]: allow_dev: registry.npmjs.org is a registry host`},
 		{"registry host in a repo's allow_llm", "[repo.\"/r\"]\nallow_llm = [\"Static.Crates.io\"]", "read-only registry proxy"},
+		{"PyPI's upload host in a repo table", "[repo.\"/r\"]\nallow_dev = [\"upload.pypi.org\"]", `[repo."/r"]: allow_dev: upload.pypi.org is a registry host`},
+		{"TestPyPI in a repo table", "[repo.\"/r\"]\nallow_dev = [\"test.pypi.org\"]", `[repo."/r"]: allow_dev: test.pypi.org is a registry host`},
 		{"relative repo", "[repo.\"app\"]\ntool = \"codex\"", `[repo."app"]: the repo must be an absolute path`},
 		{"bad value names table and key", "[repo.\"/r\"]\nmem = \"lots\"", `[repo."/r"]: mem:`},
 		{"bad global value", `net = "wide"`, "net:"},

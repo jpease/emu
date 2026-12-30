@@ -202,6 +202,17 @@ func importedRefs(repo, ns string, heads []head) string {
 	return refs
 }
 
+// maxGitAlloc caps one allocation of the git commands that unpack the session's pack, whose deltas may expand far past
+// the bundle's size. It is over bigFileThreshold, so a blob git stores whole is never refused: past that git streams it,
+// and git makes no delta of one.
+var maxGitAlloc = sys.GiB
+
+// bigFileThreshold pins git's default for those commands, so the host's config cannot raise it past maxGitAlloc.
+const bigFileThreshold = "core.bigFileThreshold=512m"
+
+// allocLimit is the environment entry that holds a git command to maxGitAlloc.
+func allocLimit() string { return fmt.Sprintf("GIT_ALLOC_LIMIT=%d", int64(maxGitAlloc)) }
+
 // fetchBundle verifies the bundle and fetches its branches' objects into repo without writing refs. retry is the advice a refusal ends with.
 func fetchBundle(repo, bundle, retry string) ([]head, error) {
 	if _, err := repopkg.GitCapped(context.Background(), repo, maxVerifyLen, "the bundle's verification report", "bundle", "verify", bundle); err != nil {
@@ -228,8 +239,9 @@ func fetchBundle(repo, bundle, retry string) ([]head, error) {
 		return nil, err
 	}
 	sys.Info("fetching objects (hooks disabled, fsck on)")
-	cmd, ctx, cancel := repopkg.GitBounded(repo, fetchArgs(bundle)...)
+	cmd, ctx, cancel := repopkg.GitBounded(repo, append([]string{"-c", bigFileThreshold}, fetchArgs(bundle)...)...)
 	defer cancel()
+	cmd.Env = append(os.Environ(), allocLimit())
 	cmd.Stdin = strings.NewReader(fetchInput(heads))
 	if err := cmd.Run(); err != nil {
 		if err = repopkg.Bounded(ctx, err, "git fetch"); ctx.Err() != nil {
@@ -246,7 +258,7 @@ func fetchBundle(repo, bundle, retry string) ([]head, error) {
 // emu's export makes a pack that is not thin, so this refuses only a bundle that something else made or altered. The
 // pack is indexed alone in an empty repository next to the bundle, where nothing is there to complete it.
 func refuseThinPack(repo, bundle, retry string) error {
-	refusal := sys.Errorf("bundle's pack is not self-contained (thin or damaged); not imported\n  %s", retry)
+	refusal := sys.Errorf("bundle's pack is not self-contained (thin, damaged, or an object over %s); not imported\n  %s", maxGitAlloc, retry)
 	f, err := os.Open(bundle)
 	if err != nil {
 		return err
@@ -279,8 +291,9 @@ func refuseThinPack(repo, bundle, retry string) error {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { // the quarantine and the repo are not for this one
 		return strings.HasPrefix(kv, "GIT_OBJECT_DIRECTORY=") || strings.HasPrefix(kv, "GIT_ALTERNATE_OBJECT_DIRECTORIES=") || strings.HasPrefix(kv, "GIT_DIR=")
 	})
+	env = append(env, allocLimit())
 	git := func(stdin io.Reader, args ...string) error {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", scratch, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", scratch, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", bigFileThreshold}, args...)...)
 		cmd.Env, cmd.Stdin, cmd.Stderr, cmd.WaitDelay = env, stdin, os.Stderr, 5*time.Second
 		return cmd.Run()
 	}

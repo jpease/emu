@@ -1,15 +1,16 @@
 // Command emu-goproxy is emu's Go module proxy (internal/goproxy, #237): the one shared container emu-goproxy in the
 // proxy's compose project, which sessions reach as GOPROXY. It serves the module proxy protocol, the checksum
-// database and the package registries on --port, and the read-only image route, whose root is the registry API's
-// /v2/, on --image-port (DECISIONS D-430), which refuses clients in the network EMU_GOPROXY_NO_IMAGES names (D-641).
+// database and the package registries on --port, and on --image-port, when set, the read-only image route, whose root is
+// the registry API's /v2/ (DECISIONS D-430). Only the proxy VM sets it, as its sessions' Docker engines alone use it.
 // --port serves GitHub read-only to the clients in the networks EMU_GOPROXY_GITHUB_CLIENTS lists, separated by commas,
 // and --github-port, when set, serves what --port does and GitHub to every client (D-711).
 // It caches under --cache and fetches only through the egress proxy HTTPS_PROXY names (Squid's goproxy listener).
 //
 // usage: emu-goproxy [--port N] [--image-port N] [--github-port N] [--cache DIR] | --check [--port N] [--image-port N]
 //
-// --check asks the proxy on 127.0.0.1 whether it serves the checksum database on --port and the registry API on
-// --image-port, and exits 0 when both answer 200: the container's health check, which needs no shell in the image.
+// --check asks the proxy on 127.0.0.1 whether it serves the checksum database on --port and, when --image-port is set,
+// the registry API there, and exits 0 when each answers 200: the container's health check, which needs no shell in the
+// image.
 package main
 
 import (
@@ -37,9 +38,10 @@ func main() {
 
 func run(args []string) error {
 	fl := flag.NewFlagSet("emu-goproxy", flag.ContinueOnError)
-	port := fl.Int("port", goproxy.Port, "TCP port to listen on")
-	imagePort := fl.Int("image-port", goproxy.ImagePort, "TCP port of the image route")
-	gitHubPort := fl.Int("github-port", 0, "TCP port that serves GitHub to every client; 0 for none")
+	var ps ports
+	fl.IntVar(&ps.main, "port", goproxy.Port, "TCP port to listen on")
+	fl.IntVar(&ps.images, "image-port", 0, "TCP port of the image route; 0 for none")
+	fl.IntVar(&ps.gitHub, "github-port", 0, "TCP port that serves GitHub to every client; 0 for none")
 	dir := fl.String("cache", "/cache", "the cache directory")
 	check := fl.Bool("check", false, "probe the proxy on 127.0.0.1 and exit")
 	if err := fl.Parse(args); err != nil {
@@ -48,11 +50,8 @@ func run(args []string) error {
 	if fl.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fl.Arg(0))
 	}
-	if *port == *imagePort || *gitHubPort == *port || *gitHubPort == *imagePort {
-		return fmt.Errorf("--port %d, --image-port %d and --github-port %d must differ", *port, *imagePort, *gitHubPort)
-	}
 	if *check {
-		return probe(*port, *imagePort)
+		return probe(ps)
 	}
 	egress, err := egressProxy(os.Getenv("HTTPS_PROXY"))
 	if err != nil {
@@ -62,25 +61,41 @@ func run(args []string) error {
 		return err
 	}
 	cfg := goproxy.Default(*dir, egress)
-	if v := os.Getenv("EMU_GOPROXY_NO_IMAGES"); v != "" {
-		if cfg.NoImages, err = netip.ParsePrefix(v); err != nil {
-			return fmt.Errorf("EMU_GOPROXY_NO_IMAGES: %w", err)
-		}
-	}
 	if cfg.GitHubClients, err = prefixes(os.Getenv("EMU_GOPROXY_GITHUB_CLIENTS")); err != nil {
 		return fmt.Errorf("EMU_GOPROXY_GITHUB_CLIENTS: %w", err)
 	}
-	proxy := goproxy.New(cfg)
-	handlers := map[int]http.Handler{*port: proxy, *imagePort: proxy.Images()}
-	if *gitHubPort != 0 {
-		handlers[*gitHubPort] = proxy.WithGitHub()
+	hs, err := handlers(goproxy.New(cfg), ps)
+	if err != nil {
+		return err
 	}
-	errs := make(chan error, len(handlers))
-	for p, h := range handlers {
+	errs := make(chan error, len(hs))
+	for p, h := range hs {
 		srv := &http.Server{Addr: ":" + strconv.Itoa(p), Handler: h, ReadHeaderTimeout: 10 * time.Second}
 		go func() { errs <- srv.ListenAndServe() }()
 	}
 	return <-errs // any listener failing ends the process, and the container restarts
+}
+
+// ports are the TCP ports to listen on; images and gitHub are 0 where the image route and GitHub for every client are not
+// served.
+type ports struct{ main, images, gitHub int }
+
+// handlers are proxy's handlers by the port of ps each listens on.
+func handlers(proxy *goproxy.Server, ps ports) (map[int]http.Handler, error) {
+	hs := map[int]http.Handler{ps.main: proxy}
+	for _, l := range []struct {
+		port int
+		h    http.Handler
+	}{{ps.images, proxy.Images()}, {ps.gitHub, proxy.WithGitHub()}} {
+		if l.port == 0 {
+			continue
+		}
+		if hs[l.port] != nil {
+			return nil, fmt.Errorf("--port %d, --image-port %d and --github-port %d must differ", ps.main, ps.images, ps.gitHub)
+		}
+		hs[l.port] = l.h
+	}
+	return hs, nil
 }
 
 // prefixes parses networks separated by commas; "" is none.
@@ -125,14 +140,15 @@ func checkWritable(dir string) error {
 	return os.Remove(name)
 }
 
-// probe is the health check: the proxy on port answers its checksum database support, and the image route on
-// imagePort its API root, with 200.
-func probe(port, imagePort int) error {
+// probe is the health check: the proxy answers its checksum database support, and the image route, where ps has one, its
+// API root, with 200.
+func probe(ps ports) error {
+	urls := []string{"http://127.0.0.1:" + strconv.Itoa(ps.main) + "/sumdb/sum.golang.org/supported"}
+	if ps.images != 0 {
+		urls = append(urls, "http://127.0.0.1:"+strconv.Itoa(ps.images)+"/v2/")
+	}
 	c := http.Client{Timeout: 3 * time.Second}
-	for _, u := range []string{
-		"http://127.0.0.1:" + strconv.Itoa(port) + "/sumdb/sum.golang.org/supported",
-		"http://127.0.0.1:" + strconv.Itoa(imagePort) + "/v2/",
-	} {
+	for _, u := range urls {
 		resp, err := c.Get(u)
 		if err != nil {
 			return err

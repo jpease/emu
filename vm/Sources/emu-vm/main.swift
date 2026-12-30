@@ -95,8 +95,8 @@ func macConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, shares: [Share] =
 }
 
 /// An arm64 Linux guest on the generic platform: EFI boot with the bundle's variable store from its raw disk, the
-/// NoCloud seed read-only when `seed` is set, entropy, a memory balloon, a virtio socket device when `vsock` is set
-/// (ssh's only way in, D-565), and the virtio console written to `console` when given (output only). No network device,
+/// NoCloud seed read-only when `seed` is set, entropy, a virtio socket device when `vsock` is set (ssh's only way in,
+/// D-565), and the virtio console written to `console` when given (output only). No network device,
 /// so the guest has no route out whatever runs in it; no shares, graphics, keyboard or pointer.
 func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, vsock: Bool, console: FileHandle?,
                         saveRestore: Bool = false) throws -> VZVirtualMachineConfiguration {
@@ -117,7 +117,6 @@ func linuxConfiguration(_ b: VMBundle, cpus: Int, memGB: UInt64, seed: Bool, vso
         + (seed ? [try disk(b.seed, readOnly: true, platform: .linux)] : [])
     if vsock { c.socketDevices = [VZVirtioSocketDeviceConfiguration()] }
     c.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
-    c.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
     if let console {
         let serial = VZVirtioConsoleDeviceSerialPortConfiguration()
         serial.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: console)
@@ -431,18 +430,6 @@ func run(_ o: RunOptions) -> Never {
     vm.delegate = delegate
     let path = b.url.path
     keepAlive += [vm, delegate] + watchHost(controller, parent: parent, volume: path)
-
-    if let file = o.balloon {
-        let balloon = BalloonControl(path: file, min: VZVirtualMachineConfiguration.minimumAllowedMemorySize,
-                                     max: o.memGB << 30, set: { target in
-            guard vm.state == .running,
-                  let device = vm.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice else {
-                throw Failure("the VM is not running")
-            }
-            device.targetVirtualMachineMemorySize = target
-        }, log: log)
-        keepAlive += [balloon, onSignal(SIGUSR2) { balloon.apply() }]
-    }
 
     if let save = o.save {
         let url = URL(fileURLWithPath: save)

@@ -222,10 +222,14 @@ or web proxy. It opens a slow channel out:
 The key is off by default. `emu run` names the channel at every start of such a session.
 
 emu applies this advice to staged GitHub text. A public `issues_repo` staged outside `llm` gets a warning. It is refused
-for `--yolo` runs and schedules, unless:
+for `--yolo` runs, tasks and schedules, unless:
 
 - the repo's `allow_public_tracker` policy key says otherwise; or
 - the run names issues with `--issue N`, and an owner, member or collaborator wrote every issue and comment.
+
+An `llm` session counts as `dev` here when its repo's policy lets it reach past `llm`: `provider_tools` with `web_fetch`
+or `web_search`, which the provider runs on its own machines, or a `claude_login` in use. `llm_registry` does not count,
+so a public tracker's text reaches such a session unchecked, with the slow channel above.
 
 ### macOS UI tests
 

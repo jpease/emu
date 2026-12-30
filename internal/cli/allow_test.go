@@ -404,6 +404,27 @@ func TestDeniedAllowEditsPolicy(t *testing.T) {
 	}
 }
 
+// The global lists take a registry host, since they are the owner's choice, but emu says what it opens, before the
+// question and also when --yes skips it.
+func TestDeniedAllowWarnsOfAGlobalRegistryHost(t *testing.T) {
+	for host, want := range map[proxy.Host]string{"registry.npmjs.org": "publish", "registry-1.docker.io": "push", "cdn.example": ""} {
+		for _, yes := range []bool{false, true} {
+			c := allowConfig(t)
+			var out bytes.Buffer
+			if err := (deniedAllowCommand{host: host, net: proxy.NetDev, yes: yes}).run(c, testConsole(strings.NewReader("y\n"), true, &out), &out); err != nil {
+				t.Fatal(err)
+			}
+			warning, _, _ := strings.Cut(out.String(), "added "+string(host))
+			if got := strings.Contains(warning, "warning:"); got != (want != "") || !strings.Contains(warning, want) {
+				t.Errorf("%s (yes %v): %q; want a warning naming %q", host, yes, out.String(), want)
+			}
+			if b, _ := os.ReadFile(filepath.Join(c.ConfigDir, policy.PolicyFile)); !strings.Contains(string(b), string(host)) {
+				t.Errorf("%s was not added: %q", host, b)
+			}
+		}
+	}
+}
+
 // A host on one vendor's list only is not allowed to every session of the profile, so allow_llm can still take it.
 func TestDeniedAllowVendorHostIsNotProfileWide(t *testing.T) {
 	c := allowConfig(t)

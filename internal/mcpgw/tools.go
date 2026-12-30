@@ -164,6 +164,7 @@ func filterTools(s *Server, result *Object, seen map[string]string) []toolVerdic
 		}
 		c, err := CleanTool(t)
 		if err != nil {
+			seen[n] = ""
 			verdicts = mergeVerdicts(verdicts, toolVerdict{Name: cut(sys.SanitizeLine(n), 64), Outcome: "invalid"})
 			continue
 		}

@@ -19,7 +19,7 @@ func renderTest(t *testing.T, extra bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf, err := RenderSquidConf(testTemplate, ps, squidListeners(), extra, extra)
+	conf, err := RenderSquidConf(testTemplate, ps, firstSquidListeners(), extra, extra)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestTwoSquidsShareTheListeners(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	var rest []string
-	for _, name := range SquidConfFiles {
+	for _, name := range VMSquidConfFiles {
 		n := 0
 		var other []string
 		for line := range strings.Lines(files[name]) {
@@ -176,9 +176,41 @@ func TestTwoSquidsShareTheListeners(t *testing.T) {
 		}
 	}
 	for _, line := range []string{"3250 name=vm6-llm-claude\n", "3268 name=vm6-verify\n", "3325 name=vm9-verify\n"} {
-		if !strings.Contains(files[SquidConfFiles[1]], "http_port "+line) {
+		if !strings.Contains(files[VMSquidConfFiles[1]], "http_port "+line) {
 			t.Errorf("the second Squid lacks %q", line)
 		}
+	}
+}
+
+// The Docker stack's Squid listens for the container route and the host alone, no VM slot's tunnel. Its rules are the
+// proxy VM's.
+func TestStackSquidHasNoVMListener(t *testing.T) {
+	in, err := ShippedInputs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Pools = defaultTestPools(t)
+	files, err := RenderProxy(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := func(name string) (ports []string, rules string) {
+		var b strings.Builder
+		for line := range strings.Lines(files[name]) {
+			if port, ok := strings.CutPrefix(line, "http_port "); ok {
+				ports = append(ports, strings.TrimSpace(port))
+			} else {
+				b.WriteString(line)
+			}
+		}
+		return ports, b.String()
+	}
+	ports, rules := split(SquidConfFile)
+	if want := []string{"3128 name=llm", "3129 name=dev", "3130 name=keys", "3131 name=mcp", "3151 name=goproxy"}; !slices.Equal(ports, want) {
+		t.Errorf("listeners %q, want %q", ports, want)
+	}
+	if _, vm := split(VMSquidConfFiles[0]); rules != vm {
+		t.Error("the Docker stack's rules differ from the proxy VM's")
 	}
 }
 
@@ -209,12 +241,12 @@ func TestRenderSquidConfMCP(t *testing.T) {
 func TestRenderSquidConfPlaceholders(t *testing.T) {
 	ps, _ := ParsePools("", "", "")
 	for _, ph := range []string{squidListenersMark, squidSources, squidBind, squidEgress} {
-		if _, err := RenderSquidConf(strings.Replace(testTemplate, ph, "", 1), ps, squidListeners(), false, false); err == nil || !strings.Contains(err.Error(), ph) {
+		if _, err := RenderSquidConf(strings.Replace(testTemplate, ph, "", 1), ps, firstSquidListeners(), false, false); err == nil || !strings.Contains(err.Error(), ph) {
 			t.Errorf("a template without %s: %v", ph, err)
 		}
 		// A placeholder named in a comment would be replaced there too, splicing directives into the comment
 		// and Squid would refuse to start.
-		if _, err := RenderSquidConf("# fills "+ph+"\n"+testTemplate, ps, squidListeners(), false, false); err == nil || !strings.Contains(err.Error(), ph) {
+		if _, err := RenderSquidConf("# fills "+ph+"\n"+testTemplate, ps, firstSquidListeners(), false, false); err == nil || !strings.Contains(err.Error(), ph) {
 			t.Errorf("a template naming %s in a comment: %v", ph, err)
 		}
 	}
@@ -291,7 +323,7 @@ func TestSquidConfDstOnlyAfterAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mcp := range []bool{false, true} {
-		conf, err := RenderSquidConf(string(tmpl), ps, squidListeners(), mcp, mcp)
+		conf, err := RenderSquidConf(string(tmpl), ps, firstSquidListeners(), mcp, mcp)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +371,7 @@ func TestSquidConfRotatesToOneLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf, err := RenderSquidConf(string(tmpl), ps, squidListeners(), false, false)
+	conf, err := RenderSquidConf(string(tmpl), ps, firstSquidListeners(), false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

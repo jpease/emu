@@ -14,7 +14,6 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/policy"
-	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -39,10 +38,11 @@ const ghFetchTimeout = 5 * time.Minute
 // when nothing was asked. No token or GitHub host ever reaches the session.
 //
 // A tracker that is public (or whose visibility gh cannot state) hands strangers' text to the session. Outside --net
-// llm that is warned about always, and refused when the session is --yolo or unattended (unattended: nothing can
-// ask, as under a schedule's --no-input) unless the repo's policy allow_public_tracker says so, or the request names
-// issues alone and every issue and comment fetched is by an owner, member or collaborator (D-524). It also warns
-// once when the host's gh token carries the wide repo or workflow scope.
+// llm, and on it when the repo's policy lets the session reach past it (ghctx.Reach), that is warned about always, and
+// refused when the session is --yolo or unattended (unattended: nothing can ask, as under a schedule's --no-input)
+// unless the repo's policy allow_public_tracker says so, or the request names issues alone and every issue and comment
+// fetched is by an owner, member or collaborator (D-524). It also warns once when the host's gh token carries the wide
+// repo or workflow scope.
 func stageGitHubContext(ctx context.Context, c *config.Config, o *driver.RunOptions, gh ghctx.Runner, unattended bool) (string, func(), error) {
 	q := ghctx.Request{Issues: o.Issues, PRs: o.PRs, List: o.IssueList}
 	switch {
@@ -98,7 +98,7 @@ func refuseNoTracker(c *config.Config, root, what string) error {
 // CheckTaskIssues is a task start's (or send's) early look at the issues the task names, before any runner exists
 // (D-522): the repo's issues_repo, and the public-tracker rule as a session applies it under checkTracker,
 // unattended (a task has no terminal). It stages nothing; the session fetches the text, so it is current. The task's
-// network profile and the repo's allow_public_tracker come from the policy at root. The caller has validated the
+// network profile, provider_tools and allow_public_tracker come from the policy at root. The caller has validated the
 // numbers (ghctx.CheckTaskIssues). A public tracker that allow_public_tracker does not cover is let through only when
 // every issue and comment is by an owner, member or collaborator, which reads the issues here, as the session reads
 // them again when it starts (D-524).
@@ -113,7 +113,7 @@ func CheckTaskIssues(ctx context.Context, c *config.Config, p *policy.Policy, ro
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ghFetchTimeout)
 	defer cancel()
 	o := &driver.RunOptions{IssuesRepo: k.IssuesRepo, AllowPublicTracker: k.PublicTracker,
-		Net: p.TaskNet(root), Yolo: p.TaskYolo(root), RepoArg: root, Task: true}
+		ProviderTools: k.ProviderTools, Net: p.TaskNet(root), Yolo: p.TaskYolo(root), RepoArg: root, Task: true}
 	verify, err := checkTracker(ctx, gh, o, true, true)
 	if err != nil || verify == "" {
 		return err
@@ -163,20 +163,26 @@ func LeadIssue(ctx context.Context, c *config.Config, p *policy.Policy, root str
 	return "", sys.Errorf("gh returned no issue #%d", n)
 }
 
-// checkTracker applies the public-tracker rule: nothing on --net llm; otherwise a warning when the tracker may be
-// written by anyone, and a refusal when the run is --yolo or unattended and the repo's policy has not opted in.
-// issuesOnly (ghctx.Request.IssuesOnly) lets a request for numbered issues through that refusal on who wrote the text:
-// checkTracker then returns the warning's text, and the caller, once it has the issues, refuses with refuseStrangers
-// unless every part is by an owner, member or collaborator. It returns "" when nothing is left to verify.
+// reachOf is o's session as the public-tracker rule judges it.
+func reachOf(o *driver.RunOptions) ghctx.Reach {
+	return ghctx.Reach{Net: string(o.Net), Task: o.Task, Tools: o.ProviderTools, OwnLogin: o.OwnLogin}
+}
+
+// checkTracker applies the public-tracker rule: nothing on --net llm that no policy key widens; otherwise a warning when
+// the tracker may be written by anyone, and a refusal when the run is --yolo or unattended and the repo's policy has not
+// opted in. issuesOnly (ghctx.Request.IssuesOnly) lets a request for numbered issues through that refusal on who wrote
+// the text: checkTracker then returns the warning's text, and the caller, once it has the issues, refuses with
+// refuseStrangers unless every part is by an owner, member or collaborator. It returns "" when nothing is left to verify.
 func checkTracker(ctx context.Context, gh ghctx.Runner, o *driver.RunOptions, unattended, issuesOnly bool) (string, error) {
-	if o.Net == proxy.NetLLM {
+	reach := reachOf(o)
+	if reach.Exempt() {
 		return "", nil
 	}
 	vis := ghctx.RepoVisibility(ctx, gh, o.IssuesRepo)
 	if !ghctx.Exposed(vis) {
 		return "", nil
 	}
-	line := ghctx.ExposureLine(o.IssuesRepo, vis, string(o.Net), o.Task)
+	line := reach.Warning(o.IssuesRepo, vis)
 	sys.Warn("%s", line)
 	if (o.Yolo || unattended) && !o.AllowPublicTracker {
 		if issuesOnly {
@@ -194,8 +200,12 @@ func checkTracker(ctx context.Context, gh ghctx.Runner, o *driver.RunOptions, un
 	return "", nil
 }
 
-// refuseTracker is a public-tracker refusal with the owner's way out: a policy line for a task, a command for a session.
+// refuseTracker is a public-tracker refusal with the owner's way out: a policy line for a task and for a session the
+// policy widens, a command for any other session.
 func refuseTracker(o *driver.RunOptions, what string) error {
+	if fix := reachOf(o).WidenedFix(); fix != "" {
+		return sys.RefuseNoTry(what + fix)
+	}
 	if o.Task {
 		return sys.RefuseNoTry(what + fmt.Sprintf("\n  fix: task_net = \"llm\" in [repo.%q] of policy.toml"+
 			"\n  or: allow_public_tracker = true there, which lets anyone's issue text reach a dev worker", o.RepoArg))

@@ -33,6 +33,8 @@ machines and reached a host emu refuses. It also listed the account's scheduled 
 To allow it for one repo, set `claude_login = true` in its `[repo]` table. The claude sessions you start there with
 `emu run` then hold no key, also when the env file has one: run `/login`, open the printed URL on the host and paste the
 code. `emu task` and scheduled runs are unattended, so they still hold the env file's key and are refused without one.
+Staging a public tracker's issues into a session that uses its own login is checked on `--net llm` too
+([Tracker](github-outbox.md#the-tracker-and-the-hosts-gh)).
 
 ## Logins in HOME
 
@@ -276,6 +278,10 @@ servers and stored objects stay refused. With `code_execution` allowed:
 - OpenAI's `code_interpreter` passes only with a new container (`{"type": "auto"}`) given no `file_ids`.
 - An Anthropic code execution result that lists the files the code wrote by file id is refused when the client sends
   it back on the next turn. The forwarder cannot tell it from a reference to another repo's file.
+
+The provider runs these tools on its own machines, outside emu's allowlist. So with `web_search` or `web_fetch` allowed,
+staging a public tracker's issues is checked on `--net llm` as it is on `dev`
+([Tracker](github-outbox.md#the-tracker-and-the-hosts-gh)).
 
 The session banner says which tools the forwarder allows (`provider-side tools refused`, or
 `provider-side tools allowed: web_search`), and `emu policy show` lists the key.
