@@ -64,6 +64,11 @@ rejected, and the error names the file and key. Duplicates are dropped, and so a
 list already allows. A host that one repo needs belongs in that repo's table instead
 ([Hosts for one repo](#hosts-for-one-repo)).
 
+emu warns about a [package or image registry's host](#hosts-for-one-repo) in either key and still allows it, since these
+lists are yours. A session that reaches such a host directly can publish there with any token it finds. Installs need
+none of them: they go through emu's read-only registry proxy. Each command that reads `policy.toml` warns once, on
+stderr.
+
 ```sh
 $ cat ~/.config/emu/policy.toml
 # private package index
@@ -88,9 +93,9 @@ allow_llm = ["huggingface.co"]
 - The hosts are checked like the global keys.
 - A registry host that emu's read-only registry proxy serves is refused: `registry.npmjs.org`, `registry.yarnpkg.com`,
   `pypi.org`, `files.pythonhosted.org`, `crates.io`, `index.crates.io`, `static.crates.io`, `hex.pm`,
-  `plugins.gradle.org`, `rubygems.org`, and the hosts that only take uploads: `central.sonatype.com`,
-  `ossrh-staging-api.central.sonatype.com` and `www.nuget.org`. A session that reached one directly could also publish
-  there.
+  `plugins.gradle.org`, `rubygems.org`, the separate index `test.pypi.org`, and the hosts that only take uploads:
+  `upload.pypi.org`, `central.sonatype.com`, `ossrh-staging-api.central.sonatype.com` and `www.nuget.org`. A session
+  that reached one directly could also publish there.
 - The hosts of the image registries that emu's read-only image route serves ([Container images](#container-images)) are
   refused the same way: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`,
   `production.cloudfront.docker.com`, `docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com`,
@@ -183,7 +188,7 @@ keeps the rest of `policy.toml` (comments, other keys) as written.
 
 - It refuses a host every session of that profile already reaches (with `--repo`, the repo's table included). A host on
   one vendor's list only can still be added, for every tool.
-- With `--repo` it also refuses the registry hosts above.
+- With `--repo` it also refuses the registry hosts above. Without `--repo` it warns about them before the question.
 - Without a terminal or with `--no-input` it refuses, naming `emu policy check HOST --net NET` (with `--repo PATH`).
 - `--yes` skips the question but is a security override: it too needs a terminal on stdin and stdout, unless the global
   `unattended_overrides` names `allow` ([Unattended use](../guides/unattended-use.md)).

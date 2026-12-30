@@ -5835,6 +5835,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - **Reason:** a session that reached one directly could publish there with an attacker's token, which D-117 closed.
   - **Rejected:** refusing them in the global lists too: out of this issue's scope, and the global keys are the
     owner's explicit, every-session choice.
+  - **Amended (#548, GHSA-vwg7-hgxp-p3wq):** a registry or image registry host in a global list warns, at the first
+    load of the policy file in a process and in `emu denied --allow`. `upload.pypi.org` and `test.pypi.org` count as
+    registry hosts.
 - **Decision (implementer):** The per-session state lives in `$EMU_STATE/proxy/sessions/`, which `compose.yaml` mounts
   as a directory: `sessions.json` (each session network's subnet and hosts), `sessions.conf` (a `src` ACL, a
   `dstdomain -n` ACL on the session's own `<network>.txt` list, and an allow rule ending in the private-address ACLs, per

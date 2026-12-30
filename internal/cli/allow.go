@@ -45,6 +45,7 @@ allowlist in policy.toml after asking; 'emu reload' then serves a global host.
   --allow HOST    add HOST to allow_dev (or allow_llm with --net llm) in policy.toml, for every session of that profile
   --net NET       with --allow: the profile whose list gets HOST (default dev)
   --repo PATH     with --allow: add HOST to the [repo] table of the repo at PATH instead, for its sessions only
+                  a package or image registry's host is refused there, and warned about without --repo
   --yes           with --allow: add without asking; a security override that still needs a terminal
 
 Docs: {docs}/reference/allowlist.md#reading-the-proxy-log
@@ -434,8 +435,9 @@ func (o deniedAllowCommand) Exec(c *config.Config) error {
 // run adds the host after asking on con (a terminal) or, with --yes, without asking. It refuses a host every session
 // of the profile already reaches (the lists of the shell class, which has no vendor list; with --repo, the repo's
 // table too), and with --repo a registry host D-117 keeps off every list or an image registry host the image route
-// serves (D-430); without a terminal or under --no-input it refuses before touching anything, --yes included unless
-// the global unattended_overrides names allow. Its refusals name emu policy check, never the override.
+// serves (D-430); without --repo it warns of such a host (D-182). Without a terminal or under --no-input it refuses
+// before touching anything, --yes included unless the global unattended_overrides names allow. Its refusals name emu
+// policy check, never the override.
 func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) error {
 	key := policy.AllowKey(o.net)
 	path := filepath.Join(c.ConfigDir, policy.PolicyFile)
@@ -456,6 +458,8 @@ func (o deniedAllowCommand) run(c *config.Config, con sys.Console, w io.Writer) 
 			return sys.Errorf("%v", proxy.RegistryHostError(o.host))
 		}
 		tableOf = p.TaskRepo(context.Background(), repo.Path{Root: o.root}).String()
+	} else if proxy.RegistryHost(o.host) {
+		sys.Say(w, sys.WarnLine, "%s", proxy.RegistryHostWarning(o.host))
 	}
 	question, doing, review := o.wording(key, path, tableOf)
 	if o.yes {

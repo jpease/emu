@@ -179,7 +179,7 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `commit_hook` and `commit_msg_hook` are one line each, checked as `verify` is ([Commit hooks in the session](review.md#commit-hooks-in-the-session)).
 - `mcp`, `mcp_dev` and `mcp_pins`: see [MCP servers](mcp-servers.md). `credentials` and `credential_paths`: see [Host credentials](logging-in.md#host-credentials-credential). `task_net`, `task_yolo` and `task_tools`: see [Tasks and unattended runs](#tasks-and-unattended-runs).
 
-`allow_dev` and `allow_llm` work at both levels: top-level hosts apply to every session, `[repo]` hosts to that repo's sessions alone, on both routes. A `[repo]` table refuses registry hosts the read-only registry proxy or image route serves. See [Adding hosts](allowlist.md#adding-hosts) and [Hosts for one repo](allowlist.md#hosts-for-one-repo).
+`allow_dev` and `allow_llm` work at both levels: top-level hosts apply to every session, `[repo]` hosts to that repo's sessions alone, on both routes. A `[repo]` table refuses registry hosts the read-only registry proxy or image route serves; the top-level keys take them with a warning. See [Adding hosts](allowlist.md#adding-hosts) and [Hosts for one repo](allowlist.md#hosts-for-one-repo).
 
 ## Global-only keys
 
