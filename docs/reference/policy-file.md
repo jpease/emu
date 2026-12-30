@@ -109,6 +109,7 @@ DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 - Write the path in the letter case of the directory's name on disk. On a case-insensitive volume, the macOS default, another case fails the load, and the error gives the spelling to use.
 - Unknown keys, keys at the wrong level (such as `vm_dir` in a `[repo]` table) and invalid values are errors naming the table and key.
 - Loading fails on a `[repo]` table whose path is missing or not a directory (an unmounted volume included), so every interactive command fails until you fix it. It also fails on two tables naming one directory.
+- A `[repo]` table whose directory is not the root of a git repo, such as the directory above a repo or one inside it, applies to no session. Each command that reads the file warns about it once, on stderr. A linked worktree's root counts as a root.
 - A schedule's tick (its `emu run` and `emu import`) reads only its repo's table (with its main repo's, for a linked worktree) and the global keys, so another repo's faulty table does not stop it.
 - `emu policy show` says in one line when tables exist and none matches the repo.
 - A linked worktree (`git worktree add`) without its own table uses its main repo's, every key included, in `emu run`, `policy show`, import, `ls`, `rm`, `gc`, `clean`, `sync`, review and schedules. It still has its own workspace.

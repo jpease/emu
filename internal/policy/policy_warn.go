@@ -1,9 +1,14 @@
 package policy
 
 import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/jpease/emu/internal/proxy"
+	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -21,7 +26,7 @@ func (p *Policy) warnOnce() {
 }
 
 // warnings are what the file says that is allowed but probably not meant: a registry host in a global allowlist
-// (D-182).
+// (D-182), and a [repo] table that applies to no session, since tables are looked up by a repo's root (#552).
 func (p *Policy) warnings() []string {
 	var out []string
 	for _, l := range []struct {
@@ -32,6 +37,11 @@ func (p *Policy) warnings() []string {
 			if proxy.RegistryHost(h) {
 				out = append(out, l.key+": "+proxy.RegistryHostWarning(h))
 			}
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(p.repos)) {
+		if !repo.IsRoot(context.Background(), path) {
+			out = append(out, fmt.Sprintf("[repo.%q]: the path is not the root of a git repo, so the table applies to no session\n  name the repo's root directory", path))
 		}
 	}
 	return out

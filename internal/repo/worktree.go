@@ -3,10 +3,13 @@ package repo
 import (
 	"bufio"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jpease/emu/internal/sys"
@@ -35,6 +38,18 @@ func LinkedCommonDir(ctx context.Context, root string) (string, bool) {
 		return "", false
 	}
 	return common, true
+}
+
+// IsRoot reports whether dir, its symlinks resolved, is the root of a repo: a main checkout, a linked worktree, a
+// submodule, or a directory whose .git is a bare repo with linked worktrees. Only a .git file needs git to answer. A
+// .git that cannot be read counts as one.
+func IsRoot(ctx context.Context, dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".git", "HEAD"))
+	if !errors.Is(err, syscall.ENOTDIR) {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	top, err := worktreeGit(ctx, dir, "rev-parse", "--show-toplevel")
+	return err == nil && strings.TrimSuffix(top, "\n") == dir
 }
 
 // ListsWorktree reports whether `git worktree list` in main names the worktree at realRoot (symlinks resolved).
