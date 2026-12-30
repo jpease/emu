@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -255,6 +258,96 @@ func TestTrackerRefusalNamesTaskNetForATask(t *testing.T) {
 		if warning, _, _ := strings.Cut(rf.What, "\n"); strings.Contains(warning, "--net") == tc.task || (rf.Try == "") != tc.task {
 			t.Errorf("%s: the warning names --net for a task or omits it for a session, or the try line is wrong: %v", tc.name, err)
 		}
+	}
+}
+
+// Provider-side web tools and a claude login made in the session reach past --net llm, so on llm the rule applies as on
+// dev, and what it prints does not offer --net llm as the way out. code_execution and llm_registry (D-641) leave the
+// session exempt.
+func TestStageGitHubContextTreatsAWidenedLLMSessionAsDev(t *testing.T) {
+	repo, _ := ghctx.ParseRepo("acme/tracker")
+	web := []keyproxy.ProviderTool{keyproxy.WebSearch, keyproxy.WebFetch}
+	for _, tc := range []struct {
+		name   string
+		o      driver.RunOptions
+		vis    string
+		cannot bool   // the run cannot ask
+		names  string // what the warning says widens the session; "" for no visibility lookup
+		refuse bool
+	}{
+		{"web tools, unattended", driver.RunOptions{ProviderTools: web}, "PUBLIC", true, "provider_tools web_search web_fetch", true},
+		{"one web tool, yolo", driver.RunOptions{ProviderTools: web[1:], Yolo: true}, "PUBLIC", false, "provider_tools web_fetch", true},
+		{"web tools, attended", driver.RunOptions{ProviderTools: web}, "PUBLIC", false, "provider_tools web_search web_fetch", false},
+		{"web tools, opted in", driver.RunOptions{ProviderTools: web, AllowPublicTracker: true}, "PUBLIC", true, "provider_tools web_search web_fetch", false},
+		{"web tools, private tracker", driver.RunOptions{ProviderTools: web}, "PRIVATE", true, "", false},
+		{"own login, yolo", driver.RunOptions{OwnLogin: true, Yolo: true}, "PUBLIC", false, "claude_login", true},
+		{"claude_login not in effect", driver.RunOptions{ClaudeLogin: true}, "PUBLIC", true, "", false},
+		{"code execution alone", driver.RunOptions{ProviderTools: []keyproxy.ProviderTool{keyproxy.CodeExecution}}, "PUBLIC", true, "", false},
+		{"llm_registry", driver.RunOptions{LLMRegistry: true}, "PUBLIC", true, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &config.Config{TmpDir: t.TempDir(), ConfigDir: "/cfg"}
+			o := tc.o
+			o.Issues, o.IssuesRepo, o.Net = []int{1}, repo, proxy.NetLLM
+			gh := &fakeGH{visibility: tc.vis}
+			var err error
+			out := captureStderr(t, func() {
+				var cleanup func()
+				if _, cleanup, err = stageGitHubContext(context.Background(), c, &o, gh, tc.cannot); err == nil {
+					cleanup()
+				}
+			})
+			if (err != nil) != tc.refuse {
+				t.Fatalf("err %v, want a refusal %v", err, tc.refuse)
+			}
+			if err != nil {
+				out += err.Error()
+				if !strings.Contains(err.Error(), "allow_public_tracker") {
+					t.Errorf("the refusal does not name the key that lifts it: %v", err)
+				}
+			}
+			if warned := strings.Contains(out, "is public"); warned != (tc.names != "") || !strings.Contains(out, tc.names) {
+				t.Errorf("want a warning naming %q: %q", tc.names, out)
+			}
+			if strings.Contains(out, "use --net llm") || strings.Contains(out, "emu run --net llm") {
+				t.Errorf("--net llm is offered to a session that has it: %q", out)
+			}
+		})
+	}
+}
+
+// On dev a widened session's way out is both: the llm profile and no widening key.
+func TestTrackerRefusalOnDevNamesTheWideningKeyToo(t *testing.T) {
+	t.Parallel()
+	repo, _ := ghctx.ParseRepo("acme/tracker")
+	for task, net := range map[bool]string{false: "use --net llm", true: `task_net = "llm"`} {
+		o := &driver.RunOptions{IssuesRepo: repo, Net: proxy.NetDev, Task: task, ProviderTools: []keyproxy.ProviderTool{keyproxy.WebFetch}}
+		_, err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, true, false)
+		if err == nil || !strings.Contains(err.Error(), net) || !strings.Contains(err.Error(), "remove web_fetch from provider_tools") {
+			t.Errorf("task %v: err %v", task, err)
+		}
+	}
+}
+
+// emu run knows that the session uses its own login before it stages the tracker's text.
+func TestRunRefusesAPublicTrackerForAnOwnLogin(t *testing.T) {
+	r := newTwoWorkspaces(t)
+	table := fmt.Sprintf("[repo.%q]\nclaude_login = true\nissues_repo = \"acme/tracker\"\n", r.host)
+	bin := t.TempDir()
+	if err := errors.Join(os.WriteFile(filepath.Join(r.c.ConfigDir, policy.PolicyFile), []byte(table), 0o600),
+		os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho '{\"visibility\":\"PUBLIC\"}'\n"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	o, err := ParseRun([]string{"--net", "llm", "--yolo", "--issues", "claude", r.host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = RunTrial(context.Background(), r.c, o); err == nil || !strings.Contains(err.Error(), "is public") || !strings.Contains(err.Error(), "claude_login") {
+		t.Errorf("err %v; want the public tracker refused for the session's own login", err)
+	}
+	if len(r.b.ran) != 0 {
+		t.Error("the session ran")
 	}
 }
 

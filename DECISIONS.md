@@ -2950,6 +2950,14 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   was built on a VM per session instead: the kernel a Docker session reaches is its own VM's, which holds no key and
   no other session (D-476), and its nested containers leave only through the session's proxy (D-472). On `llm` the
   rule stays silent with or without the key.
+- **Amended (owner, #548, GHSA-gr3w-m74w-pvgx):** an `llm` session is treated like a `dev` one when the repo's
+  `provider_tools` has `web_fetch` or `web_search`, or when `claude_login` is in effect for it (D-772: an `emu run`
+  claude session, never a task or a schedule's tick).
+  - **Reason:** the provider runs both tools on its own machines and a claude login can start work there, so neither is
+    held by the `llm` allowlist.
+  - `llm_registry` stays exempt (D-641), and `code_execution` alone does not count.
+  - The messages name the widening key. They offer `--net llm` only to a session on `dev`, and to a widened one only
+    together with removing the key.
 
 ### A repo's HOME can be reset alone, and reopening it wider than its narrowest use warns (#206) {#D-101}
 
@@ -8947,7 +8955,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     At most 20 numbers (`ghctx.MaxTaskIssues`), each once, each a positive integer.
   - The public-tracker rule of D-100 (`checkTracker`) is reused and not changed (**amended by D-524:** issues by an
     owner, member or collaborator alone pass without the key). On `--net llm` (the `task_net`
-    default) nothing is checked; on dev a public tracker, or one whose visibility `gh` cannot state, is refused
+    default) nothing is checked (**amended by D-100, #548:** a web tool in `provider_tools` is checked as dev is); on
+    dev a public tracker, or one whose visibility `gh` cannot state, is refused
     unless the repo's policy sets `allow_public_tracker`. A task has no terminal, so it is always `unattended`.
   - The task's record keeps the numbers (`issues`), never the text. A session reads them from the record: the first
     session, a queued one that starts when a slot frees, and the resumed session of every `task send`, which has a

@@ -19,8 +19,8 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/policy"
-	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/slotfile"
 	"github.com/jpease/emu/internal/sys"
@@ -57,8 +57,7 @@ type Host struct {
 	// and a stop of it.
 	Sessions func(repoRoot string) (int, error)
 	Stop     func(repoRoot string, pid int) error
-	// Tracker reads the repo's issues_repo, its visibility and whether its policy allows a public tracker (#211); nil
-	// skips the check.
+	// Tracker reads what the public-tracker rule needs of the repo's policy (#211); nil skips the check.
 	Tracker func(root string) (Tracker, error)
 	// Admit takes what a tick of rec needs of the host, or returns emu.NoRoom; nil takes nothing.
 	Admit func(rec Record) (emu.Admission, error)
@@ -66,9 +65,10 @@ type Host struct {
 
 // Tracker is the GitHub tracker of a repo's --issue, --pr and --issues, as schedule add needs to judge it.
 type Tracker struct {
-	Repo       ghctx.Repo // zero when the repo's policy names none
-	Visibility string     // gh's word, "" when it cannot say
-	Allowed    bool       // the repo's policy allow_public_tracker
+	Repo       ghctx.Repo              // zero when the repo's policy names none
+	Visibility func() string           // asks gh; "" when it cannot say
+	Allowed    bool                    // the repo's policy allow_public_tracker
+	Tools      []keyproxy.ProviderTool // the repo's policy provider_tools
 }
 
 // StdHost is this process's host: the user's home, its scheduler, the terminal, and git for the repo. It refuses
@@ -112,13 +112,11 @@ func StdHost(c *config.Config) (Host, error) {
 				return Tracker{}, err
 			}
 			k := p.Repo(root)
-			t := Tracker{Repo: k.IssuesRepo, Allowed: k.PublicTracker}
-			if !t.Repo.IsZero() {
+			return Tracker{Repo: k.IssuesRepo, Allowed: k.PublicTracker, Tools: k.ProviderTools, Visibility: func() string {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
-				t.Visibility = ghctx.RepoVisibility(ctx, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost}, t.Repo)
-			}
-			return t, nil
+				return ghctx.RepoVisibility(ctx, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost}, k.IssuesRepo)
+			}}, nil
 		},
 		Admit: func(rec Record) (emu.Admission, error) { return admitTick(c, rec) },
 	}, nil
@@ -598,26 +596,35 @@ func repoSlug(root string) (repo.Slug, error) {
 	return repo.SlugOf(r)
 }
 
-// checkTracker applies the public-tracker rule to a schedule that stages GitHub context outside --net llm: the
-// warning line is printed, and since a schedule is unattended the add is refused unless the repo's policy has
-// allow_public_tracker (#211).
+// checkTracker applies the public-tracker rule to a schedule that stages GitHub context outside --net llm, or on it
+// with the repo's provider_tools widening it: the warning line is printed, and since a schedule is unattended the add is
+// refused unless the repo's policy has allow_public_tracker (#211). A tick never uses claude_login.
 func (h Host) checkTracker(o AddOptions, root string) error {
-	if !o.GHContext || o.Net == string(proxy.NetLLM) || h.Tracker == nil {
+	if !o.GHContext || h.Tracker == nil {
 		return nil
 	}
 	t, err := h.Tracker(root)
 	if err != nil {
 		return err
 	}
-	if t.Repo.IsZero() || !ghctx.Exposed(t.Visibility) {
+	reach := ghctx.Reach{Net: o.Net, Tools: t.Tools}
+	if t.Repo.IsZero() || reach.Exempt() {
 		return nil
 	}
-	line := ghctx.ExposureLine(t.Repo, t.Visibility, o.Net, false)
+	vis := t.Visibility()
+	if !ghctx.Exposed(vis) {
+		return nil
+	}
+	line := reach.Warning(t.Repo, vis)
 	sys.Say(h.Out, sys.WarnLine, "%s", line)
 	if t.Allowed {
 		return nil
 	}
-	return sys.Refuse(line+"\n  refused: a schedule runs unattended", "emu schedule add ... -- --net llm ... (the same arguments, on the llm profile)")
+	what := line + "\n  refused: a schedule runs unattended"
+	if fix := reach.WidenedFix(); fix != "" {
+		return sys.RefuseNoTry(what + fix)
+	}
+	return sys.Refuse(what, "emu schedule add ... -- --net llm ... (the same arguments, on the llm profile)")
 }
 
 // quarantined is why emu quarantine froze the workspaces of the repo at root, "" when it did not.

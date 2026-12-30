@@ -118,7 +118,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through
   block_paths = ["tools/agent-rules"]  # emu import blocks changes to these, like agent config
   issues_repo = "owner/name"           # GitHub tracker of emu run --issue/--pr/--issues and emu outbox (host gh)
-  allow_public_tracker = true          # a --yolo or scheduled run may stage a public issues_repo's text outside --net llm
+  allow_public_tracker = true          # a --yolo or scheduled run may stage a public issues_repo's text outside --net llm, or on it with provider_tools web_search or web_fetch
   image = "web-test"                   # container sessions run emu-web-test:latest (emu build web-test)
   # apt = ["libasound2-dev"]           # instead of image: Debian packages emu run offers to build into the sessions' image
   publish = [3000]                     # container and VM sessions publish these at 127.0.0.N like emu run --publish

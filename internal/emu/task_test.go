@@ -80,6 +80,7 @@ func TestTaskOptionsCarryOnlyIssueNumbers(t *testing.T) {
 // through. Only the check of who wrote the issues reads them.
 func TestCheckTaskIssues(t *testing.T) {
 	const dev = "issues_repo = \"acme/app\"\ntask_net = \"dev\"\n"
+	const web = "issues_repo = \"acme/app\"\nprovider_tools = [\"web_fetch\"]\n"
 	for _, tc := range []struct {
 		name   string
 		table  string
@@ -94,6 +95,10 @@ func TestCheckTaskIssues(t *testing.T) {
 		{"no issues", "tool = \"claude\"\n", "PUBLIC", "", "", nil, "", false, false},
 		{"no issues_repo", "tool = \"claude\"\n", "PUBLIC", "", "", []int{1}, "issues_repo", false, false},
 		{"llm public", "issues_repo = \"acme/app\"\n", "PUBLIC", "", "", []int{1}, "", false, false},
+		{"llm with a web tool, a stranger's comment", web, "PUBLIC", issueItem("acme/app", "NONE"), "OWNER", []int{1}, "comment 1 of issue #1", true, true},
+		{"llm with a web tool, the owner's issue", web, "PUBLIC", issueItem("acme/app"), "OWNER", []int{1}, "", true, true},
+		{"llm with a web tool, allowed", web + "allow_public_tracker = true\n", "PUBLIC", "", "", []int{1}, "", true, false},
+		{"llm with claude_login, which no task uses", "issues_repo = \"acme/app\"\nclaude_login = true\n", "PUBLIC", "", "", []int{1}, "", false, false},
 		{"dev public, nobody's association known", dev, "PUBLIC", issueItem("acme/app"), "", []int{1}, "is public", true, true},
 		{"dev unknown visibility", dev, "", issueItem("acme/app"), "", []int{1}, "treated as public", true, true},
 		{"dev public allowed", dev + "allow_public_tracker = true\n", "PUBLIC", "", "", []int{1}, "", true, false},

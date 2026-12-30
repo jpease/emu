@@ -1117,7 +1117,8 @@ type RepoKeys struct {
 	AcceptRiskyPaths []string
 	BlockPaths       []string
 	IssuesRepo       ghctx.Repo
-	PublicTracker    bool // allow_public_tracker
+	PublicTracker    bool                    // allow_public_tracker
+	ProviderTools    []keyproxy.ProviderTool // provider_tools
 	Verify           string
 	VerifyReport     importer.ReportSpec
 	VerifyTimeout    sys.Timeout  // verify_timeout; 0 when unset (driver.VerifyTimeout)
@@ -1139,7 +1140,7 @@ func (p *Policy) Repo(root string) RepoKeys {
 	if t.verifyDocker {
 		services = t.services
 	}
-	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker,
+	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker, ProviderTools: t.tools,
 		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem, VerifyServices: services,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
