@@ -5571,6 +5571,11 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   `git bundle create` from a range is thin and does not import; emu's export never makes one.
 - **Rejected:** counting the pack's bytes after the fetch (the disk is already written); capping the large-file list at
   its largest entries (the report's "and N more" would then be wrong).
+- **Amended:** the git commands that unpack the bundle's pack (that index-pack and the fetch) run with
+  `GIT_ALLOC_LIMIT` of 1 GiB, so a delta cannot expand without bound in the host's memory. They also pin
+  `core.bigFileThreshold` to git's default of 512 MiB, past which git streams a blob and makes no delta of one, so
+  the limit refuses no bundle git makes at its defaults. A session that raised the threshold and committed a delta
+  result over 1 GiB cannot be imported, whatever the free disk space allows.
 
 ### The landing's own status checks run the host's clean filters, an accepted read-only limit (#408) {#D-175}
 
