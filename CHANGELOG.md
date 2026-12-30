@@ -16,6 +16,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `emu disk` shows what emu keeps on disk (workspaces, golden images, the Go module cache, transcripts), its size and
+  the command that frees it. `emu help` now lists it and `emu gc`, the low-disk refusals name it, and `emu gc` names the
+  removal of a workspace whose source repo is gone.
 - emu works in a repo that is itself a shallow clone.
 - `emu setup` takes a host from an unpacked release to a first session. After a failure it goes on where it stopped (#425).
 - `emu upgrade`, run from a new build, does every step an upgrade needs on this host. It stops first at live sessions and

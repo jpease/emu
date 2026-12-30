@@ -206,6 +206,9 @@ install`). The key forwarder and the MCP gateway are the proxy VM's images, chec
 
 ## Reclaiming disk space
 
+[`emu disk`](workspaces.md#disk-use-emu-disk) lists what emu keeps and the command that frees each part. Docker images
+are not in it.
+
 emu labels the base image `emu=1`. Between sessions no container uses `emu:latest`, so `docker image prune -af` removes
 it, and `emu run` then refuses with `image emu:latest not found` (`try: emu build refresh`), before anything is created.
 `docker builder prune -af` removes emu's build cache; Docker cannot label build cache, so there is no exclusion for it.

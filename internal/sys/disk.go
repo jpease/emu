@@ -1,8 +1,11 @@
 package sys
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -24,7 +27,7 @@ func (p DiskProbe) Check(floor Size) error {
 		return Errorf("cannot measure free space on %s: %v", p.Where, err)
 	}
 	if n < floor {
-		return Errorf("%s has %s free, below --min-free %s; free some space or lower --min-free", p.Where, n, floor)
+		return Errorf("%s has %s free, below --min-free %s; free some space or lower --min-free\n%s", p.Where, n, floor, TryLine("emu disk"))
 	}
 	return nil
 }
@@ -51,8 +54,8 @@ func (p DiskProbe) CheckStart(floor Size, live int) error {
 	case live > 1:
 		sessions = fmt.Sprintf("%d live sessions", live)
 	}
-	return Errorf("%s has %s free, a start needs %s with %s\n  --min-free %s, plus %s for each live session and the new one\n  free some space or lower --min-free",
-		p.Where, n, need, sessions, floor, SessionHeadroom)
+	return Errorf("%s has %s free, a start needs %s with %s\n  --min-free %s, plus %s for each live session and the new one\n  free some space or lower --min-free\n%s",
+		p.Where, n, need, sessions, floor, SessionHeadroom, TryLine("emu disk"))
 }
 
 // UnmeasuredBound is how long failed readings may run before FloorWatch counts them as a breach. Shorter outages
@@ -129,4 +132,32 @@ func (c *CappedWriter) Write(p []byte) (int, error) {
 	}
 	c.Left -= Size(len(p))
 	return c.W.Write(p)
+}
+
+// DiskBytes is the space the files under root occupy on disk; 0 when root does not exist. A file that goes while it is
+// measured is not counted.
+func DiskBytes(root string) (Size, error) {
+	var n Size
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return gone(err)
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return gone(err)
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			n += Size(st.Blocks) * 512
+		}
+		return nil
+	})
+	return n, err
+}
+
+// gone is err, or nil when it only says the file is no longer there.
+func gone(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }

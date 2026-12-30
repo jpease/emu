@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jpease/emu/internal/clipin"
@@ -631,33 +630,11 @@ const goldenEstimate = 60 * sys.GiB
 // goldenEstimate when there is none or it cannot be measured.
 func (e *env) provisionEstimate(old []string) sys.Size {
 	if g := newest(old); g != "" {
-		if n, err := bundleBytes(e.img.golden(g)); err == nil && n > 0 {
+		if n, err := sys.DiskBytes(e.img.golden(g)); err == nil && n > 0 {
 			return n
 		}
 	}
 	return goldenEstimate
-}
-
-// bundleBytes is the space bundle's files occupy on disk.
-func bundleBytes(bundle string) (sys.Size, error) {
-	var n sys.Size
-	err := filepath.WalkDir(bundle, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		fi, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			n += sys.Size(st.Blocks) * 512
-		}
-		return nil
-	})
-	return n, err
 }
 
 // needFree refuses, before anything is cloned or downloaded, when vm_dir's volume could not hold estimate for what
@@ -668,8 +645,8 @@ func (e *env) needFree(estimate sys.Size, what string) error {
 		return sys.Errorf("cannot measure free space on vm_dir's volume (%s): %v", e.img.dir, err)
 	}
 	if need := estimate + sys.DefaultMinFree; free < need {
-		return sys.Errorf("not enough space on vm_dir's volume (%s): %s free; free some space\n  %s needs about %s plus %s kept free, %s in all",
-			e.img.dir, free, what, estimate, sys.DefaultMinFree, need)
+		return sys.Errorf("not enough space on vm_dir's volume (%s): %s free; free some space\n  %s needs about %s plus %s kept free, %s in all\n%s",
+			e.img.dir, free, what, estimate, sys.DefaultMinFree, need, sys.TryLine("emu disk"))
 	}
 	return nil
 }

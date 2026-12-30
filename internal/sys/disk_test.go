@@ -188,3 +188,13 @@ func TestCappedWriter(t *testing.T) {
 		t.Errorf("wrote %q past the cap", b.String())
 	}
 }
+
+// A refusal for too little free space names the report that says what to free.
+func TestDiskRefusalsNameEmuDisk(t *testing.T) {
+	p := DiskProbe{Where: "the disk", Free: func() (Size, error) { return GiB, nil }}
+	for _, err := range []error{p.Check(10 * GiB), p.CheckStart(10*GiB, 0)} {
+		if err == nil || !strings.Contains(err.Error(), "\n  try: emu disk") {
+			t.Errorf("refusal %v names no command", err)
+		}
+	}
+}

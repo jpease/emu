@@ -35,6 +35,7 @@ var commandLines = []struct {
 	{[]string{"denied"}, "usage: emu denied "},
 	{[]string{"allowed"}, "usage: emu allowed "},
 	{[]string{"ls"}, "usage: emu ls "},
+	{[]string{"disk"}, "usage: emu disk\n"},
 	{[]string{"rm"}, "usage: emu rm "},
 	{[]string{"gc"}, "usage: emu gc "},
 	{[]string{"clean"}, "usage: emu clean "},
@@ -136,7 +137,7 @@ func TestParseCommandRejectsUnknownOption(t *testing.T) {
 
 func TestParseCommandRejectsExtraOperand(t *testing.T) {
 	for _, args := range [][]string{
-		{"build", "all", "x"}, {"up", "x"}, {"down", "x"}, {"down", "--purge", "x"}, {"reload", "x"}, {"ls", "x"}, {"reap", "x"}, {"doctor", "x"}, {"doctor", "--task"}, {"doctor", "--task", "r", "x"},
+		{"build", "all", "x"}, {"up", "x"}, {"down", "x"}, {"down", "--purge", "x"}, {"reload", "x"}, {"ls", "x"}, {"disk", "x"}, {"reap", "x"}, {"doctor", "x"}, {"doctor", "--task"}, {"doctor", "--task", "r", "x"},
 		{"denied", "5", "6"}, {"allowed", "5", "6"}, {"denied", "five"}, {"allowed", "0"},
 		{"rm", "a", "b"}, {"clean", "a", "b"}, {"sync", "a", "b"}, {"verify", "a", "b"}, {"import", "a", "b"}, {"log", "a", "b"}, {"quarantine", "a", "b"},
 		{"quarantine", "--lift", "a", "b"}, {"transcripts", "ls", "a", "b"}, {"transcripts", "rm"}, {"transcripts", "rm", "a", "b"},

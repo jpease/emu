@@ -341,6 +341,8 @@ type proxyLogCommand struct {
 
 type lsCommand struct{ json bool }
 
+type diskCommand struct{}
+
 type rmCommand workspace.RmOptions
 
 type gcCommand workspace.GCOptions
@@ -434,6 +436,7 @@ func (o rmCommand) Exec(c *config.Config) error    { return emu.Remove(c, worksp
 func (o gcCommand) Exec(c *config.Config) error    { return emu.GC(c, workspace.GCOptions(o)) }
 func (o cleanCommand) Exec(c *config.Config) error { return emu.Clean(c, emu.CleanOptions(o)) }
 func (o lsCommand) Exec(c *config.Config) error    { return emu.List(c, o.json) }
+func (diskCommand) Exec(c *config.Config) error    { return emu.Disk(c) }
 func (reapCommand) Exec(c *config.Config) error {
 	return reapErrToShow(c.StateDir, reap(c), sys.StdConsole().CanAsk())
 }
