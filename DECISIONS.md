@@ -10838,6 +10838,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     number emu does not know is dropped too.
   - A string that another sequence cuts short is closed first, since terminals differ on where it ends.
   - A sequence that went out in part and is then dropped is ended with CAN.
+  - **Amended:** an OSC held to its end never goes out early. When it is not whole after the 50 ms flush delay, it is
+    dropped, since some terminals run a string that CAN ends.
 - **What the pinned CLIs ask** (read in their published source, or for claude in the text of its program; none was run):
   - claude 2.1.334: name and version, keyboard flags, mode 2026, cursor position, cell size, background colour, kitty
     graphics, OSC 7501. It writes the clipboard with OSC 52.
