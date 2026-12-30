@@ -382,7 +382,8 @@ other method. The refusal says that dev reads GitHub only.
   `github-cloud.githubusercontent.com` or `github-cloud.s3.amazonaws.com`.
 - **Bounds.** A git request is at most 4 MiB. At most 16 git fetches and 8 downloads run at once for all sessions.
   Another waits up to 30 s, then gets 503. A client that reads nothing for 20 s loses the connection. A download is at
-  most 2 GiB. LFS objects are checked against their hash and cached; nothing else of GitHub is.
+  most 2 GiB. LFS objects are checked against their hash and cached; nothing else of GitHub is. git-lfs's request for its
+  objects' addresses is at most 128 KiB and takes no download slot.
 - **Who has it.** `dev` sessions and [`emu vm open`](../apple.md#opening-a-vm-by-hand). A verify run and an `llm`
   session with [`llm_registry`](#registries-for-llm-sessions) reach the same container and are refused with 403. A
   golden's provisioning has the registries only.

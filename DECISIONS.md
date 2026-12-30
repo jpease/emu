@@ -10934,6 +10934,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** one request to GitHub per object. The two store names come from GitHub's documentation and git-lfs
   clients; no real LFS download has been run through the route.
 - **Rejected:** passing the request and rewriting the answer.
+- **Amended (GHSA-mjj8-cm89-64hc):** a batch request takes no download slot, since it asks no upstream and its body may
+  be slow to arrive. The proxy holds the body in memory, so it may be 128 KiB, about 1200 objects, where git-lfs sends
+  100 by default. A count of its own for batch requests was rejected: slow ones would keep other sessions' LFS downloads
+  waiting.
 
 ### A build VM reaches GitHub's download hosts (#442; D-512 amended) {#D-713}
 
@@ -11685,6 +11689,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - A time limit on the whole response (`http.Server.WriteTimeout`): a large clone over a slow link takes long.
   - The bound on every response: one that holds no slot keeps nobody else waiting.
+- **Amended (GHSA-mjj8-cm89-64hc):** the Git LFS batch answer no longer holds a slot (D-712). It keeps the bound, as the
+  proxy holds it in memory.
 
 ### HOME is watched for everything claude loads, of its plugin directory the code and the lists (D-101 amended) {#D-768}
 

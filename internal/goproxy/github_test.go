@@ -347,7 +347,7 @@ func TestGitHubLFS(t *testing.T) {
 	}
 	for name, body := range map[string]string{"not JSON": "x", "no basic": `{"operation":"download","transfers":["ssh"]}`,
 		"other hash": `{"operation":"download","hash_algo":"sha512"}`, "bad oid": `{"operation":"download","objects":[{"oid":"../x","size":1}]}`,
-		"negative": `{"operation":"download","objects":[{"oid":"` + oid + `","size":-1}]}`, "too large": strings.Repeat(" ", maxLFSBatch+1)} {
+		"negative": `{"operation":"download","objects":[{"oid":"` + oid + `","size":-1}]}`, "too large": strings.Repeat(" ", maxLFSRequest+1)} {
 		w := do(p, http.MethodPost, "/github/o/r.git/info/lfs/objects/batch", body)
 		if w.Code < 400 || w.Code >= 500 || !strings.Contains(w.Body.String(), `"message"`) {
 			t.Errorf("%s: %d %q", name, w.Code, w.Body)
