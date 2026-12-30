@@ -545,6 +545,9 @@ func workspaceNames(ws []workspace.Info) string {
 	return strings.Join(names, ", ")
 }
 
+// keptForWork starts the reason gc keeps a workspace for the work in it.
+const keptForWork = "unimported work: "
+
 // GC reports, or with --delete removes, the workspaces the policy selects that are idle and hold no work the host
 // lacks. Anything else is kept and listed with the reason. --delete also prunes the Go module proxy's cache.
 func GC(c *config.Config, o workspace.GCOptions) error {
@@ -572,6 +575,11 @@ func GC(c *config.Config, o workspace.GCOptions) error {
 			doc.Add(w, kept, err, took)
 		} else {
 			fmt.Print(line)
+			if strings.HasPrefix(kept, keptForWork) {
+				if _, gone := sourceOf(w, nil); gone != "" {
+					fmt.Println(sys.TryLine(removeOrphan(w.Slug)))
+				}
+			}
 		}
 		if err != nil {
 			failed = sys.Errorf("some workspaces could not be removed")
@@ -667,7 +675,7 @@ func collect(c *config.Config, w workspace.Info, o workspace.GCOptions, now time
 		return "used since it was listed", nil
 	}
 	if st := workOf(context.Background(), c, w, nil); !st.Clean() {
-		return "unimported work: " + st.String(), nil
+		return keptForWork + st.String(), nil
 	}
 	if !o.Delete {
 		return "", nil

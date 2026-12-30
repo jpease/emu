@@ -586,7 +586,7 @@ func (s *session) abandon(err error) (int, error) {
 	case s.egressLost.Load():
 		return exitEgressLost, nil
 	case s.belowFloor():
-		return 0, sys.Errorf("nothing ran: vm_dir's volume went below --min-free %s\n  free space or lower --min-free", s.p.floor)
+		return 0, sys.Errorf("nothing ran: vm_dir's volume went below --min-free %s\n  free space or lower --min-free\n%s", s.p.floor, sys.TryLine("emu disk"))
 	}
 	return 0, sys.InterruptOr(s.ctx, err)
 }

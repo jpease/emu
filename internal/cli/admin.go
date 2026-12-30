@@ -11,6 +11,8 @@ usage: emu <command> [args]
   review [repo]                show imported branches and their diffs without running repo code
   land [--branch NAME] [repo]  bring one reviewed commit into the checked-out branch, after your confirmation
   ls                           list workspaces
+  disk                         show what takes disk space and the command that frees it
+  gc (--older-than AGE)        list idle workspaces; --delete removes them
   setup                        take this host from an unpacked release to a first session
   doctor                       check what each route needs on this host
   version                      print the version (also emu --version)
@@ -50,6 +52,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   denied --allow HOST [--net llm|dev] [--repo PATH] [--yes]   add HOST to allow_dev / allow_llm in policy.toml, globally or in the repo's table, after confirmation (see emu denied --help)
   allowed [--json] [N]   show the last N allowed proxy requests
   ls [--json]      list workspaces on both routes: size, last use, work emu import has not brought back, source repo
+  disk             show what emu keeps on disk, its size and the command that frees it; deletes nothing
   rm [--force] [repo|workspace]   delete a repo's workspaces and HOMEs (logins, caches) on both routes after asking; refused while a
                    session is live, and while they hold unimported work unless --force (which also skips the question)
   gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]]   list idle workspaces matching every criterion and holding no
@@ -62,7 +65,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   transcripts rm [--force] REPO   delete a repo's archived transcripts, after asking; nothing else deletes them, emu rm included
   secrets encrypt  encrypt the env file ~/.config/emu/env at rest with dotenvx, its private key in the login Keychain (once; see emu secrets encrypt --help)
   secrets set NAME set one secret in the encrypted env file from standard input
-  reap             stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported macOS VM clones (a LaunchAgent from 'emu install' runs it every 10s)
+  reap             clean up what ended sessions left: stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported VM clones and stray scratch bundles (a LaunchAgent from 'emu install' runs it every 10s)
   setup            take this host from an unpacked release to a first session: install, PATH, images, model key, doctor; skips what is done
   upgrade          run from the new build: every step an upgrade needs on this host; stops first at live sessions and unexported VM work
   install [--dry-run]   copy emu and the binaries beside it into ~/.local/bin; on macOS also load the reap LaunchAgent (just install runs this after building), on Linux print how to schedule emu reap
@@ -206,6 +209,13 @@ Show the last N (default 40) allowed proxy requests and the session that made ea
 
 Docs: {docs}/reference/allowlist.md#reading-the-proxy-log
 `
+	diskUsage = `usage: emu disk
+
+Show what emu keeps on disk, its size and the command that frees it: workspaces (those whose source repo is gone one by
+one), the images in vm_dir, the Go module cache and the archived transcripts. Deletes nothing and boots nothing.
+
+Docs: {docs}/reference/workspaces.md#disk-use-emu-disk
+`
 	lsUsage = `usage: emu ls [--json]
 
 List workspaces on both routes (size, last use, work emu import has not brought back, source repo), then the running
@@ -277,7 +287,8 @@ Docs: {docs}/reference/build-output.md#cleaning-build-output-and-home
 	reapUsage = `usage: emu reap
 
 Clean up what ended sessions and runs left: stop containers past their deadline or below their free-space floor,
-remove orphan key forwarders and leftover networks, and delete exported macOS VM clones. Runs every 10s on macOS.
+remove orphan key forwarders and leftover networks, and delete exported VM clones and stray scratch bundles. Runs
+every 10s on macOS.
 
 Docs: {docs}/reference/environment.md#session-watchers
 `

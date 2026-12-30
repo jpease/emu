@@ -216,7 +216,7 @@ func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) 
 	s.teardown(context.WithoutCancel(s.ctx), err != nil)
 	low := s.belowFloor()
 	if low && err != nil { // the clone is no worse for it, so no advice to discard it
-		return blocked(sys.Errorf("the clone was not exported: vm_dir's volume went below --min-free %s\n  free space or lower --min-free", p.floor))
+		return blocked(sys.Errorf("the clone was not exported: vm_dir's volume went below --min-free %s\n  free space or lower --min-free\n%s", p.floor, sys.TryLine("emu disk")))
 	}
 	if low || s.egressLost.Load() {
 		return err

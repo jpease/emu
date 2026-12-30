@@ -332,13 +332,13 @@ func (g linuxGolden) sealed(ctx context.Context, work, archive, partial, instanc
 // publish loads the session images into the sealed scratch bundle partial, renames it golden and deletes the older
 // goldens old.
 func (g linuxGolden) publish(ctx context.Context, work, partial, golden, known, assets string, old []string) error {
-	sealed, _ := bundleBytes(partial)
+	sealed, _ := sys.DiskBytes(partial)
 	start := time.Now()
 	gi := g.images
 	if err := g.loadImages(ctx, work, partial, known, &gi); err != nil {
 		return err
 	}
-	loaded, _ := bundleBytes(partial)
+	loaded, _ := sys.DiskBytes(partial)
 	sys.Info("loaded the session images in %s; golden disk %s, images %s", time.Since(start).Round(time.Second), loaded, loaded-sealed)
 	if err := publishLinuxGolden(partial, golden, known, assets, gi); err != nil {
 		return err

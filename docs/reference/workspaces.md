@@ -6,6 +6,7 @@ A workspace is the clone a repo's sessions work in. emu keeps it between session
 Contents:
 
 - [Named workspaces](#named-workspaces)
+- [Disk use (`emu disk`)](#disk-use-emu-disk)
 - [Listing workspaces](#listing-workspaces)
 - [Unimported work](#unimported-work)
 - [Worktrees in a session](#worktrees-in-a-session)
@@ -17,10 +18,29 @@ Contents:
 - [Moved repos and leftover volumes](#moved-repos-and-leftover-volumes)
 
 ```sh
+emu disk                              # what takes disk space, and the command that frees each
 emu ls                                # every workspace on both routes
 emu rm [--force] [--archive DIR] [--workspace NAME] [repo|workspace]  # one repo's workspaces and HOMEs; --archive saves their commits first
 emu gc --older-than 30d               # list what would go; add --delete to remove it
 ```
+
+## Disk use (`emu disk`)
+
+Start here when the disk fills. `emu disk` lists what emu keeps, its size on disk and the command that frees it. It
+deletes nothing and boots nothing.
+
+| Row | Freed by |
+|---|---|
+| `workspaces` (all of them, clones and HOMEs) | [`emu gc`](#removing-old-workspaces-emu-gc); `emu clean <repo>` for build output alone ([Cleaning](build-output.md#cleaning-build-output-and-home)) |
+| a workspace whose source repo moved or is deleted | `emu rm --archive '<dir>' <workspace>`, which saves its commits first ([Archiving](#archiving-before-removal---archive)). `gc` keeps it and names the same command |
+| each golden, trial and scratch bundle in `vm_dir` | `emu vm golden rm NAME`, or `emu reap` for a stray scratch bundle. Images that sessions or a provision need show `-` |
+| `Go module cache` | nothing to do: emu keeps it under its limit |
+| `lead tool profiles` (`emu host setup`, `emu lead`) | no command; shown so the total is accounted for |
+| each repo's transcripts | `emu transcripts rm REPO` ([Transcripts](session-record.md#transcripts)) |
+
+Sizes are allocated blocks. APFS and reflink clones share blocks, so deleting one can free less than its size. Docker
+images and build cache of a Linux host's container route are not listed ([Reclaiming disk
+space](images.md#reclaiming-disk-space)). It exits 1 when something could not be measured, after printing the rest.
 
 ## Named workspaces
 
@@ -223,7 +243,8 @@ On import, commits carry pointers only. The clone's filter stores a changed LFS 
 
 `emu gc` selects workspaces last used longer ago than `--older-than` (`30d`, `12h`) and larger than `--larger-than` (`2g`), whichever are given. A workspace with unknown date or size does not match. `gc` lists matches with their space, and `--delete` removes them after a `[y/N]` question. `--force` skips the question; without a terminal, `--delete` needs it.
 
-`gc` never deletes unimported work. Workspaces that are in use, hold unimported work or cannot be measured are listed as kept; remove those with `rm --force`. On the container route the space is freed on Docker's disk, the VM file system that holds every volume.
+`gc` never deletes unimported work. Under a workspace it keeps because its source repo is gone, it prints the
+`emu rm --archive` command that removes it. Workspaces that are in use, hold unimported work or cannot be measured are listed as kept; remove those with `rm --force`. On the container route the space is freed on Docker's disk, the VM file system that holds every volume.
 
 `gc` reads each workspace's record again when its turn comes. It keeps one quarantined meanwhile (`quarantined`) and one that no longer matches `--older-than` (`used since it was listed`).
 

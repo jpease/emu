@@ -42,6 +42,7 @@ Contents:
 | Command | What it does | Section |
 | --- | --- | --- |
 | `ls [--json]` | Lists workspaces (size, last use, unimported work, source repo) and the use of each limit ([capacity](workspaces.md#capacity)). | [Listing workspaces](workspaces.md#listing-workspaces) |
+| `disk` | Shows what emu keeps on disk, its size and the command that frees it; deletes nothing. | [Disk use](workspaces.md#disk-use-emu-disk) |
 | `rm [--force] [--archive DIR] [--workspace NAME] [repo\|workspace]` | Deletes workspaces and HOMEs after asking; refused while live or unimported, unless `--force`. | [Removing workspaces](workspaces.md#removing-workspaces) |
 | `gc [--json] (--older-than AGE \| --larger-than SIZE)... [--delete [--force]]` | Lists idle matching workspaces without unimported work; `--delete` removes them after asking. | [Removing old workspaces](workspaces.md#removing-old-workspaces-emu-gc) |
 | `clean [--home \| --caches \| --lang NAME[,NAME]...] [--force] [--workspace NAME] [repo\|workspace]` | Deletes a repo's build output (`target/`, `node_modules/`, ...) after asking; `--caches` also its HOME dependency caches, and `--home` deletes the repo's HOME instead. | [Cleaning](build-output.md#cleaning-build-output-and-home) |

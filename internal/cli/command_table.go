@@ -216,6 +216,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		name: "ls", summary: "list workspaces on both routes", usage: lsUsage, parse: parseLs,
 		flags: []flagSpec{{"--json", valueHint{}, "print the workspaces as JSON"}},
 	},
+	{name: "disk", summary: "show what takes disk space and the command that frees it", usage: diskUsage, parse: bare(diskCommand{})},
 	{
 		name: "rm", summary: "delete a repo's workspaces and HOMEs", usage: rmUsage, parse: parseRmCommand,
 		operands: []valueHint{dir("repo|workspace")},
@@ -268,7 +269,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			flags:    []flagSpec{{"--force", valueHint{}, "do not ask (required without a terminal)"}},
 		},
 	}},
-	{name: "reap", summary: "stop containers past their deadline or below the disk floor", usage: reapUsage, parse: bare(reapCommand{})},
+	{name: "reap", summary: "clean up what ended sessions left: containers, forwarders, VM clones", usage: reapUsage, parse: bare(reapCommand{})},
 	{name: "setup", summary: "take this host from an unpacked release to a first session: install, images, key", usage: setupUsage, parse: bare(setupCommand{})},
 	{name: "upgrade", summary: "bring this host up to date with this emu: binaries, images, goldens, proxy", usage: upgradeUsage, parse: bare(upgradeCommand{})},
 	{name: "install", summary: "copy emu and its binaries into ~/.local/bin and, on macOS, load the reap LaunchAgent", usage: installUsage, parse: parseInstall,

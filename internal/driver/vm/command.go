@@ -16,7 +16,6 @@ import (
 
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/driver"
-	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -52,25 +51,19 @@ type GoldenRmCommand struct{ Name string }
 type GoldenLsCommand struct{}
 
 func (GoldenLsCommand) Exec(c *config.Config) error {
-	p, err := policy.Load(c)
+	m, err := usableImages(c)
 	if err != nil {
 		return err
 	}
-	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
-		return sys.Errorf("%s", strings.Join(problems, "\n  "))
-	}
-	return listGoldens(os.Stdout, images{dir: p.VMDir}, time.Now(), lockHeld, pidAlive)
+	return listGoldens(os.Stdout, m, time.Now(), lockHeld, pidAlive)
 }
 
 func (o GoldenRmCommand) Exec(c *config.Config) error {
-	p, err := policy.Load(c)
+	m, err := usableImages(c)
 	if err != nil {
 		return err
 	}
-	if problems := vmDirProblems(p.VMDir, statfsInfo); len(problems) > 0 {
-		return sys.Errorf("%s", strings.Join(problems, "\n  "))
-	}
-	return removeGolden(images{dir: p.VMDir}, o.Name)
+	return removeGolden(m, o.Name)
 }
 
 // removeGolden deletes the trial golden name, or the golden or Linux golden bundle called name. The newest golden of
