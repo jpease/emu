@@ -48,10 +48,10 @@ func TestRenderProxy(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got[name], w)
 		}
 	}
-	if len(got) != len(want)+len(SquidConfFiles) {
+	if len(got) != len(want)+1+len(VMSquidConfFiles) {
 		t.Errorf("files %v", slices.Sorted(maps.Keys(got)))
 	}
-	for _, name := range SquidConfFiles {
+	for _, name := range append([]string{SquidConfFile}, VMSquidConfFiles...) {
 		if !strings.Contains(got[name], "extra_llm_hosts") || !strings.Contains(got[name], "mcp_hosts") {
 			t.Errorf("%s must serve the allow_llm and mcp lists", name)
 		}
@@ -62,7 +62,7 @@ func TestRenderProxy(t *testing.T) {
 }
 
 // The checkout's template and allowlists render with the default pools, every placeholder is filled, and compose.yaml
-// mounts every rendered file where squid.conf reads it, but the second Squid's configuration, which the proxy VM's
+// mounts every rendered file where squid.conf reads it, but the configurations of the proxy VM's Squids, which its
 // override mounts in squid.conf's place.
 func TestRenderProxyShippedFiles(t *testing.T) {
 	read := func(name string) string {
@@ -89,7 +89,7 @@ func TestRenderProxyShippedFiles(t *testing.T) {
 	}
 	compose := read("compose.yaml")
 	for name := range got {
-		if name == SquidConfFiles[1] {
+		if slices.Contains(VMSquidConfFiles, name) {
 			if mount := "${EMU_PROXY_DIR}/" + name + ":/etc/squid/squid.conf:ro"; !strings.Contains(VMComposeOverride("squid"), mount) ||
 				strings.Contains(compose, name) {
 				t.Errorf("%s must be mounted by the proxy VM's override alone (%s)", name, mount)

@@ -93,7 +93,6 @@ func TestVMComposeEnv(t *testing.T) {
 		"EMU_OBJECT_PREFIX=emu-", "COMPOSE_PROJECT_NAME=emu", "EMU_PROXY_DIR=/g/proxy", "EMU_PROXY_DIGEST=d16",
 		"EMU_GOPROXY_IMAGE=emu-proxyvm/goproxy:loaded", "EMU_GOPROXY_SUBNET=" + ps.GoProxy().String(), "EMU_GOPROXY_CACHE=/g/gomod",
 		"EMU_GOPROXY_USER=65532:65532", "EMU_PORT_KEYS=" + strconv.Itoa(SquidPortKeys), "EMU_PORT_GOPROXY=" + strconv.Itoa(goproxy.Port),
-		"EMU_PORT_VMLINUX_FIRST=" + strconv.Itoa(vmLinuxFirst),
 	} {
 		if !slices.Contains(strings.Split(env, "\n"), line) {
 			t.Errorf("env lacks %s:\n%s", line, env)
@@ -118,6 +117,41 @@ func TestVMComposeEnv(t *testing.T) {
 	}
 	if !VMEgressSubnet.Overlaps(vmEgressOthers) || !strings.Contains(o, "ip_range: "+vmEgressOthers.String()+"\n") {
 		t.Errorf("the override does not keep other containers in %s:\n%s", vmEgressOthers, o)
+	}
+}
+
+// In the proxy VM the first Squid has its own configuration, whose last listener its health check asks, and every
+// listener that the relay or a forwarder reaches is published on the guest's loopback, and no other port.
+func TestVMComposeFirstSquid(t *testing.T) {
+	_, first, _ := strings.Cut(VMComposeOverride("emu-proxyvm/squid:loaded"), "\n  proxy:\n")
+	first, _, ok := strings.Cut(first, "\n  proxy-2:\n")
+	if !ok {
+		t.Fatal("the override has no proxy service before proxy-2")
+	}
+	ls := firstSquidListeners()
+	for _, want := range []string{fmt.Sprintf("EMU_PROBE_PORT: %q\n", strconv.Itoa(ls[len(ls)-1].Port)),
+		"- ${EMU_PROXY_DIR}/" + VMSquidConfFiles[0] + ":/etc/squid/squid.conf:ro"} {
+		if !strings.Contains(first+"\n", want) {
+			t.Errorf("proxy lacks %q:\n%s", want, first)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stack, _, _ := strings.Cut(string(b), "\n  goproxy:\n    image:")
+	// compose adds the override's ports to the service's.
+	got := append(publishedPorts(t, stack), publishedPorts(t, first)...)
+	var want []int
+	for _, l := range ls {
+		if l != listenerLLM && l != listenerDev && l != listenerGoProxy {
+			want = append(want, l.Port)
+		}
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the guest publishes %v, want %v", got, want)
 	}
 }
 

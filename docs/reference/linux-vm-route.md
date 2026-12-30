@@ -319,9 +319,9 @@ own ([design](../design/vm-driver.md), section 13), a Linux VM that holds only e
 same rules and allowlists as the Docker stack's one, the Go module proxy, and each session's key forwarder and MCP
 gateway. A macOS VM session needs a Linux golden for it (`emu vm golden linux`).
 
-One Squid can listen on at most 128 ports, and each VM slot needs 19. The first Squid (`emu-proxy`) has the listeners of
-the two macOS slots and the first four Linux slots. The second (`emu-proxy-2`) has those of the other four Linux slots.
-It runs in the proxy VM alone.
+Only these two Squids listen for the VM slots. The Docker stack's has no such listener. One Squid can listen on at most
+128 ports, and each VM slot needs 19. The first Squid (`emu-proxy`) has the listeners of the two macOS slots and the
+first four Linux slots. The second (`emu-proxy-2`) has those of the other four Linux slots.
 
 - **Where it lives.** `vm_dir/linux-proxy/emu-proxy.bundle` (`emu-NAME-proxy.bundle` for an instance NAME), a clone of
   the newest Linux golden, kept between boots: its disk holds the Go module cache. A new Linux golden or a changed image

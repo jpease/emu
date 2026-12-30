@@ -18,7 +18,7 @@ const (
 )
 
 // RenderSquidConf fills the template's placeholders from the pools, the listeners ls of the Squid it is for and the
-// classes. The rules name every Squid's listeners, so two Squids' files differ in their http_port lines alone. extraLLM
+// classes. The rules name every Squid's listeners, so the Squids' files differ in their http_port lines alone. extraLLM
 // says whether the owner's allow_llm list (allow-llm-extra.txt) has hosts, and mcp whether the MCP servers' list
 // (allow-mcp.txt) has any; an empty one is left out, as Squid warns about an empty ACL.
 func RenderSquidConf(tmpl string, ps Pools, ls []Listener, extraLLM, mcp bool) (string, error) {
@@ -37,13 +37,19 @@ func RenderSquidConf(tmpl string, ps Pools, ls []Listener, extraLLM, mcp bool) (
 	).Replace(tmpl), nil
 }
 
-// squidListeners are the first Squid's listeners: the fixed ones and those of the VM slots below firstSquidSlots.
-func squidListeners() []Listener {
-	return append([]Listener{listenerLLM, listenerDev, ListenerKeys, ListenerMCP, listenerGoProxy},
-		slotListeners(0, firstSquidSlots)...)
+// stackListeners are the listeners of the Docker stack's Squid: the fixed ones. The VM slots' tunnels end in the proxy
+// VM.
+func stackListeners() []Listener {
+	return []Listener{listenerLLM, listenerDev, ListenerKeys, ListenerMCP, listenerGoProxy}
 }
 
-// secondSquidListeners are the second Squid's listeners: those of the other VM slots.
+// firstSquidListeners are the listeners of the proxy VM's first Squid: the fixed ones and those of the VM slots below
+// firstSquidSlots.
+func firstSquidListeners() []Listener {
+	return append(stackListeners(), slotListeners(0, firstSquidSlots)...)
+}
+
+// secondSquidListeners are the listeners of the proxy VM's second Squid: those of the other VM slots.
 func secondSquidListeners() []Listener { return slotListeners(firstSquidSlots, VMSlots) }
 
 // slotListeners are the listeners of the VM slots from first to before end: every VM listener, then the verify ones.

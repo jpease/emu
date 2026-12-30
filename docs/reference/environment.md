@@ -110,7 +110,7 @@ it.
   instance's macOS VM takes one of the two slots, its tasks and ticks count against every instance's machine cap, and no
   instance unloads the pf rules while any instance's VM runs.
 - Every command refuses to run until `EMU_PORT_BASE`, `EMU_NET_POOL_LLM`, `EMU_NET_POOL_DEV` and `EMU_NET_POOL_MCP` are
-  set and clear of the default instance's ports (3128-3247) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
+  set and clear of the default instance's ports (3128-3150) and pools (`172.30.64.0/18`, `172.30.128.0/18`,
   `172.30.192.0/18`). The refusal names each setting at fault and suggests values, such as `EMU_PORT_BASE=4128` and pools
   in `172.31.0.0/16`.
 - The reaper's LaunchAgent serves the default instance only, and on macOS `emu install` refuses with `EMU_INSTANCE` set.

@@ -7664,6 +7664,8 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Amended (#112, D-512):** the images the goldens and the proxy VM load are no longer the host Docker's.
 - **Amended (#435, D-755):** the Linux slots are proxy slots 2 to 9. Slots 6 to 9 have container ports 3250-3325 in the
   proxy VM alone, so the published span and `EMU_PORT_BASE` stay as they are.
+- **Amended (#551, D-755):** the Docker stack neither has nor publishes the VM slots' listeners. The highest published
+  port is the Go module proxy's, so `EMU_PORT_BASE` takes 1024 to 65513 and a named instance keeps clear of 3128-3150.
 
 ### The Linux guest's layout, filter probe and self-check (#109) {#D-401}
 
@@ -11523,6 +11525,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     run time.
   - A Squid built with a higher constant: emu would publish and update a Squid image of its own.
   - Both processes in one container: one health check and one restart policy would stand for two processes.
+- **Amended (#551, implementer):** the Docker stack's Squid has the five fixed listeners alone (`llm`, `dev`, `keys`,
+  `mcp`, `goproxy`). Every VM slot's are the proxy VM's Squids', whose files are `squid-1.conf` and `squid-2.conf`.
+  - The override mounts the first Squid's file over `squid.conf`, publishes its VM ports and sets its health check's port,
+    as it does for the second.
+  - **Reason:** both VM routes leave through the proxy VM (D-511), so in the Docker stack these listeners served nobody.
+    Rules refused them to container sessions, and one wrong rule would have widened a session's egress.
+  - The rules still name every listener in all three files, so one generator and one set of tests cover them.
+  - **Consequence:** the Docker stack publishes 3130, 3131 and 3150 alone (D-400). The first start after the upgrade
+    recreates the proxy, or is refused while sessions are live.
 
 ### A listener that Squid skips fails its health check (#435) {#D-756}
 

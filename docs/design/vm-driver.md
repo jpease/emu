@@ -1808,7 +1808,7 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
 ```
 
 - The session's tunnel keeps its guest ports and its slot, profile and class (D-188, D-411); only the host end of each
-  forward changes, from a port the Docker stack publishes to the relay's socket for that listener (`tunnelMode`).
+  forward changes, from a port the Docker stack published to the relay's socket for that listener (`tunnelMode`).
   A Docker session's or `verify_docker` run's tunnel adds the guest's 3132, its engine's registry mirror, to the
   image route's socket (#111, D-471).
 - The relay (`proxyBoot.startRelay`) is one ssh as the proxy VM's admin: a `-L` per VM slot listener (each slot's
@@ -1821,7 +1821,8 @@ internet <- egress forward <- $EMU_TMP/proxyvm/egress.sock <--relay -R-- 172.29.
   port 443 of a host name's public IPv4 addresses for each CONNECT, trying a failed lookup or dial again each second
   for up to 20 s (#139). Stopping a boot closes every connection it carries.
 - Two Squids share the listeners (D-755): `emu-proxy` has those of the proxy slots 0 to 5, `emu-proxy-2` those of 6 to 9
-  at 3250-3325. Only the `http_port` lines of their configurations differ. Each has a log volume and an address of its
+  at 3250-3325. Only the `http_port` lines of their configurations differ, from each other and from the Docker stack's,
+  whose Squid has no VM listener. Each has a log volume and an address of its
   own (172.29.254.2 and 172.29.254.3), and both leave through the same parent.
 - In the proxy VM: the compose project from `compose.yaml` plus `compose.vm.yaml` (`proxy.VMComposeOverride`) and
   the variables of `proxy.VMComposeEnv`, all under `/var/lib/emu-proxy`; the key forwarders and MCP gateways as

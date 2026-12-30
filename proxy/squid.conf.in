@@ -1,4 +1,5 @@
-# Listeners, by container port (internal/proxy/net.go and class.go):
+# Listeners, by container port (internal/proxy/net.go and class.go). The Docker stack's Squid has those without a "vm"
+# name; the VM routes' sessions use the proxy VM's Squids:
 #   3128 "llm", 3129 "dev": container sessions of each profile, on their own internal networks.
 #   3130 "keys": the key forwarders: on the container route from their own second network, on the macOS VM route from
 #        the host (published). Its allowlist is the providers' API hosts (allow-keys.txt).
@@ -32,8 +33,8 @@
 # all reachable on every address, so each is bound to its sources below.
 # This file is a template: emu renders it to $EMU_STATE/proxy/squid.conf, filling each placeholder line (a name between
 # at-signs, alone on its line) from the pools (EMU_NET_POOL_LLM / EMU_NET_POOL_DEV; defaults 172.30.64.0/18 and
-# 172.30.128.0/18) and the classes, and renders the allow-*.txt files beside it. The proxy VM runs a second Squid beside
-# the first (D-755). Its file, squid-2.conf, comes from this template too and differs in the http_port lines alone.
+# 172.30.128.0/18) and the classes, and renders the allow-*.txt files beside it. The proxy VM runs two Squids
+# (D-755). Their files, squid-1.conf and squid-2.conf, come from this template too and differ in the http_port lines alone.
 # CONNECT to port 443 only. No plain HTTP. No IP literals: the allowlists are by name and use dstdomain -n (no reverse
 # DNS), and ip_literal refuses them outright. Anything resolving to a private/loopback/link-local address is
 # refused (DNS rebinding): every allow rule ends in !private_dst !private_dst6. A dst ACL makes Squid look the name

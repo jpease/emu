@@ -3,8 +3,6 @@
 package proxy
 
 import (
-	"strconv"
-
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -29,8 +27,8 @@ func ParseNetProfile(s string) (NetProfile, error) {
 
 // The proxy's fixed listeners inside its container (http_port in the rendered squid.conf). They never move: container
 // sessions reach llm and dev on their own networks, key forwarders reach keys and MCP gateways reach mcp on theirs,
-// the Go module proxy reaches goproxy on its own (compose.yaml's goproxy network), and keys, mcp and the VM listeners
-// are published on the host (HostPorts).
+// the Go module proxy reaches goproxy on its own (compose.yaml's goproxy network), and keys and mcp are published on
+// the host (HostPorts).
 const (
 	SquidPortLLM     = 3128
 	SquidPortDev     = 3129
@@ -39,10 +37,9 @@ const (
 	SquidPortGoProxy = 3151 // after slot 0's VM listeners and the Go module proxy's own port; never published
 )
 
-// HostPorts are the 127.0.0.1 ports the proxy's compose project publishes for the macOS VM route and the host: the
-// keys and mcp listeners, the VM listeners of the slots below firstSquidSlots and the Go module proxy (goproxy.Port),
-// each at the port base plus its container port's distance from SquidPortLLM. The default base publishes each on its
-// own number. The second Squid's listeners have no host port, as it runs in the proxy VM alone.
+// HostPorts are the 127.0.0.1 ports the proxy's compose project publishes: the keys and mcp listeners and the Go module
+// proxy (goproxy.Port), each at the port base plus its container port's distance from SquidPortLLM. The default base
+// publishes each on its own number. The VM listeners have no host port, as the proxy VM alone has them.
 type HostPorts struct{ base int }
 
 const DefaultPortBase = SquidPortLLM
@@ -52,25 +49,12 @@ func PortsAt(base int) HostPorts { return HostPorts{base: base} }
 // Of is the host port of listener l.
 func (h HostPorts) Of(l Listener) int { return h.base + l.Port - SquidPortLLM }
 
-// GoProxy is the host port of the Go module proxy, which the macOS VM route's tunnel forwards a dev guest's port to.
+// GoProxy is the host port of the Go module proxy.
 func (h HostPorts) GoProxy() int { return h.base + goproxy.Port - SquidPortLLM }
 
-// proxyPortEnv names the compose.yaml variables holding the published ports: the keys and mcp listeners', the Go
-// module proxy's, and the first and last of the VM slots' verify listeners (D-191). vmPortEnvs names those of each VM
-// slot's range.
+// The compose.yaml variables holding the published ports: the keys and mcp listeners' and the Go module proxy's.
 const (
-	ProxyPortKeysEnv          = "EMU_PORT_KEYS"
-	ProxyPortMCPEnv           = "EMU_PORT_MCP"
-	ProxyPortGoProxyEnv       = "EMU_PORT_GOPROXY"
-	proxyPortVMVerifyFirstEnv = "EMU_PORT_VMVERIFY_FIRST"
-	proxyPortVMVerifyLastEnv  = "EMU_PORT_VMVERIFY_LAST"
-	proxyPortVMLinuxFirstEnv  = "EMU_PORT_VMLINUX_FIRST"
-	proxyPortVMLinuxLastEnv   = "EMU_PORT_VMLINUX_LAST"
+	ProxyPortKeysEnv    = "EMU_PORT_KEYS"
+	ProxyPortMCPEnv     = "EMU_PORT_MCP"
+	ProxyPortGoProxyEnv = "EMU_PORT_GOPROXY"
 )
-
-// vmPortEnvs names the compose.yaml variables holding the first and last published port of macOS slot slot's VM
-// listeners. The first Squid's Linux slots' are one range, proxyPortVMLinuxFirstEnv to proxyPortVMLinuxLastEnv.
-func vmPortEnvs(slot int) (first, last string) {
-	n := strconv.Itoa(slot)
-	return "EMU_PORT_VM" + n + "_FIRST", "EMU_PORT_VM" + n + "_LAST"
-}

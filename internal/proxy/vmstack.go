@@ -18,9 +18,10 @@ import (
 )
 
 // The proxy VM (driver/vm, DECISIONS D-460, D-462, D-511) runs this package's compose project, compose.yaml unchanged,
-// in a Linux VM of its own for both VM routes' sessions: the same squid.conf, allowlists and per-session files, the
+// in a Linux VM of its own for both VM routes' sessions: the same Squid rules, allowlists and per-session files, the
 // same Go module proxy, with an override file (VMComposeOverride) and variables (VMComposeEnv) for the guest. The
-// override adds the second Squid (D-755), which has the listeners of the VM slots from firstSquidSlots up. Inside
+// override gives Squid the VM slots' listeners, which the Docker stack's has not, and adds the second Squid (D-755),
+// which has those of the slots from firstSquidSlots up. Inside
 // the guest every listener is published on the guest's loopback at its container port (the default port base), and
 // the host reaches every VM slot's listeners and the Go module proxy's three ports through the proxy VM's relay.
 
@@ -69,8 +70,8 @@ func VMRelayPorts() []int {
 // VMHealthPorts are a listener of each of the proxy VM's Squids, on which its supervisor asks whether that one answers.
 func VMHealthPorts() []int { return []int{vmSlotFirst(0), vmSlotFirst(firstSquidSlots)} }
 
-// VMSquidContainers are the proxy VM's Squid containers, the first Squid's and the second's, in SquidConfFiles' order:
-// the default instance's names, as the guest holds one stack (VMComposeEnv).
+// VMSquidContainers are the proxy VM's Squid containers, the first Squid's and the second's, in the order of
+// VMSquidConfFiles: the default instance's names, as the guest holds one stack (VMComposeEnv).
 var VMSquidContainers = []string{ProxyHost, ProxyHost + "-2"}
 
 // VMEgressSubnet is the proxy VM's egress network (compose's egress) inside the guest, and VMSquidAddresses the Squid
@@ -113,15 +114,28 @@ func CheckVMEgress(ps Pools) error {
 // VMComposeOverride is the proxy VM's override of compose.yaml: the proxy runs the guest's copy of its image (squid, a
 // local tag: the guest's Docker holds no registry digest for it) and is never pulled, resolves names through the
 // egress network's gateway (the guest's filter sends that DNS to emu's relay, D-462) and has the first of
-// VMSquidAddresses on the egress network, whose subnet is VMEgressSubnet; the Go module proxy also listens on
-// goproxy.GitHubPort and serves its image route on goproxy.ImagePort, which its health check then asks too, and both
+// VMSquidAddresses on the egress network, whose subnet is VMEgressSubnet. It has a configuration of its own, with the VM
+// listeners of the slots below firstSquidSlots, and those ports besides compose.yaml's. The Go module proxy also listens
+// on goproxy.GitHubPort and serves its image route on goproxy.ImagePort, which its health check then asks too, and both
 // ports are published on the guest's loopback for the relay.
 //
 // The service proxy-2 is the second Squid (D-755): the proxy service of compose.yaml with its own configuration, log
-// volume, address and ports. EMU_PROBE_PORT is the listener its health check asks.
+// volume, address and ports. EMU_PROBE_PORT is the last listener of a Squid's configuration, which its health check
+// asks.
 func VMComposeOverride(squid string) string {
 	gitHub, images := strconv.Itoa(goproxy.GitHubPort), strconv.Itoa(goproxy.ImagePort)
-	first, last := strconv.Itoa(secondSquidFirst), strconv.Itoa(VMVerifyListener(VMSlots-1).Port)
+	publish := func(first, last int) string {
+		r := strconv.Itoa(first) + "-" + strconv.Itoa(last)
+		return "      - \"127.0.0.1:" + r + ":" + r + "\"\n"
+	}
+	probe := func(last int) string {
+		return "    environment:\n" +
+			"      EMU_PROBE_PORT: \"" + strconv.Itoa(last) + "\"\n"
+	}
+	conf := func(squid int) string {
+		return "      - ${" + ProxyDirEnv + "}/" + VMSquidConfFiles[squid] + ":/etc/squid/squid.conf:ro\n"
+	}
+	last := VMVerifyListener(VMSlots - 1).Port
 	guest := "    image: " + squid + "\n" +
 		"    pull_policy: never\n" +
 		"    dns:\n" +
@@ -135,6 +149,11 @@ func VMComposeOverride(squid string) string {
 		"  proxy:\n" +
 		guest +
 		"    networks:\n" + address(0) +
+		"    ports:\n" +
+		publish(vmSlotFirst(0), vmSlotLast(0)) + // the Go module proxy's port and the goproxy listener come next
+		publish(vmSlotFirst(1), vmLinuxLast()) +
+		probe(vmLinuxLast()) +
+		"    volumes:\n" + conf(0) +
 		"  proxy-2:\n" +
 		"    extends:\n" +
 		"      file: compose.yaml\n" +
@@ -143,11 +162,9 @@ func VMComposeOverride(squid string) string {
 		guest +
 		"    networks: !override\n" + address(1) +
 		"    ports: !override\n" +
-		"      - \"127.0.0.1:" + first + "-" + last + ":" + first + "-" + last + "\"\n" +
-		"    environment:\n" +
-		"      EMU_PROBE_PORT: \"" + last + "\"\n" +
-		"    volumes:\n" +
-		"      - ${" + ProxyDirEnv + "}/" + SquidConfFiles[1] + ":/etc/squid/squid.conf:ro\n" +
+		publish(secondSquidFirst, last) +
+		probe(last) +
+		"    volumes:\n" + conf(1) +
 		"      - proxy-2-log:" + AccessLogDir + "\n" +
 		"  goproxy:\n" +
 		"    command: [\"--github-port\", \"" + gitHub + "\", \"--image-port\", \"" + images + "\"]\n" +

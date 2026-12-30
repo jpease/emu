@@ -58,7 +58,7 @@ func composeProxyImage(t *testing.T, root string) string {
 	return ""
 }
 
-// startTestSquid runs a throwaway Squid with the repo's real squid.conf and shipped lists, the vendor lists replaced
+// startTestSquid runs a throwaway Squid with the proxy VM's real configuration and the shipped lists, the vendor lists replaced
 // by vendors where it names a tool, and returns the host ports of the listeners at container ports publish (VM, keys
 // or mcp listeners: the host is a source they serve), in order.
 func startTestSquid(t *testing.T, vendors map[tool.Tool]string, publish ...int) []string {
@@ -99,6 +99,7 @@ func startTestSquidAt(t *testing.T, vendors map[tool.Tool]string, mcp []Host, pu
 	if err != nil {
 		t.Fatal(err)
 	}
+	files[SquidConfFile] = files[VMSquidConfFiles[0]] // it has the VM listeners too
 	name = "emu-proxytest-" + strings.ReplaceAll(t.Name(), "/", "-")
 	_ = exec.Command("docker", "rm", "-f", "-v", name).Run()
 	args := []string{"run", "-d", "--rm", "--name", name, "-v", sessionsDirOf(dir) + ":" + sessionsMount + ":ro"}

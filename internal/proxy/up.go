@@ -25,9 +25,10 @@ const portBaseEnv = "EMU_PORT_BASE"
 
 // The port bases portBaseEnv accepts: no privileged port, and room above the base for the highest published port
 // (portSpan).
-const minPortBase = 1024
-
-var maxPortBase = 65535 - portSpan
+const (
+	minPortBase = 1024
+	maxPortBase = 65535 - portSpan
+)
 
 // parsePortBase accepts a decimal port base in [minPortBase, maxPortBase] without leading zeros.
 func parsePortBase(s string) (int, error) {
@@ -57,18 +58,11 @@ func HostPortsFromEnv(getenv func(string) string) (HostPorts, error) {
 
 // portEnv are the compose.yaml variables for the published ports h.
 func portEnv(h HostPorts) map[string]int {
-	env := map[string]int{
+	return map[string]int{
 		ProxyPortKeysEnv:    h.Of(ListenerKeys),
 		ProxyPortMCPEnv:     h.Of(ListenerMCP),
 		ProxyPortGoProxyEnv: h.GoProxy(),
 	}
-	for s := range MacVMSlots {
-		first, last := vmPortEnvs(s)
-		env[first], env[last] = h.Of(Listener{Port: vmSlotFirst(s)}), h.Of(Listener{Port: vmSlotLast(s)})
-	}
-	env[proxyPortVMVerifyFirstEnv], env[proxyPortVMVerifyLastEnv] = h.Of(VMVerifyListener(0)), h.Of(VMVerifyListener(MacVMSlots-1))
-	env[proxyPortVMLinuxFirstEnv], env[proxyPortVMLinuxLastEnv] = h.Of(Listener{Port: vmLinuxFirst}), h.Of(Listener{Port: vmLinuxLast()})
-	return env
 }
 
 // setComposeEnv sets the variables compose.yaml reads before `docker compose up` runs: the instance's
@@ -217,8 +211,7 @@ var dockerSteps = upSteps{
 }
 
 // Up renders the proxy's files (render), then starts the proxy service from them and the Go module proxy (a no-op
-// when both are already healthy on the current files and image) and sets the published host-port variables, which the
-// VM route's tunnels read. A proxy running older files is recreated, or the start is refused while sessions are live
+// when both are already healthy on the current files and image) and sets the published host-port variables. A proxy running older files is recreated, or the start is refused while sessions are live
 // (planUp); a Go module proxy running an older image is recreated, or kept while sessions are live (keepGoProxy). live
 // counts the sessions a recreate would cut off, container and VM; it is asked only when one of them is out of date,
 // and its failure is the start's. A failed start is run again with compose's output shown, so the reason reaches the
