@@ -200,6 +200,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - A VM session on a Mac that slept for more than 10 minutes could be stopped before emu had saved its work. `emu-vm` now
   counts `--timeout` only while the Mac is awake, as emu does, and the warning before the limit names the time the
   session then ends at (#562).
+- `emu install` help and `docs/install.md` no longer say `emu reap` stops sessions past their deadline on macOS. It
+  removes leftover VM clones there and never stops a VM; `emu-vm` stops its own at the deadline (#570).
 - A codex run in a Linux session that cannot ask for approval (`codex exec` or `review`, or `-a never`, without
   `--yolo`; a task with `task_yolo = false`) is now refused before it starts, where it used to start and fail every
   command. Use `--yolo`, `task_yolo = true` or a macOS VM (#563).

@@ -20,8 +20,9 @@ const installUsage = `usage: emu install [--dry-run]
 
 Copy emu and the binaries beside it into ~/.local/bin. Run it from the directory that holds the binaries.
 
-emu reap stops sessions that outlive their deadline. On macOS this command loads the com.emu.reap LaunchAgent, which
-runs it. On Linux it prints how to schedule it and installs no unit.
+emu reap removes what a dead session left behind. On Linux it also stops containers past their deadline or below their
+--min-free floor. On macOS it never stops a VM (emu-vm stops its own at the deadline). This command loads the
+com.emu.reap LaunchAgent, which runs emu reap, on macOS. On Linux it prints how to schedule it and installs no unit.
 
   --dry-run   print what would be copied and, on macOS, the LaunchAgent, and change nothing
 
