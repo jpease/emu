@@ -14,6 +14,13 @@ const Prompt = "You are running inside emu, a sandbox on the owner's machine: th
 	"of the session, before any other work. It says how your work and issue drafts leave the session, how to ask the " +
 	"owner a question, and what to tell the owner. Before you finish you must write ~/emu-handoff.md as it describes."
 
+// CodexNoSandbox follows Prompt in the developer_instructions of a codex session that asks for approval and runs in a
+// container under Docker's default runtime: codex's own sandbox needs a user namespace, which that container cannot
+// create, so each command failed once before codex asked to run it without one (DECISIONS D-785).
+const CodexNoSandbox = " Codex's own command sandbox cannot start in this session (bubblewrap: No permissions to " +
+	"create a new namespace); emu is the sandbox. When you can ask the user for approval, request escalated " +
+	"permissions, with a justification, on each command's first attempt instead of trying it sandboxed first."
+
 // Linux is the guide of a container or Linux VM session, whose tools are the session image's. MacOS is a macOS VM
 // session's, whose tools are the golden's. They differ in the facts about tools and the machine only.
 const (

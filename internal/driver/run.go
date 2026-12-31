@@ -215,12 +215,17 @@ func SessionStartFailed(rc int) bool { return rc == 125 || rc == 127 }
 // ToolArgs are the arguments the tool gets on every route. claude and omp get the pointer to the emu guide as an
 // appended system prompt (guide.Prompt), codex as developer_instructions. claude also gets the host's commit-attribution
 // keys as --settings (ClaudeSettings). codex runs in-process (--no-daemon): its background app-server copies a 426 MB
-// binary into every repo's HOME.
-func ToolArgs(o *RunOptions) []string {
+// binary into every repo's HOME. noCodexSandbox says the route cannot start codex's own sandbox, so a codex session
+// that asks for approval is told to ask for it at once (guide.CodexNoSandbox).
+func ToolArgs(o *RunOptions, noCodexSandbox bool) []string {
 	var a []string
 	switch o.Tool {
 	case tool.ToolCodex:
-		a = append(a, "--no-daemon", "-c", "developer_instructions="+strconv.Quote(guide.Prompt))
+		instructions := guide.Prompt
+		if noCodexSandbox && !o.Yolo {
+			instructions += guide.CodexNoSandbox
+		}
+		a = append(a, "--no-daemon", "-c", "developer_instructions="+strconv.Quote(instructions))
 	case tool.ToolClaude, tool.ToolOmp: // both append to the system prompt; gemini has no such flag and finds the guide through HOME
 		a = append(a, "--append-system-prompt", guide.Prompt)
 	}

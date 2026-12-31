@@ -430,13 +430,14 @@ func dockerReadyCommand(image string) string {
 
 // guestCommand is what the session runs: the tool with its arguments or, for shell, bash unless tool arguments
 // replace it, as in a container. A tool whose key the forwarder holds and that takes its base URL from a config key
-// gets it ahead of its own arguments.
-func guestCommand(o *driver.RunOptions, keys tool.HeldKeys) []string {
+// gets it ahead of its own arguments. linux is the Linux VM route's guest, whose container cannot start codex's own
+// sandbox; codex's on macOS needs no user namespace.
+func guestCommand(o *driver.RunOptions, keys tool.HeldKeys, linux bool) []string {
 	switch {
 	case o.Tool != tool.ToolShell:
 		a := []string{string(o.Tool)}
 		a = append(a, keys.SessionArgs(keyURL)...)
-		return append(a, driver.ToolArgs(o)...)
+		return append(a, driver.ToolArgs(o, linux)...)
 	case len(o.Extra) == 0:
 		return []string{"bash"}
 	}

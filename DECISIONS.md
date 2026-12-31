@@ -31,7 +31,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 ## Topics index
 
-- **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512
+- **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512, D-785
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760, D-768
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757, D-766, D-767, D-772
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747, D-768, D-780, D-781
@@ -11839,4 +11839,27 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Consequence:** claude asks before a call the profile does not allow. Seen to override the auto default in an
   interactive run of claude 2.1.358.
 - **Rejected:** leaving claude's default, which changes with its version.
+### Codex is told that its own sandbox cannot start in a Linux session {#D-785}
+
+- **Decision:** without `--yolo`, a codex session on the Linux VM route, or on the container route with no
+  `container_runtime`, gets one more sentence in its `developer_instructions` (`guide.CodexNoSandbox`): codex's sandbox
+  cannot start, so request escalation on a command's first attempt. No codex setting and nothing of the container
+  changes. A macOS VM session and a session with a `container_runtime` get none.
+- **Reason:** codex 0.173.0 sandboxes commands with bubblewrap, which needs a user namespace. The session container
+  cannot create one (no capabilities, Docker's default seccomp), so each sandboxed command failed, and codex then asked
+  to run it without the sandbox. The sentence removes the failed attempt and leaves what you are asked about as it was:
+  with gpt-6.2-sol, both sessions without it failed their first command, and three with it (one on this wording, two on
+  a draft of it) failed none, with the same approval requests (#544).
+- **Consequence:** it is an instruction, so a model can still try a command in the sandbox first. A patch still runs
+  there first, because `apply_patch` takes no escalation argument, and asks "command failed; retry without sandbox?". A
+  Docker daemon whose default runtime or seccomp profile lets the sandbox start is told the same, and codex then asks
+  about commands its sandbox could have run.
+- **Rejected:** all but the last tried in a session on 0.173.0, against a scripted model:
+  - `features.use_legacy_landlock`: panics for any policy that restricts writes.
+  - `sandbox_mode = "danger-full-access"`, or a permission profile that writes to `/` with the network off (seccomp
+    only): commands, and patches, run without asking.
+  - `approval_policy = "untrusted"`: codex no longer accepts it. Marking the project untrusted with full access asks
+    about each command, but it takes over your trust decision for the directory.
+  - Letting the session container create user namespaces, so that bubblewrap starts: it relaxes the container's
+    isolation, and codex would then run sandboxed commands without asking.
 

@@ -210,7 +210,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 		return sessionPlan{}, err
 	}
 	d.planInstalled(&p, s)
-	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
+	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys, d.plat.linux), s.Notes, s.Login, driver.CommitHooks(o)
 	p.llmRegistry = o.LLMRegistry
 	p.hosts, p.allowed, p.loginExpires = o.RepoHosts(), o.AllowedHosts(), s.LoginExpires
 	d.planMCP(&p, s.MCP)

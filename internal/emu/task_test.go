@@ -41,14 +41,14 @@ func TestTaskOptionsCannotBeWidened(t *testing.T) {
 		!slices.Equal(o.Extra, []string{"-p", "fix the login", "--output-format", "stream-json", "--verbose"}) || o.RepoArg != root || o.IdleTimeout != 0 {
 		t.Fatalf("task options %+v", o)
 	}
-	if args := driver.ToolArgs(o); !slices.Contains(args, "--dangerously-skip-permissions") {
+	if args := driver.ToolArgs(o, false); !slices.Contains(args, "--dangerously-skip-permissions") {
 		t.Errorf("default task_yolo: tool args %q lack claude's no-prompt flag", args)
 	}
 	p = taskPolicy(t, root, "", "tool = \"codex\"\ntask_net = \"dev\"\ntask_yolo = false\n")
 	if o, err = TaskOptions(p, root, "fix it", "", "", "", nil); err != nil || o.Net != proxy.NetDev || o.Yolo || !slices.Equal(o.Extra, []string{"exec", "--json", "--", "fix it"}) {
 		t.Fatalf("task_net = dev, task_yolo = false: %+v, %v", o, err)
 	}
-	if args := driver.ToolArgs(o); slices.Contains(args, "--dangerously-bypass-approvals-and-sandbox") {
+	if args := driver.ToolArgs(o, false); slices.Contains(args, "--dangerously-bypass-approvals-and-sandbox") {
 		t.Errorf("task_yolo = false: tool args %q carry codex's no-prompt flag", args)
 	}
 }
