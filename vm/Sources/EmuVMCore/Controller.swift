@@ -13,7 +13,8 @@ public enum ExitCode {
 
 /// The caps `run` enforces itself, so they hold after the emu process that set them has died.
 public struct Limits: Equatable {
-    /// Epoch seconds. emu sets it to the session deadline plus the time an export may take.
+    /// Epoch seconds. emu sets it to the session deadline plus the time an export may take. It is held against run's
+    /// AwakeClock, so the time the host sleeps after run started does not count.
     public var deadline: Int64?
     /// Bytes that must stay free on the bundle's volume.
     public var minFree: UInt64?
@@ -49,8 +50,8 @@ public enum Trip: Equatable {
     }
 }
 
-/// Which cap, if any, has tripped at `now` (epoch seconds) with `free` bytes on the bundle's volume (nil: the
-/// measurement failed, which never trips). The deadline wins when both have.
+/// Which cap, if any, has tripped at `now` (epoch seconds, as AwakeClock gives them) with `free` bytes on the bundle's
+/// volume (nil: the measurement failed, which never trips). The deadline wins when both have.
 public func check(_ l: Limits, now: Double, free: UInt64?) -> Trip? {
     if let d = l.deadline, now >= Double(d) { return .deadline }
     if let floor = l.minFree, let free, free < floor { return .diskFloor(free: free) }

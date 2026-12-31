@@ -34,8 +34,8 @@ import (
 
 const (
 	// exportGrace is how long past the deadline (--timeout after the boot took its slot) emu-vm lets the VM run, so
-	// the export emu run starts at the deadline can finish; then emu-vm stops the VM itself. Export time is not
-	// measured (design section 8).
+	// the export emu run starts at the deadline can finish; then emu-vm stops the VM itself. Both count only the time
+	// the host is awake (vmEnd). Export time is not measured (design section 8).
 	exportGrace = 10 * time.Minute
 	// bootTimeout bounds the wait for the guest's lease and ssh (spike: 13.6 s from a cold boot).
 	bootTimeout = 5 * time.Minute
@@ -554,7 +554,7 @@ func (d *Driver) runSession(ctx context.Context, p sessionPlan) (int, error) {
 	}
 	slotN := s.slot.proxySlot()
 	start := driver.SessionStart{ID: filepath.Base(s.clone), Image: filepath.Base(p.golden), VMSlot: &slotN,
-		Deadline: s.p.deadline.Add(exportGrace)}
+		Deadline: s.vmEnd()}
 	if !d.plat.linux {
 		start.Addr = s.g.host
 	}
@@ -836,11 +836,16 @@ func (s *session) identify(ctx context.Context, g guest, id sessionID) (err erro
 	return nil
 }
 
+// vmEnd is the time of day at which emu-vm stops the VM if emu has not: the export grace past the deadline, as it
+// falls now. The deadline is on the clock that stands still while the host sleeps, and emu-vm counts from its start
+// on the same one, so a sleep before that start must not bring its end nearer (D-800).
+func (s *session) vmEnd() time.Time { return s.d.fx.clk.wallAt(s.p.deadline).Add(exportGrace) }
+
 // vmArgs are the extra arguments emu-vm starts with: the deadline, the free-space floor when there is one, the share
 // that carries id into a fresh macOS clone, and a Linux VM's ssh socket and its console, written into its bundle
 // (D-382), which goes with the clone.
 func (s *session) vmArgs(id sessionID) []string {
-	extra := []string{"--deadline", strconv.FormatInt(s.p.deadline.Add(exportGrace).Unix(), 10)}
+	extra := []string{"--deadline", strconv.FormatInt(s.vmEnd().Unix(), 10)}
 	if s.p.floor > 0 {
 		extra = append(extra, "--min-free", strconv.FormatInt(int64(s.p.floor), 10))
 	}
@@ -1478,7 +1483,7 @@ func (s *session) runTool(ctx context.Context) (int, error) {
 			return t.status(), nil
 		case <-warnAt:
 			warnAt = nil
-			tio.relay.Warn(warning)
+			tio.relay.Warn(warning())
 		case <-deadline:
 			deadline = nil
 			s.p.notes.End(driver.EndDeadline)
@@ -1558,13 +1563,13 @@ func (t *toolIO) close() {
 	}
 }
 
-// warning is when p's session is warned of its deadline, and the text; never without a terminal.
-func (t *toolIO) warning(p sessionPlan, clk clock) (at <-chan time.Time, text string) {
+// warning is when p's session is warned of its deadline, and what makes the text then; never without a terminal.
+func (t *toolIO) warning(p sessionPlan, clk clock) (at <-chan time.Time, text func() string) {
 	if t.relay == nil {
-		return nil, ""
+		return nil, nil
 	}
-	when, text := driver.DeadlineWarning(p.timeout, p.deadline)
-	return clk.after(when.Sub(clk.now())), text
+	lead, say := driver.DeadlineWarning(p.timeout)
+	return clk.after(p.deadline.Sub(clk.now()) - lead), func() string { return say(clk.wallAt(p.deadline)) }
 }
 
 // spawnTool starts the tool's ssh. At a terminal it leads a session of its own on the relay's. Without one it leads a

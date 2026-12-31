@@ -52,6 +52,8 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
 - **`--mem` and `--timeout`** must be above zero. `--mem` takes a whole number with an m, g or t suffix (bare is MiB), `--timeout` one with an s, m
   or h suffix (bare is seconds). On a Mac with less than 16 GB of memory the default `--mem` is
   [smaller](linux-vm-route.md#slots-and-the-memory-cap). On the VM routes the timeout counts from when the session has its VM slot.
+- **`--timeout` counts the time the Mac is awake.** While it sleeps the clock stands still, so a session that slept ends
+  that much later by the time of day. A suspended Linux host differs: see [Timeout](resource-limits.md#timeout).
 - **`--branch NAME`** seeds the workspace from that branch instead of the checked-out one, on the first run or with
   `--fresh` only.
 - **`--uncommitted`** seeds your uncommitted changes to tracked files too, on the first run or with `--fresh` only. It takes
@@ -125,6 +127,7 @@ emu: this session ends at 14:32 (--timeout 8h); its work is kept
 ```
 
 - emu waits until the tool has written nothing for a second. A tool that never pauses gets the line after a minute.
+- The time it names is worked out when the line shows, so any sleep until then is in it.
 - The tool's next redraw removes the line. After 20 seconds emu makes the tool redraw.
 - The limit still holds. To get more time, start the session with a longer `--timeout`.
 

@@ -91,9 +91,25 @@ public func volumeFree(_ path: String) -> UInt64? {
 /// together with `startLineProtocol` in internal/driver/vm/stages.go.
 public let startProtocol = "emu-vm-start-line/4"
 
-/// The monotonic clock stage durations are taken from, in nanoseconds. Unlike Date it does not step with the wall
-/// clock, and it is the only reading: emu places the durations on its own clock.
+/// The monotonic clock stage durations and --deadline are counted on, in nanoseconds. Unlike Date it does not step
+/// with the wall clock, and it stands still while the host sleeps (mach_absolute_time, as CLOCK_UPTIME_RAW). For the
+/// durations it is the only reading: emu places them on its own clock.
 public func monotonicNS() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+/// The time `run` holds --deadline against, in epoch seconds: the time of day when it was made, plus the time the host
+/// has been awake since. A sleep of the host does not count against the deadline, as it does not against emu's own
+/// (DECISIONS D-800).
+public struct AwakeClock {
+    let start: Double
+    let began: UInt64
+    let awake: () -> UInt64
+
+    public init(wall: () -> Double = { Date().timeIntervalSince1970 }, awake: @escaping () -> UInt64 = monotonicNS) {
+        (start, began, self.awake) = (wall(), awake(), awake)
+    }
+
+    public func now() -> Double { start + Double(awake() - began) / 1e9 }
+}
 
 /// How long `run`'s stages took, in nanoseconds: building the configuration and the machine, the call that starts
 /// (or restores) it, and the wait from that call's return to its completion callback. They run one after another.
@@ -156,11 +172,12 @@ public final class Supervisor {
     deinit { sources.forEach { $0.cancel() } }
 }
 
-/// `run`'s watch from the host, on the main queue: SIGINT and SIGTERM, the exit of parent, the clock and the free
-/// space on the volume holding path. emu-vm and the tests' emu-vm-fake share it. Keep the result alive.
-public func watchHost(_ c: Controller, parent: pid_t, volume path: String) -> [AnyObject] {
+/// `run`'s watch from the host, on the main queue: SIGINT and SIGTERM, the exit of parent, clock (which --deadline is
+/// held against) and the free space on the volume holding path. emu-vm and the tests' emu-vm-fake share it. Keep the
+/// result alive.
+public func watchHost(_ c: Controller, parent: pid_t, volume path: String, clock: AwakeClock) -> [AnyObject] {
     let supervisor = Supervisor(controller: c, queue: .main, parent: parent, parentAlive: { getppid() == parent },
-                                measure: { (Date().timeIntervalSince1970, volumeFree(path)) })
+                                measure: { (clock.now(), volumeFree(path)) })
     let signals = [(SIGINT, "SIGINT"), (SIGTERM, "SIGTERM")].map { sig, name in
         onSignal(sig) { c.signal(name) } as AnyObject
     }

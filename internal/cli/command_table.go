@@ -83,7 +83,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 			{"--mem", text("SIZE"), "memory and swap cap"},
 			{"--shm", text("SIZE"), "/dev/shm size (container route)"},
 			{"--cpus", text("N"), "CPU cap"},
-			{"--timeout", text("DUR"), "stop the session after DUR"},
+			{"--timeout", text("DUR"), "stop the session after DUR of awake time"},
 			{"--idle-timeout", text("DUR"), "stop the session when the tool writes no output for DUR (off at a terminal; \"off\" disables)"},
 			{"--min-free", text("SIZE"), "stop the session when free disk space drops below SIZE"},
 			{"--max-build", text("SIZE"), "warn when build output and caches exceed SIZE"},

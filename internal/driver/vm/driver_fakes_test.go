@@ -56,6 +56,13 @@ func (c *autoClock) now() time.Time {
 	return c.t
 }
 
+// wallAt is t moved on by the time the host slept, which now does not count.
+func (c *autoClock) wallAt(t time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return t.Add(c.slept)
+}
+
 // clocks run in real time, whatever the waits let pass, and jump by slept and late.
 func (c *autoClock) clocks() (time.Time, time.Duration) {
 	c.mu.Lock()

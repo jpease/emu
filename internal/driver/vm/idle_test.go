@@ -142,9 +142,13 @@ func (c *longWaits) end() []time.Duration {
 }
 
 // A session at a terminal runs behind the relay, which warns ten minutes before the deadline. One without a terminal
-// has the same deadline, no relay and no warning.
+// has the same deadline, no relay and no warning. The warning names the time of day the session ends at as it is when
+// it shows: a sleep of the host since the start has moved it on.
 func TestDeadlineWarning(t *testing.T) {
-	for _, tc := range []struct{ tty, raw bool }{{true, false}, {true, true}, {false, false}} {
+	for _, tc := range []struct {
+		tty, raw bool
+		slept    time.Duration
+	}{{tty: true}, {tty: true, raw: true}, {}, {tty: true, slept: 2 * time.Hour}} {
 		r := newRig(t)
 		r.seed()
 		r.toolHangs = true
@@ -152,7 +156,12 @@ func TestDeadlineWarning(t *testing.T) {
 		clk := &longWaits{autoClock: r.clk, waits: map[time.Duration]chan time.Time{}}
 		r.d.fx.clk = clk
 		ended := make(chan []time.Duration, 1)
-		r.onTool = func(*fakeProc) { time.AfterFunc(200*time.Millisecond, func() { ended <- clk.end() }) }
+		r.onTool = func(*fakeProc) {
+			time.AfterFunc(200*time.Millisecond, func() {
+				r.hostSleeps(tc.slept)
+				ended <- clk.end()
+			})
+		}
 		o := r.opts()
 		o.RawTerminal = tc.raw
 		rc, reason, err := r.runNoted(o)
@@ -170,8 +179,9 @@ func TestDeadlineWarning(t *testing.T) {
 		if len(ends) != 2 || (ends[1]-ends[0]-10*time.Minute).Abs() > 10*time.Second {
 			t.Errorf("%+v: waits %v, want the warning ten minutes before the end", tc, ends)
 		}
-		if !slices.Equal(r.relays, []bool{tc.raw}) || len(r.warnings) != 1 || !strings.Contains(r.warnings[0], "(--timeout 8h)") {
-			t.Errorf("%+v: relays %v, warnings %q", tc, r.relays, r.warnings)
+		at := newAutoClock().t.Add(8*time.Hour + tc.slept).Local().Format("15:04")
+		if !slices.Equal(r.relays, []bool{tc.raw}) || len(r.warnings) != 1 || !strings.Contains(r.warnings[0], "ends at "+at+" (--timeout 8h)") {
+			t.Errorf("%+v: relays %v, warnings %q; want the end at %s", tc, r.relays, r.warnings, at)
 		}
 		if got := r.log(); slices.Index(got, "terminal restored") > slices.Index(got, "ssh status") {
 			t.Errorf("the export started on a terminal in raw mode: %q", got)

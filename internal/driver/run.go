@@ -64,11 +64,21 @@ const DefaultTimeout = sys.Timeout(8 * time.Hour)
 // deadlineLead is how long before the deadline a session at a terminal is warned.
 const deadlineLead = 10 * time.Minute
 
-// DeadlineWarning is the warning a session at a terminal gets before deadline, and when: deadlineLead before it, or
-// halfway through a shorter timeout.
-func DeadlineWarning(timeout sys.Timeout, deadline time.Time) (at time.Time, text string) {
-	return deadline.Add(-min(deadlineLead, timeout.Duration()/2)),
-		fmt.Sprintf("this session ends at %s (--timeout %s); its work is kept", deadline.Local().Format("15:04"), timeout)
+// DeadlineWarning is the warning a session at a terminal gets lead before its deadline: deadlineLead, or halfway
+// through a shorter timeout. text is called when the warning is shown, with the time of day the session ends at as it
+// stands then (WallAt).
+func DeadlineWarning(timeout sys.Timeout) (lead time.Duration, text func(end time.Time) string) {
+	return min(deadlineLead, timeout.Duration()/2), func(end time.Time) string {
+		return fmt.Sprintf("this session ends at %s (--timeout %s); its work is kept", end.Local().Format("15:04"), timeout)
+	}
+}
+
+// WallAt is the time of day at which deadline falls, as far as the host has slept until now. deadline has a monotonic
+// reading, as time.Now().Add gives it, and the monotonic clock stands still while the host sleeps, so each sleep moves
+// that time of day on: --timeout counts the time the host is awake (DECISIONS D-800).
+func WallAt(deadline time.Time) time.Time {
+	now := time.Now()
+	return now.Add(deadline.Sub(now)).Round(0)
 }
 
 // RunOptions is the parsed emu run command line.

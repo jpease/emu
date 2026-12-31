@@ -168,6 +168,18 @@ final class HostTests: XCTestCase {
         withExtendedLifetime(s) {}
     }
 
+    /// The host's sleep moves the time of day on and not the awake clock, which --deadline is counted on (D-800).
+    func testDeadlineCountsOnlyTheTimeTheHostIsAwake() {
+        var wall = 1_000.0, awake: UInt64 = 7_000_000_000
+        let clock = AwakeClock(wall: { wall }, awake: { awake })
+        let limits = Limits(deadline: 1_100)
+        wall += 86_400
+        awake += 99_000_000_000
+        XCTAssertNil(check(limits, now: clock.now(), free: nil), "the host slept past the deadline")
+        awake += 1_000_000_000
+        XCTAssertEqual(check(limits, now: clock.now(), free: nil), .deadline)
+    }
+
     func testSupervisorEnforcesTheFloor() throws {
         let q = DispatchQueue(label: "test")
         let exited = expectation(description: "finish")
