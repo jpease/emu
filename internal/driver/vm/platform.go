@@ -72,7 +72,8 @@ func (d *Driver) agent() login {
 }
 
 // admin is the guest admin's login: a session's identity check and self-check, its refresh steps and its root
-// installs. The Linux guest's admin is admin (D-391); the macOS guest's is the account its Setup Assistant made.
+// installs. The Linux guest's admin is admin (D-391); the macOS guest's is the account its Setup Assistant made, here
+// the newest base's. A clone of a golden takes goldenAdmin, and a running or leftover clone cloneAdmin over this.
 func (d *Driver) admin() (login, error) {
 	if d.plat.linux {
 		return login{user: linuxAdmin, key: d.linuxKeys().admin()}, nil
@@ -84,12 +85,21 @@ func (d *Driver) admin() (login, error) {
 // linuxAdmin is the Linux guest's admin account (D-391).
 const linuxAdmin = "admin"
 
+// goldenAdmin is admin for a clone of golden: a macOS golden's account is its own base's (D-810).
+func (d *Driver) goldenAdmin(golden string) (login, error) {
+	if d.plat.linux {
+		return d.admin()
+	}
+	name, err := d.keys().goldenAdminUser(golden)
+	return login{user: name, key: d.keys().admin()}, err
+}
+
 // goldenKnown is the known_hosts file that pins the host key every clone of golden boots with.
 func (d *Driver) goldenKnown(golden string) string {
 	if d.plat.linux {
-		return linuxKnownHosts(golden)
+		return goldenKnownHosts(golden)
 	}
-	return d.keys().known()
+	return d.keys().goldenKnown(golden)
 }
 
 // golden is the golden sessions clone in vmDir: for macOS the newest, or the trial golden of that name when trial is
@@ -124,7 +134,7 @@ func linuxGoldens(m images) ([]string, error) {
 	at := map[string]time.Time{}
 	var out []string
 	for _, n := range names {
-		fi, err := os.Stat(linuxKnownHosts(m.golden(n)))
+		fi, err := os.Stat(goldenKnownHosts(m.golden(n)))
 		if err != nil {
 			continue
 		}

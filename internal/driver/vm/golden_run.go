@@ -593,6 +593,9 @@ func (e *env) storeGolden(clone, trial string, in inputs, trees map[string]strin
 		{e.img.macosFile(name), in.macOS.version + " " + in.macOS.build + "\n"},
 		{e.img.treesFile(name), formatTrees(trees)},
 		{e.img.clisFile(name), formatCLIs(in.tools)},
+		// The base's, for after `golden create` made another (D-810).
+		{goldenKnownHosts(g), in.hostKey + "\n"},
+		{goldenAdminFile(g), in.admin + "\n"},
 		// This golden's provision.sh has session-id-read with the per-boot host key (#187, #344): sessions may boot it.
 		{g + sessionIDMarker, "session-id-read host-key\n"},
 	}
@@ -830,11 +833,11 @@ func goldenChecks(ctx context.Context, c *config.Config) []string {
 			problems = append(problems, fmt.Sprintf("%s is running or its lock is unreadable (%v); stop it", b, err))
 		}
 	}
-	admin, err := e.keys.readAdminUser()
+	admin, err := e.keys.goldenAdminUser(e.img.golden(g))
 	if err != nil {
 		problems = append(problems, err.Error())
 	}
-	for _, f := range []string{e.keys.known(), e.keys.agent()} {
+	for _, f := range []string{e.keys.goldenKnown(e.img.golden(g)), e.keys.agent()} {
 		if !exists(f) {
 			problems = append(problems, f+" is missing\n"+sys.TryLine("emu vm golden create"))
 		}
@@ -898,7 +901,7 @@ func (e *env) bootCheck(ctx context.Context, golden, admin string) error {
 	}
 	agent := login{user: agentUser, key: e.keys.agent()}
 	// A golden without the filter goes on to the checks below, which report it, rather than ending the run here.
-	g, err := waitBooted(ctx, e.fx, p, &macLayout, endpoint{mac: macSlots.mac(s.n)}, e.keys.known(), agent, false)
+	g, err := waitBooted(ctx, e.fx, p, &macLayout, endpoint{mac: macSlots.mac(s.n)}, e.keys.goldenKnown(golden), agent, false)
 	if err != nil {
 		return err
 	}

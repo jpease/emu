@@ -113,7 +113,7 @@ func TestHasBuildBundle(t *testing.T) {
 	}
 	b := images{dir: r.vmDir}.golden(linuxBuildName("sha256:aaaaaaaaaaaa1", linuxDefaultDisk))
 	writeFile(t, filepath.Join(b, "Disk.img"), "")
-	writeFile(t, linuxKnownHosts(b), "")
+	writeFile(t, goldenKnownHosts(b), "")
 	if HasBuildBundle(r.c) {
 		t.Error("a bundle without ssh over vsock counts")
 	}

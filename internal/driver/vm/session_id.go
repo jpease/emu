@@ -49,8 +49,8 @@ func cloneKnown(clone string) string { return filepath.Join(clone, "known_hosts"
 // in as. The account is the clone's golden's: a base image made since may name its admin otherwise (D-790).
 func cloneAdminFile(clone string) string { return filepath.Join(clone, "admin-user") }
 
-// cloneAdmin is admin with the account name clone records, for the boot of a leftover clone. A clone without a record
-// keeps admin's.
+// cloneAdmin is admin with the account name clone records, for a clone that runs or is left over. A clone without a
+// record keeps admin's.
 func cloneAdmin(clone string, admin login) login {
 	if b, err := os.ReadFile(cloneAdminFile(clone)); err == nil {
 		if name := strings.TrimSpace(string(b)); ownerName.MatchString(name) {

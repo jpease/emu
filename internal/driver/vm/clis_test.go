@@ -289,7 +289,7 @@ func twoExtensions(t *testing.T) (*config.Config, *imageBuilds, map[imageext.Nam
 	base := storeImage(t, st, map[string]string{dockerdriver.LabelAssets: assets}, "matched base")
 	_ = st.Tag(c.Image, base)
 	golden := filepath.Join(vmDir, linuxGoldenPrefix+"abcdef012345.bundle")
-	writeFile(t, linuxKnownHosts(golden), "")
+	writeFile(t, goldenKnownHosts(golden), "")
 	if err := os.Mkdir(golden, 0o700); err != nil {
 		t.Fatal(err)
 	}

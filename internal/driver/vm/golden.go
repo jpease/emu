@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/clipin"
+	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/tool"
@@ -101,7 +102,8 @@ func (m images) removeBundle(g, verb string) bool {
 	_ = os.Remove(m.macosFile(g))
 	_ = os.Remove(m.treesFile(g))
 	_ = os.Remove(m.clisFile(g))
-	_ = os.Remove(linuxKnownHosts(b))
+	_ = os.Remove(goldenKnownHosts(b))
+	_ = os.Remove(goldenAdminFile(b))
 	_ = os.Remove(linuxGoldenAssets(b))
 	_ = os.Remove(linuxGoldenImages(b))
 	_ = os.Remove(b + sessionIDMarker)
@@ -182,7 +184,7 @@ func linuxRows(tw io.Writer, m images, ls []string, now time.Time, held func(bun
 			states = append(states, "older (emu vm golden rm deletes it)")
 		}
 		var made time.Time
-		if fi, err := os.Stat(linuxKnownHosts(m.golden(g))); err == nil {
+		if fi, err := os.Stat(goldenKnownHosts(m.golden(g))); err == nil {
 			made = fi.ModTime().UTC()
 		}
 		digest := strings.TrimSuffix(strings.TrimPrefix(g, linuxGoldenPrefix), ".bundle")
@@ -240,13 +242,69 @@ func scratchRows(tw io.Writer, m images, ss []string, now time.Time, held func(b
 }
 
 // keys are the host-side files under ~/.config/emu/vm (design 4.2): the admin key, used only to provision; the agent
-// key, used by sessions and doctor; the pinned host key; and the guest admin's short name.
+// key, used by sessions and doctor; and the newest base's pinned host key and admin's short name.
 type keys struct{ dir string }
 
 func (k keys) admin() string     { return filepath.Join(k.dir, "admin_ed25519") }
 func (k keys) agent() string     { return filepath.Join(k.dir, "agent_ed25519") }
 func (k keys) known() string     { return filepath.Join(k.dir, "known_hosts") }
 func (k keys) adminUser() string { return filepath.Join(k.dir, "admin-user") }
+
+// goldenKnownHosts is the known_hosts file beside a golden or trial golden bundle that pins its host key.
+func goldenKnownHosts(golden string) string { return golden + ".known_hosts" }
+
+// goldenAdminFile is the file beside a macOS golden or trial golden bundle that names its admin account.
+func goldenAdminFile(golden string) string { return golden + ".admin-user" }
+
+// goldenKnown is the known_hosts file that pins the host key of the macOS golden bundle golden: its own record, since
+// `golden create` rewrites known for a new base (D-810). A golden without one was made from the base known names.
+func (k keys) goldenKnown(golden string) string {
+	if f := goldenKnownHosts(golden); exists(f) {
+		return f
+	}
+	return k.known()
+}
+
+// goldenAdminUser is the admin's short name in the macOS golden bundle golden, recorded as goldenKnown's pin is.
+func (k keys) goldenAdminUser(golden string) (string, error) {
+	if f := goldenAdminFile(golden); exists(f) {
+		return readAdminName(f)
+	}
+	return k.readAdminUser()
+}
+
+// keepGoldenRecords writes the pin and the admin's name beside every golden and trial golden in m that has none, before
+// a new base replaces them in k: a golden provisioned before emu recorded them was made from the base k names (D-810).
+func (k keys) keepGoldenRecords(m images) error {
+	gs, err := m.goldens()
+	if err != nil {
+		return err
+	}
+	trials, err := m.trials()
+	if err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		src    string
+		record func(golden string) string
+	}{{k.known(), goldenKnownHosts}, {k.adminUser(), goldenAdminFile}} {
+		b, err := os.ReadFile(f.src)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // no earlier base
+		}
+		if err != nil {
+			return err
+		}
+		for _, g := range slices.Concat(gs, trials) {
+			if p := f.record(m.golden(g)); !exists(p) {
+				if err := config.WriteAtomic(p, b, 0o600); err != nil {
+					return fmt.Errorf("keep what %s was made from: %w", m.golden(g), err)
+				}
+			}
+		}
+	}
+	return nil
+}
 
 // guestOSFile is the file `golden create` writes with the base's macOS version and build.
 func (k keys) guestOSFile() string { return filepath.Join(k.dir, "guest-macos") }
@@ -385,18 +443,21 @@ func goldenWarnings(golden string, now time.Time, guest guestOS, host string) []
 // agentUser is the guest account sessions run as; provision.sh creates it.
 const agentUser = "agent"
 
-// readAdminUser is the guest admin's short name, as admin-setup.sh reported it during `emu vm golden create`.
-func (k keys) readAdminUser() (string, error) {
-	b, err := os.ReadFile(k.adminUser())
+// readAdminUser is the newest base's admin's short name, as admin-setup.sh reported it during `emu vm golden create`.
+func (k keys) readAdminUser() (string, error) { return readAdminName(k.adminUser()) }
+
+// readAdminName is the short user name in file.
+func readAdminName(file string) (string, error) {
+	b, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", sys.Refuse(k.adminUser()+" is missing", "emu vm golden create")
+		return "", sys.Refuse(file+" is missing", "emu vm golden create")
 	}
 	if err != nil {
 		return "", err
 	}
 	name := strings.TrimSpace(string(b))
 	if !ownerName.MatchString(name) {
-		return "", sys.Errorf("%s: not a short user name: %q", k.adminUser(), name)
+		return "", sys.Errorf("%s: not a short user name: %q", file, name)
 	}
 	return name, nil
 }

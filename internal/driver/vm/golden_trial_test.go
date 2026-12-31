@@ -75,7 +75,8 @@ func TestRemoveGolden(t *testing.T) {
 	newer := goldenName(time.Date(2026, 11, 28, 22, 33, 35, 0, time.UTC), "f84d9fa92855")
 	trial := trialBundle("t1")
 	mkdirs(t, dir, older, newer, trial)
-	for _, f := range []string{m.macosFile(trial), m.treesFile(trial), m.golden(trial) + sessionIDMarker} {
+	for _, f := range []string{m.macosFile(trial), m.treesFile(trial), m.golden(trial) + sessionIDMarker,
+		m.golden(trial) + ".known_hosts", m.golden(trial) + ".admin-user"} {
 		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}

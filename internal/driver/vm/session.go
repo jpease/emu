@@ -206,7 +206,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 		p.planDocker(o.DockerMem, o.Net == proxy.NetDev)
 	}
 	p.services = o.Services
-	if p.admin, err = d.admin(); err != nil {
+	if p.admin, err = d.goldenAdmin(p.golden); err != nil {
 		return sessionPlan{}, err
 	}
 	d.planInstalled(&p, s)
