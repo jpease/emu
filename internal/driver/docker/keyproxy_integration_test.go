@@ -822,7 +822,7 @@ func TestKeyProxySessionHoldsKey(t *testing.T) {
 			failure: "\n\ngemini-cli did not send its request to the forwarder over http://. If this gemini-cli version now enforces\n" +
 				"HTTPS for GOOGLE_GEMINI_BASE_URL (its docs require it outside localhost; #132 recorded that 0.71.1 does not), the\n" +
 				"held-key route for Gemini is broken: do not bump the pin until the sidecar is reached another way."},
-		{name: "codex", tool: "codex", envVar: "OPENAI_API_KEY", args: []string{"exec", "hello"}, prefix: "sk-proj-",
+		{name: "codex", tool: "codex", envVar: "OPENAI_API_KEY", args: []string{"exec", "--dangerously-bypass-approvals-and-sandbox", "hello"}, prefix: "sk-proj-",
 			match:  func(r upReq) bool { return r.path() == "/v1/responses" },
 			header: "authorization", scheme: "Bearer ", absent: []string{"x-api-key"},
 			failure: "\n\ncodex sent no POST of /v1/responses: with its Responses WebSocket refused (#185) it did not fall back\n" +
