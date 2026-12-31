@@ -197,6 +197,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu lead claude` starts interactively. It exited at Claude Code's first-run screen with `ERR_PROXY_TUNNEL`. The
+  lead now keeps its own claude configuration and history under `$EMU_TMP`, can no longer read or write anything in
+  `~/.claude`, and still uses your login; claude asks once per repo whether you trust the folder. An expired login is
+  not renewed there: run `claude` outside the sandbox (#543).
 - Matching your host's `claude`, `codex` or `omp` version works when its platform packages were published after it.
   `claude 2.1.358` was refused as "not matched" (#539).
 - A macOS VM session starts with the host's time. It started with the time its golden was provisioned. Running VMs get

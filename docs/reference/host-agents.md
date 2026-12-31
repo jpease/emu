@@ -262,7 +262,15 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
   Nothing enforces this advice. `emu host check` fails when the installed copy differs.
 - **No global configuration is edited:** `~/.claude`, `~/.codex`, `~/.omp` and the repo's tool files stay as they are.
   - claude gets `--setting-sources "" --strict-mcp-config --mcp-config --tools Read,Grep,Glob,AskUserQuestion --settings`
-    and keeps your login.
+    and keeps your login. Its configuration and state are in `$EMU_TMP/host/<repo slug>/claude/home`
+    (`CLAUDE_CONFIG_DIR`), so nothing of your `~/.claude` or `~/.claude.json` is read or written: your theme,
+    keybindings and history are not there, and `claude --resume` there lists the lead's own sessions. claude asks once
+    per repo whether you trust the folder.
+  - claude finds your login in the keychain through `CLAUDE_SECURESTORAGE_CONFIG_DIR`, which emu sets to your own value
+    of it, else your `CLAUDE_CONFIG_DIR`, else empty. Claude Code does not document this variable; if a version stops
+    reading it, the lead shows that you are not logged in.
+  - The profile does not renew an expired claude login, which takes a host the sandbox does not allow. When claude says
+    the token has expired, run `claude` outside the sandbox to renew it, then start the lead again.
   - codex (`CODEX_HOME`) and omp (`PI_CODING_AGENT_DIR`) get their own home and need one login there; setup prints the
     command. emu does not copy a login, since two copies of a rotating one sign each other out.
 
@@ -320,11 +328,10 @@ What srt allows, for every tool:
 - Untracked and ignored paths are denied by name, listed at each launch, so a file created later is readable until the
   next. An untracked symlink is not denied itself (that would deny its target); the target keeps its own rule.
 - Writes go only to the tool's own state: for codex and omp the named state in their private home (nothing loaded as
-  configuration or instructions); for claude `~/.claude` minus the configuration and instruction files the profile names
-  and those `~/.claude/CLAUDE.md` imports with `@path`, read at each launch.
-  An import of a directory that holds a path the sandbox writes, such as `@/`, is not denied.
+  configuration or instructions); for claude its `CLAUDE_CONFIG_DIR` minus the configuration and instruction files the
+  profile names.
 - A path holding `*`, `?`, `[` or `]` is passed to srt as a path. Setup refuses when a directory the profile puts a
-  pattern under holds one (`EMU_TMP`, or the home directory for claude).
+  pattern under holds one (`EMU_TMP`).
 - Network: the only host is the provider's domain (`api.anthropic.com`, or codex's `chatgpt.com`); the only Unix socket, the repo's control
   socket.
 - The environment is what the profile names (`HOME`, `PATH`, terminal and locale variables, the tool's API-key

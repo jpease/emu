@@ -170,7 +170,7 @@ func checkFiles(want Profile, in Input, o Options, gitDirs []string) []Finding {
 	drift := false
 	for _, f := range want.Files {
 		name := filepath.Base(f.Path)
-		if name == "options.json" {
+		if name == "options.json" || f.Seed {
 			continue
 		}
 		got, err := in.Read(f.Path)
@@ -467,7 +467,7 @@ func Limits(t Tool) []string {
 	case Claude:
 		l = append(l,
 			"the login keychain: claude needs it readable, so a process inside the sandbox can read claude's own OAuth token",
-			"~/.claude: it stays writable except the configuration and instruction files the profile names and what ~/.claude/CLAUDE.md imports, so a file a later session loads that the list misses (one a project's CLAUDE.md imports from ~/.claude, or an import added after the launch, say) could carry text into it, the owner's unconfined sessions included [INFERENCE; not tested]")
+			"claude's configuration directory under the profile: it stays writable except the configuration and instruction files the profile names, and a resumed session reads that state back [INFERENCE; not tested]")
 	case Codex:
 		l = append(l,
 			"srt's weaker network isolation, which codex needs to verify TLS (com.apple.trustd.agent); srt documents it as a possible exfiltration route",

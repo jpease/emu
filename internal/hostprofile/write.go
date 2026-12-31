@@ -13,7 +13,8 @@ import (
 )
 
 // Write puts the profile on disk and returns the files whose content changed. A file is replaced by rename, so a
-// tool that is running keeps the file it opened, and one that already has the right content is left alone. The
+// tool that is running keeps the file it opened, and one that already has the right content, or is a Seed and there,
+// is left alone. The
 // directories are mode 700 and the files 600.
 func Write(p Profile) ([]string, error) {
 	dirs := append([]string{p.Dir}, p.MkDirs...)
@@ -27,7 +28,14 @@ func Write(p Profile) ([]string, error) {
 	}
 	var changed []string
 	for _, f := range p.Files {
-		if cur, err := os.ReadFile(f.Path); err == nil && string(cur) == f.Content {
+		if f.Seed {
+			// Lstat: a link the tool left there is not followed, and is left as it is.
+			if _, err := os.Lstat(f.Path); err == nil {
+				continue
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return changed, err
+			}
+		} else if cur, err := os.ReadFile(f.Path); err == nil && string(cur) == f.Content {
 			continue
 		}
 		if err := replaceFile(f); err != nil {
