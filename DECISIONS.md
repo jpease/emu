@@ -31,24 +31,24 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
 ## Topics index
 
-- **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512, D-785
+- **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512, D-785, D-805
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760, D-768
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757, D-766, D-767, D-772, D-795, D-796
 - **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747, D-768, D-780, D-781
-- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758, D-767, D-771
+- **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758, D-767, D-771, D-800
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
-- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-762, D-763, D-765, D-767, D-772
+- **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-762, D-763, D-765, D-767, D-772, D-815
 - **omp and shared logins**: D-025, D-057, D-106, D-107, D-113, D-661, D-715, D-717, D-763, D-764
 - **MCP gateway**: D-029, D-113, D-460, D-463, D-511, D-795
 - **Import, review and merge**: D-030, D-031, D-045, D-054, D-056, D-077, D-079, D-081, D-122, D-125, D-126, D-128, D-129, D-130, D-134, D-142, D-143, D-144, D-145, D-148, D-149, D-150, D-157, D-158, D-167, D-171, D-173, D-174, D-175, D-181, D-185, D-186, D-191, D-193, D-194, D-220, D-240, D-290, D-301, D-330, D-350, D-440, D-473, D-530, D-531, D-532, D-535, D-536, D-537, D-538, D-539, D-540, D-541, D-542, D-543, D-544, D-570, D-610, D-623, D-624, D-630, D-631, D-640, D-680, D-711, D-726, D-730, D-731, D-732, D-735
 - **GitHub context and the outbox**: D-055, D-068, D-080, D-082, D-086, D-100, D-121, D-122, D-135, D-141, D-176, D-310, D-340, D-522, D-524, D-558, D-559, D-577, D-578
 - **Policy file and its keys**: D-039, D-047, D-048, D-049, D-050, D-051, D-052, D-053, D-063, D-091, D-115, D-119, D-120, D-132, D-133, D-136, D-137, D-139, D-148, D-172, D-178, D-182, D-184, D-188, D-191, D-194, D-290, D-360, D-361, D-400, D-402, D-470, D-474, D-512, D-561, D-600, D-620, D-621, D-624, D-631, D-641, D-650, D-701, D-705, D-730, D-733, D-736, D-740, D-745, D-747, D-748
 - **CLI design and unattended use**: D-034, D-035, D-036, D-064, D-065, D-066, D-109, D-114, D-131, D-137, D-139, D-140, D-146, D-149, D-153, D-154, D-156, D-157, D-165, D-190, D-192, D-193, D-194, D-260, D-270, D-300, D-320, D-441, D-442, D-467, D-520, D-521, D-535, D-539, D-540, D-545, D-546, D-551, D-555, D-556, D-562, D-567, D-569, D-573, D-574, D-575, D-576, D-603, D-621, D-622, D-623, D-640, D-726, D-773, D-774
-- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720, D-780, D-781
+- **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720, D-780, D-781, D-805
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752, D-761
 - **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758, D-766, D-770, D-771, D-790
-- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
+- **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691, D-810
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495, D-756
 
@@ -688,7 +688,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 
   **Methods.** Each allowlisted path takes one method: `POST` for messages, count_tokens, responses and the three
   Gemini verbs, and `GET` for `/v1/models`. Another method gets 405. Any protocol upgrade (Codex's Responses WebSocket
-  among them) gets 403.
+  among them) gets 403. **Amended (D-815):** codex's Responses WebSocket upgrade gets 426.
 
   **Headers.** Outbound headers come from a per-route allowlist; everything else is dropped, `Cookie` and the
   re-scoping headers included. The allowlist is `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, and each
@@ -11893,3 +11893,63 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Reason:** the key forwarders of a Linux host reach `keys` over their own Docker networks, so the loopback port had no
   user (#554). Those in the proxy VM share its network and need the publication there.
 
+
+### emu-vm counts its deadline while the host is awake, as emu does (#562) {#D-800}
+
+- **Decision (owner):** `--timeout` counts the time the Mac is awake. `emu-vm run` holds `--deadline` against the time of
+  day when `run` started plus the time awake since (`mach_absolute_time`). emu passes the time of day the deadline falls
+  at as it starts `emu-vm`, and works out the time the end warning names when the warning is shown.
+- **Reason:** emu's deadline is on Go's monotonic clock, which stands still while the Mac sleeps, and `emu-vm` compared a
+  wall-clock deadline of the timeout plus 10 minutes. A longer sleep let `emu-vm` stop the VM before emu had exported
+  the session.
+- **Consequence:** a session that slept ends that much later by the time of day. The session record's `deadline` and a
+  task's `deadline_at` are the time of day as it stood at the start. On a Linux host `emu watch` and `emu reap` still go
+  by the container's `emu.deadline` label, a time of day, so after a suspend they stop the container early.
+- **Rejected:** counting wall-clock time in emu, which ends a session for time it could not work; a longer export grace,
+  which a longer sleep still passes.
+
+### A codex run that cannot ask for approval is refused in a Linux session (#563) {#D-805}
+
+- **Decision (owner):** where codex's own sandbox cannot start (D-785: the Linux VM route, and the container route with
+  no `container_runtime`), a codex run without `--yolo` that cannot ask for approval is refused before it starts: no
+  slot, clone or container is made. That is `codex exec` and `codex review`, `-a never` and
+  `-c approval_policy=never`. emu passes no `sandbox_mode` and widens nothing. A run whose own arguments already let
+  commands run (the bypass flag, full access by `-s` or `-c`, automatic approval review) starts. `emu run`,
+  `task start` and `send`, `schedule add` and `doctor --task` refuse, naming `--yolo`, `task_yolo = true` or a macOS VM.
+- **Reason:** approval `never` refuses escalation and every sandboxed command fails, so the session could do nothing.
+  codex 0.173.0 sets `never` for `exec`, and `review` runs through `exec`, unless the approvals reviewer is automatic.
+- **Consequence:** a repo with `task_yolo = false` and codex runs no task in a Linux session. emu reads the arguments
+  only, so a `config.toml` in the session's HOME that would let commands run does not lift the refusal. A schedule added
+  earlier still takes its tick's slot for the moment before `emu run` refuses.
+- **Rejected:** `sandbox_mode=danger-full-access` for such runs: commands and patches would run without asking, which
+  only `--yolo` or `task_yolo` may choose. Starting the run anyway: it spends a session that can run nothing.
+
+### A golden keeps its own base's host key pin and admin name (#564) {#D-810}
+
+- **Decision (implementer):** each macOS golden and trial golden has `.known_hosts` and `.admin-user` sidecars in
+  `vm_dir`, written by `golden provision` and removed with it. Every clone of a golden is pinned and logged in to with
+  them. `golden create` writes any that are missing from the config directory's files before it replaces those. A golden
+  without them uses the config directory's. `emu diff` logs in with the account the running clone records (D-790).
+- **Reason:** `golden create` rewrites `vm/known_hosts` and `vm/admin-user` for the new base. Until `golden provision`
+  published a golden of it, every clone of the old golden failed the host-key check, and `emu diff` on a running session
+  could use the wrong account.
+- **Consequence:** the old golden keeps working until the next one is published. The pin stays strict: no key is learned
+  from the network. A golden already cut off by an earlier emu's `golden create` stays refused until `golden provision`,
+  since its pin was overwritten. Two config directories that share a `vm_dir` are not covered: `golden create` under one
+  records its own keys beside the other's unrecorded goldens.
+- **Rejected:**
+  - Refusing old goldens until `golden provision`: the machine has no macOS sessions for that whole time.
+  - Writing the records only at `golden provision`: goldens already made would not survive the next `golden create`.
+  - Trusting the guest's key on first use.
+
+### The key forwarder answers codex's WebSocket upgrade with 426 (#565) {#D-815}
+
+- **Decision (implementer):** a WebSocket upgrade on `GET /v1/responses` (OpenAI) or
+  `GET /backend-api/codex/responses` (ChatGPT) is refused with 426. Every other protocol upgrade is still refused with
+  403. It amends D-026.
+- **Reason:** codex 0.173.0 falls back to HTTPS at once only on 426 (`codex-rs/core/src/client.rs`). On 403 it retried,
+  and the first turn of a session showed `Reconnecting... N/5` errors.
+- **Consequence:** the upgrade is logged as before, with status 426, and never reaches the upstream. A codex pin bump has
+  to keep the 426 fallback, or the reconnect errors return.
+- **Rejected:** forwarding the WebSocket (the body policy would have to check every frame); 426 for every upgrade (no
+  other client is known to need it); turning the WebSocket off in codex's settings (not needed with 426).

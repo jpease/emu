@@ -197,6 +197,17 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- A VM session on a Mac that slept for more than 10 minutes could be stopped before emu had saved its work. `emu-vm` now
+  counts `--timeout` only while the Mac is awake, as emu does, and the warning before the limit names the time the
+  session then ends at (#562).
+- A codex run in a Linux session that cannot ask for approval (`codex exec` or `review`, or `-a never`, without
+  `--yolo`; a task with `task_yolo = false`) is now refused before it starts, where it used to start and fail every
+  command. Use `--yolo`, `task_yolo = true` or a macOS VM (#563).
+- macOS sessions keep working on the current golden between `emu vm golden create` and `emu vm golden provision`, also
+  when the new base has another admin account name, and `emu diff` logs in with the running session's own account. If
+  you already ran `golden create` with an earlier emu, run `emu vm golden provision` (#564).
+- A codex session with a key or login held by the forwarder no longer shows `Reconnecting...` errors with
+  `403 emu-keyproxy: protocol upgrades are not forwarded` on its first turn (#565).
 - `emu lead claude` starts interactively. It exited at Claude Code's first-run screen with `ERR_PROXY_TUNNEL`. The
   lead now keeps its own claude configuration and history under `$EMU_TMP`, can no longer read or write anything in
   `~/.claude`, and still uses your login; claude asks once per repo whether you trust the folder. An expired login is
