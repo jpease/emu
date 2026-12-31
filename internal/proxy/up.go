@@ -59,7 +59,6 @@ func HostPortsFromEnv(getenv func(string) string) (HostPorts, error) {
 // portEnv are the compose.yaml variables for the published ports h.
 func portEnv(h HostPorts) map[string]int {
 	return map[string]int{
-		ProxyPortKeysEnv:    h.Of(ListenerKeys),
 		ProxyPortMCPEnv:     h.Of(ListenerMCP),
 		ProxyPortGoProxyEnv: h.GoProxy(),
 	}

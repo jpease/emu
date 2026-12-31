@@ -35,7 +35,7 @@ On the macOS VM route the golden's `semgrep` is a `pip` entry of `vm_tools`. `mc
   - It prints the authorization host and scopes, waits for Enter at a terminal, opens the browser, waits up to five minutes for the loopback redirect, then prints granted scopes and expiry, never a token.
   - `emu mcp status` shows each server as logged in (scopes, expiry), logged out, or void (a login for another url or issuer, or whose refresh the server refused), never a token.
   - `emu mcp logout NAME` revokes the refresh token where the server offers revocation and deletes the login.
-- **Approval.** `emu mcp tools NAME` fetches the tools from the host with the stored login, through the proxy's `mcp` listener.
+- **Approval.** `emu mcp tools NAME` fetches the tools from the host with the stored login, through the proxy's `mcp` listener. On a Mac that is the proxy VM's, which the command starts if needed.
   - Each shows name, class (`read`, `auto`, `write`, `hidden`), approval of its current definition, the server's claimed annotations (hints that decide nothing) and cleaned description.
   - Unlisted tools are printed as suggested TOML: those claiming `readOnlyHint` under `read`, the rest under `write`.
   - `--approve [TOOL...]` (at a terminal) records each tool's cleaned-definition hash in `$EMU_STATE/mcp/approved/NAME.json`; with no TOOL, every tool policy lists. A session sees a tool only while its definition matches, so a changed definition needs approval again. It can call a tool only after listing it: a call with no earlier `tools/list` is refused.

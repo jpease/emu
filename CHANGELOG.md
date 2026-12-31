@@ -207,6 +207,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   that its own sandbox cannot start there, so it asks you to approve a command at once instead of running it first and
   failing with `bwrap: No permissions to create a new namespace`. You are asked about the same commands. A patch still
   asks with "command failed; retry without sandbox?" (#544).
+- `emu mcp tools` and `emu mcp file` work on a Mac. They dialed `127.0.0.1:3131`, where nothing listens; they now go
+  through the proxy VM, starting it if needed.
+- A Linux host no longer publishes the key forwarders' proxy port (3130) on its loopback: nothing used it there. The
+  proxy is recreated at its next start.
 - Matching your host's `claude`, `codex` or `omp` version works when its platform packages were published after it.
   `claude 2.1.358` was refused as "not matched" (#539).
 - A macOS VM session starts with the host's time. It started with the time its golden was provisioned. Running VMs get

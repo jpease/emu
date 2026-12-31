@@ -25,8 +25,9 @@ func TestParseNetProfile(t *testing.T) {
 	}
 }
 
-// compose.yaml publishes the keys and mcp listeners at their default host ports, no VM slot's, and probes the last
-// listener of squid.conf, which Squid would skip first if it had too many. The variables are those portEnv sets.
+// compose.yaml publishes the mcp listener at its default host port, neither the keys listener, which only the key
+// forwarders use, nor a VM slot's, and probes the last listener of squid.conf, which Squid would skip first if it had
+// too many. The variables are those portEnv sets.
 func TestListenerPortsPinned(t *testing.T) {
 	b, err := os.ReadFile("../../compose.yaml")
 	if err != nil {
@@ -35,7 +36,6 @@ func TestListenerPortsPinned(t *testing.T) {
 	h := PortsAt(DefaultPortBase)
 	ls := stackListeners()
 	for _, w := range []string{
-		fmt.Sprintf(`"127.0.0.1:${%s:-%d}:%d"`, ProxyPortKeysEnv, h.Of(ListenerKeys), SquidPortKeys),
 		fmt.Sprintf(`"127.0.0.1:${%s:-%d}:%d"`, ProxyPortMCPEnv, h.Of(ListenerMCP), SquidPortMCP),
 		fmt.Sprintf("/dev/tcp/127.0.0.1/$${EMU_PROBE_PORT:-%d}", ls[len(ls)-1].Port),
 	} {
@@ -48,7 +48,7 @@ func TestListenerPortsPinned(t *testing.T) {
 			t.Errorf("compose.yaml does not read %s", k)
 		}
 	}
-	want := []int{SquidPortKeys, SquidPortMCP, goproxy.Port}
+	want := []int{SquidPortMCP, goproxy.Port}
 	if got := publishedPorts(t, string(b)); !slices.Equal(got, want) {
 		t.Errorf("compose.yaml publishes the container ports %v, want %v", got, want)
 	}

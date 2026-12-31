@@ -325,8 +325,9 @@ on the `home_seed` deny list, such as `.ssh`.
 
 ### Ports
 
-If the proxy's local ports clash with something on your Mac, set `EMU_PORT_BASE=N` in `emu`'s environment. The
-listeners are listed in [Published ports](reference/allowlist.md#published-ports).
+emu's proxy runs in the [proxy VM](reference/linux-vm-route.md#the-proxy-vm) and listens on no port of your Mac, so
+there is nothing to move when a local port is taken. Its listeners are listed in
+[The proxy VM's ports](reference/allowlist.md#the-proxy-vms-ports).
 
 ### Isolation layers
 
