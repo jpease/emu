@@ -434,7 +434,8 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
   for a repo", is the owner's checklist (#73, D-270).
 - The tool runs once on the prompt, without a terminal. It runs in its no-prompt mode (what `--yolo` maps to) unless
   the repo's policy key `task_yolo` (default true) is false. A caller can never set it (owner, #264; D-139, which
-  reopens D-039 for tasks only).
+  reopens D-039 for tasks only). A codex task with `task_yolo` false in a Linux session could run no command, so `start`
+  and `send` refuse it (D-805).
 - The prompt gets the same gitleaks secret scan as `send` text, and a finding refuses the start (D-135).
 - The #211 rule applies (D-100): staged public-tracker text is refused outside `--net llm`, and on it when the repo's
   `provider_tools` has `web_fetch` or `web_search`. A task stages only the issues its start names (D-522). Without a

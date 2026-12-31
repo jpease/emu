@@ -83,6 +83,10 @@ type Host struct {
 	// CheckIssues refuses, before a runner exists, issues a task names (D-522): no issues_repo in p for root, or a
 	// public tracker the task's network profile and policy do not allow.
 	CheckIssues func(p *policy.Policy, root string, issues []int) error
+	// CheckRun refuses, before a runner exists, a session of options o of the repo at root that its route could not
+	// work with: a codex task that cannot ask for approval in a Linux session (emu.CheckCodexTask, D-805); nil checks
+	// nothing.
+	CheckRun func(root repo.Path, o *driver.RunOptions) error
 	// Relay runs f with what emu itself prints meanwhile copied to w (relayStdio), so that the runner's log bounds it
 	// as it does the session's output.
 	Relay func(w io.Writer, f func()) error
@@ -134,6 +138,9 @@ func StdHost(c *config.Config) (Host, error) {
 		Backend: func(root repo.Path) workspace.TaskBackend { return emu.TaskBackend(c, root) },
 		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
 			return emu.CheckTaskIssues(context.Background(), c, p, root, issues, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
+		},
+		CheckRun: func(root repo.Path, o *driver.RunOptions) error {
+			return emu.CheckCodexTask(context.Background(), c, root, o)
 		},
 		SessionImages: func() error { return vm.CheckProxyHelpers(c) },
 		ReadIssue: func(p *policy.Policy, root string, n int) (string, error) {
@@ -335,14 +342,17 @@ func (h Host) refuseQuarantinedHere(r located) error {
 }
 
 // checkStart refuses what start must not begin: options the policy for the work tree the start ran in cannot give
-// (the same table as the task's repo, Policy.TaskRepo), a host missing an image its session needs (SessionImages) and
-// a prompt the scan flags. It returns the task's run options.
+// (the same table as the task's repo, Policy.TaskRepo), a session that could not work on its route (CheckRun), a host
+// missing an image its session needs (SessionImages) and a prompt the scan flags. It returns the task's run options.
 func (h Host) checkStart(o StartOptions, r located) (*driver.RunOptions, error) {
 	if err := ghctx.CheckTaskIssues(o.Issues); err != nil {
 		return nil, err
 	}
 	opts, err := emu.TaskOptions(r.policy, r.here.String(), o.Prompt, o.Tool, o.LeadTool, o.Model, o.Issues)
 	if err != nil {
+		return nil, err
+	}
+	if err := h.checkRun(r.root, opts); err != nil {
 		return nil, err
 	}
 	if len(o.Issues) > 0 {
@@ -354,6 +364,14 @@ func (h Host) checkStart(o StartOptions, r located) (*driver.RunOptions, error) 
 		return nil, err
 	}
 	return opts, h.scanPrompt(o.Prompt)
+}
+
+// checkRun is CheckRun, when the host has one.
+func (h Host) checkRun(root repo.Path, o *driver.RunOptions) error {
+	if h.CheckRun == nil {
+		return nil
+	}
+	return h.CheckRun(root, o)
 }
 
 // startBase is the branch a new task starts from: o.Base, else the branch HEAD is on in the work tree the start ran

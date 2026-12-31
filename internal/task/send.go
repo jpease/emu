@@ -76,8 +76,9 @@ func Send(h Host, o SendOptions) error {
 }
 
 // checkSend resolves the task and refuses what send must not begin: a send run in a quarantined linked worktree
-// (refuseQuarantinedHere), a task that cannot be resumed, a host missing an image its session needs (SessionImages)
-// and text that cannot be sent. It returns the repo's root, the task and the policy.
+// (refuseQuarantinedHere), a task that cannot be resumed, a session that could not work on its route (CheckRun), a
+// host missing an image its session needs (SessionImages) and text that cannot be sent. It returns the repo's root, the
+// task and the policy.
 func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Policy, error) {
 	r, t, err := h.findTaskIn(o.RepoArg, o.Name)
 	if err != nil {
@@ -93,7 +94,11 @@ func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Polic
 	if err := checkBase(t, root, o.Base, time.Now()); err != nil {
 		return root, t, nil, err
 	}
-	if _, err := emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Text, t.Issues); err != nil {
+	opts, err := emu.ResumeOptions(p, root.String(), tool.Tool(t.Tool), t.Model, t.Session, o.Text, t.Issues)
+	if err != nil {
+		return root, t, nil, err
+	}
+	if err := h.checkRun(root, opts); err != nil {
 		return root, t, nil, err
 	}
 	if len(t.Issues) > 0 {
