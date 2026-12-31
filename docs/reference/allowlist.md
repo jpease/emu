@@ -637,8 +637,7 @@ On a Linux host, whose sessions run in containers, the proxy publishes these por
 
 | Port | Listener |
 |---|---|
-| 3130 | `keys`: the key forwarders' egress. No session may use it. |
-| 3131 | `mcp`: the egress of the MCP gateways and of the host's own MCP client in `emu mcp tools` and `emu mcp file`. Its allowlist is `allow-mcp.txt`, and no session and no key forwarder may use it. |
+| 3131 | `mcp`: the egress of the host's own MCP client in `emu mcp tools` and `emu mcp file`. MCP gateways use it over their own networks. Its allowlist is `allow-mcp.txt`, and no session and no key forwarder may use it. |
 | 3150 | The Go module proxy, in the container `emu-goproxy`. |
 
 `EMU_PORT_BASE=N` moves them all by N-3128 (N from 1024 to 65513). A named instance (`EMU_INSTANCE`) must set it, and
@@ -646,9 +645,10 @@ the pools, clear of the default instance's (3128-3150).
 
 ## The proxy VM's ports
 
-On macOS the [proxy VM](linux-vm-route.md#the-proxy-vm) has those listeners at the same ports, and one for each VM slot,
-profile and class. All of them are on the VM's own loopback. `EMU_PORT_BASE` does not move them, and no named instance
-has to keep clear of them.
+On macOS the [proxy VM](linux-vm-route.md#the-proxy-vm) has those listeners at the same ports, `keys` (3130, the key
+forwarders' egress, which no session may use), and one for each VM slot, profile and class. All of them are on the VM's
+own loopback, and none is a port of your Mac: `emu mcp tools` and `emu mcp file` reach `mcp` through a private socket
+that lasts as long as the command. `EMU_PORT_BASE` does not move them, and no named instance has to keep clear of them.
 
 | Ports | Listener |
 |---|---|

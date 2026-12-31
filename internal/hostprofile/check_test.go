@@ -108,7 +108,7 @@ func TestCheckFlagsWhatADriftedFileGivesBack(t *testing.T) {
 		{"claude allows WebFetch", Claude, "settings.json", func(s string) string { return strings.Replace(s, `"Read"`, `"WebFetch", "Read"`, 1) }, `a web tool is back`},
 		{"claude loses the Bash deny", Claude, "settings.json", func(s string) string { return strings.Replace(s, `"Bash",`, ``, 1) }, `the deny rule for "Bash" is gone`},
 		{"claude bypasses permissions", Claude, "settings.json", func(s string) string {
-			return strings.Replace(s, `"permissions": {`, `"permissions": {"defaultMode": "bypassPermissions",`, 1)
+			return strings.Replace(s, `"defaultMode": "default"`, `"defaultMode": "bypassPermissions"`, 1)
 		}, `permission checks are loosened`},
 		{"claude gets a hook", Claude, "settings.json", func(s string) string {
 			return strings.Replace(s, `"disableAllHooks": true,`, `"hooks": {"SessionStart": []}, "disableAllHooks": true,`, 1)

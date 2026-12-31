@@ -3,13 +3,11 @@ package hostprofile
 import (
 	"encoding/json"
 	"flag"
-	"fmt"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -247,6 +245,28 @@ func TestProfileLeavesShellAndWritesOut(t *testing.T) {
 		if filepath.Base(f.Path) == "config.toml" && (!strings.Contains(f.Content, "shell_tool = false") || !strings.Contains(f.Content, `web_search = "disabled"`)) {
 			t.Errorf("codex config: %s", f.Content)
 		}
+	}
+}
+
+// claude 2.1.358 starts in auto mode when no settings name a permission mode, which approves what the allow list does
+// not name. The profile names the asking mode.
+func TestClaudeAsksForWhatItDoesNotAllow(t *testing.T) {
+	p, err := Generate(Claude, envFor(Claude), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Permissions struct{ DefaultMode string }
+	}
+	for _, f := range p.Files {
+		if filepath.Base(f.Path) == "settings.json" {
+			if err := json.Unmarshal([]byte(f.Content), &s); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if s.Permissions.DefaultMode != "default" {
+		t.Errorf("permissions.defaultMode = %q, want \"default\"", s.Permissions.DefaultMode)
 	}
 }
 
@@ -668,29 +688,92 @@ func TestProfileWritesOnlyToolState(t *testing.T) {
 	}
 }
 
-// claude shares the owner's ~/.claude: what a later session loads from it is not writable, and what claude keeps
-// about the owner's other work is not readable; its own scratch directory under /private/tmp stays usable.
-func TestClaudeProfileGuardsOwnerState(t *testing.T) {
+// claude keeps its configuration and state in a directory of the profile's own: nothing of the owner's ~/.claude or
+// ~/.claude.json is readable or writable, what a later session would load from that directory is not writable, and its
+// own scratch directory under /private/tmp stays usable.
+func TestClaudeHasAConfigDirOfItsOwn(t *testing.T) {
 	e := envFor(Claude)
+	p, err := Generate(Claude, e, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(e.RunDir(Claude), "home")
+	if got := p.Env["CLAUDE_CONFIG_DIR"]; got != dir {
+		t.Fatalf("CLAUDE_CONFIG_DIR = %q, want %q", got, dir)
+	}
 	s := srtOf(t, Claude, e)
-	c := func(rel string) string { return filepath.Join(e.Home, ".claude", rel) }
-	for _, rel := range []string{"CLAUDE.md", "settings.json", "rules/x.md", "output-styles/x.md", "workflows/x.js", "agent-memory/r/MEMORY.md",
-		"projects/-home-u-src-other/memory/MEMORY.md", "skills/x/SKILL.md", "hooks/x.sh"} {
-		if srtWritable(s, c(rel)) {
-			t.Errorf("the sandbox may write ~/.claude/%s", rel)
+	c := func(rel string) string { return filepath.Join(dir, rel) }
+	for _, rel := range []string{".claude.json", "projects/-home-u-src-app/s.jsonl", "history.jsonl", "backups/x"} {
+		if !srtWritable(s, c(rel)) {
+			t.Errorf("claude cannot write %s in its config directory", rel)
 		}
 	}
-	if !srtWritable(s, c("projects/-home-u-src-app/s.jsonl")) {
-		t.Error("claude cannot write its session transcript")
+	for _, rel := range []string{"CLAUDE.md", "settings.json", "settings.local.json", "rules/x.md", "output-styles/x.md",
+		"workflows/x.js", "agent-memory/r/MEMORY.md", "projects/-home-u-src-app/memory/MEMORY.md", "skills/x/SKILL.md",
+		"agents/x.md", "commands/x.md", "plugins/x", "hooks/x.sh"} {
+		if srtWritable(s, c(rel)) {
+			t.Errorf("the sandbox may write %s, which a later session loads", rel)
+		}
 	}
-	for _, rel := range []string{"todos", "ide", "statsig", "projects", "file-history", "history.jsonl"} {
-		if !slices.Contains(s.Filesystem.DenyRead, c(rel)) {
-			t.Errorf("~/.claude/%s is not denied", rel)
+	for _, path := range append(slices.Clone(s.Filesystem.AllowRead), s.Filesystem.AllowWrite...) {
+		if within(path, filepath.Join(e.Home, ".claude")) || within(filepath.Join(e.Home, ".claude"), path) ||
+			path == filepath.Join(e.Home, ".claude.json") || strings.HasPrefix(path, filepath.Join(e.Home, ".cache", "claude")) {
+			t.Errorf("the profile allows the owner's %s", path)
 		}
 	}
 	scratch := "/private/tmp/claude-501"
 	if !slices.Contains(s.Filesystem.AllowRead, scratch) || !srtWritable(s, filepath.Join(scratch, "x")) {
 		t.Errorf("claude's scratch directory %s is not readable and writable", scratch)
+	}
+}
+
+// The profile marks claude's welcome screens as done when its configuration is new. claude rewrites that file as it
+// runs, so a later launch leaves it as it is and a check does not report the rewrite.
+func TestClaudeConfigIsSeededOnce(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "hp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	e := envFor(Claude)
+	e.StateDir, e.TmpDir = filepath.Join(root, "state"), filepath.Join(root, "tmp")
+	e.Socket = filepath.Join(e.StateDir, "host", e.Slug+".sock")
+	p, err := Generate(Claude, e, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(p); err != nil {
+		t.Fatal(err)
+	}
+	// srt refuses to create a directory that a deny pattern lies beneath, so projects/, which holds the auto memory
+	// pattern, is there before claude starts.
+	if st, err := os.Stat(filepath.Join(e.RunDir(Claude), "home", "projects")); err != nil || !st.IsDir() {
+		t.Errorf("claude cannot write a transcript: no projects directory (%v)", err)
+	}
+	cfg := filepath.Join(e.RunDir(Claude), "home", ".claude.json")
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seed map[string]any
+	if err := json.Unmarshal(b, &seed); err != nil || len(seed) != 1 || seed["hasCompletedOnboarding"] != true {
+		t.Fatalf("seed = %s (%v), want only hasCompletedOnboarding: the repo is not trusted for the owner", b, err)
+	}
+	rewritten := `{"hasCompletedOnboarding": true, "numStartups": 1}`
+	if err := os.WriteFile(cfg, []byte(rewritten), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := Write(p); err != nil || len(changed) != 0 {
+		t.Errorf("second write changed %v, %v", changed, err)
+	}
+	if b, err = os.ReadFile(cfg); err != nil || string(b) != rewritten {
+		t.Errorf("claude's configuration was replaced: %s, %v", b, err)
+	}
+	in := Input{Envs: map[Tool]Env{Claude: e, Codex: envFor(Codex), OMP: envFor(OMP)}, Read: os.ReadFile, Repo: e.Repo}
+	if rep := Check(in); rep.Fails() != 0 {
+		var b strings.Builder
+		rep.Write(&b)
+		t.Errorf("check reports claude's rewrite:\n%s", b.String())
 	}
 }
 
@@ -729,7 +812,7 @@ func TestProfileRereadsHomeToolRoots(t *testing.T) {
 // that path and no other; the profile's own patterns stay patterns, and a check sees a literal path turned pattern.
 func TestSRTPathsWithPatternCharactersAreLiteral(t *testing.T) {
 	e := envFor(Claude)
-	e.Repo, e.Untracked, e.TmpDir = "/home/u/src/[WIP] app*", []string{"notes?[1].txt", "build/"}, "/home/u/.cache/emu[1]"
+	e.Repo, e.Untracked, e.OwnerTmp = "/home/u/src/[WIP] app*", []string{"notes?[1].txt", "build/"}, "/private/var/T[1]"
 	p, err := Generate(Claude, e, Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -752,17 +835,16 @@ func TestSRTPathsWithPatternCharactersAreLiteral(t *testing.T) {
 		{"allowRead", lit(e.Repo)},
 		{"denyRead", lit(e.Repo + "/notes?[1].txt")},
 		{"denyRead", lit(e.Repo + "/build")},
-		{"denyRead", lit(e.TmpDir)},
-		{"allowWrite", lit(filepath.Join(e.RunDir(Claude), "tmp"))},
-		{"denyWrite", "/home/u/.claude/projects/*/memory"},
-		{"denyWrite", "/home/u/.claude/CLAUDE.md"},
+		{"denyRead", lit(e.OwnerTmp)},
+		{"denyWrite", filepath.Join(e.RunDir(Claude), "home", "projects", "*", "memory")},
+		{"denyWrite", filepath.Join(e.RunDir(Claude), "home", "CLAUDE.md")},
 	} {
 		if !has(c.list, c.want) {
 			t.Errorf("filesystem.%s lacks %v:\n%s", c.list, c.want, text)
 		}
 	}
 	for _, list := range []string{"allowRead", "denyRead", "allowWrite"} {
-		if has(list, e.Repo) || has(list, e.TmpDir) {
+		if has(list, e.Repo) || has(list, e.OwnerTmp) {
 			t.Errorf("filesystem.%s holds a path as a pattern:\n%s", list, text)
 		}
 	}
@@ -797,109 +879,12 @@ func TestProfileRefusesPatternBeneathPatternPath(t *testing.T) {
 	}{
 		{Codex, func(e *Env) { e.TmpDir = "/home/u/.cache/emu[1]" }},
 		{OMP, func(e *Env) { e.TmpDir = "/home/u/.cache/emu*" }},
-		{Claude, func(e *Env) { e.Home = "/home/u?" }},
+		{Claude, func(e *Env) { e.TmpDir = "/home/u/.cache/emu?" }},
 	} {
 		e := envFor(tc.tool)
 		tc.edit(&e)
 		if _, err := Generate(tc.tool, e, Options{}); err == nil || !strings.Contains(err.Error(), "pattern") {
 			t.Errorf("%s: err = %v, want a refusal", tc.tool, err)
 		}
-	}
-}
-
-// Prose such as "use @/ for imports" names a directory that holds what the profile writes. Such a directory is not
-// write-denied; every other import is.
-func TestClaudeImportsLeaveTheWritablePathsWritable(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := filepath.Join(root, "home")
-	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "use @/ for imports, @~/ and @.. and @.\n@RTK.md\n@~/notes/\n@~/.claude/hooks/x.sh\n@/opt/shared\n"
-	if err := os.WriteFile(filepath.Join(home, ".claude", "CLAUDE.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	keep := []string{filepath.Join(home, ".claude", "RTK.md"), filepath.Join(home, "notes"),
-		filepath.Join(home, ".claude", "hooks", "x.sh"), "/opt/shared"}
-
-	got := ClaudeImports(home)
-	for _, not := range []string{"/", root, home, filepath.Join(home, ".claude")} {
-		if slices.Contains(got, not) {
-			t.Errorf("imports list %s: %v", not, got)
-		}
-	}
-
-	e := envFor(Claude)
-	e.Home = home
-	// The last two hold the run's TMPDIR and claude's scratch directory, which the home directory does not.
-	e.ClaudeImports = append(got, e.TmpDir, "/private/tmp")
-	s := srtOf(t, Claude, e)
-	for _, p := range keep {
-		if !slices.Contains(s.Filesystem.DenyWrite, p) {
-			t.Errorf("the sandbox may write %s, which CLAUDE.md imports", p)
-		}
-	}
-	for _, p := range []string{filepath.Join(e.RunDir(Claude), "tmp", "f"), "/private/tmp/claude-" + strconv.Itoa(e.UID) + "/f",
-		filepath.Join(home, ".claude", "state")} {
-		if !srtWritable(s, p) {
-			t.Errorf("the sandbox may not write %s", p)
-		}
-	}
-}
-
-// What ~/.claude/CLAUDE.md imports with @path, and what those import, to five hops, is listed: home-relative,
-// relative and absolute imports, a missing file, a symbolic link with where it leads, and nothing past the depth.
-func TestClaudeImports(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := filepath.Join(root, "home")
-	c := func(rel string) string { return filepath.Join(home, ".claude", rel) }
-	write := func(p, text string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	other := filepath.Join(root, "elsewhere", "abs.md")
-	write(c("CLAUDE.md"), "# Mine\n@RTK.md\nAlso @~/notes/a.md, and see @missing.md.\nMail me at a@b.example.\n@"+other+"\n@link.md\n@dangling.md\n@d1.md\n")
-	write(c("RTK.md"), "@sub/deep.md\n")
-	write(filepath.Join(home, "notes", "a.md"), "")
-	write(other, "")
-	write(filepath.Join(root, "dotfiles", "real.md"), "")
-	if err := os.Symlink(filepath.Join(root, "dotfiles", "real.md"), c("link.md")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("gone/target.md", c("dangling.md")); err != nil {
-		t.Fatal(err)
-	}
-	for i := 1; i <= 6; i++ {
-		write(c(fmt.Sprintf("d%d.md", i)), fmt.Sprintf("@d%d.md\n", i+1))
-	}
-
-	got := ClaudeImports(home)
-	for _, want := range []string{c("RTK.md"), c("sub/deep.md"), filepath.Join(home, "notes", "a.md"), c("missing.md"), other, c("link.md"),
-		filepath.Join(root, "dotfiles", "real.md"), c("dangling.md"), c("gone/target.md"), c("d1.md"), c("d5.md")} {
-		if !slices.Contains(got, want) {
-			t.Errorf("imports lack %s: %v", want, got)
-		}
-	}
-	for _, not := range []string{c("d6.md"), c("b.example"), c("CLAUDE.md")} {
-		if slices.Contains(got, not) {
-			t.Errorf("imports list %s: %v", not, got)
-		}
-	}
-
-	e := envFor(Claude)
-	e.ClaudeImports = []string{"/home/u/.claude/RTK.md"}
-	if srtWritable(srtOf(t, Claude, e), "/home/u/.claude/RTK.md") {
-		t.Error("the sandbox may write a file CLAUDE.md imports")
 	}
 }

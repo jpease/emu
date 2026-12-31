@@ -92,7 +92,7 @@ func TestVMComposeEnv(t *testing.T) {
 	for _, line := range []string{
 		"EMU_OBJECT_PREFIX=emu-", "COMPOSE_PROJECT_NAME=emu", "EMU_PROXY_DIR=/g/proxy", "EMU_PROXY_DIGEST=d16",
 		"EMU_GOPROXY_IMAGE=emu-proxyvm/goproxy:loaded", "EMU_GOPROXY_SUBNET=" + ps.GoProxy().String(), "EMU_GOPROXY_CACHE=/g/gomod",
-		"EMU_GOPROXY_USER=65532:65532", "EMU_PORT_KEYS=" + strconv.Itoa(SquidPortKeys), "EMU_PORT_GOPROXY=" + strconv.Itoa(goproxy.Port),
+		"EMU_GOPROXY_USER=65532:65532", "EMU_PORT_GOPROXY=" + strconv.Itoa(goproxy.Port),
 	} {
 		if !slices.Contains(strings.Split(env, "\n"), line) {
 			t.Errorf("env lacks %s:\n%s", line, env)
@@ -218,5 +218,13 @@ func TestSessionsFiles(t *testing.T) {
 	}
 	if len(got) != 2 || got[sessionsConf] != "conf\n" || got["vm-slot-2.txt"] != "a.example\n" {
 		t.Errorf("files: %v", got)
+	}
+}
+
+// The key forwarders run in the proxy VM's network, so its keys listener is published on the guest's loopback, which
+// compose.yaml does not do: a Linux host has no use for it there.
+func TestVMKeysListenerPublished(t *testing.T) {
+	if got := publishedPorts(t, VMComposeOverride("squid:vm")); !slices.Contains(got, SquidPortKeys) {
+		t.Errorf("the proxy VM's override publishes %v, without the keys listener %d", got, SquidPortKeys)
 	}
 }

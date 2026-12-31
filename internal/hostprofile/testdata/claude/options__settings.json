@@ -10,6 +10,7 @@
       "mcp__emu-tasks",
       "mcp__notes"
     ],
+    "defaultMode": "default",
     "deny": [
       "Bash",
       "Edit",

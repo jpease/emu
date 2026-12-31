@@ -40,7 +40,7 @@ func TestPlanContainerLogin(t *testing.T) {
 		t.Errorf("the store or a second mount in %q", p.args)
 	}
 	i := slices.Index(p.args, "img")
-	if got, want := p.args[i+1:], codexLinked("codex", "--no-daemon", "-c", "developer_instructions="+strconv.Quote(guide.Prompt)); !slices.Equal(got, want) {
+	if got, want := p.args[i+1:], codexLinked("codex", "--no-daemon", "-c", "developer_instructions="+strconv.Quote(guide.Prompt+guide.CodexNoSandbox)); !slices.Equal(got, want) {
 		t.Errorf("command %q, want %q", got, want)
 	}
 

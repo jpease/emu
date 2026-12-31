@@ -691,20 +691,19 @@ Per tool:
 
 **claude.**
 
-- Allowed, as in the spike: its own state under `~/.claude`, `~/.cache/claude` and
-  `~/Library/Caches/claude-cli-nodejs`; the login keychain, readable; and `/private/tmp/claude-UID`, readable and
-  writable.
-- Unreadable: the owner's settings, `~/.claude.json`, the histories of other projects, and the rest of what Claude
-  Code's documentation of `~/.claude` lists as kept about the owner's work (todos, ide, statsig, file history, plans,
-  tasks, uploads, feedback, usage data, subagent memory).
-- Write-denied by name: what a later session loads from `~/.claude` (`CLAUDE.md`, the settings, rules, skills, agents,
-  commands, output styles, workflows, hooks, plugins, subagent memory and each project's auto memory). The same goes
-  for each file `CLAUDE.md` imports with `@path`, up to Claude Code's five hops. These are resolved at each launch,
-  missing files and symbolic-link targets included. An import of a directory that holds a path the sandbox writes,
-  such as `@/`, is not denied.
+- It gets a `CLAUDE_CONFIG_DIR` of its own under `$EMU_TMP` (D-780). Setup writes a `.claude.json` there that marks the
+  first-run screens as done, only when there is none, since claude rewrites it; `emu host check` does not compare it.
+  `CLAUDE_SECURESTORAGE_CONFIG_DIR` keeps the owner's keychain entry.
+- Allowed: that directory; the login keychain, readable; and `/private/tmp/claude-UID`, readable and writable.
+- Unreadable: all of the owner's `~/.claude`, `~/.claude.json` and claude's caches.
+- Write-denied by name, in the config directory: what a later session loads from there (`CLAUDE.md`, the settings, rules,
+  skills, agents, commands, output styles, workflows, hooks, plugins, subagent memory and each project's auto memory).
+- The profile does not renew an expired login: that takes `platform.claude.com`, which it does not allow. The owner runs
+  `claude` outside the sandbox.
 - It runs with `--setting-sources "" --strict-mcp-config --mcp-config --tools
   Read,Grep,Glob,AskUserQuestion --settings`. `AskUserQuestion` is not in `permissions.allow`: the owner answers it. The
-  profile's `settings.json` denies Bash, Edit, Write, NotebookEdit, WebFetch and WebSearch, and turns hooks off.
+  profile's `settings.json` denies Bash, Edit, Write, NotebookEdit, WebFetch and WebSearch, turns hooks off and sets
+  `permissions.defaultMode` to `default` (D-781).
 
 **codex.**
 
@@ -755,7 +754,7 @@ The rest of the profile:
   starts the tool under srt in the repo, with only the environment the profile names. The tool's secrets in the
   parent's environment do not reach it.
 - emu never edits the tool's own configuration (`~/.claude`, `~/.codex`, `~/.omp`, the repo's `.mcp.json`). claude
-  takes everything as arguments and keeps the owner's login. codex and omp keep a login of their own in their profile
+  takes arguments and a configuration directory of its own, and keeps the owner's login. codex and omp keep a login of their own in their profile
   home; setup says how to make it. The profile has a home of its own so that the sandbox can write the tool's state
   and still never write `$EMU_STATE`.
 - `emu host check [repo]` fails on:
@@ -787,10 +786,8 @@ What the profile cannot restrict (section 12.3, as `emu host check` prints it):
   `/Users/Shared` stays readable. That includes `/etc`, `/usr`, `/opt` (Homebrew's data under `/opt/homebrew`),
   `/Library`, `/Applications` and the rest of `/private/var`, the owner's cache directory beside `$TMPDIR` included.
 - claude: the login keychain stays readable, so a process in the sandbox can read claude's own OAuth token.
-  `~/.claude` stays writable, except the configuration and instruction files the profile names and what
-  `~/.claude/CLAUDE.md` imports. So a file that a later session loads and the list misses could carry text into that
-  session, the owner's unconfined sessions included. Examples: a file that a project's `CLAUDE.md` imports from
-  `~/.claude`, or an import added after the launch [INFERENCE; not tested].
+  Its own configuration directory stays writable, except the configuration and instruction files the profile names, and
+  a resumed session reads that state back [INFERENCE; not tested].
 - codex: srt's weaker network isolation (`com.apple.trustd.agent`). codex's own sandbox is off, so srt is the only
   boundary. codex 0.173.0 has no setting that removes its `apply_patch` tool, so srt is what denies its writes;
   codex's own state in the profile's home and `TMPDIR` stay writable. A resumed session reads that state back
@@ -1211,7 +1208,7 @@ What the shape implies for #268 [INFERENCE]:
   unconfined session [INFERENCE; for example claude's per-project memory under `~/.claude/projects`, not tested].
   The built profiles narrow this (#357). codex and omp may write only the tool's named state in their private homes.
   The claude profile also write-denies each project's auto memory and the other instruction files that Claude Code's
-  documentation lists. `~/.claude` is the owner's own, so claude keeps the name list (section 6.2).
+  documentation lists, in the configuration directory of its own (D-780).
 - **The repo directory.** It must stay listable, so untracked file names are visible. Untracked files are denied by
   a list made at launch, so a file created later, in the repo or in a submodule, is readable until the next launch
   [INFERENCE from srt's documented path rules; not tested].

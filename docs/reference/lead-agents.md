@@ -94,8 +94,9 @@ Even under the profile, a prompt-injected lead agent can do the following. `emu 
 - **Plant text for you and later agents.** It writes the next task's prompt, and you read its summary of the result. A
   task's output can carry an instruction into a merged file.
 - **Keep state.** The tool's own state is read back by a later session.
-- **claude:** read claude's OAuth token (the login keychain stays readable) and write the part of `~/.claude` the profile
-  does not write-deny.
+- **claude:** read claude's OAuth token (the login keychain stays readable) and write the part of its own configuration
+  directory under the profile that the profile does not write-deny. Your `~/.claude` and `~/.claude.json` are out of
+  its reach.
 - **codex:** run with `danger-full-access` and srt's weaker network isolation, so srt is its only boundary.
   - Its `apply_patch` tool cannot be turned off (codex 0.173.0 has no setting); srt denies its writes.
   - Its own state in the profile home (sessions, history) and its `TMPDIR` stay writable; nothing it loads as

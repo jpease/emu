@@ -210,7 +210,7 @@ func (d *Driver) sessionPlan(ctx context.Context, s driver.Session) (sessionPlan
 		return sessionPlan{}, err
 	}
 	d.planInstalled(&p, s)
-	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys), s.Notes, s.Login, driver.CommitHooks(o)
+	p.tool, p.net, p.command, p.notes, p.loginDir, p.hooks = o.Tool, o.Net, guestCommand(o, p.keys, d.plat.linux), s.Notes, s.Login, driver.CommitHooks(o)
 	p.llmRegistry = o.LLMRegistry
 	p.hosts, p.allowed, p.loginExpires = o.RepoHosts(), o.AllowedHosts(), s.LoginExpires
 	d.planMCP(&p, s.MCP)
@@ -824,7 +824,9 @@ func (s *session) identify(ctx context.Context, g guest, id sessionID) (err erro
 	case d.plat.linux:
 		s.g, err = giveSessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
 	default:
-		s.g, err = verifySessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
+		if s.g, err = verifySessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait()); err == nil {
+			err = config.WriteAtomic(cloneAdminFile(s.clone), []byte(s.p.admin.user+"\n"), 0o600)
+		}
 	}
 	if err != nil {
 		return err

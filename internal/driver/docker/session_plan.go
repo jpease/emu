@@ -95,7 +95,8 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 		a = append(a, "--label", minFreeLabel+"="+strconv.FormatInt(int64(o.MinFree), 10))
 	}
 	a = append(a, image)
-	a = append(a, loginCommand(o.Tool, containerCommand(o, keys, mcp))...)
+	// A container_runtime of the policy's, such as gVisor, has user namespaces of its own to give codex's sandbox.
+	a = append(a, loginCommand(o.Tool, containerCommand(o, keys, mcp, h.runtime == ""))...)
 	return containerPlan{id: id, deadline: deadline, class: proxy.ClassFor(o.Tool, held.Providers()), args: inRuntime(h.runtime, a), env: env,
 		keys: keys, mcp: mcp, banner: sessionBanner(o, id, image, h, held, keys, mcp), tty: h.tty}, nil
 }
@@ -131,8 +132,8 @@ func hostArgs(o *driver.RunOptions, h containerHost) []string {
 
 // containerCommand is what the container runs: the tool with toolArgs or, for shell, bash unless tool args replace
 // it. A forwarded tool that takes its base URL from a config key gets it ahead of its own arguments (keys not nil),
-// and a session with an MCP gateway (mcp not nil) the gateway's servers.
-func containerCommand(o *driver.RunOptions, keys *keyPlan, mcp *mcpPlan) []string {
+// and a session with an MCP gateway (mcp not nil) the gateway's servers. noCodexSandbox is driver.ToolArgs'.
+func containerCommand(o *driver.RunOptions, keys *keyPlan, mcp *mcpPlan, noCodexSandbox bool) []string {
 	switch {
 	case o.Tool != tool.ToolShell:
 		a := []string{string(o.Tool)}
@@ -140,7 +141,7 @@ func containerCommand(o *driver.RunOptions, keys *keyPlan, mcp *mcpPlan) []strin
 			a = append(a, keys.keys.SessionArgs(keys.url)...)
 		}
 		a = append(a, mcpToolArgs(o.Tool, mcp)...)
-		return append(a, driver.ToolArgs(o)...)
+		return append(a, driver.ToolArgs(o, noCodexSandbox)...)
 	case len(o.Extra) == 0:
 		return []string{"bash"}
 	}

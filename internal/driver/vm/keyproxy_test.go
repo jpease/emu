@@ -17,6 +17,7 @@ import (
 	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/goproxy"
+	"github.com/jpease/emu/internal/guide"
 	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/tool"
@@ -135,6 +136,16 @@ func TestWithKeyEnv(t *testing.T) {
 	}
 }
 
+// A Linux guest's container cannot start codex's sandbox, so its codex is told; a macOS guest's codex is not.
+func TestGuestCommandCodexSandbox(t *testing.T) {
+	for _, linux := range []bool{true, false} {
+		got := guestCommand(&driver.RunOptions{Tool: tool.ToolCodex}, nil, linux)
+		if told := strings.Contains(strings.Join(got, "\n"), guide.CodexNoSandbox); told != linux {
+			t.Errorf("linux %v: command %q", linux, got)
+		}
+	}
+}
+
 // A codex session's plan takes its base URL as a config argument ahead of its own, and its env holds no key.
 func TestSessionPlanCodexKey(t *testing.T) {
 	r := keyRig(t, "OPENAI_API_KEY="+fakeKey)
@@ -149,7 +160,7 @@ func TestSessionPlanCodexKey(t *testing.T) {
 		t.Errorf("auth.json %s, %v", b, err)
 	}
 	if want := append([]string{"codex", "-c", `openai_base_url="http://127.0.0.1:3129/v1"`, "-c", `web_search="disabled"`},
-		driver.ToolArgs(o)...); !reflect.DeepEqual(p.command, want) {
+		driver.ToolArgs(o, r.d.plat.linux)...); !reflect.DeepEqual(p.command, want) {
 		t.Errorf("command %q, want %q", p.command, want)
 	}
 	if len(p.keys) != 1 || p.keys[0].Value != fakeKey {

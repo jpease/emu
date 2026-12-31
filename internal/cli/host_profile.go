@@ -291,7 +291,7 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 		return e, root, err
 	}
 	if t == hostprofile.Claude {
-		e.ClaudeImports = hostprofile.ClaudeImports(home)
+		e.ClaudeSecureStorage = claudeSecureStorage()
 	}
 	if t == hostprofile.OMP {
 		e.OMPSetupVersion, e.OMPDefaultModel = ownerOMPSettings(home)
@@ -313,6 +313,14 @@ func hostEnv(c *config.Config, t hostprofile.Tool, repoArg string, strict bool) 
 		}
 	}
 	return e, root, nil
+}
+
+// claudeSecureStorage is what names the keychain entry of the owner's claude login (hostprofile.Env.ClaudeSecureStorage).
+func claudeSecureStorage() string {
+	if v, ok := os.LookupEnv("CLAUDE_SECURESTORAGE_CONFIG_DIR"); ok {
+		return v
+	}
+	return os.Getenv("CLAUDE_CONFIG_DIR")
 }
 
 // repoDenials sets what of e.Repo the profile keeps unreadable.

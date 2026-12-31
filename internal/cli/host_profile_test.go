@@ -166,6 +166,53 @@ func TestSetupAndCheckResolveSymlinkedPathsTheSame(t *testing.T) {
 	}
 }
 
+// claude finds the owner's login by CLAUDE_SECURESTORAGE_CONFIG_DIR, which the lead keeps as the owner's claude
+// would have it although its own CLAUDE_CONFIG_DIR differs: the owner's value, else the owner's CLAUDE_CONFIG_DIR,
+// else empty, which is the default keychain entry.
+func TestLeadClaudeKeepsTheOwnersLogin(t *testing.T) {
+	repoDir := t.TempDir()
+	if out, err := exec.Command("git", "-C", repoDir, "init", "-q", ".").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	bin := t.TempDir()
+	for _, n := range []string{"claude", "srt", "emu-taskctl"} {
+		if err := os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\necho 0.0.83\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	c := &config.Config{ExeDir: bin, StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	const unset = "unset"
+	for _, tc := range []struct{ storage, config, want string }{
+		{unset, unset, ""},
+		{unset, "/elsewhere/claude", "/elsewhere/claude"},
+		{"/store", "/elsewhere/claude", "/store"},
+		{"", "/elsewhere/claude", ""},
+	} {
+		for name, v := range map[string]string{"CLAUDE_SECURESTORAGE_CONFIG_DIR": tc.storage, "CLAUDE_CONFIG_DIR": tc.config} {
+			t.Setenv(name, v)
+			if v == unset {
+				if err := os.Unsetenv(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		e, _, err := hostEnv(c, hostprofile.Claude, repoDir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.TmpDir = "/private/tmp/e"
+		p, err := hostprofile.Generate(hostprofile.Claude, e, hostprofile.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + tc.want
+		if got := p.Environ(os.Environ()); !slices.Contains(got, want) {
+			t.Errorf("owner's storage %q, config %q: environment lacks %q: %v", tc.storage, tc.config, want, got)
+		}
+	}
+}
+
 func TestToolRootsOfAHomeInstall(t *testing.T) {
 	home := resolved(t.TempDir())
 	pkg := filepath.Join(home, ".nvm", "lib", "node_modules", "codex")

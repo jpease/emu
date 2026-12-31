@@ -16,6 +16,8 @@ Read,Grep,Glob,AskUserQuestion
 /home/u/.local/state/emu/host/profile/app-1a2b3c/claude/host-agent-guide.md
 --- environment
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+CLAUDE_CONFIG_DIR=/home/u/.cache/emu/host/app-1a2b3c/claude/home
+CLAUDE_SECURESTORAGE_CONFIG_DIR=
 GIT_CONFIG_GLOBAL=/dev/null
 GIT_CONFIG_NOSYSTEM=1
 GIT_TERMINAL_PROMPT=0

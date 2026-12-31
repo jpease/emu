@@ -134,9 +134,10 @@ type Env struct {
 	// OwnerTmp is the owner's own temporary directory (the parent's os.TempDir()). The tool gets a TMPDIR of its own,
 	// and what other programs leave in the owner's is not for it to read.
 	OwnerTmp string
-	// ClaudeImports are the files ~/.claude/CLAUDE.md imports with @path (see ClaudeImports); claude's profile
-	// write-denies them as it does CLAUDE.md.
-	ClaudeImports []string
+	// ClaudeSecureStorage is what names the keychain entry of the owner's claude login: the owner's
+	// CLAUDE_SECURESTORAGE_CONFIG_DIR, else CLAUDE_CONFIG_DIR, else "". The lead's claude, which has a
+	// CLAUDE_CONFIG_DIR of its own, is given it.
+	ClaudeSecureStorage string
 }
 
 // Dir is where the owner-only, read-only side of the tool's profile lives: $EMU_STATE/host/profile/<slug>/<tool>.
@@ -154,6 +155,9 @@ type File struct {
 	Path    string
 	Content string
 	Mode    fs.FileMode
+	// Seed is a file the tool rewrites as it runs: it is written only when there is none, and Check does not compare
+	// it.
+	Seed bool
 }
 
 // Login is a tool's own login under its profile, separate from the owner's.

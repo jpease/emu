@@ -24,12 +24,10 @@ services:
         aliases:
           - emu-proxy-goproxy
     ports:
-      # keys (in the proxy VM, the egress of the VM routes' key forwarders) and mcp (there the egress of their MCP
-      # gateways; on a Linux host that of the host's own MCP client for emu mcp tools and emu mcp file). emu sets the host
-      # ports from EMU_PORT_BASE (default 3128: ports 3130 and 3131). The VM slots' listeners, one per slot, profile and
-      # class (D-188) and one per slot for a verify run (D-191), are the proxy VM's Squids' alone: its override adds them
-      # and their ports (internal/proxy/vmstack.go, D-755).
-      - "127.0.0.1:${EMU_PORT_KEYS:-3130}:3130"
+      # mcp: on a Linux host the egress of the host's own MCP client, for emu mcp tools and emu mcp file; emu sets the
+      # host port from EMU_PORT_BASE (default 3128: port 3131). The keys listener (the key forwarders') and the VM slots'
+      # listeners, one per slot, profile and class (D-188) and one per slot for a verify run (D-191), have no host use
+      # here: the proxy VM's override publishes them on its guest's loopback (internal/proxy/vmstack.go, D-755, D-796).
       - "127.0.0.1:${EMU_PORT_MCP:-3131}:3131"
     volumes:
       - ${EMU_PROXY_DIR:-./proxy}/squid.conf:/etc/squid/squid.conf:ro

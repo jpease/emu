@@ -197,10 +197,28 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- `emu lead claude` starts interactively. It exited at Claude Code's first-run screen with `ERR_PROXY_TUNNEL`. The
+  lead now keeps its own claude configuration and history under `$EMU_TMP`, can no longer read or write anything in
+  `~/.claude`, and still uses your login; claude asks once per repo whether you trust the folder. An expired login is
+  not renewed there: run `claude` outside the sandbox (#543).
+- The lead's claude starts in manual permission mode. Claude Code 2.1.358 otherwise starts in auto mode, which approves
+  calls the profile does not allow by name.
+- In a `codex` session without `--yolo`, on a Linux VM or in a container under Docker's default runtime, codex is told
+  that its own sandbox cannot start there, so it asks you to approve a command at once instead of running it first and
+  failing with `bwrap: No permissions to create a new namespace`. You are asked about the same commands. A patch still
+  asks with "command failed; retry without sandbox?" (#544).
+- `emu mcp tools` and `emu mcp file` work on a Mac. They dialed `127.0.0.1:3131`, where nothing listens; they now go
+  through the proxy VM, starting it if needed.
+- A Linux host no longer publishes the key forwarders' proxy port (3130) on its loopback: nothing used it there. The
+  proxy is recreated at its next start.
 - Matching your host's `claude`, `codex` or `omp` version works when its platform packages were published after it.
   `claude 2.1.358` was refused as "not matched" (#539).
 - A macOS VM session starts with the host's time. It started with the time its golden was provisioned. Running VMs get
   the time again after the host slept (#537).
+- The recovery of a macOS VM clone left by an interrupted session sets the clone's clock also after
+  `emu vm golden create` has made a base image whose admin account has another name. It warned that it
+  `cannot set the guest's clock`. A clone that an earlier emu made, or one whose admin key you have replaced since, still
+  gets the warning and is exported all the same (#547).
 - After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end.
 - A download client that stops reading no longer keeps other sessions waiting.
 - The outbox preview lists images in every form GitHub renders.

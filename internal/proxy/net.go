@@ -27,8 +27,8 @@ func ParseNetProfile(s string) (NetProfile, error) {
 
 // The proxy's fixed listeners inside its container (http_port in the rendered squid.conf). They never move: container
 // sessions reach llm and dev on their own networks, key forwarders reach keys and MCP gateways reach mcp on theirs,
-// the Go module proxy reaches goproxy on its own (compose.yaml's goproxy network), and keys and mcp are published on
-// the host (HostPorts).
+// the Go module proxy reaches goproxy on its own (compose.yaml's goproxy network), and mcp is published on the host
+// (HostPorts).
 const (
 	SquidPortLLM     = 3128
 	SquidPortDev     = 3129
@@ -37,8 +37,8 @@ const (
 	SquidPortGoProxy = 3151 // after slot 0's VM listeners and the Go module proxy's own port; never published
 )
 
-// HostPorts are the 127.0.0.1 ports the proxy's compose project publishes: the keys and mcp listeners and the Go module
-// proxy (goproxy.Port), each at the port base plus its container port's distance from SquidPortLLM. The default base
+// HostPorts are the 127.0.0.1 ports the proxy's compose project publishes: the mcp listener and the Go module proxy
+// (goproxy.Port), each at the port base plus its container port's distance from SquidPortLLM. The default base
 // publishes each on its own number. The VM listeners have no host port, as the proxy VM alone has them.
 type HostPorts struct{ base int }
 
@@ -52,9 +52,8 @@ func (h HostPorts) Of(l Listener) int { return h.base + l.Port - SquidPortLLM }
 // GoProxy is the host port of the Go module proxy.
 func (h HostPorts) GoProxy() int { return h.base + goproxy.Port - SquidPortLLM }
 
-// The compose.yaml variables holding the published ports: the keys and mcp listeners' and the Go module proxy's.
+// The compose.yaml variables holding the published ports: the mcp listener's and the Go module proxy's.
 const (
-	ProxyPortKeysEnv    = "EMU_PORT_KEYS"
 	ProxyPortMCPEnv     = "EMU_PORT_MCP"
 	ProxyPortGoProxyEnv = "EMU_PORT_GOPROXY"
 )

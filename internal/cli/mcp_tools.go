@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver/vm"
 	"github.com/jpease/emu/internal/mcpauth"
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/mcprun"
@@ -57,13 +59,32 @@ func parseMCPTools(args []string) (Command, error) {
 	return mcpToolsCommand{name: pos[0], approve: approve, tools: pos[1:]}, nil
 }
 
-// mcpEgress is the proxy's published mcp listener, the only way the host's MCP client reaches a server.
-func mcpEgress() (*url.URL, error) {
+// proxyVMEgress opens the way to the proxy VM's mcp listener (vm.Driver.MCPEgress); a test replaces it.
+var proxyVMEgress = func(ctx context.Context, c *config.Config) (string, func(), error) {
+	return vm.New(c).MCPEgress(ctx)
+}
+
+// mcpTransport carries the host's MCP client through the proxy's mcp listener, its only way to a server: on macOS the
+// proxy VM's, over a forward that lasts until stop (D-795), else the one the Docker stack publishes on the loopback.
+func mcpTransport(ctx context.Context, c *config.Config) (t *http.Transport, stop func(), err error) {
+	if macOSHost {
+		sock, stop, err := proxyVMEgress(ctx, c)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The proxy URL's address is never dialled: every connection goes to the socket.
+		t = mcpgw.Transport(&url.URL{Scheme: "http", Host: proxy.ProxyHost + ":" + strconv.Itoa(proxy.SquidPortMCP)})
+		t.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		}
+		return t, stop, nil
+	}
 	h, err := proxy.HostPortsFromEnv(os.Getenv)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(h.Of(proxy.ListenerMCP))}, nil
+	egress := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(h.Of(proxy.ListenerMCP))}
+	return mcpgw.Transport(egress), func() {}, nil
 }
 
 // withMCPClient connects to s with a fresh token and runs f; on a 401 it refreshes the token once and runs f again.
@@ -72,11 +93,13 @@ func withMCPClient(ctx context.Context, c *config.Config, s policy.MCPServer, f 
 	if err != nil {
 		return err
 	}
-	egress, err := mcpEgress()
+	transport, stop, err := mcpTransport(ctx, c)
 	if err != nil {
 		return err
 	}
-	hc := &http.Client{Transport: mcpgw.Transport(egress), Timeout: 120 * time.Second,
+	defer stop()
+	defer transport.CloseIdleConnections()
+	hc := &http.Client{Transport: transport, Timeout: 120 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	rf := mcprun.NewRefresher(c, st)
 	stale := ""

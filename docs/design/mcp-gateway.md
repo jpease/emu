@@ -373,12 +373,13 @@ follows no redirect. The traffic appears in Squid's log, and `emu denied` and `e
 
 Decision 3 sets which Squid listener carries it: a fourth listener, `mcp`.
 
-- It uses container port 3131, published on the host at `127.0.0.1:${EMU_PORT_MCP:-3131}`.
+- It uses container port 3131. On a Linux host it is published at `127.0.0.1:${EMU_PORT_MCP:-3131}`.
 - Its allowlist, `allow-mcp.txt`, is rendered by `emu reload` from the hosts of every `mcp_server` URL.
 - Squid refuses the `mcp` listener to the `llm` and `dev` pools, so no session can use it.
 - On the docker route the sidecar reaches it through a second network, `<session>-mcpnet`: a /28 from a third pool,
   which Squid joins as it joins session networks. The session container is never attached to that network.
-- On the VM route the host process uses the published port.
+- On macOS nothing is published: the host process reaches the proxy VM's listener through an owner-only socket that the
+  VM admin's ssh forwards for as long as the command runs (DECISIONS D-795).
 
 So enabling an MCP server adds nothing to any session's allowlist. A session cannot `CONNECT` to `mcp.example.com`
 itself, so it cannot reach the service with a token an attacker supplies (the "destinations, not accounts" limit of

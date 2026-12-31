@@ -33,8 +33,27 @@ func TestContainerCommand(t *testing.T) {
 		{"codex", driver.RunOptions{Tool: tool.ToolCodex, Extra: []string{"login"}}, []string{"codex", "--no-daemon", "-c", codexInstr, "login"}},
 		{"codex yolo", driver.RunOptions{Tool: tool.ToolCodex, Yolo: true}, []string{"codex", "--no-daemon", "-c", codexInstr, "--dangerously-bypass-approvals-and-sandbox"}},
 	} {
-		if got := containerCommand(&tc.o, nil, nil); !slices.Equal(got, tc.want) {
+		if got := containerCommand(&tc.o, nil, nil, false); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Under Docker's default runtime codex's sandbox cannot start, so the session's codex is told; a runtime of the
+// policy's, which may give the sandbox its user namespace, leaves codex as it was.
+func TestPlanContainerCodexSandbox(t *testing.T) {
+	for runtime, told := range map[string]bool{"": true, "runsc": false} {
+		o := driver.RunOptions{Tool: tool.ToolCodex, CPUs: "2", Net: proxy.NetLLM, Timeout: sys.Timeout(time.Hour)}
+		p, err := planContainer(&o, repo.SlugFor("/r/s"), "img", containerHost{term: "xterm", pid: 7, runtime: runtime})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := guide.Prompt
+		if told {
+			want += guide.CodexNoSandbox
+		}
+		if !slices.Contains(p.args, "developer_instructions="+strconv.Quote(want)) {
+			t.Errorf("runtime %q: args %q, want instructions %q", runtime, p.args, want)
 		}
 	}
 }
