@@ -85,7 +85,7 @@ esac
 		return
 	}
 	o := &driver.RunOptions{Tool: tool.ToolClaude, Timeout: sys.Timeout(time.Hour)}
-	p := containerPlan{id: newSessionID(o.Tool, repo.SlugFor("/r/s"), 7), args: []string{"run"}, deadline: Deadline(time.Now().Unix() + 1)}
+	p := containerPlan{id: newSessionID(o.Tool, repo.SlugFor("/r/s"), 7), args: []string{"run"}, deadline: Deadline{Unix: time.Now().Unix() + 1}}
 	notes := &driver.SessionNotes{}
 	rc, _ := superviseContainer(context.Background(), p, nil, sys.DiskProbe{}, o, notes)
 	if rc != 143 || notes.Reason() != driver.EndDeadline {
@@ -128,7 +128,7 @@ esac
 	stdin, stdout := os.Stdin, os.Stdout
 	os.Stdin, os.Stdout = slave, slave
 	o := &driver.RunOptions{Tool: tool.ToolClaude, Timeout: sys.Timeout(6 * time.Second)}
-	p := containerPlan{id: newSessionID(o.Tool, repo.SlugFor("/r/s"), 7), args: []string{"run"}, deadline: Deadline(time.Now().Unix() + 6), tty: true}
+	p := containerPlan{id: newSessionID(o.Tool, repo.SlugFor("/r/s"), 7), args: []string{"run"}, deadline: Deadline{Unix: time.Now().Unix() + 6}, tty: true}
 	notes := &driver.SessionNotes{}
 	rc, _ := superviseContainer(context.Background(), p, nil, sys.DiskProbe{}, o, notes)
 	os.Stdin, os.Stdout = stdin, stdout

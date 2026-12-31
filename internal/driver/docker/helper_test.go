@@ -39,7 +39,7 @@ func TestReapStopsHelperPastDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, errs := parseSessionList("emu-helper-1-1\t" + d.String() + "\t\t\n")
+	cs, errs := parseSessionList("emu-helper-1-1\t" + d.String() + "\t\t\t\n")
 	if len(errs) != 0 || len(cs) != 1 {
 		t.Fatalf("parse = %v, %v", cs, errs)
 	}

@@ -55,7 +55,8 @@ func helperName() string {
 func helperLimitArgs(name string, now time.Time) []string {
 	mem := containerMem.Docker()
 	a := []string{"--name", name, "--init", "--memory", mem, "--memory-swap", mem, "--cpus", strconv.Itoa(helperCPUs), "--pids-limit", helperPids,
-		"--label", "emu=1", "--label", deadlineLabel + "=" + deadlineAfter(now, sys.Timeout(helperTimeout+helperGrace)).String()}
+		"--label", "emu=1"}
+	a = append(a, deadlineAfter(now, sys.Timeout(helperTimeout+helperGrace)).labelArgs()...)
 	return append(a, instanceLabelArgs()...)
 }
 

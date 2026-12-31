@@ -59,7 +59,9 @@ func keyArgs(id SessionID, d Deadline, image string, ks tool.HeldKeys, creds []d
 		"--memory", "256m", "--memory-swap", "256m", "--cpus", "1", "--pids-limit", "64", "--ulimit", "core=0"}
 	a = append(a, strings.Fields(SidecarLogOpts)...)
 	a = append(a, HardenArgs()...)
-	a = append(a, "--label", "emu=1", "--label", deadlineLabel+"="+d.String(), "--label", id.label())
+	a = append(a, "--label", "emu=1")
+	a = append(a, d.labelArgs()...)
+	a = append(a, "--label", id.label())
 	a = append(a, instanceLabelArgs()...)
 	a = append(a, "-e", "HTTPS_PROXY="+keysProxyURL, image)
 	a = append(a, ks.ForwarderArgs()...)
@@ -233,11 +235,12 @@ func (b *headBuffer) String() string { return b.buf.String() }
 type sessionMember struct {
 	Name, State, Session, Instance string
 	Created                        time.Time
-	Deadline                       Deadline // emu.deadline; 0 when the container has none
+	Deadline                       Deadline // emu.deadline and emu.awakedeadline; zero when the container has none
 }
 
-// psMemberFormat makes `docker ps -a` print "<name>\t<state>\t<session>\t<created>\t<instance>\t<deadline>" per container.
-const psMemberFormat = `{{.Names}}	{{.State}}	{{.Label "` + sessionLabel + `"}}	{{.CreatedAt}}	{{.Label "` + instanceLabel + `"}}	{{.Label "` + deadlineLabel + `"}}`
+// psMemberFormat makes `docker ps -a` print "<name>\t<state>\t<session>\t<created>\t<instance>\t<deadline>\t<awake
+// deadline>" per container.
+const psMemberFormat = `{{.Names}}	{{.State}}	{{.Label "` + sessionLabel + `"}}	{{.CreatedAt}}	{{.Label "` + instanceLabel + `"}}	{{.Label "` + deadlineLabel + `"}}	{{.Label "` + awakeDeadlineLabel + `"}}`
 
 // dockerCreatedLayout is how `docker ps` prints CreatedAt.
 const dockerCreatedLayout = "2006-01-02 15:04:05 -0700"
@@ -260,7 +263,7 @@ func parseSessionMembers(out string) ([]sessionMember, []error) {
 			continue
 		}
 		f := strings.Split(l, "\t")
-		if len(f) != 6 || f[0] == "" || f[1] == "" || f[2] == "" {
+		if len(f) != 7 || f[0] == "" || f[1] == "" || f[2] == "" {
 			errs = append(errs, sys.Errorf("unexpected docker ps line: %q", sys.Sanitize(l)))
 			continue
 		}
@@ -271,7 +274,11 @@ func parseSessionMembers(out string) ([]sessionMember, []error) {
 		}
 		var deadline Deadline
 		if f[5] != "" {
-			if deadline, err = parseDeadline(f[5]); err != nil {
+			deadline, err = parseDeadline(f[5])
+			if err == nil {
+				deadline, err = deadline.withAwake(f[6])
+			}
+			if err != nil {
 				errs = append(errs, sys.Errorf("container %s: %v", sys.Sanitize(f[0]), err))
 				continue
 			}
@@ -311,8 +318,8 @@ func orphanSidecars(ms []sessionMember, now time.Time) []string {
 func endedSessions(ms []sessionMember, now time.Time) []string {
 	var out []string
 	for _, m := range ms {
-		if m.Name == m.Session && (m.State == "created" || m.State != "" && !(sessionView{state: m.State}).present()) && m.Deadline > 0 &&
-			(m.Deadline + Deadline(netGrace/time.Second)).passed(now) {
+		if m.Name == m.Session && (m.State == "created" || m.State != "" && !(sessionView{state: m.State}).present()) && m.Deadline.Unix > 0 &&
+			m.Deadline.add(netGrace).passed(now) {
 			out = append(out, m.Name)
 		}
 	}
@@ -330,7 +337,7 @@ func memberListArgs() []string {
 func liveMembers(ms []sessionMember) int {
 	n := 0
 	for _, m := range ms {
-		if m.Name != m.Session || (sessionView{state: m.State}).present() || m.Deadline > 0 {
+		if m.Name != m.Session || (sessionView{state: m.State}).present() || m.Deadline.Unix > 0 {
 			n++
 		}
 	}

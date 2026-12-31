@@ -52,8 +52,8 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
 - **`--mem` and `--timeout`** must be above zero. `--mem` takes a whole number with an m, g or t suffix (bare is MiB), `--timeout` one with an s, m
   or h suffix (bare is seconds). On a Mac with less than 16 GB of memory the default `--mem` is
   [smaller](linux-vm-route.md#slots-and-the-memory-cap). On the VM routes the timeout counts from when the session has its VM slot.
-- **`--timeout` counts the time the Mac is awake.** While it sleeps the clock stands still, so a session that slept ends
-  that much later by the time of day. A suspended Linux host differs: see [Timeout](resource-limits.md#timeout).
+- **`--timeout` counts the time the host is awake.** While it sleeps or is suspended the clock stands still, so a session
+  that slept ends that much later by the time of day. See [Timeout](resource-limits.md#timeout).
 - **`--branch NAME`** seeds the workspace from that branch instead of the checked-out one, on the first run or with
   `--fresh` only.
 - **`--uncommitted`** seeds your uncommitted changes to tracked files too, on the first run or with `--fresh` only. It takes
