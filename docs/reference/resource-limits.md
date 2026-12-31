@@ -76,8 +76,10 @@ carry labels `emu=1` and `emu.deadline` but no slug label.
 `emu run` stops the container at `--timeout` and records the deadline as label `emu.deadline` (Unix seconds). The limit
 counts from the end of planning, after any image build, so it includes the few seconds of network setup.
 
-`emu run` counts the limit while the host is awake. `emu watch` and `emu reap` go by the time of day in the label, so on
-a Linux host that was suspended they stop the container that much early. `emu reap` does so even while `emu run` lives.
+`emu run`, `emu watch` and `emu reap` all count the limit while the host is awake, so a session on a Linux host that was
+suspended ends that much later by the time of day. For this, containers and networks also carry label
+`emu.awakedeadline`, the deadline on the host's monotonic clock with the boot's id. After a reboot, or for a container
+of an older emu without that label, `emu watch` and `emu reap` go by the time of day in `emu.deadline`.
 
 A detached `emu watch` per session takes over when `emu run` exits, even by SIGKILL. It enforces the deadline and the
 `--min-free` floor until the container ends, then removes the container's sidecars and network.

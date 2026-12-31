@@ -30,21 +30,26 @@ type WatchOptions struct {
 	MinFree  sys.Size // 0: no floor
 }
 
-// The flags of `emu watch`, every one required, in the order watchArgs writes them.
+// The flags of `emu watch`, every one but watchAwake required, in the order watchArgs writes them.
 const (
 	watchPID      = "--pid"
 	watchPIDStart = "--pid-start"
 	watchSession  = "--session"
 	watchDeadline = "--deadline"
 	watchMinFree  = "--min-free"
+	watchAwake    = "--awake-deadline" // only for a deadline that has one (Deadline.Boot)
 )
 
 var watchFlags = []string{watchPID, watchPIDStart, watchSession, watchDeadline, watchMinFree}
 
 // watchArgs is the command line, after the emu binary, of the watcher for o.
 func watchArgs(o WatchOptions) []string {
-	return []string{"watch", watchPID, strconv.Itoa(o.PID), watchPIDStart, strconv.FormatInt(int64(o.PIDStart), 10),
+	a := []string{"watch", watchPID, strconv.Itoa(o.PID), watchPIDStart, strconv.FormatInt(int64(o.PIDStart), 10),
 		watchSession, o.Session.String(), watchDeadline, o.Deadline.String(), watchMinFree, strconv.FormatInt(int64(o.MinFree), 10)}
+	if o.Deadline.Boot != "" {
+		a = append(a, watchAwake, o.Deadline.awakeValue())
+	}
+	return a
 }
 
 // sessionName matches what newSessionID builds: emu-<tool>-<slug>-<pid>.
@@ -58,9 +63,9 @@ func ParseWatch(args []string) (WatchOptions, error) {
 		switch {
 		case sys.IsHelp(a):
 			return WatchOptions{}, sys.UsageError{Help: true}
-		case slices.Contains(watchFlags, a) && i+1 == len(args):
+		case (a == watchAwake || slices.Contains(watchFlags, a)) && i+1 == len(args):
 			return WatchOptions{}, sys.UsageError{Msg: a + " needs a value"}
-		case slices.Contains(watchFlags, a):
+		case a == watchAwake || slices.Contains(watchFlags, a):
 			if _, dup := vals[a]; dup {
 				return WatchOptions{}, sys.UsageError{Msg: a + " given twice"}
 			}
@@ -98,6 +103,9 @@ func watchValues(vals map[string]string) (WatchOptions, error) {
 	d, err := parseDeadline(vals[watchDeadline])
 	if err != nil {
 		return o, bad(watchDeadline)
+	}
+	if d, err = d.withAwake(vals[watchAwake]); err != nil {
+		return o, bad(watchAwake)
 	}
 	floor, err := strconv.ParseInt(vals[watchMinFree], 10, 64)
 	if !sys.Digits.MatchString(vals[watchMinFree]) || err != nil {
@@ -275,7 +283,7 @@ func (w *watcher) takeOver() error {
 			announced = true
 		}
 		if !stopped && stopping == nil && w.o.Deadline.passed(w.h.now()) {
-			fmt.Fprintf(os.Stderr, "emu watch: %s passed its deadline %s; stopping it\n", name, time.Unix(int64(w.o.Deadline), 0).Format(time.RFC3339))
+			fmt.Fprintf(os.Stderr, "emu watch: %s passed its deadline %s; stopping it\n", name, w.o.Deadline.time().Format(time.RFC3339))
 			stopping = make(chan error, 1)
 			go func(c chan<- error) { c <- w.h.stop(name) }(stopping)
 		}

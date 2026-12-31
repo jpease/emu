@@ -17,40 +17,99 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Deadline is when a container session's --timeout runs out, in whole Unix seconds. emu run records it on the
-// container (label emu.deadline) so `emu reap` can stop the container after emu run is gone.
-type Deadline int64
+// Deadline is when a container session's --timeout runs out. emu run records it on the session's containers and
+// networks (labelArgs) so `emu reap` can stop them after emu run is gone. --timeout counts the time the host is awake
+// (DECISIONS D-820): while the host is in the boot that set the deadline, the awake clock decides; after a reboot, or
+// for an object without that label, the time of day does.
+type Deadline struct {
+	Unix  int64         // the time of day in whole Unix seconds (label emu.deadline); 0: no deadline
+	Boot  string        // the boot Awake belongs to; "": no awake deadline
+	Awake time.Duration // what the awake clock (readAwake) reads at the deadline
+}
 
 // deadlineLabel marks every object emu reap acts on. Whatever creates one must first call markReapable (reapable
 // wraps a docker command that does), or a reap run finds nothing to look for and leaves it.
 const deadlineLabel = proxy.DeadlineLabel
 
-// deadlineAfter is start plus t, rounded up to a whole second so the reaper never stops a session early.
+// awakeDeadlineLabel is a deadline on the awake clock, "<boot id>:<nanoseconds>".
+const awakeDeadlineLabel = "emu.awakedeadline"
+
+// awakeNow is readAwake, which tests replace.
+var awakeNow = readAwake
+
+// deadlineAfter is start, which is now, plus t. The time of day is rounded up to a whole second so the reaper never
+// stops a session early, and the awake deadline falls at the same moment.
 func deadlineAfter(start time.Time, t sys.Timeout) Deadline {
 	end := start.Add(t.Duration())
 	s := end.Unix()
 	if end.After(time.Unix(s, 0)) {
 		s++
 	}
-	return Deadline(s)
+	d := Deadline{Unix: s}
+	if boot, up, ok := awakeNow(); ok {
+		d.Boot, d.Awake = boot, up+d.time().Sub(start)
+	}
+	return d
 }
 
 // parseDeadline parses a positive decimal Unix time, as written by Deadline.String.
 func parseDeadline(s string) (Deadline, error) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	if !sys.Digits.MatchString(s) || err != nil || n == 0 {
-		return 0, sys.Errorf("bad %s: %q", deadlineLabel, s)
+		return Deadline{}, sys.Errorf("bad %s: %q", deadlineLabel, s)
 	}
-	return Deadline(n), nil
+	return Deadline{Unix: n}, nil
 }
 
-func (d Deadline) String() string { return strconv.FormatInt(int64(d), 10) }
+// withAwake is d with the awake deadline s, as written by awakeValue; "" for none.
+func (d Deadline) withAwake(s string) (Deadline, error) {
+	if s == "" {
+		return d, nil
+	}
+	boot, at, _ := strings.Cut(s, ":")
+	n, err := strconv.ParseInt(at, 10, 64)
+	if boot == "" || !sys.Digits.MatchString(at) || err != nil {
+		return Deadline{}, sys.Errorf("bad %s: %q", awakeDeadlineLabel, sys.Sanitize(s))
+	}
+	d.Boot, d.Awake = boot, time.Duration(n)
+	return d, nil
+}
 
-// passed reports whether now is at or after the deadline.
-func (d Deadline) passed(now time.Time) bool { return now.Unix() >= int64(d) }
+func (d Deadline) String() string { return strconv.FormatInt(d.Unix, 10) }
 
-// until is how long after now the deadline is; not positive once it has passed.
-func (d Deadline) until(now time.Time) time.Duration { return time.Unix(int64(d), 0).Sub(now) }
+func (d Deadline) awakeValue() string { return d.Boot + ":" + strconv.FormatInt(int64(d.Awake), 10) }
+
+// labelArgs are the `docker run` and `docker network create` options that record d.
+func (d Deadline) labelArgs() []string {
+	a := []string{"--label", deadlineLabel + "=" + d.String()}
+	if d.Boot != "" {
+		a = append(a, "--label", awakeDeadlineLabel+"="+d.awakeValue())
+	}
+	return a
+}
+
+// time is the time of day of d.
+func (d Deadline) time() time.Time { return time.Unix(d.Unix, 0) }
+
+// add is the deadline by later than d.
+func (d Deadline) add(by time.Duration) Deadline {
+	d.Unix += int64(by / time.Second)
+	d.Awake += by
+	return d
+}
+
+// passed reports whether the deadline has come, at the time of day now.
+func (d Deadline) passed(now time.Time) bool {
+	if d.Boot != "" {
+		if boot, up, ok := awakeNow(); ok && boot == d.Boot {
+			return up >= d.Awake
+		}
+	}
+	return now.Unix() >= d.Unix
+}
+
+// until is how long after now the time of day of d is; not positive once it has passed.
+func (d Deadline) until(now time.Time) time.Duration { return d.time().Sub(now) }
 
 // minFreeLabel records a container session's --min-free floor in bytes, so `emu reap` can enforce it after emu run
 // is gone. A container without it (started by an older emu) has no floor.
@@ -76,16 +135,20 @@ type sessionContainer struct {
 	Instance string   // emu.instance; "" when started by an emu older than the label
 }
 
-// psSessionFormat makes `docker ps` print one "<name>\t<deadline>\t<floor>\t<instance>" line per container.
-const psSessionFormat = `{{.Names}}	{{.Label "` + deadlineLabel + `"}}	{{.Label "` + minFreeLabel + `"}}	{{.Label "` + instanceLabel + `"}}`
+// psSessionFormat makes `docker ps` print one "<name>\t<deadline>\t<floor>\t<instance>\t<awake deadline>" line per
+// container.
+const psSessionFormat = `{{.Names}}	{{.Label "` + deadlineLabel + `"}}	{{.Label "` + minFreeLabel + `"}}	{{.Label "` + instanceLabel + `"}}	{{.Label "` + awakeDeadlineLabel + `"}}`
 
 // parseSessionContainer parses one line of `docker ps --format psSessionFormat`.
 func parseSessionContainer(line string) (sessionContainer, error) {
 	f := strings.Split(line, "\t")
-	if len(f) != 4 || f[0] == "" {
+	if len(f) != 5 || f[0] == "" {
 		return sessionContainer{}, sys.Errorf("unexpected docker ps line: %q", sys.Sanitize(line))
 	}
 	d, err := parseDeadline(f[1])
+	if err == nil {
+		d, err = d.withAwake(f[4])
+	}
 	if err != nil {
 		return sessionContainer{}, sys.Errorf("container %s: %v", sys.Sanitize(f[0]), err)
 	}
@@ -117,7 +180,7 @@ func deadlineStops(cs []sessionContainer, now time.Time) []reapStop {
 	var r []reapStop
 	for _, c := range cs {
 		if c.Deadline.passed(now) {
-			r = append(r, reapStop{c.Name, "passed its deadline " + time.Unix(int64(c.Deadline), 0).Format(time.RFC3339)})
+			r = append(r, reapStop{c.Name, "passed its deadline " + c.Deadline.time().Format(time.RFC3339)})
 		}
 	}
 	return r

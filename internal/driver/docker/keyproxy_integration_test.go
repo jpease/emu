@@ -949,7 +949,7 @@ func TestKeyProxyReapRemovesOrphanSidecar(t *testing.T) {
 	key := keyTestKey(t, "sk-ant-")
 	session := SessionID{s: "emu-keytest-gone-session"}
 	name := session.Keys()
-	deadline := Deadline(time.Now().Add(30 * time.Minute).Unix())
+	deadline := Deadline{Unix: time.Now().Add(30 * time.Minute).Unix()}
 	// instanceLabelArgs: the state's emu.instance, and the tests' instance name (TestMain), which its reap lists by.
 	startKeyForwarder(t, name, keyproxy.Anthropic, keyproxy.AuthDefault, key, append([]string{
 		"--label", "emu=1", "--label", deadlineLabel + "=" + deadline.String(), "--label", session.label()},

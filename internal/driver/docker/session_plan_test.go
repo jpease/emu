@@ -80,8 +80,8 @@ func TestPlanContainer(t *testing.T) {
 		if want := newSessionID(tc.o.Tool, slug, 7); p.id != want {
 			t.Errorf("%s: id %s, want %s", tc.name, p.id, want)
 		}
-		if p.deadline != 1795028801 {
-			t.Errorf("%s: deadline %d", tc.name, p.deadline)
+		if p.deadline.Unix != 1795028801 {
+			t.Errorf("%s: deadline %v", tc.name, p.deadline)
 		}
 		args, _ := containerArgs(&tc.o, h.env, h.term, p.id, slug, h.tty, nil, nil)
 		want := append(args, "--label", "emu.deadline=1795028801")

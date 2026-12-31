@@ -47,7 +47,7 @@ func TestSweepDeadRunsRemovesAnotherRunsNetwork(t *testing.T) {
 	name := SessionID{s: "emu-shell-emutest-dead00-1"}.MCPNetwork()
 	t.Run("killed run", func(t *testing.T) {
 		t.Setenv("EMU_STATE", t.TempDir())
-		if _, err := allocNet(ctx, name, pools.MCP, "the test", proxy.PoolMCPEnv, repo.SlugFor(t.TempDir()), Deadline(time.Now().Add(time.Hour).Unix()), 0); err != nil {
+		if _, err := allocNet(ctx, name, pools.MCP, "the test", proxy.PoolMCPEnv, repo.SlugFor(t.TempDir()), Deadline{Unix: time.Now().Add(time.Hour).Unix()}, 0); err != nil {
 			t.Fatal(err)
 		}
 	})

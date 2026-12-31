@@ -16,6 +16,7 @@ import (
 	"github.com/jpease/emu/internal/config"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // appendEnv names the record the helper process appends to; appendLines is how many lines each process writes.
@@ -340,6 +341,47 @@ func TestSessionResolverKilledSession(t *testing.T) {
 			if got := who(r.client, r.port, at(r.at)); got != r.want {
 				t.Errorf("%s: %s port %d at +%s = %q, want %q", tc.name, r.client, r.port, r.at, got, r.want)
 			}
+		}
+	}
+}
+
+// A VM session that slept runs past its recorded deadline (D-800): while the emu run its start line names still runs,
+// the deadline does not end it (D-825). A later take of its slot or subnet still does.
+func TestSessionResolverSleptSession(t *testing.T) {
+	self, ok, err := sys.StartOf(os.Getpid())
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	t0 := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	gw, zero := "172.20.0.1", 0
+	port := proxy.VMListener(0, proxy.NetDev, proxy.ClassOf("shell", false)).Port
+	start := func(route Kind, pidStart sys.ProcStart) SessionEvent {
+		e := SessionEvent{Event: EventStart, Session: "s", Route: string(route), Time: t0, Deadline: t0.Add(time.Hour),
+			PID: os.Getpid(), PIDStart: pidStart}
+		if route.VM() {
+			e.VMSlot = &zero
+		} else {
+			e.Addr = "172.30.1.0/28"
+		}
+		return e
+	}
+	for _, tc := range []struct {
+		name   string
+		evs    []SessionEvent
+		client string
+		want   string
+	}{
+		{"live VM session", []SessionEvent{start(KindMacOS, self)}, gw, "s"},
+		{"live container session", []SessionEvent{start(KindContainer, self)}, "172.30.1.4", "s"},
+		{"its pid is another process now", []SessionEvent{start(KindMacOS, self-1)}, gw, proxy.VMBackground},
+		{"a start line without the process's start", []SessionEvent{start(KindMacOS, 0)}, gw, proxy.VMBackground},
+		{"slot taken again", []SessionEvent{start(KindMacOS, self),
+			{Event: EventSlot, VMSlot: &zero, Time: t0.Add(90 * time.Minute)}}, gw, proxy.VMBackground},
+		{"ended", []SessionEvent{start(KindMacOS, self), {Event: EventEnd, Session: "s", Time: t0.Add(time.Minute)}},
+			gw, proxy.VMBackground},
+	} {
+		if got := Resolver(tc.evs, gw)(tc.client, port, t0.Add(2*time.Hour)); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

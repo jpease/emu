@@ -138,7 +138,7 @@ func TestCPUSetArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := optionsBeforeImage(t, p.args)
-	verify := optionsBeforeImage(t, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{set: "3,4,5"}, nil))
+	verify := optionsBeforeImage(t, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline{Unix: 1795000000}, cpuPlan{set: "3,4,5"}, nil))
 	for name, opts := range map[string][]string{"session": session, "verify": verify} {
 		if !hasPair(opts, "--cpuset-cpus", "3,4,5") || !hasPair(opts, "--label", cpusetLabel+"=3,4,5") {
 			t.Errorf("%s: no CPU set or label in %q", name, opts)
@@ -150,7 +150,7 @@ func TestCPUSetArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	session = optionsBeforeImage(t, p.args)
-	verify = optionsBeforeImage(t, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{}, nil))
+	verify = optionsBeforeImage(t, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline{Unix: 1795000000}, cpuPlan{}, nil))
 	for name, opts := range map[string][]string{"session": session, "verify": verify} {
 		if slices.Contains(opts, "--cpuset-cpus") || slices.ContainsFunc(opts, func(a string) bool { return strings.HasPrefix(a, cpusetLabel+"=") }) {
 			t.Errorf("%s: a CPU set without one planned: %q", name, opts)
@@ -179,7 +179,7 @@ func TestCPUsLoweredToTheEngines(t *testing.T) {
 			job.CPUs = "3"
 			for name, args := range map[string][]string{
 				"session": p.args,
-				"verify":  verifyArgs(job, "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpus, nil),
+				"verify":  verifyArgs(job, "emu-verify-x", "img", "emu-verify-x-vnet", Deadline{Unix: 1795000000}, cpus, nil),
 				"helper":  newHelper(ctx, &config.Config{}, helperArgs()).Cmd.Args,
 			} {
 				if !hasPair(args, "--cpus", engine) {

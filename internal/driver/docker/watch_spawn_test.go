@@ -15,7 +15,7 @@ import (
 )
 
 func TestPlanWatchSpawn(t *testing.T) {
-	p := containerPlan{id: SessionID{s: "emu-shell-r-42"}, deadline: 1700000000}
+	p := containerPlan{id: SessionID{s: "emu-shell-r-42"}, deadline: Deadline{Unix: 1700000000}}
 	o := &driver.RunOptions{MinFree: 5}
 	f, err := os.Create(filepath.Join(t.TempDir(), "0"))
 	if err != nil {
@@ -25,7 +25,7 @@ func TestPlanWatchSpawn(t *testing.T) {
 	if !slices.Equal(s.Extra, []*os.File{f}) {
 		t.Errorf("the watcher inherits %v; want the slot of the session's memory", s.Extra)
 	}
-	want := watchArgs(WatchOptions{PID: 42, PIDStart: 99, Session: p.id, Deadline: 1700000000, MinFree: 5})
+	want := watchArgs(WatchOptions{PID: 42, PIDStart: 99, Session: p.id, Deadline: Deadline{Unix: 1700000000}, MinFree: 5})
 	if s.Exe != "/bin/emu" || !slices.Equal(s.Args, want) {
 		t.Fatalf("got %q %q, want %q", s.Exe, s.Args, want)
 	}

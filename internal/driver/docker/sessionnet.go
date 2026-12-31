@@ -31,7 +31,8 @@ func (id SessionID) KeysNetwork() string { return id.s + "-keysnet" }
 func networkCreateArgs(name string, subnet netip.Prefix, s repo.Slug, d Deadline, labels ...string) []string {
 	a := []string{"network", "create", "--internal", "--subnet", subnet.String(),
 		"-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
-		"--label", "emu=1", "--label", slugLabel(s), "--label", deadlineLabel + "=" + d.String()}
+		"--label", "emu=1", "--label", slugLabel(s)}
+	a = append(a, d.labelArgs()...)
 	for _, l := range labels {
 		a = append(a, "--label", l)
 	}
@@ -185,16 +186,19 @@ type sessionNetwork struct {
 }
 
 // netInspectFormat makes `docker network inspect` print
-// "<name>\t<deadline>\t<attached container names>\t<instance>\t<subnets>\t<registryLabel>" per network, the names and the
-// subnets space-separated.
-const netInspectFormat = `{{.Name}}	{{index .Labels "` + deadlineLabel + `"}}	{{range .Containers}}{{.Name}} {{end}}	{{index .Labels "` + instanceLabel + `"}}	{{range .IPAM.Config}}{{.Subnet}} {{end}}	{{index .Labels "` + registryLabel + `"}}`
+// "<name>\t<deadline>\t<attached container names>\t<instance>\t<subnets>\t<registryLabel>\t<awake deadline>" per network,
+// the names and the subnets space-separated.
+const netInspectFormat = `{{.Name}}	{{index .Labels "` + deadlineLabel + `"}}	{{range .Containers}}{{.Name}} {{end}}	{{index .Labels "` + instanceLabel + `"}}	{{range .IPAM.Config}}{{.Subnet}} {{end}}	{{index .Labels "` + registryLabel + `"}}	{{index .Labels "` + awakeDeadlineLabel + `"}}`
 
 func parseSessionNetwork(line string) (sessionNetwork, error) {
 	f := strings.Split(line, "\t")
-	if len(f) != 6 {
+	if len(f) != 7 {
 		return sessionNetwork{}, sys.Errorf("unexpected network line %q", line)
 	}
 	d, err := parseDeadline(f[1])
+	if err == nil {
+		d, err = d.withAwake(f[6])
+	}
 	if err != nil {
 		return sessionNetwork{}, sys.Errorf("network %s: %v", f[0], err)
 	}
@@ -217,7 +221,7 @@ const netGrace = time.Minute
 func abandoned(ns []sessionNetwork, now time.Time) []sessionNetwork {
 	var out []sessionNetwork
 	for _, n := range ns {
-		if !(n.Deadline + Deadline(netGrace/time.Second)).passed(now) {
+		if !n.Deadline.add(netGrace).passed(now) {
 			continue
 		}
 		left := slices.ContainsFunc(n.Attached, func(c string) bool { return !sharedContainer(c) && !n.sidecar(c) })

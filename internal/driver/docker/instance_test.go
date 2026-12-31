@@ -41,7 +41,7 @@ func TestInstanceLabelsAndListings(t *testing.T) {
 	for what, args := range map[string][]string{
 		"containers": instanceLabelArgs(),
 		"volumes":    volumeCreateArgs("v", repo.Path{Root: "/r/slug"}, slug),
-		"networks":   networkCreateArgs("n", netip.MustParsePrefix("172.31.64.16/28"), slug, Deadline(1700000000)),
+		"networks":   networkCreateArgs("n", netip.MustParsePrefix("172.31.64.16/28"), slug, Deadline{Unix: 1700000000}),
 	} {
 		if !slices.Contains(args, "emu.instance.name=it") {
 			t.Errorf("named instance: %s created without its label: %q", what, args)
@@ -66,7 +66,7 @@ func TestReconnectPlanNamedInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live := Deadline(time.Now().Add(time.Hour).Unix())
+	live := Deadline{Unix: time.Now().Add(time.Hour).Unix()}
 	ns := []sessionNetwork{
 		{Name: "d-net", Deadline: live, Attached: []string{"d", "emu-proxy"}, Subnets: []netip.Prefix{pools.Dev.Slot(1)}},
 		{Name: "d-keysnet", Deadline: live, Attached: []string{"d-keys", "emu-it-proxy"}},

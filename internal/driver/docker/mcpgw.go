@@ -80,7 +80,9 @@ func mcpArgs(id SessionID, d Deadline, image string) []string {
 		"--memory", "128m", "--memory-swap", "128m", "--cpus", "1", "--pids-limit", "64", "--ulimit", "core=0"}
 	a = append(a, strings.Fields(SidecarLogOpts)...)
 	a = append(a, HardenArgs()...)
-	a = append(a, "--label", "emu=1", "--label", deadlineLabel+"="+d.String(), "--label", id.label())
+	a = append(a, "--label", "emu=1")
+	a = append(a, d.labelArgs()...)
+	a = append(a, "--label", id.label())
 	a = append(a, instanceLabelArgs()...)
 	a = append(a, "-e", "HTTPS_PROXY="+mcpProxyURL, image, "--port", strconv.Itoa(mcpPort))
 	return a

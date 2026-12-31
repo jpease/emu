@@ -26,7 +26,7 @@ func TestProxyURL(t *testing.T) {
 
 func TestNetworkCreateArgs(t *testing.T) {
 	id := SessionID{s: "emu-claude-r-42"}
-	a := networkCreateArgs(id.Network(), netip.MustParsePrefix("172.30.64.16/28"), repo.SlugFor("/r/slug"), Deadline(1700000000))
+	a := networkCreateArgs(id.Network(), netip.MustParsePrefix("172.30.64.16/28"), repo.SlugFor("/r/slug"), Deadline{Unix: 1700000000})
 	want := []string{"network", "create", "--internal", "--subnet", "172.30.64.16/28",
 		"-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated", "--label", "emu=1",
 		"--label", slugLabel(repo.SlugFor("/r/slug")), "--label", "emu.deadline=1700000000", "--label", instanceLabel + "=" + currentInstance(), "emu-claude-r-42-net"}
@@ -46,11 +46,11 @@ func TestParseSessionNetwork(t *testing.T) {
 		want sessionNetwork
 		ok   bool
 	}{
-		{"n-net\t1700000000\t\t\t\t", sessionNetwork{Name: "n-net", Deadline: 1700000000}, true},
-		{"n-net\t1700000000\t\t\t\t1", sessionNetwork{Name: "n-net", Deadline: 1700000000, Registry: true}, true},
-		{"n-net\t1700000000\t\tabc\t\t", sessionNetwork{Name: "n-net", Deadline: 1700000000, Instance: "abc"}, true},
-		{"n-net\t1700000000\temu-proxy n \t\t\t", sessionNetwork{Name: "n-net", Deadline: 1700000000, Attached: []string{"emu-proxy", "n"}}, true},
-		{"n-net\t1700000000\t\t\t172.30.128.16/28 \t", sessionNetwork{Name: "n-net", Deadline: 1700000000, Subnets: []netip.Prefix{netip.MustParsePrefix("172.30.128.16/28")}}, true},
+		{"n-net\t1700000000\t\t\t\t\t", sessionNetwork{Name: "n-net", Deadline: Deadline{Unix: 1700000000}}, true},
+		{"n-net\t1700000000\t\t\t\t1\t", sessionNetwork{Name: "n-net", Deadline: Deadline{Unix: 1700000000}, Registry: true}, true},
+		{"n-net\t1700000000\t\tabc\t\t\t", sessionNetwork{Name: "n-net", Deadline: Deadline{Unix: 1700000000}, Instance: "abc"}, true},
+		{"n-net\t1700000000\temu-proxy n \t\t\t\t", sessionNetwork{Name: "n-net", Deadline: Deadline{Unix: 1700000000}, Attached: []string{"emu-proxy", "n"}}, true},
+		{"n-net\t1700000000\t\t\t172.30.128.16/28 \t\t", sessionNetwork{Name: "n-net", Deadline: Deadline{Unix: 1700000000}, Subnets: []netip.Prefix{netip.MustParsePrefix("172.30.128.16/28")}}, true},
 		{"n-net\t\t\t\t\t", sessionNetwork{}, false},
 		{"n-net\tsoon\t\t\t\t", sessionNetwork{}, false},
 		{"n-net\t1700000000\t\t", sessionNetwork{}, false},
@@ -66,13 +66,13 @@ func TestParseSessionNetwork(t *testing.T) {
 
 func TestAbandoned(t *testing.T) {
 	now := time.Unix(1700000100, 0)
-	old, fresh := Deadline(1700000000), Deadline(1700000090)
+	old, fresh := Deadline{Unix: 1700000000}, Deadline{Unix: 1700000090}
 	ns := []sessionNetwork{
 		{Name: "empty-old", Deadline: old},
 		{Name: "proxy-old", Deadline: old, Attached: []string{proxy.ProxyContainer()}},
 		{Name: "session-old", Deadline: old, Attached: []string{proxy.ProxyContainer(), "emu-claude-r-1"}},
 		{Name: "proxy-fresh", Deadline: fresh, Attached: []string{proxy.ProxyContainer()}},
-		{Name: "proxy-in-grace", Deadline: Deadline(now.Unix()) - 30, Attached: []string{proxy.ProxyContainer()}},
+		{Name: "proxy-in-grace", Deadline: Deadline{Unix: now.Unix() - 30}, Attached: []string{proxy.ProxyContainer()}},
 		{Name: "s-net", Deadline: old, Attached: []string{"s-keys", proxy.ProxyContainer()}},
 		{Name: "t-net", Deadline: old, Attached: []string{"s-keys"}}, // another session's sidecar
 		{Name: "u-net", Deadline: old, Attached: []string{proxy.ProxyContainer(), "u", "u-keys"}},
@@ -93,7 +93,7 @@ func TestAbandoned(t *testing.T) {
 // ones is orphaned before its deadline: emu run removes it before the session network, so the session is over (#128).
 // One whose session network is listed, even unreadably, or that still holds any other container is not.
 func TestOrphaned(t *testing.T) {
-	live := Deadline(1700000200)
+	live := Deadline{Unix: 1700000200}
 	ns := []sessionNetwork{
 		{Name: "a-mcpnet", Deadline: live},
 		{Name: "b-mcpnet", Deadline: live, Attached: []string{proxy.ProxyContainer(), proxy.GoProxyContainer()}},
@@ -119,7 +119,7 @@ func TestOrphaned(t *testing.T) {
 // The sweep removes the abandoned networks and the orphaned ones, each once, in the order of the listing.
 func TestSwept(t *testing.T) {
 	now := time.Unix(1700000100, 0)
-	old, live := Deadline(1700000000), Deadline(1700000200)
+	old, live := Deadline{Unix: 1700000000}, Deadline{Unix: 1700000200}
 	ns := []sessionNetwork{
 		{Name: "k-net", Deadline: old},
 		{Name: "k-mcpnet", Deadline: old},                                              // abandoned
@@ -141,7 +141,7 @@ func TestSwept(t *testing.T) {
 // not block the proxy's recreate either. A key forwarder network is never counted on top of its session's.
 func TestCountLiveIgnoresAbandonedNetworks(t *testing.T) {
 	now := time.Unix(1700000100, 0)
-	old, fresh := Deadline(1700000000), Deadline(1700000090)
+	old, fresh := Deadline{Unix: 1700000000}, Deadline{Unix: 1700000090}
 	ns := []sessionNetwork{
 		{Name: "killed-net", Deadline: old, Attached: []string{proxy.ProxyContainer()}},               // abandoned
 		{Name: "killed-keysnet", Deadline: old, Attached: []string{proxy.ProxyContainer()}},           // abandoned, not a session
@@ -161,7 +161,7 @@ func TestCountLiveIgnoresAbandonedNetworks(t *testing.T) {
 // registry proxy on dev or when registry is set.
 func createSessionNetInFakeDocker(p proxy.NetProfile, registry bool) error {
 	id := SessionID{s: "emu-shell-r-1a2b3c-7"}
-	_, err := createSessionNet(context.Background(), p, registry || p == proxy.NetDev, proxy.Class{Tool: tool.ToolShell}, id, repo.SlugFor("/r"), 1, 7)
+	_, err := createSessionNet(context.Background(), p, registry || p == proxy.NetDev, proxy.Class{Tool: tool.ToolShell}, id, repo.SlugFor("/r"), Deadline{Unix: 1}, 7)
 	return err
 }
 

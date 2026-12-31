@@ -85,7 +85,7 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	started, ended := func() {}, func() {}
 	if p.tty {
 		var err error
-		if started, ended, err = onTerminal(cmd, o, time.Unix(int64(p.deadline), 0)); err != nil {
+		if started, ended, err = onTerminal(cmd, o, p.deadline.time()); err != nil {
 			sys.Say(os.Stderr, sys.ErrorLine, "%v", err)
 			return 127, true
 		}

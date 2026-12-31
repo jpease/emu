@@ -553,7 +553,7 @@ func TestContainerDeadlineSurvivesKill(t *testing.T) {
 	if !s.running() {
 		t.Fatal("container stopped before its deadline, after emu run was killed")
 	}
-	deadline := time.Unix(int64(d), 0)
+	deadline := d.time()
 	stopped := s.waitStopped(t, time.Until(deadline)+3*time.Second, "its deadline and the kill of emu run")
 	if late := stopped.Sub(deadline); late > 3*time.Second {
 		t.Errorf("container stopped %s after its deadline, want within 3s", late)

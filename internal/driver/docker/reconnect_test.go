@@ -20,7 +20,7 @@ func TestReconnectPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Unix(1700000100, 0)
-	live, old := Deadline(1700000200), Deadline(1700000000)
+	live, old := Deadline{Unix: 1700000200}, Deadline{Unix: 1700000000}
 	devNet := netip.MustParsePrefix("172.30.128.16/28")
 	llmNet := netip.MustParsePrefix("172.30.64.16/28")
 	ns := []sessionNetwork{

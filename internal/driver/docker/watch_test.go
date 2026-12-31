@@ -16,7 +16,7 @@ import (
 var testSession = SessionID{s: "emu-claude-repo-0a1b2c-4242"}
 
 func TestWatchArgsRoundTrip(t *testing.T) {
-	o := WatchOptions{PID: 4242, PIDStart: 1795895508261869, Session: testSession, Deadline: 1795028801, MinFree: 10 * sys.GiB}
+	o := WatchOptions{PID: 4242, PIDStart: 1795895508261869, Session: testSession, Deadline: Deadline{Unix: 1795028801}, MinFree: 10 * sys.GiB}
 	a := watchArgs(o)
 	if a[0] != "watch" {
 		t.Fatalf("watchArgs = %q; want the watch command first", a)
@@ -32,7 +32,7 @@ func TestWatchArgsRoundTrip(t *testing.T) {
 }
 
 func TestParseWatchRefuses(t *testing.T) {
-	good := watchArgs(WatchOptions{PID: 7, PIDStart: 9, Session: testSession, Deadline: 5, MinFree: 1})[1:]
+	good := watchArgs(WatchOptions{PID: 7, PIDStart: 9, Session: testSession, Deadline: Deadline{Unix: 5}, MinFree: 1})[1:]
 	with := func(flag, value string) []string {
 		a := slices.Clone(good)
 		a[slices.Index(a, flag)+1] = value
@@ -257,7 +257,7 @@ const testStart = sys.ProcStart(1795895508261869)
 
 func watchOpts(c *fakeClock, deadlineIn time.Duration) WatchOptions {
 	return WatchOptions{PID: 4242, PIDStart: testStart, Session: testSession,
-		Deadline: Deadline(c.now().Add(deadlineIn).Unix()), MinFree: 2 * sys.GiB}
+		Deadline: Deadline{Unix: c.now().Add(deadlineIn).Unix()}, MinFree: 2 * sys.GiB}
 }
 
 // startWatch runs the watcher in the background; its result arrives on the channel.

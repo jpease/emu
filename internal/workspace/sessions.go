@@ -64,6 +64,8 @@ type SessionEvent struct {
 	VMSlot *int   `json:"vm_slot,omitempty"`
 	Image  string `json:"image,omitempty"` // the image id (container route) or golden (macOS VM route)
 	PID    int    `json:"pid,omitempty"`   // emu run's process
+	// PIDStart is when that process started (sys.StartOf), so a later process given its pid is told apart.
+	PIDStart sys.ProcStart `json:"pid_start,omitempty"`
 	// Deadline is when the backend stops what is left of the session even if emu run is dead; zero when unknown.
 	Deadline time.Time `json:"deadline,omitzero"`
 
@@ -222,6 +224,7 @@ func readSessionLine(br *bufio.Reader, line []byte) (_ []byte, long bool, err er
 // sessionSpan is a session's subnet (container route) or marker (vm: macOS route, no subnet) with its VM slot (-1 when
 // its start line has none), and when it ran; end is zero while it runs (or when its end line is missing). next is when
 // a later line showed its slot or subnet taken again, and deadline its start line's; both count only without an end.
+// pid and pidStart name its emu run: while that runs, deadline is dropped (D-825).
 type sessionSpan struct {
 	id             string
 	net            netip.Prefix
@@ -229,6 +232,8 @@ type sessionSpan struct {
 	slot           int
 	start, end     time.Time
 	next, deadline time.Time
+	pid            int
+	pidStart       sys.ProcStart
 }
 
 // covers allows a second either side, as record times are whole seconds, except at next: from that second on the slot
@@ -277,7 +282,8 @@ func Resolver(evs []SessionEvent, vmClient string) proxy.SessionOf {
 
 // sessionSpans is the run of every session in evs that started; a container session whose start line has no subnet is
 // left out. A session whose emu run was killed has no end line: it ran until its deadline, or until a later start or
-// slot line shows its VM slot or an overlapping subnet taken again, whichever is first. "Later" is by place in the
+// slot line shows its VM slot or an overlapping subnet taken again, whichever is first. A session whose emu run still
+// runs has no deadline here: the recorded one is a time of day, which a session that slept runs past (D-800). "Later" is by place in the
 // file: whoever takes a slot or subnet writes after the start line of the one it had before, while their times may be
 // out of order.
 func sessionSpans(evs []SessionEvent) []sessionSpan {
@@ -313,7 +319,8 @@ func sessionSpans(evs []SessionEvent) []sessionSpan {
 			if e.Session == "" {
 				continue
 			}
-			s := sessionSpan{id: e.Session, vm: Kind(e.Route).VM(), slot: -1, start: e.Time, deadline: e.Deadline}
+			s := sessionSpan{id: e.Session, vm: Kind(e.Route).VM(), slot: -1, start: e.Time, deadline: e.Deadline,
+				pid: e.PID, pidStart: e.PIDStart}
 			if e.VMSlot != nil {
 				s.slot = *e.VMSlot
 				takeSlot(s.slot, e.Time)
@@ -337,7 +344,17 @@ func sessionSpans(evs []SessionEvent) []sessionSpan {
 			}
 		}
 	}
+	unboundLive(spans)
 	return spans
+}
+
+// unboundLive drops the deadline of every span without an end line whose emu run still runs.
+func unboundLive(spans []sessionSpan) {
+	for i := range spans {
+		if s := &spans[i]; s.end.IsZero() && !s.deadline.IsZero() && s.pidStart != 0 && runnerAlive(s.pid, s.pidStart) {
+			s.deadline = time.Time{}
+		}
+	}
 }
 
 // FilterSessions is the set of session ids that emu denied --session and --repo keep: the start lines of evs whose id
