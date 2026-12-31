@@ -273,7 +273,7 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	build := filepath.Join(r.vmDir, linuxBuildName("sha256:0123456789abcdef", 32))
-	writeFile(t, linuxKnownHosts(build), "PIN")
+	writeFile(t, goldenKnownHosts(build), "PIN")
 	writeFile(t, filepath.Join(build, vsockFile), "")
 	p, err := d.buildPlan(context.Background())
 	if err != nil || p.golden != build || p.net != proxy.NetDev || len(p.hosts) != 0 {
@@ -287,7 +287,7 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 		t.Errorf("proxy VM base %q, %v; want the build bundle", b, err)
 	}
 	golden := filepath.Join(r.vmDir, testLinuxGolden)
-	writeFile(t, linuxKnownHosts(golden), "PIN")
+	writeFile(t, goldenKnownHosts(golden), "PIN")
 	if err := os.MkdirAll(golden, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 		t.Errorf("proxy VM base %q, %v; want the golden once there is one", b, err)
 	}
 	for _, b := range []string{golden, build} {
-		if err := errors.Join(os.Remove(linuxKnownHosts(b)), os.RemoveAll(b)); err != nil {
+		if err := errors.Join(os.Remove(goldenKnownHosts(b)), os.RemoveAll(b)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -310,7 +310,7 @@ func TestBuildWithOnlyABuildBundle(t *testing.T) {
 		t.Errorf("neither a golden nor a build bundle: %v", err)
 	}
 	for _, b := range []string{golden, build} { // both from before ssh over vsock
-		writeFile(t, linuxKnownHosts(b), "PIN")
+		writeFile(t, goldenKnownHosts(b), "PIN")
 		if err := os.MkdirAll(b, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -352,11 +352,11 @@ func TestNewestBuildBundle(t *testing.T) {
 		if i == 2 {
 			continue // no pin
 		}
-		if err := os.WriteFile(linuxKnownHosts(b), nil, 0o600); err != nil {
+		if err := os.WriteFile(goldenKnownHosts(b), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		at := now.Add(time.Duration(i) * time.Minute)
-		if err := os.Chtimes(linuxKnownHosts(b), at, at); err != nil {
+		if err := os.Chtimes(goldenKnownHosts(b), at, at); err != nil {
 			t.Fatal(err)
 		}
 	}

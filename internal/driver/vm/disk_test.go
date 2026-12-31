@@ -31,7 +31,7 @@ func TestDiskImages(t *testing.T) {
 		}
 	}
 	// a Linux golden is one once its host key pin is written
-	if err := os.WriteFile(linuxKnownHosts(filepath.Join(dir, linux)), nil, 0o600); err != nil {
+	if err := os.WriteFile(goldenKnownHosts(filepath.Join(dir, linux)), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	held := func(b string) (bool, error) { return filepath.Base(b) == "trial-busy.bundle", nil }

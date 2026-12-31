@@ -926,6 +926,20 @@ func checkDeadline(t *testing.T, args []string, timeout time.Duration) {
 	}
 }
 
+// emu counts --timeout on the clock that stands still while the host sleeps, and so does emu-vm from its start. A
+// sleep between taking the slot and that start moves the time of day emu-vm gets on by as much.
+func TestLaunchDeadlineAfterTheHostSlept(t *testing.T) {
+	r := newRig(t)
+	r.seed()
+	r.onClone = func() { r.hostSleeps(3 * time.Hour) }
+	o := r.opts()
+	o.Timeout = sys.Timeout(time.Hour)
+	if rc, err := r.runSession(o); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	checkDeadline(t, r.starts[0].args, 4*time.Hour)
+}
+
 func TestDeadlineEndsTheToolThenExports(t *testing.T) {
 	r := newRig(t)
 	r.seed()

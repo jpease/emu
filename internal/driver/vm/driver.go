@@ -223,7 +223,11 @@ func (d *Driver) sessionHostProblems(ctx context.Context, vmDir string) []string
 // pin of golden ("" when there is none yet); on Linux also the admin's key.
 func (d *Driver) setUpFiles(golden string) []string {
 	if !d.plat.linux {
-		return []string{d.agent().key, d.keys().known()}
+		pin := d.keys().known()
+		if golden != "" {
+			pin = d.goldenKnown(golden)
+		}
+		return []string{d.agent().key, pin}
 	}
 	admin, _ := d.admin()
 	files := []string{d.agent().key, admin.key}

@@ -251,10 +251,6 @@ func (s *session) refreshSiblings(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	admin, err := s.d.admin()
-	if err != nil {
-		return err
-	}
 	in := io.Reader(strings.NewReader(""))
 	if tar := w.pending(siblingsTar); len(paths) > 0 && w.has(tar) {
 		f, err := os.Open(tar)
@@ -264,7 +260,7 @@ func (s *session) refreshSiblings(ctx context.Context) error {
 		defer func() { _ = f.Close() }()
 		in = f
 	}
-	if err := s.push.ssh(ctx, admin, s.lay().siblingsCommand(paths, prev), cmdIO{stdin: in}); err != nil {
+	if err := s.push.ssh(ctx, s.p.admin, s.lay().siblingsCommand(paths, prev), cmdIO{stdin: in}); err != nil {
 		return sys.Errorf("the siblings refresh failed in the guest: %v", err)
 	}
 	return writeSiblingRecord(w.path(siblingsDone), paths)

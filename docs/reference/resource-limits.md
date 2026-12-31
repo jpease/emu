@@ -19,6 +19,7 @@ value, and the session reports it in `EMU_CPUS`.
 
 On macOS the session container runs inside its Linux VM with the same hardening and no Docker socket. The VM's memory
 and CPU count (`mem`, 3 CPUs by default) are the limits, and `emu-vm` enforces the deadline and the disk floor there.
+The deadline counts only the time the Mac is awake, in `emu run` and in `emu-vm` alike.
 
 #### Container runtime
 
@@ -74,6 +75,9 @@ carry labels `emu=1` and `emu.deadline` but no slug label.
 
 `emu run` stops the container at `--timeout` and records the deadline as label `emu.deadline` (Unix seconds). The limit
 counts from the end of planning, after any image build, so it includes the few seconds of network setup.
+
+`emu run` counts the limit while the host is awake. `emu watch` and `emu reap` go by the time of day in the label, so on
+a Linux host that was suspended they stop the container that much early. `emu reap` does so even while `emu run` lives.
 
 A detached `emu watch` per session takes over when `emu run` exits, even by SIGKILL. It enforces the deadline and the
 `--min-free` floor until the container ends, then removes the container's sidecars and network.

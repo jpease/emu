@@ -42,7 +42,9 @@ emu schedule rm deps
   - `--workspace` is refused: a schedule runs in the repo's own workspace.
   - Without `--net` the stored line gets `--net llm`.
   - `--yolo` cannot come from policy. Name it in RUN_ARGS for a tool that must not stop at permission prompts;
-    without it, `add` warns that the run may wait until `--timeout`.
+    without it, `add` warns that the run may wait until `--timeout`. A `codex exec` or `codex review` schedule that
+    would run in a Linux session needs it: `add` refuses one without it
+    ([Codex that cannot ask for approval](../reference/running.md#codex-that-cannot-ask-for-approval)).
   - `--accept-risky` is never passed: an import that would need it fails, and the log shows why.
 
 ## When a tick skips

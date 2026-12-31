@@ -46,6 +46,9 @@ type taskDoctor struct {
 	// proxy reports whether the shared proxy runs and, when it serves an older allowlist than the policy renders,
 	// policy.StaleProxyWarning's text ("" when current).
 	proxy func() (up bool, stale string, err error)
+	// checkRun is what emu task start checks of a task's options against the repo's route (emu.CheckCodexTask); nil
+	// checks nothing.
+	checkRun func(o *driver.RunOptions) error
 	// memCap is the VMs' memory cap in GiB and whether vm_mem set it (vm.VMMemCapGB); nil when it cannot be read.
 	memCap func() (gb uint64, fromPolicy bool, err error)
 	// holdsKey reports whether the env file holds a provider key for the tool (tool.WouldHoldKey: names only, no key
@@ -254,20 +257,28 @@ func loginChecks(t taskDoctor) []doctorCheck {
 	return out
 }
 
-// taskStartCheck runs what emu task start checks of the policy (emu.TaskOptions) without starting anything, and
-// whether the session could authenticate: a task's HOME is empty, so it cannot log in at a prompt. The tool a start
-// without --tool runs (the policy's, else the lead's) is checked first; where it cannot start, a task_tools tool that
-// can passes the check.
+// taskStartCheck runs what emu task start checks of the policy (emu.TaskOptions) and of the route (checkRun) without
+// starting anything, and whether the session could authenticate: a task's HOME is empty, so it cannot log in at a
+// prompt. The tool a start without --tool runs (the policy's, else the lead's) is checked first; where it cannot
+// start, a task_tools tool that can passes the check.
 func taskStartCheck(t taskDoctor, table string) doctorCheck {
 	c := doctorCheck{Route: doctorTasks, Name: "task start", Required: true}
 	listed, hasList := effectiveOf(t.policy.TaskSettings(t.root), "task_tools")
 	const probe = "emu doctor --task"
 	opts, err := emu.TaskOptions(t.policy, t.root, probe, "", t.leadTool, "", nil)
+	var routeErr error
+	if err == nil && t.checkRun != nil {
+		routeErr = t.checkRun(opts)
+		err = routeErr
+	}
 	var why, fix string
 	switch {
 	case err != nil:
 		why = sys.RefusalOf(err.Error()).What
 		fix = `tool = "claude" (or codex, gemini, omp) in ` + table + `, or task_tools = { claude = [] } and pass --tool`
+		if routeErr != nil {
+			fix = "task_yolo = true in " + table + ", or a macOS VM"
+		}
 	case !canAuthenticate(t, opts.Tool):
 		why, fix = noCredential(opts.Tool)
 	default:
@@ -285,7 +296,8 @@ func taskStartCheck(t taskDoctor, table string) doctorCheck {
 	}
 	for _, name := range t.policy.TaskToolNames(t.root) {
 		tl := tool.Tool(name)
-		if _, perr := emu.TaskOptions(t.policy, t.root, probe, tl, "", "", nil); perr != nil || !canAuthenticate(t, tl) {
+		o, perr := emu.TaskOptions(t.policy, t.root, probe, tl, "", "", nil)
+		if perr != nil || !canAuthenticate(t, tl) || t.checkRun != nil && t.checkRun(o) != nil {
 			continue
 		}
 		c.Detail = why + "; a start that names a tool from task_tools (" + listed.Value + ") runs"
@@ -377,6 +389,7 @@ func hostTaskDoctor(ctx context.Context, c *config.Config, arg string) (taskDoct
 	settings := p.Apply(&opts, dir, def)
 	hooks, hooksErr := readHostHooks(ctx, dir)
 	return taskDoctor{
+		checkRun:   func(o *driver.RunOptions) error { return emu.CheckCodexTask(ctx, c, p.TaskRepo(ctx, root), o) },
 		root:       dir,
 		policy:     p,
 		settings:   settings,

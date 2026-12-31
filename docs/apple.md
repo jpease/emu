@@ -302,7 +302,7 @@ installer. It holds no repo, workspace, provider key or MCP server, and nothing 
 VM ends, and the clone is always deleted.
 
 To end it, close the window, press ^C in the terminal or shut the guest down. It also ends at the `--timeout` default
-(8 hours, or `timeout` in the policy) and below the `--min-free` floor. Restarting the guest ends it too: the VM loses
+(8 hours of the Mac being awake, or `timeout` in the policy) and below the `--min-free` floor. Restarting the guest ends it too: the VM loses
 its connection to the proxy, and emu stops it about a minute later.
 
 It needs a desktop session on the Mac, so it does not work from an ssh login. It takes one of the two macOS VM slots and
@@ -336,7 +336,7 @@ there is nothing to move when a local port is taken. Its listeners are listed in
 | VM | Hides the host from the agent and limits what outlives a session. |
 | Guest user | Runs the agent as an unprivileged user. |
 | Egress | Limits outbound network traffic to the session's proxy. |
-| Caps | `emu-vm` stops the VM at the `--timeout` deadline (plus an export grace), below `--min-free`, and when `emu run` dies; `--mem` and `--cpus` size the VM. |
+| Caps | `emu-vm` stops the VM at the `--timeout` deadline (plus an export grace; time the Mac sleeps does not count), below `--min-free`, and when `emu run` dies; `--mem` and `--cpus` size the VM. |
 | Slots | At most two VMs run at once (Virtualization.framework's limit), sessions, verify runs and `emu vm open`, across every emu instance on the host. A third session is refused, naming both holders; `emu run --wait` queues it. A verify run is not run, and `emu vm open` is refused. The same holds when the VM would pass the memory budget of all VMs, [`vm_mem`](reference/linux-vm-route.md#slots-and-the-memory-cap), and while the host's [memory pressure](reference/linux-vm-route.md#memory-pressure) is critical. |
 | Signing | Builds sign ad hoc, without a team, and the session has no access to Apple's developer portal. |
 
@@ -544,8 +544,8 @@ emu vm golden provision
 emu vm doctor
 ```
 
-- This is off by default. An existing base cannot be changed: delete `base.bundle` in `vm_dir` first. The new base stops
-  the current golden from working until `provision` has published the next one.
+- This is off by default. An existing base cannot be changed: delete `base.bundle` in `vm_dir` first. The current golden
+  keeps working until `provision` has published the next one.
 - Where emu [sets the image up by itself](#setting-up-the-base-image), no window opens and you type nothing. macOS logs
   the new admin in to the desktop and takes that login as the administrator's approval. Before the image is published,
   emu ends the automatic login and deletes the password macOS stored for it.

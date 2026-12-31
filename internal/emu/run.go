@@ -69,7 +69,8 @@ Arguments after -- go to the tool; for shell they are the command to run instead
                    a macOS VM takes the policy's mem, at least 4g)
   --shm SIZE       /dev/shm size                    (default 1g; not used on the macOS VM route)
   --cpus N         CPU cap                          (default 3; a macOS VM takes the policy's cpus)
-  --timeout DUR    stop the session after DUR       (default 8h; e.g. 90m)
+  --timeout DUR    stop the session after DUR       (default 8h; e.g. 90m). Only the
+                   time the Mac is awake counts
   --idle-timeout DUR|off
                    stop the session when the tool writes nothing to stdout or stderr for DUR (default off)
   --min-free SIZE  stop the session when free space on its disk drops below SIZE (default 10g)
@@ -874,10 +875,8 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	}
 	noteSmallMem(o, def)
 	o.ColorTerm = driver.HostColorTerm(os.Getenv("COLORTERM"))
-	if o.Docker {
-		if err := policy.DockerRefusal("docker", len(o.Services) > 0, d.Kind()); err != nil {
-			return resolvedRun{}, err
-		}
+	if err := refuseRoute(c, o, repo, d.Kind()); err != nil {
+		return resolvedRun{}, err
 	}
 	if err := refuseShellFlags(o); err != nil {
 		return resolvedRun{}, err
@@ -912,6 +911,17 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 		return resolvedRun{}, err
 	}
 	return r, checkCopies(c, root, r)
+}
+
+// refuseRoute refuses what o's session of the repo at root cannot have on a backend of kind: the repo's docker key
+// (policy.DockerRefusal), and a codex run that could run no command (refuseStuckCodex).
+func refuseRoute(c *config.Config, o *driver.RunOptions, root string, kind workspace.Kind) error {
+	if o.Docker {
+		if err := policy.DockerRefusal("docker", len(o.Services) > 0, kind); err != nil {
+			return err
+		}
+	}
+	return refuseStuckCodex(c, o, root, kind)
 }
 
 // noteSmallMem notes a default mem that the host made smaller, when o's session gets it.

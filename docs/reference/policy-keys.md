@@ -35,7 +35,7 @@ Each takes the same value as the `emu run` flag of the same name, checked the sa
 | `mem` | size string | `6g`; on macOS less when [`vm_mem`](linux-vm-route.md#slots-and-the-memory-cap) is below 8 GiB | both | Session memory cap (m, g or t; bare is MiB). The macOS VM needs at least 4g. | [Options](running.md#options) |
 | `shm` | size string | `1g` | both | `/dev/shm` size; not the macOS VM route. | [Resources](environment.md#session-environment-and-resources) |
 | `cpus` | number | `3` | both | Session CPUs, above zero. | [Options](running.md#options) |
-| `timeout` | duration string | `8h` | both | Session time limit (s, m or h; bare is seconds), above zero. | [Options](running.md#options) |
+| `timeout` | duration string | `8h` | both | Session time limit, counted while the Mac is awake (s, m or h; bare is seconds), above zero. | [Options](running.md#options) |
 | `idle_timeout` | duration string | `off` (`20m` for the run a schedule tick starts) | both | Ends a session with no tool output for this long; `"off"` disables. | [Idle timeout](running.md#idle-timeout) |
 | `min_free` | size string | `10g` | both | Free-disk floor: below it sessions and container verify runs are stopped. A start also needs 4 GiB for each live session and itself. | [Disk](resource-limits.md#enforcement) |
 | `max_build` | size string | `5g` | both | Warns at start when build output and HOME caches exceed this. | [Size warnings](build-output.md#size-warnings) |
@@ -112,7 +112,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | Key | Type | Default | Scope | What it does | Details |
 |---|---|---|---|---|---|
 | `task_net` | string | `llm` | repo | Task egress profile (`llm` or `dev`); `net` does not apply. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
-| `task_yolo` | bool | `true` | repo | Tasks run in no-prompt mode; no caller can set it. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
+| `task_yolo` | bool | `true` | repo | Tasks run in no-prompt mode; no caller can set it. A codex task in a Linux session needs it. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_verify_retries` | integer (0-5) | `0` | repo | Sessions a task may resume to fix a failed `verify`; needs `verify`. | [Sending a failed verify back](delegated-tasks.md#sending-a-failed-verify-back) |
 | `task_tools` | table of lists (`[repo."PATH".task_tools]`, `TOOL = ["model"]`) | none | repo | Tools and models a task start may pick; none without it. `[]` means the default model. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_notify` | bool | `false` | both | macOS notification when a task waits, imports, is refused or ends. | [Notifications](delegated-tasks.md#notifications) |

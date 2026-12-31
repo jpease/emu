@@ -180,6 +180,9 @@ from the first output event, while the session runs.
 - The tool runs in no-prompt mode (what `--yolo` maps to) unless the policy sets `task_yolo = false` (default true; no
   caller can set it). With `false`, the tool's own settings decide what it does without asking, such as a settings file
   `home_seed` copies in.
+- A codex task needs `task_yolo = true` in a Linux session
+  ([Codex that cannot ask for approval](running.md#codex-that-cannot-ask-for-approval)). With `false`, `start` and
+  `send` refuse and start nothing.
 - The profile is `--net llm` whatever the repo's `net` key says, unless the policy sets `task_net = "dev"`. With the
   repo's [`llm_registry`](allowlist.md#registries-for-llm-sessions) an `llm` task installs packages too.
 - The repo's caps apply (`mem`, `cpus`, `timeout`, `min_free`). `idle_timeout` defaults to 20m, but stays off for
@@ -644,7 +647,8 @@ The other fields:
   `the session did not start`. It can quote an import refusal, so a session-written path or branch name, and is
   sanitized and marked `"untrusted": true`.
 - `started_at` is when emu opened the task, `updated_at` the last state change (`null` if never started), `deadline_at`
-  the `--timeout` end (`null` unless running with a started session). All are RFC 3339 UTC.
+  the `--timeout` end as computed at the start, which a later sleep of the Mac moves on (`null` unless running with a
+  started session). All are RFC 3339 UTC.
 - `notes` says what could not be read.
 
 #### cause and retry_at

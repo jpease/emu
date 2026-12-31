@@ -38,7 +38,8 @@ type SessionStart struct {
 	// route.
 	VMSlot *int
 	// Deadline is when the backend stops what is left of the session even if emu run is dead: emu-vm's --deadline, or
-	// the container's deadline label.
+	// the container's deadline label. A VM's is the time of day as it stood when the session started: a later sleep of
+	// the host moves it on (DECISIONS D-800).
 	Deadline time.Time
 }
 

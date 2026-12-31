@@ -792,7 +792,7 @@ func containerExists(name string) bool {
 // A session of each forwarded tool, with a fake key in the env file, has no key in its environment, its command
 // lines, its volumes or anything docker shows, and its tool's request reaches the forwarder, which sends the key
 // upstream in the right header. That request is the tool's own POST of its turn, so it passed the forwarder's method,
-// header, beta and body checks; for codex it is the HTTPS fallback after the forwarder refused the WebSocket.
+// header, beta and body checks; for codex it is the HTTPS fallback after the forwarder refused the WebSocket with 426.
 // The forwarder refused none of the tool's inference requests. When the session ends its sidecar and network are gone.
 func TestKeyProxySessionHoldsKey(t *testing.T) {
 	needContainerRoute(t)
@@ -822,7 +822,7 @@ func TestKeyProxySessionHoldsKey(t *testing.T) {
 			failure: "\n\ngemini-cli did not send its request to the forwarder over http://. If this gemini-cli version now enforces\n" +
 				"HTTPS for GOOGLE_GEMINI_BASE_URL (its docs require it outside localhost; #132 recorded that 0.71.1 does not), the\n" +
 				"held-key route for Gemini is broken: do not bump the pin until the sidecar is reached another way."},
-		{name: "codex", tool: "codex", envVar: "OPENAI_API_KEY", args: []string{"exec", "hello"}, prefix: "sk-proj-",
+		{name: "codex", tool: "codex", envVar: "OPENAI_API_KEY", args: []string{"exec", "--dangerously-bypass-approvals-and-sandbox", "hello"}, prefix: "sk-proj-",
 			match:  func(r upReq) bool { return r.path() == "/v1/responses" },
 			header: "authorization", scheme: "Bearer ", absent: []string{"x-api-key"},
 			failure: "\n\ncodex sent no POST of /v1/responses: with its Responses WebSocket refused (#185) it did not fall back\n" +

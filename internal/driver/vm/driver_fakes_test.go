@@ -56,6 +56,13 @@ func (c *autoClock) now() time.Time {
 	return c.t
 }
 
+// wallAt is t moved on by the time the host slept, which now does not count.
+func (c *autoClock) wallAt(t time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return t.Add(c.slept)
+}
+
 // clocks run in real time, whatever the waits let pass, and jump by slept and late.
 func (c *autoClock) clocks() (time.Time, time.Duration) {
 	c.mu.Lock()
@@ -239,7 +246,7 @@ func newRig(t *testing.T) *rig {
 		verifyKill: make(chan struct{})}
 	dir("vm/" + testGolden)
 	writeFile(t, filepath.Join(r.vmDir, testGolden+sessionIDMarker), "session-id-read\n")
-	writeFile(t, linuxKnownHosts(dir("vm/"+testLinuxGolden)), "PIN")
+	writeFile(t, goldenKnownHosts(dir("vm/"+testLinuxGolden)), "PIN")
 	writeFile(t, filepath.Join(r.vmDir, testLinuxGolden, vsockFile), "")
 	// vm_mem: its default reads the host's memory, which only a macOS host can.
 	writeFile(t, filepath.Join(c.ConfigDir, "policy.toml"), fmt.Sprintf("vm_dir = %q\nmem = \"16g\"\ncpus = 4\nvm_mem = \"32g\"\n", r.vmDir))

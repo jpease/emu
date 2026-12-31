@@ -309,9 +309,8 @@ var forwardings = map[Tool]Forwarding{
 		SessionVars:  []string{"GEMINI_CLI_SYSTEM_SETTINGS_PATH=/etc/emu-gemini-held-key.json"}},
 	// codex 0.172.0 (checked by running it, with a fake key) reads its base URL from the config key openai_base_url,
 	// not from OPENAI_BASE_URL, and accepts the plain placeholder. The forwarder refuses its Responses WebSocket (a GET
-	// upgrade of /v1/responses); codex then falls back to HTTPS and sends the turn as a POST of /v1/responses (seen in a
-	// capture against a listener refusing the upgrade, after seven WebSocket attempts). Neither goes to
-	// api.openai.com directly. Its top-level config key web_search takes live, indexed, cached or disabled (the
+	// upgrade of /v1/responses) with 426, on which codex 0.173.0 falls back to HTTPS at once (core/src/client.rs; D-815)
+	// and sends the turn as a POST of /v1/responses. Neither goes to api.openai.com directly. Its top-level config key web_search takes live, indexed, cached or disabled (the
 	// binary's own help text); the hosted search it turns on is a provider-side tool, so a session whose policy does
 	// not allow web_search gets it disabled. codex 0.173.0 at a terminal opens its sign-in screen whatever
 	// OPENAI_API_KEY holds, unless auth.json has a credential, so the session gets the shared login's auth.json too.
