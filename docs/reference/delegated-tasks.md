@@ -180,6 +180,9 @@ from the first output event, while the session runs.
 - The tool runs in no-prompt mode (what `--yolo` maps to) unless the policy sets `task_yolo = false` (default true; no
   caller can set it). With `false`, the tool's own settings decide what it does without asking, such as a settings file
   `home_seed` copies in.
+- A codex task needs `task_yolo = true` in a Linux session
+  ([Codex that cannot ask for approval](running.md#codex-that-cannot-ask-for-approval)). With `false`, `start` and
+  `send` refuse and start nothing.
 - The profile is `--net llm` whatever the repo's `net` key says, unless the policy sets `task_net = "dev"`. With the
   repo's [`llm_registry`](allowlist.md#registries-for-llm-sessions) an `llm` task installs packages too.
 - The repo's caps apply (`mem`, `cpus`, `timeout`, `min_free`). `idle_timeout` defaults to 20m, but stays off for

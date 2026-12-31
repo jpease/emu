@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"context"
+
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
 )
@@ -127,6 +130,9 @@ type scheduleTickCommand struct{ name string }
 func (o scheduleAddCommand) Exec(c *config.Config) error {
 	h, err := schedule.StdHost(c)
 	if err != nil {
+		return err
+	}
+	if err := emu.CheckScheduledCodex(context.Background(), c, o.RepoArg, o.RunArgs); err != nil {
 		return err
 	}
 	return schedule.Add(h, schedule.AddOptions(o))

@@ -74,6 +74,21 @@ Options: `--net llm|dev` (default `dev`), `--mem 6g`, `--shm 1g`, `--cpus 3`, `-
   `--pr`, `--issues` and `--publish`. A flag always wins. `--include` and `--publish` add to the policy `include` and
   `publish` lists. No policy key sets `--yolo` for `emu run` or a schedule (tasks use `task_yolo`).
 
+## Codex that cannot ask for approval
+
+Codex's own command sandbox cannot start in a Linux session: the Linux VM route, and a Linux host's container route
+without [`container_runtime`](resource-limits.md#container-runtime). Without `--yolo`, codex asks you to run each
+command outside it. Where it cannot ask, no command could run, so emu refuses before the session starts:
+
+- `codex exec` and `codex review` (`emu run codex -- exec ...`, a schedule of one, a task with `task_yolo = false` and
+  its follow-ups);
+- `-a never` or `-c approval_policy=never`.
+
+The fix is `--yolo` (`task_yolo = true` for a task) or a macOS VM. A run whose own arguments already let commands run
+starts: codex's `--dangerously-bypass-approvals-and-sandbox` or `-s danger-full-access`, `-c sandbox_mode=...` or
+`-c default_permissions=...` naming full access, and automatic approval review (`--approve-for-me`). emu decides from
+the arguments alone and never opens a `config.toml` in the session's HOME.
+
 ## Idle timeout
 
 `--idle-timeout DUR` ends a session whose tool writes nothing to stdout or stderr for DUR (units as for `--timeout`;

@@ -874,10 +874,8 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 	}
 	noteSmallMem(o, def)
 	o.ColorTerm = driver.HostColorTerm(os.Getenv("COLORTERM"))
-	if o.Docker {
-		if err := policy.DockerRefusal("docker", len(o.Services) > 0, d.Kind()); err != nil {
-			return resolvedRun{}, err
-		}
+	if err := refuseRoute(c, o, repo, d.Kind()); err != nil {
+		return resolvedRun{}, err
 	}
 	if err := refuseShellFlags(o); err != nil {
 		return resolvedRun{}, err
@@ -912,6 +910,17 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 		return resolvedRun{}, err
 	}
 	return r, checkCopies(c, root, r)
+}
+
+// refuseRoute refuses what o's session of the repo at root cannot have on a backend of kind: the repo's docker key
+// (policy.DockerRefusal), and a codex run that could run no command (refuseStuckCodex).
+func refuseRoute(c *config.Config, o *driver.RunOptions, root string, kind workspace.Kind) error {
+	if o.Docker {
+		if err := policy.DockerRefusal("docker", len(o.Services) > 0, kind); err != nil {
+			return err
+		}
+	}
+	return refuseStuckCodex(c, o, root, kind)
 }
 
 // noteSmallMem notes a default mem that the host made smaller, when o's session gets it.
