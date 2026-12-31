@@ -60,7 +60,8 @@ func claudeProfile(e Env, o Options) (Profile, error) {
 		mcp[n] = servers[n]
 	}
 	settings := map[string]any{
-		"permissions":                map[string]any{"allow": allow, "deny": deny},
+		// Without defaultMode claude starts in auto mode, which approves calls the allow list does not name.
+		"permissions":                map[string]any{"allow": allow, "deny": deny, "defaultMode": "default"},
 		"disableAllHooks":            true,
 		"enableAllProjectMcpServers": false,
 	}

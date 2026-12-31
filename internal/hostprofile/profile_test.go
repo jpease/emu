@@ -248,6 +248,28 @@ func TestProfileLeavesShellAndWritesOut(t *testing.T) {
 	}
 }
 
+// claude 2.1.358 starts in auto mode when no settings name a permission mode, which approves what the allow list does
+// not name. The profile names the asking mode.
+func TestClaudeAsksForWhatItDoesNotAllow(t *testing.T) {
+	p, err := Generate(Claude, envFor(Claude), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Permissions struct{ DefaultMode string }
+	}
+	for _, f := range p.Files {
+		if filepath.Base(f.Path) == "settings.json" {
+			if err := json.Unmarshal([]byte(f.Content), &s); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if s.Permissions.DefaultMode != "default" {
+		t.Errorf("permissions.defaultMode = %q, want \"default\"", s.Permissions.DefaultMode)
+	}
+}
+
 // claude's --mcp-config and --tools take every following argument that is not a flag, so a bare prompt after the
 // profile's arguments must not follow either list.
 func TestClaudeCommandTakesABarePrompt(t *testing.T) {

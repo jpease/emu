@@ -702,7 +702,8 @@ Per tool:
   `claude` outside the sandbox.
 - It runs with `--setting-sources "" --strict-mcp-config --mcp-config --tools
   Read,Grep,Glob,AskUserQuestion --settings`. `AskUserQuestion` is not in `permissions.allow`: the owner answers it. The
-  profile's `settings.json` denies Bash, Edit, Write, NotebookEdit, WebFetch and WebSearch, and turns hooks off.
+  profile's `settings.json` denies Bash, Edit, Write, NotebookEdit, WebFetch and WebSearch, turns hooks off and sets
+  `permissions.defaultMode` to `default` (D-781).
 
 **codex.**
 

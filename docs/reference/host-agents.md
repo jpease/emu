@@ -276,7 +276,8 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
 
 What each profile has:
 
-- **claude:** `Read`, `Grep`, `Glob`, `AskUserQuestion` (asks you a structured choice) and emu's tools.
+- **claude:** `Read`, `Grep`, `Glob`, `AskUserQuestion` (asks you a structured choice) and emu's tools. It starts in
+  manual permission mode (`permissions.defaultMode` is `default`).
 - **codex:** `danger-full-access` (its sandbox cannot run inside srt), shell and machine-acting tools off, web search off,
   emu's server only, srt's weaker network isolation. Without a shell it has no file tool and reads nothing in the repo.
   Its question tools are as codex has them: `request_user_input` works in Plan mode (Default mode needs the
