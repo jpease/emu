@@ -46,7 +46,8 @@ func TestSessionRecordStartAndEnd(t *testing.T) {
 	}
 	s, e := evs[0], evs[1]
 	if s.Event != workspace.EventStart || s.Session != "emu-claude-x-1" || s.Tool != "claude" || s.Route != "container" ||
-		s.Net != "llm" || !s.Yolo || len(s.Issues) != 1 || len(s.Publish) != 2 || s.Addr != "172.30.1.0/24" || s.Image != "sha256:abc" || s.Repo != "/r/app" {
+		s.Net != "llm" || !s.Yolo || len(s.Issues) != 1 || len(s.Publish) != 2 || s.Addr != "172.30.1.0/24" || s.Image != "sha256:abc" || s.Repo != "/r/app" ||
+		s.PID != os.Getpid() || s.PIDStart == 0 {
 		t.Errorf("start = %+v", s)
 	}
 	if e.Event != workspace.EventEnd || e.Session != "emu-claude-x-1" || e.Exit == nil || *e.Exit != 143 || e.Reason != driver.EndDeadline {
