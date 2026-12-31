@@ -167,7 +167,7 @@ func (d *Driver) verifyPlan(job importer.VerifyJob) (sessionPlan, error) {
 	if err := d.checkFree(vmDir, job.MinFree); err != nil {
 		return sessionPlan{}, err
 	}
-	if p.admin, err = d.admin(); err != nil {
+	if p.admin, err = d.goldenAdmin(p.golden); err != nil {
 		return sessionPlan{}, err
 	}
 	p.hosts, p.services = driver.VerifyHosts(job), job.Services

@@ -171,9 +171,6 @@ type linuxGolden struct {
 	buildOnly bool
 }
 
-// linuxKnownHosts is the known_hosts file beside a Linux golden that pins its host key (made at its creation).
-func linuxKnownHosts(golden string) string { return golden + ".known_hosts" }
-
 // linuxGoldenAssets is the file beside a Linux golden that records the asset digest of the image it was made from,
 // for emu vm doctor to compare with the binary's.
 func linuxGoldenAssets(golden string) string { return golden + ".assets" }
@@ -343,7 +340,7 @@ func (g linuxGolden) publish(ctx context.Context, work, partial, golden, known, 
 	if err := publishLinuxGolden(partial, golden, known, assets, gi); err != nil {
 		return err
 	}
-	sys.Info("Linux golden ready: %s (host key pinned in %s)", golden, linuxKnownHosts(golden))
+	sys.Info("Linux golden ready: %s (host key pinned in %s)", golden, goldenKnownHosts(golden))
 	for _, o := range old {
 		if g.img.golden(o) != golden {
 			g.img.removeBundle(o, "deleted the older Linux golden")
@@ -355,7 +352,7 @@ func (g linuxGolden) publish(ctx context.Context, work, partial, golden, known, 
 // complete reports whether bundle, a golden or a build bundle, is made for this run: its directory, its host key pin
 // and a disk of the size asked for.
 func (g linuxGolden) complete(bundle string) bool {
-	return exists(bundle) && exists(linuxKnownHosts(bundle)) && bundleDiskGB(bundle) == g.diskGB
+	return exists(bundle) && exists(goldenKnownHosts(bundle)) && bundleDiskGB(bundle) == g.diskGB
 }
 
 // bundleDiskGB is the size of bundle's disk in GB, the length emu-vm linux-create gave its sparse Disk.img; 0 when the
@@ -401,7 +398,7 @@ func (g linuxGolden) keepGolden(golden string) error {
 		return err
 	}
 	now := time.Now()
-	return os.Chtimes(linuxKnownHosts(golden), now, now)
+	return os.Chtimes(goldenKnownHosts(golden), now, now)
 }
 
 // keepBuildBundle clones the sealed scratch bundle partial, its first boot done and no session image loaded, to build,
@@ -413,7 +410,7 @@ func (g linuxGolden) keepBuildBundle(ctx context.Context, partial, build, known 
 		return err
 	}
 	tmp := g.img.scratch(buildVMPurpose)
-	if err := errors.Join(os.RemoveAll(tmp), os.RemoveAll(build), os.Remove(linuxKnownHosts(build))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := errors.Join(os.RemoveAll(tmp), os.RemoveAll(build), os.Remove(goldenKnownHosts(build))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := runClone(ctx, g.r, g.exe, []string{"clone", partial, tmp}); err != nil {
@@ -427,7 +424,7 @@ func (g linuxGolden) keepBuildBundle(ctx context.Context, partial, build, known 
 		_ = os.RemoveAll(tmp)
 		return err
 	}
-	if err := config.WriteAtomic(linuxKnownHosts(build), []byte(known), 0o600); err != nil {
+	if err := config.WriteAtomic(goldenKnownHosts(build), []byte(known), 0o600); err != nil {
 		return err
 	}
 	for _, o := range old {
@@ -473,7 +470,7 @@ func publishLinuxGolden(partial, golden, known, assets string, gi goldenImages) 
 	if err := restrictBundle(partial); err != nil {
 		return err
 	}
-	for _, p := range []string{linuxKnownHosts(golden), linuxGoldenAssets(golden), linuxGoldenImages(golden), golden} {
+	for _, p := range []string{goldenKnownHosts(golden), linuxGoldenAssets(golden), linuxGoldenImages(golden), golden} {
 		if err := os.RemoveAll(p); err != nil {
 			return err
 		}
@@ -486,11 +483,11 @@ func publishLinuxGolden(partial, golden, known, assets string, gi goldenImages) 
 	if err := writeGoldenImages(golden, gi); err != nil {
 		return err
 	}
-	if err := config.WriteAtomic(linuxKnownHosts(golden), []byte(known), 0o600); err != nil {
+	if err := config.WriteAtomic(goldenKnownHosts(golden), []byte(known), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(partial, golden); err != nil {
-		_ = os.Remove(linuxKnownHosts(golden))
+		_ = os.Remove(goldenKnownHosts(golden))
 		_ = os.Remove(linuxGoldenAssets(golden))
 		_ = os.Remove(linuxGoldenImages(golden))
 		return err

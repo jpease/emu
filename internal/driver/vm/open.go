@@ -171,7 +171,7 @@ func (d *Driver) openPlan(ctx context.Context, o OpenCommand) (sessionPlan, erro
 	if err != nil {
 		return sessionPlan{}, err
 	}
-	if p.admin, err = d.admin(); err != nil {
+	if p.admin, err = d.goldenAdmin(p.golden); err != nil {
 		return sessionPlan{}, err
 	}
 	p.size, p.hosts, p.window = size, hosts, window

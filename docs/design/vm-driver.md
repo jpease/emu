@@ -1196,7 +1196,10 @@ sections 2 to 5.
      takes the login as the approval and opens no dialog (D-579). The script then turns the automatic login off,
      deletes `/etc/kcpassword`, and fails if either is still there.
 
-     A new base replaces the pin, so goldens of the old base fail it. The pinned key line and the guest's macOS
+     A new base replaces the pin and the admin's name, so each golden and trial golden keeps its own base's beside it
+     (`.known_hosts`, `.admin-user`), and every clone of it is booted and logged in to with those (D-810). `golden
+     provision` writes the two files. `golden create` writes any that are missing from `~/.config/emu/vm` before it
+     replaces what is there. The pinned key line and the guest's macOS
      version and build are inputs of the golden's digest, so `golden provision` after a new base builds a new
      golden. For a base made before `guest-macos` existed, it asks the guest once, while it is booted. The manifest's
      `macos` line records the same two values.
@@ -1649,8 +1652,8 @@ changes:
 | | macOS VM route (`vm.New`) | Linux VM route (`vm.NewLinux`) |
 |---|---|---|
 | workspace kind | `macos` | `linux-vm` |
-| golden | newest `golden-*.bundle`, pinned in `~/.config/emu/vm/known_hosts` | newest `linux-golden-*.bundle` (by its pin's time), pinned in its `.known_hosts` |
-| logins | `agent`, the base image's admin (`admin-user`) | `agent`, `admin`, keys in `~/.config/emu/vm/linux/` |
+| golden | newest `golden-*.bundle`, pinned in its `.known_hosts` | newest `linux-golden-*.bundle` (by its pin's time), pinned in its `.known_hosts` |
+| logins | `agent`, the admin of the golden's base (its `.admin-user`) | `agent`, `admin`, keys in `~/.config/emu/vm/linux/` |
 | clones | `vm_dir/sessions/` | `vm_dir/linux-sessions/` |
 | store | `<StateDir>/vm/ws/` | `<StateDir>/vm/linux-ws/` |
 | slots | `$EMU_HOST_STATE/vm/slots/{0,1}`, MACs `02:65:6d:75:00:0N` | `$EMU_HOST_STATE/vm/linux-slots/{0..7}`, memory cap |

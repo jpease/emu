@@ -67,7 +67,7 @@ emu outbox --lead                 # list the drafts the repo's lead agent wrote 
 - The session can't change the host's copy. Export, the status probe and `emu import` mount only the volumes, so the files never reach a commit or an import.
 - On the macOS VM driver the host sends the directory into the guest as one tar at the session's start. The guest admin's `sudo` extracts it into a new `/private/var/emu-context` (`$EMU_CONTEXT`), owned by root, directories 555 and files 444, after deleting any earlier copy in the clone.
   - The agent can't write it or anything under `/private/var`. It lies outside the agent's home and the clone, so `home.tar`, `repo.tar`, the export bundle and the status probe never hold it, and the guest never reaches the host's copy.
-  - Installing it, and deleting a killed session's copy, are the only steps of a session that log in as the guest admin, with `admin-user` and `admin_ed25519` from `emu vm golden create`. A run with these flags and no `admin-user` refuses before booting.
+  - Installing it, and deleting a killed session's copy, are the only steps of a session that log in as the guest admin, with the golden's admin name and `admin_ed25519` from `emu vm golden create`. A run with no admin name for its golden refuses before booting.
   - Not yet run against a real VM.
 
 ### How the text is marked as untrusted

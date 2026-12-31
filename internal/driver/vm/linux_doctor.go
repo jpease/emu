@@ -62,10 +62,10 @@ func linuxGoldenProblems(g, want, wantImage string) []string {
 	if !sshOverVsock(g) {
 		problems = append(problems, noVsockWhy(g)+" "+fix)
 	}
-	if b, err := os.ReadFile(linuxKnownHosts(g)); err != nil {
+	if b, err := os.ReadFile(goldenKnownHosts(g)); err != nil {
 		problems = append(problems, err.Error())
 	} else if f := strings.Fields(string(b)); len(f) != 3 || f[0] != hostKeyAlias || f[1] != "ssh-ed25519" || !base64Key.MatchString(f[2]) {
-		problems = append(problems, linuxKnownHosts(g)+" pins no host key for "+hostKeyAlias+" "+fix)
+		problems = append(problems, goldenKnownHosts(g)+" pins no host key for "+hostKeyAlias+" "+fix)
 	}
 	b, err := os.ReadFile(linuxGoldenAssets(g))
 	switch {

@@ -232,7 +232,7 @@ func TestLinuxDoctor(t *testing.T) {
 			if err := markSSHOverVsock(g); err != nil {
 				t.Fatal(err)
 			}
-			writeFile(t, linuxKnownHosts(g), pin)
+			writeFile(t, goldenKnownHosts(g), pin)
 			if assets != "" {
 				writeFile(t, linuxGoldenAssets(g), assets+"\n")
 			}

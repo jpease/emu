@@ -544,8 +544,8 @@ emu vm golden provision
 emu vm doctor
 ```
 
-- This is off by default. An existing base cannot be changed: delete `base.bundle` in `vm_dir` first. The new base stops
-  the current golden from working until `provision` has published the next one.
+- This is off by default. An existing base cannot be changed: delete `base.bundle` in `vm_dir` first. The current golden
+  keeps working until `provision` has published the next one.
 - Where emu [sets the image up by itself](#setting-up-the-base-image), no window opens and you type nothing. macOS logs
   the new admin in to the desktop and takes that login as the administrator's approval. Before the image is published,
   emu ends the automatic login and deletes the password macOS stored for it.

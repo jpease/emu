@@ -135,8 +135,12 @@ func (e *env) finishBase(ctx context.Context, p *vmProc, g guest, l login, pin s
 }
 
 // recordBase writes what the later commands need of the new base: its pinned host key, its admin, its macOS and whether
-// it allows UI automation. `golden provision` cannot ask a stopped base.
+// it allows UI automation. `golden provision` cannot ask a stopped base. The goldens of the base before keep its pin
+// and admin (keepGoldenRecords).
 func (e *env) recordBase(pin, admin string, o guestOS, ui UIAutomation) error {
+	if err := e.keys.keepGoldenRecords(e.img); err != nil {
+		return err
+	}
 	for _, f := range []struct{ path, body string }{
 		{e.keys.known(), pin},
 		{e.keys.adminUser(), admin + "\n"},

@@ -54,7 +54,7 @@ func TestPublishLinuxGoldenTwice(t *testing.T) {
 		t.Errorf("the newest Linux golden is %q, %v", g, err)
 	}
 	disk, _ := os.ReadFile(filepath.Join(golden, "Disk.img"))
-	pin, _ := os.ReadFile(linuxKnownHosts(golden))
+	pin, _ := os.ReadFile(goldenKnownHosts(golden))
 	if string(disk) != "linux-2.bundle" || string(pin) != "pin of linux-2.bundle\n" {
 		t.Errorf("the golden holds disk %q with pin %q", disk, pin)
 	}
@@ -68,7 +68,7 @@ func TestLinuxGoldenComplete(t *testing.T) {
 		sparseDisk(t, b, 32)
 	}
 	for _, b := range []string{pinOnly, both} {
-		writeFile(t, linuxKnownHosts(b), "pin")
+		writeFile(t, goldenKnownHosts(b), "pin")
 	}
 	g := linuxGolden{img: m, diskGB: 32}
 	for b, want := range map[string]bool{dirOnly: false, pinOnly: false, both: true} {
@@ -86,9 +86,9 @@ func TestCreateKeepsACompleteGolden(t *testing.T) {
 	other := m.golden("linux-golden-0123456789ab.bundle")
 	for i, b := range []string{golden, other, build} {
 		sparseDisk(t, b, 32)
-		writeFile(t, linuxKnownHosts(b), "pin")
+		writeFile(t, goldenKnownHosts(b), "pin")
 		at := time.Now().Add(time.Duration(i-10) * time.Minute)
-		if err := os.Chtimes(linuxKnownHosts(b), at, at); err != nil {
+		if err := os.Chtimes(goldenKnownHosts(b), at, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -113,7 +113,7 @@ func sparseDisk(t *testing.T, bundle string, gb int64) {
 // A golden whose disk has another size than the one asked for is not the one asked for.
 func TestCompleteNeedsTheDiskSize(t *testing.T) {
 	golden := filepath.Join(t.TempDir(), "linux-golden-0123456789ab.bundle")
-	writeFile(t, linuxKnownHosts(golden), "pin")
+	writeFile(t, goldenKnownHosts(golden), "pin")
 	sparseDisk(t, golden, 32)
 	if !(linuxGolden{diskGB: 32}).complete(golden) {
 		t.Error("a golden with a 32 GB disk is not complete for --disk-gb 32")
@@ -134,10 +134,10 @@ func TestCurrentLinuxDisk(t *testing.T) {
 	}
 	want("an empty vm_dir", 32)
 	build, golden := m.golden("linux-build-0123456789ab.bundle"), m.golden("linux-golden-0123456789ab.bundle")
-	writeFile(t, linuxKnownHosts(build), "pin")
+	writeFile(t, goldenKnownHosts(build), "pin")
 	sparseDisk(t, build, 64)
 	want("a build bundle alone", 64)
-	writeFile(t, linuxKnownHosts(golden), "pin")
+	writeFile(t, goldenKnownHosts(golden), "pin")
 	sparseDisk(t, golden, 32)
 	want("a golden beside it", 32)
 	if err := os.Remove(filepath.Join(golden, "Disk.img")); err != nil {

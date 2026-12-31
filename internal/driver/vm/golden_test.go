@@ -2116,7 +2116,7 @@ func TestStoreGoldenFailureLeavesNoGolden(t *testing.T) {
 			if exists(e.img.golden(name)) {
 				t.Errorf("%s exists after the failure", name)
 			}
-			for _, ext := range []string{".macos", ".trees", sessionIDMarker} {
+			for _, ext := range []string{".macos", ".trees", ".known_hosts", ".admin-user", sessionIDMarker} {
 				if ext != tc.block && exists(e.img.golden(name)+ext) {
 					t.Errorf("stray sidecar %s", name+ext)
 				}

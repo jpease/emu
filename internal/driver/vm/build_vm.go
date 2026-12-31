@@ -64,7 +64,7 @@ func newestBuildBundle(m images) (string, error) {
 	}
 	newestAt, newestName := time.Time{}, ""
 	for _, n := range names {
-		fi, err := os.Stat(linuxKnownHosts(m.golden(n)))
+		fi, err := os.Stat(goldenKnownHosts(m.golden(n)))
 		if err == nil && fi.ModTime().After(newestAt) {
 			newestAt, newestName = fi.ModTime(), n
 		}

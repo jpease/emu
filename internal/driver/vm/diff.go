@@ -77,6 +77,7 @@ func (d *Driver) Diff(ctx context.Context, job driver.DiffJob) (driver.Diff, err
 	if err != nil {
 		return driver.Diff{}, err
 	}
+	admin = cloneAdmin(sc.live[0], admin)
 	l := d.plat.lay
 	return driver.ReadDiff(ctx, func(ctx context.Context, stdout io.Writer) error {
 		return g.ssh(ctx, admin, l.refreshScript(l.inGuest(wsscript.DiffScript), job.Args()...), cmdIO{stdout: stdout})
