@@ -99,7 +99,7 @@ func TestVerifyArgsMatchSessionInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	ver := verifyArgs(job, "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{}, mounts)
+	ver := verifyArgs(job, "emu-verify-x", "img", "emu-verify-x-vnet", Deadline{Unix: 1795000000}, cpuPlan{}, mounts)
 	verOpts := optionsBeforeImage(t, ver)
 
 	if !hasPair(sessOpts, "--shm-size", "2048m") || !hasPair(verOpts, "--shm-size", "2048m") {

@@ -60,7 +60,7 @@ func TestProbeWithFallback(t *testing.T) {
 func TestStartRoomReservesForLiveSessions(t *testing.T) {
 	dir, child := inFakeDocker(t, `case "$1 $2" in
 "network ls") printf 'emu-a-net\nemu-a-keysnet\nemu-b-net\n' ;;
-"network inspect") printf 'emu-a-net\t99999999999\t\t\t\nemu-a-keysnet\t99999999999\t\t\t\nemu-b-net\t99999999999\t\t\t\n' ;;
+"network inspect") printf 'emu-a-net\t99999999999\t\t\t\t\nemu-a-keysnet\t99999999999\t\t\t\t\nemu-b-net\t99999999999\t\t\t\t\n' ;;
 exec*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/a 1 1 %s 1%% /x\n' "$(cat "$dir/free")" ;;
 *) exit 1 ;;
 esac

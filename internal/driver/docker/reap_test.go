@@ -22,7 +22,7 @@ func TestDeadlineUntil(t *testing.T) {
 		{time.Unix(1000, 0), 0},
 		{time.Unix(1002, 0), -2 * time.Second},
 	} {
-		if got := Deadline(1000).until(tc.now); got != tc.want {
+		if got := (Deadline{Unix: 1000}).until(tc.now); got != tc.want {
 			t.Errorf("until(%d) = %s, want %s", tc.now.UnixNano(), got, tc.want)
 		}
 	}
@@ -32,28 +32,28 @@ func TestDeadlineAfter(t *testing.T) {
 	for _, tc := range []struct {
 		start time.Time
 		t     sys.Timeout
-		want  Deadline
+		want  int64
 	}{
 		{time.Unix(1000, 0), sys.Timeout(90 * time.Second), 1090},
 		{time.Unix(1000, 1), sys.Timeout(90 * time.Second), 1091},                 // rounds up, never early
 		{time.Unix(1000, 999_999_999), sys.Timeout(time.Second), 1002},            // ends at 1001.999...
 		{time.Unix(1000, 500_000_000), sys.Timeout(500 * time.Millisecond), 1001}, // lands exactly on a second
 	} {
-		if got := deadlineAfter(tc.start, tc.t); got != tc.want {
+		if got := deadlineAfter(tc.start, tc.t).Unix; got != tc.want {
 			t.Errorf("deadlineAfter(%v, %s) = %d, want %d", tc.start.UnixNano(), tc.t, got, tc.want)
 		}
 	}
 }
 
 func TestParseDeadline(t *testing.T) {
-	for in, want := range map[string]Deadline{"1": 1, "1795000000": 1795000000} {
-		if got, err := parseDeadline(in); err != nil || got != want {
-			t.Errorf("parseDeadline(%q) = %d, %v; want %d", in, got, err, want)
+	for in, want := range map[string]int64{"1": 1, "1795000000": 1795000000} {
+		if got, err := parseDeadline(in); err != nil || got.Unix != want {
+			t.Errorf("parseDeadline(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
 	for _, bad := range []string{"", "0", "-5", "+5", "1.5", " 17", "17 ", "1h", "99999999999999999999"} {
 		if got, err := parseDeadline(bad); err == nil {
-			t.Errorf("parseDeadline(%q) = %d, want an error", bad, got)
+			t.Errorf("parseDeadline(%q) = %v, want an error", bad, got)
 		}
 	}
 }
@@ -61,7 +61,7 @@ func TestParseDeadline(t *testing.T) {
 func TestDeadlineRoundTrip(t *testing.T) {
 	d := deadlineAfter(time.Unix(1795000000, 123), sys.Timeout(8*time.Hour))
 	if got, err := parseDeadline(d.String()); err != nil || got != d {
-		t.Errorf("parseDeadline(%q) = %d, %v; want %d", d.String(), got, err, d)
+		t.Errorf("parseDeadline(%q) = %v, %v; want %v", d.String(), got, err, d)
 	}
 }
 
@@ -80,8 +80,8 @@ func TestParseMinFree(t *testing.T) {
 
 func TestParseSessionContainer(t *testing.T) {
 	for line, want := range map[string]sessionContainer{
-		"emu-shell-repo-1a2b-42\t1795000000\t\t":               {Name: "emu-shell-repo-1a2b-42", Deadline: 1795000000},
-		"emu-shell-repo-1a2b-42\t1795000000\t10737418240\tabc": {Name: "emu-shell-repo-1a2b-42", Deadline: 1795000000, MinFree: 10 * sys.GiB, Instance: "abc"},
+		"emu-shell-repo-1a2b-42\t1795000000\t\t\t":               {Name: "emu-shell-repo-1a2b-42", Deadline: Deadline{Unix: 1795000000}},
+		"emu-shell-repo-1a2b-42\t1795000000\t10737418240\tabc\t": {Name: "emu-shell-repo-1a2b-42", Deadline: Deadline{Unix: 1795000000}, MinFree: 10 * sys.GiB, Instance: "abc"},
 	} {
 		if got, err := parseSessionContainer(line); err != nil || got != want {
 			t.Errorf("parseSessionContainer(%q) = %+v, %v; want %+v", line, got, err, want)
@@ -100,7 +100,7 @@ func TestParseSessionContainer(t *testing.T) {
 // A verify container carries a deadline and no floor, so the last line of `docker ps` ends in a tab: trimming the
 // whole output (as the first version did) cut it off, the line failed to parse and emu reap never stopped the container.
 func TestParseSessionListKeepsTrailingEmptyFloor(t *testing.T) {
-	out := "emu-shell-repo-1a2b-42\t1795000000\t10737418240\t\nemu-verify-repo-1a2b-7-abc\t1795000000\t\t\n"
+	out := "emu-shell-repo-1a2b-42\t1795000000\t10737418240\t\t\nemu-verify-repo-1a2b-7-abc\t1795000000\t\t\t\n"
 	cs, errs := parseSessionList(out)
 	if len(errs) != 0 || len(cs) != 2 || cs[1].Name != "emu-verify-repo-1a2b-7-abc" || cs[1].MinFree != 0 {
 		t.Errorf("parseSessionList = %+v, %v", cs, errs)
@@ -123,10 +123,10 @@ func TestNeedsDisk(t *testing.T) {
 }
 
 func TestReapStops(t *testing.T) {
-	old := sessionContainer{Name: "old", Deadline: 100}
-	a := sessionContainer{Name: "a", Deadline: 1000, MinFree: 10 * sys.GiB}
-	b := sessionContainer{Name: "b", Deadline: 1000, MinFree: 2 * sys.GiB}
-	nofloor := sessionContainer{Name: "legacy", Deadline: 1000}
+	old := sessionContainer{Name: "old", Deadline: Deadline{Unix: 100}}
+	a := sessionContainer{Name: "a", Deadline: Deadline{Unix: 1000}, MinFree: 10 * sys.GiB}
+	b := sessionContainer{Name: "b", Deadline: Deadline{Unix: 1000}, MinFree: 2 * sys.GiB}
+	nofloor := sessionContainer{Name: "legacy", Deadline: Deadline{Unix: 1000}}
 	all := []sessionContainer{old, a, b, nofloor}
 	names := func(r []reapStop) (got []string) {
 		for _, s := range r {
@@ -169,8 +169,8 @@ func TestReapStops(t *testing.T) {
 
 // A deadline stop is issued before the disk is measured, and a failing probe does not prevent it.
 func TestReapStopsDeadlineWhenProbeFails(t *testing.T) {
-	old := sessionContainer{Name: "old", Deadline: 100, MinFree: sys.GiB}
-	a := sessionContainer{Name: "a", Deadline: 1000, MinFree: 10 * sys.GiB}
+	old := sessionContainer{Name: "old", Deadline: Deadline{Unix: 100}, MinFree: sys.GiB}
+	a := sessionContainer{Name: "a", Deadline: Deadline{Unix: 1000}, MinFree: 10 * sys.GiB}
 	var calls []string
 	measure := func() (sys.Size, error) {
 		calls = append(calls, "measure")
@@ -190,7 +190,7 @@ func TestReapStopsDeadlineWhenProbeFails(t *testing.T) {
 func TestReapSessionsMeasuresOnlyForFloors(t *testing.T) {
 	measure := func() (sys.Size, error) { t.Error("measured"); return 0, nil }
 	stop := func(string) error { return nil }
-	reapSessions([]sessionContainer{{Name: "old", Deadline: 100, MinFree: sys.GiB}, {Name: "n", Deadline: 1000}}, time.Unix(100, 0), measure, stop)
+	reapSessions([]sessionContainer{{Name: "old", Deadline: Deadline{Unix: 100}, MinFree: sys.GiB}, {Name: "n", Deadline: Deadline{Unix: 1000}}}, time.Unix(100, 0), measure, stop)
 }
 
 func TestUnreachableNote(t *testing.T) {

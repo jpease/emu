@@ -112,7 +112,7 @@ func defaultPoolsForTest(t *testing.T) proxypkg.Pools {
 // alias, unless "") and removes both at cleanup.
 func testNet(t *testing.T, proxy, name string, subnet netip.Prefix, alias string, internal bool) {
 	t.Helper()
-	args := networkCreateArgs(name, subnet, repo.SlugFor("/r/isolation"), Deadline(time.Now().Add(10*time.Minute).Unix()))
+	args := networkCreateArgs(name, subnet, repo.SlugFor("/r/isolation"), Deadline{Unix: time.Now().Add(10 * time.Minute).Unix()})
 	if !internal {
 		// Docker refuses the isolated gateway mode on a non-internal network, so drop it with --internal.
 		if i := slices.Index(args, "com.docker.network.bridge.gateway_mode_ipv4=isolated"); i > 0 && args[i-1] == "-o" {

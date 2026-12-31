@@ -56,7 +56,7 @@ func TestContainersTakeThePolicyRuntime(t *testing.T) {
 		}
 		for name, args := range map[string][]string{
 			"session": p.args,
-			"verify":  inRuntime(rt, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline(1795000000), cpuPlan{}, nil)),
+			"verify":  inRuntime(rt, verifyArgs(verifyJob(), "emu-verify-x", "img", "emu-verify-x-vnet", Deadline{Unix: 1795000000}, cpuPlan{}, nil)),
 			"helper":  newHelper(context.Background(), c, helperArgs()).Cmd.Args[1:],
 		} {
 			at := slices.Index(args, "--runtime")

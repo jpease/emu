@@ -260,14 +260,14 @@ func TestHeadBuffer(t *testing.T) {
 }
 
 func TestParseSessionMembers(t *testing.T) {
-	out := "emu-claude-s-7\trunning\temu-claude-s-7\t2026-11-29 07:27:08 +0000 UTC\t\t1795000000\n" +
-		"emu-claude-s-7-keys\trunning\temu-claude-s-7\t2026-11-29 08:27:08 +0100 CET\tabc\t\n\n" +
-		"x\trunning\tx\tyesterday\t\t\n" +
-		"z\texited\tz\t2026-11-29 07:27:08 +0000 UTC\t\tsoon\n" +
+	out := "emu-claude-s-7\trunning\temu-claude-s-7\t2026-11-29 07:27:08 +0000 UTC\t\t1795000000\t\n" +
+		"emu-claude-s-7-keys\trunning\temu-claude-s-7\t2026-11-29 08:27:08 +0100 CET\tabc\t\t\n\n" +
+		"x\trunning\tx\tyesterday\t\t\t\n" +
+		"z\texited\tz\t2026-11-29 07:27:08 +0000 UTC\t\tsoon\t\n" +
 		"y\trunning\n"
 	ms, errs := parseSessionMembers(out)
-	if ms[0].Deadline != 1795000000 || ms[1].Deadline != 0 {
-		t.Errorf("deadlines %d, %d", ms[0].Deadline, ms[1].Deadline)
+	if ms[0].Deadline.Unix != 1795000000 || ms[1].Deadline.Unix != 0 {
+		t.Errorf("deadlines %v, %v", ms[0].Deadline, ms[1].Deadline)
 	}
 	if len(ms) != 2 || len(errs) != 3 {
 		t.Fatalf("members %+v, errors %v", ms, errs)
@@ -299,17 +299,17 @@ func TestOrphanSidecars(t *testing.T) {
 // or its watcher may still be reading its exit state. A running one, a sidecar and one without a deadline are not.
 func TestEndedSessions(t *testing.T) {
 	now := time.Unix(1795000000, 0)
-	past := Deadline(now.Unix()-int64(netGrace/time.Second)) - 1
+	past := Deadline{Unix: now.Unix() - int64(netGrace/time.Second) - 1}
 	ms := []sessionMember{
 		{Name: "a", State: "exited", Session: "a", Deadline: past},
 		{Name: "b", State: "dead", Session: "b", Deadline: past},
-		{Name: "c", State: "exited", Session: "c", Deadline: Deadline(now.Unix())}, // an owner may still be reading it
+		{Name: "c", State: "exited", Session: "c", Deadline: Deadline{Unix: now.Unix()}}, // an owner may still be reading it
 		{Name: "d", State: "running", Session: "d", Deadline: past},
 		{Name: "e", State: "exited", Session: "e"}, // no deadline label
 		{Name: "a-keys", State: "exited", Session: "a", Deadline: past},
-		{Name: "f", State: "created", Session: "f", Deadline: past},                 // never started, deadline long past
-		{Name: "g", State: "created", Session: "g", Deadline: Deadline(now.Unix())}, // an emu run may be about to start it
-		{Name: "h", State: "created", Session: "h"},                                 // no deadline label
+		{Name: "f", State: "created", Session: "f", Deadline: past},                       // never started, deadline long past
+		{Name: "g", State: "created", Session: "g", Deadline: Deadline{Unix: now.Unix()}}, // an emu run may be about to start it
+		{Name: "h", State: "created", Session: "h"},                                       // no deadline label
 	}
 	if got, want := endedSessions(ms, now), []string{"a", "b", "f"}; !slices.Equal(got, want) {
 		t.Errorf("endedSessions = %q, want %q", got, want)
@@ -517,7 +517,7 @@ func TestParseSessionMembersInAnyZone(t *testing.T) {
 	want := time.Date(2026, 11, 29, 7, 27, 8, 0, time.UTC)
 	for _, created := range []string{"2026-11-29 07:27:08 +0000 UTC", "2026-11-29 13:12:08 +0545 +0545",
 		"2026-11-29 10:57:08 +0330 +0330", "2026-11-29 04:27:08 -0300 -03"} {
-		ms, errs := parseSessionMembers("k\trunning\ts\t" + created + "\t\t\n")
+		ms, errs := parseSessionMembers("k\trunning\ts\t" + created + "\t\t\t\n")
 		if len(errs) != 0 || len(ms) != 1 || !ms[0].Created.Equal(want) {
 			t.Errorf("%q: %+v, %v", created, ms, errs)
 		}

@@ -40,7 +40,8 @@ func verifyArgs(job importer.VerifyJob, name, image, network string, deadline De
 	a = append(a, shmArgs(job.Shm)...)
 	a = append(a, HardenArgs()...)
 	a = append(a, "--mount", "type=volume,destination=/work", "--mount", "type=volume,destination=/home/agent",
-		"--label", "emu=1", "--label", slugLabel(job.Slug), "--label", deadlineLabel+"="+deadline.String())
+		"--label", "emu=1", "--label", slugLabel(job.Slug))
+	a = append(a, deadline.labelArgs()...)
 	if job.MinFree > 0 {
 		a = append(a, "--label", minFreeLabel+"="+strconv.FormatInt(int64(job.MinFree), 10))
 	}

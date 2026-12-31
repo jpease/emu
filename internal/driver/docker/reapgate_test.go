@@ -585,7 +585,7 @@ func TestLiveMembers(t *testing.T) {
 		{Name: "emu-b-keys", Session: "emu-b", State: "exited"}, // a sidecar is work however it stands
 		{Name: "emu-c", Session: "emu-c", State: "created"},
 		{Name: "emu-d", Session: "emu-d", State: "dead"},
-		{Name: "emu-e", Session: "emu-e", State: "exited", Deadline: 1}, // the reaper removes it once its deadline has passed
+		{Name: "emu-e", Session: "emu-e", State: "exited", Deadline: Deadline{Unix: 1}}, // the reaper removes it once its deadline has passed
 	}
 	if got := liveMembers(ms); got != 4 {
 		t.Errorf("liveMembers = %d, want 3", got)

@@ -293,10 +293,12 @@ every 10s on macOS.
 Docs: {docs}/reference/environment.md#session-watchers
 `
 	watchUsage = `usage: emu watch --pid PID --pid-start USEC --session ID --deadline UNIX --min-free BYTES
+                 [--awake-deadline BOOT:NS]
 
 Started by emu run, not by hand. Waits for emu run (PID, which started at USEC microseconds after the Unix epoch;
 any other process with that pid is refused) to exit, touching nothing while it lives. Then, until the session
-container ID ends, stops it at the deadline UNIX (seconds) and kills it when Docker's free disk space drops below
+container ID ends, stops it at the deadline UNIX (seconds; in the boot BOOT of a Linux host, instead once its monotonic
+clock reads NS) and kills it when Docker's free disk space drops below
 BYTES (0: no floor), polling once a second; then removes the containers labelled emu.session=ID and the session's
 network. Exits at once if the container ends first. One watcher per session.
 `

@@ -90,7 +90,7 @@ func planContainer(o *driver.RunOptions, slug repo.Slug, image string, h contain
 	}
 	a = append(a, hostArgs(o, h)...)
 	// emu run's timer and disk poll die with it; `emu reap` enforces the same deadline and floor from these labels.
-	a = append(a, "--label", deadlineLabel+"="+deadline.String())
+	a = append(a, deadline.labelArgs()...)
 	if o.MinFree > 0 {
 		a = append(a, "--label", minFreeLabel+"="+strconv.FormatInt(int64(o.MinFree), 10))
 	}
