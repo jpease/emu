@@ -51,15 +51,19 @@ jobs:
         run: ci/changes/integration.sh >> "$GITHUB_OUTPUT"
   # The container route's integration tests (#270), which only a Linux host can run (DECISIONS D-512): real sessions on
   # the runner's Docker, with fake keys and no secrets. The session image is pulled when image.pin pins this checkout's
-  # sources, else built here. `just integration` runs the tests in two processes at once, prints each one's output when
-  # both have ended, and fails when either fails or a container or network of theirs is left (CONTRIBUTING.md,
-  # "Integration tests"). It needs at most 19 GiB of the runner's disk, with every image built here, and starts with
-  # about 86 free (#368).
+  # sources, else built here. Each part of the tests (EMU_IT_PART) has a runner of its own, so they do not slow each other
+  # down; `just integration` runs it and fails when it fails or a container or network of its tests is left
+  # (CONTRIBUTING.md, "Integration tests"). A part needs at most 19 GiB of the runner's disk, with every image built
+  # here, and starts with about 86 free (#368).
   integration:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.integration != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [keys, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,6 +85,8 @@ jobs:
       - name: Build the tests' images
         run: just integration-images
       - name: Integration tests
+        env:
+          EMU_IT_PART: ${{ matrix.part }}
         run: just integration
   lint:
     runs-on: ubuntu-latest

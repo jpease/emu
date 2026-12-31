@@ -156,6 +156,9 @@ On a Linux host `just integration` starts two `go test` processes at once, each 
 `internal/testinstance` selects a part's tests by name. `TestLinuxRecipeRunsEveryTestOnce` there, part of `just test`,
 reads the recipe and fails when an integration test runs in no process or in two, or when a process has none.
 
+`EMU_IT_PART=keys just integration` (or `rest`) runs one part alone. CI does that, with a runner for each part, and
+`TestWorkflowRunsEveryPart` fails when the workflow leaves a part out.
+
 The output of each process is printed whole, under its name, once both have ended. Either one failing fails the run. So
 does a container or network of the tests that is still there up to 90 seconds later: the run lists what is left and
 removes it. Ctrl-C stops both processes and removes their containers and networks.
