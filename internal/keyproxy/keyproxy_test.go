@@ -304,19 +304,25 @@ func TestDisallowedMethod(t *testing.T) {
 	}
 }
 
-// A protocol upgrade, a WebSocket among them, is refused with 403 and never reaches the upstream.
+// A protocol upgrade, a WebSocket among them, is refused and never reaches the upstream: with 426 where codex opens its
+// Responses WebSocket, the one status it falls back to HTTPS on at once (D-815), and with 403 anywhere else.
 func TestUpgradeRefused(t *testing.T) {
 	cases := []struct {
 		p       Provider
 		method  string
 		path    string
 		headers map[string]string
+		want    int
 	}{
 		{OpenAI, http.MethodGet, "/v1/responses", map[string]string{"Connection": "Upgrade", "Upgrade": "websocket",
-			"Sec-Websocket-Version": "13", "Sec-Websocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}},
-		{OpenAI, http.MethodPost, "/v1/responses", map[string]string{"Connection": "keep-alive, Upgrade", "Upgrade": "websocket"}},
-		{Anthropic, http.MethodPost, "/v1/messages", map[string]string{"Upgrade": "h2c"}},
-		{Gemini, http.MethodPost, inferencePath[Gemini], map[string]string{"Connection": "upgrade"}},
+			"Sec-Websocket-Version": "13", "Sec-Websocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}, http.StatusUpgradeRequired},
+		{ChatGPT, http.MethodGet, "/backend-api/codex/responses", map[string]string{"Connection": "Upgrade", "Upgrade": "websocket"},
+			http.StatusUpgradeRequired},
+		{OpenAI, http.MethodGet, "/v1/responses", map[string]string{"Connection": "Upgrade", "Upgrade": "h2c"}, http.StatusForbidden},
+		{OpenAI, http.MethodGet, "/v1/models", map[string]string{"Connection": "Upgrade", "Upgrade": "websocket"}, http.StatusForbidden},
+		{OpenAI, http.MethodPost, "/v1/responses", map[string]string{"Connection": "keep-alive, Upgrade", "Upgrade": "websocket"}, http.StatusForbidden},
+		{Anthropic, http.MethodPost, "/v1/messages", map[string]string{"Upgrade": "h2c"}, http.StatusForbidden},
+		{Gemini, http.MethodPost, inferencePath[Gemini], map[string]string{"Connection": "upgrade"}, http.StatusForbidden},
 	}
 	for _, c := range cases {
 		h, rec, _ := forwarder(t, c.p)
@@ -325,8 +331,8 @@ func TestUpgradeRefused(t *testing.T) {
 			req.Header.Set(k, v)
 		}
 		w := serve(h, req)
-		if w.Code != http.StatusForbidden || len(rec.reqs) != 0 {
-			t.Errorf("%s %s %v: status %d, %d upstream calls", c.p, c.method, c.headers, w.Code, len(rec.reqs))
+		if w.Code != c.want || len(rec.reqs) != 0 {
+			t.Errorf("%s %s %s %v: status %d, want %d; %d upstream calls", c.p, c.method, c.path, c.headers, w.Code, c.want, len(rec.reqs))
 		}
 		if !strings.Contains(w.Body.String(), "upgrade") {
 			t.Errorf("%s: refusal %q does not name the upgrade", c.p, w.Body)

@@ -792,7 +792,7 @@ func containerExists(name string) bool {
 // A session of each forwarded tool, with a fake key in the env file, has no key in its environment, its command
 // lines, its volumes or anything docker shows, and its tool's request reaches the forwarder, which sends the key
 // upstream in the right header. That request is the tool's own POST of its turn, so it passed the forwarder's method,
-// header, beta and body checks; for codex it is the HTTPS fallback after the forwarder refused the WebSocket.
+// header, beta and body checks; for codex it is the HTTPS fallback after the forwarder refused the WebSocket with 426.
 // The forwarder refused none of the tool's inference requests. When the session ends its sidecar and network are gone.
 func TestKeyProxySessionHoldsKey(t *testing.T) {
 	needContainerRoute(t)

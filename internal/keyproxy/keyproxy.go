@@ -87,8 +87,11 @@ type route struct {
 	header   string // the header that carries the held key (design §3.3)
 	scheme   string // prefix of the header value, "Bearer " for Authorization
 	paths    []pathRule
-	headers  []string // the client headers forwarded besides commonHeaders (headers.go)
-	betas    []string // the anthropic-beta values allowed (headers.go); nil: the header is not checked
+	// websocket is the path codex opens its Responses WebSocket on, "" for none. That upgrade is refused with 426, the
+	// one status on which codex falls back to HTTPS at once; on another it retries and reports each retry (D-815).
+	websocket string
+	headers   []string // the client headers forwarded besides commonHeaders (headers.go)
+	betas     []string // the anthropic-beta values allowed (headers.go); nil: the header is not checked
 	// query is the query parameters forwarded, each with its one value; nil: the query is not checked. A provider that
 	// takes a key or a project in the query would otherwise let a client replace the held one.
 	query     map[string]string
@@ -128,9 +131,10 @@ var routes = map[Provider]route{
 		scheme:   "Bearer ",
 		// No WebSocket: a protocol upgrade is refused (refusal), so codex's Responses WebSocket (a GET upgrade of
 		// /v1/responses) falls back to its HTTPS POST, whose body the policy reads.
-		paths:   []pathRule{{"/v1/responses", http.MethodPost}, {"/v1/models", http.MethodGet}},
-		headers: openAIHeaders,
-		check:   checkOpenAI,
+		paths:     []pathRule{{"/v1/responses", http.MethodPost}, {"/v1/models", http.MethodGet}},
+		websocket: "/v1/responses",
+		headers:   openAIHeaders,
+		check:     checkOpenAI,
 	},
 	Gemini: {
 		upstream: "https://generativelanguage.googleapis.com",
@@ -155,6 +159,7 @@ var routes = map[Provider]route{
 		header:     "Authorization",
 		scheme:     "Bearer ",
 		paths:      []pathRule{{"/backend-api/codex/responses", http.MethodPost}, {"/backend-api/codex/models", http.MethodGet}},
+		websocket:  "/backend-api/codex/responses",
 		headers:    chatgptHeaders,
 		check:      checkChatGPT,
 		keyHeaders: codexClaimHeaders,
@@ -222,7 +227,11 @@ func (r route) refusal(w http.ResponseWriter, req *http.Request, g *bodyGate) (i
 		return http.StatusForbidden, "path not allowed"
 	}
 	if req.Header.Get("Upgrade") != "" || headerHasToken(req.Header, "Connection", "upgrade") {
-		return http.StatusForbidden, "protocol upgrades are not forwarded"
+		code := http.StatusForbidden
+		if req.Method == http.MethodGet && p.pattern == r.websocket && headerHasToken(req.Header, "Upgrade", "websocket") {
+			code = http.StatusUpgradeRequired
+		}
+		return code, "protocol upgrades are not forwarded"
 	}
 	if req.Method != p.method {
 		return http.StatusMethodNotAllowed, "method " + quote(req.Method) + " not allowed on this path"

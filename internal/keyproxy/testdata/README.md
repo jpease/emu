@@ -15,8 +15,9 @@ placeholder `emu-proxy-held`) and its base URL on the listener:
   (the subscription-token form; its one request).
 - `codex.json`: `OPENAI_API_KEY=emu-proxy-held codex -c openai_base_url="http://127.0.0.1:8080/v1" -c
   web_search="disabled" exec hello`. codex first tried its Responses WebSocket (seven `GET /v1/responses` with
-  `Upgrade: websocket`, `openai-beta: responses_websockets=2026-02-06`), which the listener refused with 403 as the
-  forwarder does, then fell back to this HTTPS `POST /v1/responses`.
+  `Upgrade: websocket`, `openai-beta: responses_websockets=2026-02-06`), which the listener refused with 403, then fell
+  back to this HTTPS `POST /v1/responses`. The forwarder now answers that upgrade with 426, on which codex falls back
+  at once (D-815).
 - `codex-login.json`: the shared codex login's form. `CODEX_HOME` holds an `auth.json` of
   `{"auth_mode": "apikey", "OPENAI_API_KEY": "emu-proxy-held"}`, and codex runs with `-c
   openai_base_url="http://127.0.0.1:8080/backend-api/codex" -c web_search="disabled" exec hello`. It tried the WebSocket
