@@ -209,7 +209,8 @@ integration: build
 # run writes verified.json into the default instance's state, the only thing it touches there.
 # Two processes run at once, each a part of the tests (EMU_IT_PART, internal/testinstance) as an emu instance of its
 # own: "keys" as it2, with the proxy package, as its tests mostly wait; "rest" as it. TestLinuxRecipeRunsEveryTestOnce
-# reads the `start` lines. With EMU_IT_INSTANCE there is one instance, so one process runs everything. The logs are
+# reads the `start` lines. EMU_IT_PART=keys or rest runs that part alone, as each of CI's runners does. With
+# EMU_IT_INSTANCE there is one instance, so one process runs everything. The logs are
 # printed whole once both have ended. The run also fails when a container or network of the tests is left, which it
 # lists and removes; an interrupt stops both processes and removes what they had.
 # Run the integration tests this host can run: the container route and proxy on Linux.
@@ -221,11 +222,13 @@ integration: go-bins
     run="$(mktemp -d "${TMPDIR:-/tmp}/emu-it-run.XXXXXX")"
     trap 'rm -rf "$run"' EXIT
     export EMU_IT_RUN="$run"
+    only="${EMU_IT_PART:-all}"
     parts=()
     pids=()
     start() { # PART PACKAGE...
       local part="$1"
       shift
+      [[ $only == all || $part == "$only" || $part == all ]] || return 0
       EMU_IT_PART="$part" go test -tags integration -count=1 -timeout 45m -v "$@" </dev/null >"$run/$part.log" 2>&1 &
       pids+=("$!")
       parts+=("$part")
@@ -300,6 +303,7 @@ integration: go-bins
       start rest ./internal/driver/docker
     fi
     set +m
+    [ "${#pids[@]}" -gt 0 ] || { echo "integration: no part is called EMU_IT_PART=$only" >&2; exit 1; }
     echo "integration: running ${parts[*]}; the output follows when all have ended"
     rc=0
     results=()

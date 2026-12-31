@@ -323,3 +323,21 @@ func TestOwnHostState(t *testing.T) {
 		t.Errorf("removing an instance's state removed the host's overrides: %v", err)
 	}
 }
+
+// CI runs each part on a runner of its own, so the workflow's matrix must name every part: one it leaves out would run
+// nowhere and still pass.
+func TestWorkflowRunsEveryPart(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot, ".github/workflows/linux.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^ {8}part: \[(.*)\]$`).FindStringSubmatch(string(b))
+	if m == nil {
+		t.Fatal("linux.yml has no matrix of parts")
+	}
+	got := strings.Split(m[1], ", ")
+	slices.Sort(got)
+	if want := slices.Sorted(maps.Keys(parts)); !slices.Equal(got, want) {
+		t.Errorf("linux.yml runs the parts %q, want %q", got, want)
+	}
+}
