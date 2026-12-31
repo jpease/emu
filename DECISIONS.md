@@ -47,7 +47,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Host agents and delegated tasks**: D-066, D-109, D-123, D-124, D-125, D-126, D-127, D-128, D-129, D-130, D-131, D-132, D-134, D-135, D-136, D-137, D-138, D-139, D-140, D-141, D-142, D-143, D-144, D-145, D-146, D-147, D-148, D-149, D-150, D-151, D-152, D-153, D-154, D-155, D-156, D-157, D-158, D-168, D-177, D-190, D-192, D-193, D-194, D-200, D-220, D-230, D-231, D-240, D-250, D-260, D-270, D-280, D-281, D-282, D-300, D-301, D-310, D-320, D-330, D-440, D-441, D-442, D-520, D-521, D-522, D-523, D-524, D-525, D-526, D-527, D-529, D-530, D-531, D-535, D-537, D-545, D-546, D-557, D-558, D-559, D-561, D-563, D-564, D-574, D-576, D-577, D-578, D-600, D-603, D-624, D-630, D-651, D-720, D-780, D-781
 - **Code structure, build and assets**: D-032, D-033, D-037, D-038, D-097, D-143, D-160, D-161, D-200, D-550
 - **Release, backup and scheduling**: D-040, D-041, D-044, D-095, D-104, D-127, D-136, D-138, D-162, D-163, D-179, D-180, D-390, D-528, D-550, D-651, D-750, D-751, D-752, D-761
-- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758, D-766, D-770, D-771
+- **macOS VM driver**: D-003, D-043, D-058, D-069, D-073, D-087, D-103, D-112, D-164, D-166, D-169, D-170, D-172, D-178, D-184, D-186, D-188, D-189, D-191, D-370, D-380, D-381, D-382, D-383, D-384, D-390, D-391, D-392, D-393, D-394, D-400, D-401, D-402, D-403, D-404, D-405, D-406, D-410, D-411, D-412, D-413, D-460, D-461, D-462, D-463, D-464, D-465, D-466, D-467, D-470, D-471, D-472, D-473, D-474, D-475, D-476, D-500, D-510, D-511, D-529, D-560, D-562, D-565, D-575, D-579, D-590, D-601, D-650, D-651, D-680, D-700, D-705, D-706, D-725, D-732, D-733, D-735, D-746, D-747, D-755, D-757, D-758, D-766, D-770, D-771, D-790
 - **macOS VM golden image**: D-059, D-060, D-061, D-062, D-074, D-075, D-089, D-102, D-108, D-165, D-185, D-566, D-690, D-691
 - **macOS VM session security**: D-023, D-078, D-083, D-084, D-088, D-565, D-590
 - **Testing**: D-042, D-071, D-076, D-097, D-099, D-159, D-187, D-422, D-495, D-756
@@ -11862,4 +11862,16 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     about each command, but it takes over your trust decision for the directory.
   - Letting the session container create user namespaces, so that bubblewrap starts: it relaxes the container's
     isolation, and codex would then run sandboxed commands without asking.
+### A leftover clone is booted with the admin account its session logged in as (#547) {#D-790}
+
+- **Decision (implementer):** once a macOS clone has proven its identity (D-078), emu writes the admin account it
+  logged in as to `admin-user` in the clone's bundle. The recovery boot of a leftover clone logs in as that account,
+  with the config directory's admin key. A clone without the record gets the account `vm/admin-user` names.
+- **Reason:** `vm/admin-user` names the admin of the newest base image and `emu vm golden create` rewrites it: `admin`
+  when emu sets the base up, the owner's choice with `--manual`. A clone has the account of its golden's base. A
+  recovery boot that used the newer name got `Permission denied (publickey)` and could not set the clock (D-770).
+- **Consequence:** `golden create` keeps an admin key that exists, so only the name changes. A key deleted or replaced
+  by hand still leaves older clones' clocks unset, with the warning; they export all the same.
+- **Rejected:** a copy of the admin key in each clone's bundle: a private key in `vm_dir` that gives root in every
+  guest of its base, to get dates right.
 

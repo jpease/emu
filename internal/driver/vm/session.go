@@ -824,7 +824,9 @@ func (s *session) identify(ctx context.Context, g guest, id sessionID) (err erro
 	case d.plat.linux:
 		s.g, err = giveSessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
 	default:
-		s.g, err = verifySessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait())
+		if s.g, err = verifySessionID(ctx, d.fx, g, s.p.admin, s.vm, id.token, cloneKnown(s.clone), d.idWait()); err == nil {
+			err = config.WriteAtomic(cloneAdminFile(s.clone), []byte(s.p.admin.user+"\n"), 0o600)
+		}
 	}
 	if err != nil {
 		return err

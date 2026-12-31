@@ -186,6 +186,7 @@ type rig struct {
 	verifyHangs     bool              // the guest's verify script runs until the agent's processes are ended
 	verifyKill      chan struct{}     // closed when the agent's processes are ended
 	killOnce        sync.Once
+	guestAdmin      string        // the only admin account the guest has; "" takes any user
 	guestOff        time.Duration // the guest's clock minus the host's
 	clockSets       []string      // "USER LABEL" of each guest command that set the guest's clock
 	onClockSet      func()        // runs after such a command has set it, before the guest prints its time
@@ -485,6 +486,13 @@ func (r *rig) run(ctx context.Context, name string, args []string, c cmdIO) erro
 	r.noteKnown(l, known)
 	if !r.hostKeyPinned(known) {
 		r.event("ssh %s: host key rejected", l)
+		return exitCode(255)
+	}
+	if u := args[len(args)-4]; r.guestAdmin != "" && u != agentUser && u != r.guestAdmin {
+		r.event("ssh %s: user rejected", l)
+		if c.stderr != nil {
+			_, _ = fmt.Fprintf(c.stderr, "%s@%s: Permission denied (publickey).\n", u, args[len(args)-2])
+		}
 		return exitCode(255)
 	}
 	r.event("ssh %s", l)

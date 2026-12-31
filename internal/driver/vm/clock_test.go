@@ -217,6 +217,32 @@ func TestClockSetWhenProvisioningAndRecovering(t *testing.T) {
 	}
 }
 
+// A clone's admin account is its golden's. A base image made since (emu vm golden create) may name its admin
+// otherwise, so a leftover clone's clock is set over the account its session logged in as.
+func TestLeftoverCloneOfAnEarlierBaseGetsTheHostsClock(t *testing.T) {
+	r := newRig(t)
+	r.guestAdmin = "admin"
+	r.seed()
+	r.fails = map[string]int{"export": 1} // the session leaves its clone unexported
+	if rc, err := r.runSession(r.opts()); err != nil || rc != 0 {
+		t.Fatalf("rc %d, err %v", rc, err)
+	}
+	writeFile(t, r.d.keys().adminUser(), "emuagent\n")
+	r.fails = nil
+	r.guestOff = -time.Hour
+	p, err := r.d.recoveryPlan(r.slug, r.root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := captureStderr(t, func() { err = r.d.recoverClone(context.Background(), p, r.clonePath(4242)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "cannot set the guest's clock") || r.guestOff.Abs() > clockTolerance {
+		t.Errorf("guest offset %s, stderr %q; want the leftover's clock set", r.guestOff, out)
+	}
+}
+
 // Each guest's commands take the time as its date reads it; macOS's takes whole seconds, the nearest.
 func TestSetClockCommands(t *testing.T) {
 	at := time.Unix(1798505662, 750_000_000)

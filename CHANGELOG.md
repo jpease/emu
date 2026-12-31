@@ -211,6 +211,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `claude 2.1.358` was refused as "not matched" (#539).
 - A macOS VM session starts with the host's time. It started with the time its golden was provisioned. Running VMs get
   the time again after the host slept (#537).
+- The recovery of a macOS VM clone left by an interrupted session sets the clone's clock also after
+  `emu vm golden create` has made a base image whose admin account has another name. It warned that it
+  `cannot set the guest's clock`. A clone that an earlier emu made, or one whose admin key you have replaced since, still
+  gets the warning and is exported all the same (#547).
 - After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end.
 - A download client that stops reading no longer keeps other sessions waiting.
 - The outbox preview lists images in every form GitHub renders.

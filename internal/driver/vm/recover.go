@@ -191,15 +191,17 @@ func (d *Driver) recoveryPlan(slug repo.Slug, repoRoot string, patterns []string
 	return p, nil
 }
 
-// recoverClone boots a clone a session left unexported, exports it into the store, stops it and deletes it. Any
-// failure keeps the clone. A signal ends it with exit status 130 (interrupted). A breach of the disk floor is a
-// blocked boot's error that names --min-free; a session cancelled by lost egress keeps its error.
+// recoverClone boots a clone a session left unexported, exports it into the store, stops it and deletes it. Its admin
+// login is the account the clone records (cloneAdmin). Any failure keeps the clone. A signal ends it with exit status
+// 130 (interrupted). A breach of the disk floor is a blocked boot's error that names --min-free; a session cancelled by
+// lost egress keeps its error.
 func (d *Driver) recoverClone(ctx context.Context, p sessionPlan, clone string) error {
 	if d.plat.linux {
 		if err := checkVsockClone(clone, d.importCommand(p.slug)); err != nil {
 			return err
 		}
 	}
+	p.admin = cloneAdmin(clone, p.admin)
 	s := d.newSession(ctx, p)
 	defer s.close()
 	sys.Info("booting %s, left unexported by an earlier session, to export it", clone)
