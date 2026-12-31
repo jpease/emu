@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +20,10 @@ const PartEnv = "EMU_IT_PART"
 // RunDirEnv names a directory the processes of one `just integration` share, where each part that passed leaves a file
 // (PartPassed).
 const RunDirEnv = "EMU_IT_RUN"
+
+// ShardEnv splits the part's tests of splitPackage again, "I/N" for the I-th of N, so that CI can give each a runner.
+// Unset is the whole part.
+const ShardEnv = "EMU_IT_SHARD"
 
 const (
 	partAll  = "all"
@@ -40,9 +45,9 @@ var parts = map[string]func(test string) bool{
 // to: the proxy package's TestMCPListener belongs to no part.
 const splitPackage = "internal/driver/docker"
 
-// selectTests are the integration tests declared in dir, a package's source directory, that part runs. A part without
-// any is an error: it would pass having tested nothing.
-func selectTests(dir, part string) ([]string, error) {
+// selectTests are the integration tests declared in dir, a package's source directory, that part and shard run. A
+// selection without any is an error: it would pass having tested nothing.
+func selectTests(dir, part, shard string) ([]string, error) {
 	names, err := integrationTests(dir)
 	if err != nil {
 		return nil, err
@@ -56,17 +61,47 @@ func selectTests(dir, part string) ([]string, error) {
 			names = slices.DeleteFunc(names, func(n string) bool { return !in(n) })
 		}
 	}
+	if shard != "" {
+		i, n, err := parseShard(shard)
+		if err != nil {
+			return nil, err
+		}
+		if strings.HasSuffix(filepath.ToSlash(dir), "/"+splitPackage) {
+			// Every n-th test, so that tests declared together, which tend to cost alike, spread over the shards.
+			var in []string
+			for k := i - 1; k < len(names); k += n {
+				in = append(in, names[k])
+			}
+			names = in
+		}
+	}
 	if len(names) == 0 {
-		return nil, fmt.Errorf("no integration test found in %s (%s=%q)", dir, PartEnv, part)
+		return nil, fmt.Errorf("no integration test found in %s (%s=%q %s=%q)", dir, PartEnv, part, ShardEnv, shard)
 	}
 	return names, nil
 }
 
-// PartPassed records that this process's part passed and reports whether every part of the run now has: true at once
-// for a process that runs all tests, never for a part run alone.
-func PartPassed() (all bool, err error) { return partPassed(os.Getenv(PartEnv), os.Getenv(RunDirEnv)) }
+// parseShard reads "I/N" with 1 <= I <= N.
+func parseShard(shard string) (i, n int, err error) {
+	a, b, _ := strings.Cut(shard, "/")
+	i, errI := strconv.Atoi(a)
+	n, errN := strconv.Atoi(b)
+	if errI != nil || errN != nil || i < 1 || i > n {
+		return 0, 0, fmt.Errorf("%s=%q: want I/N with 1 <= I <= N", ShardEnv, shard)
+	}
+	return i, n, nil
+}
 
-func partPassed(part, dir string) (bool, error) {
+// PartPassed records that this process's part passed and reports whether every part of the run now has: true at once
+// for a process that runs all tests, never for a part run alone or for a shard.
+func PartPassed() (all bool, err error) {
+	return partPassed(os.Getenv(PartEnv), os.Getenv(ShardEnv), os.Getenv(RunDirEnv))
+}
+
+func partPassed(part, shard, dir string) (bool, error) {
+	if shard != "" {
+		return false, nil
+	}
 	if part == "" || part == partAll {
 		return true, nil
 	}

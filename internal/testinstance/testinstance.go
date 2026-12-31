@@ -93,7 +93,7 @@ func OnlyIntegrationTests(dir string) (filtered bool, err error) {
 	if f == nil || f.Value.String() != "" {
 		return f != nil, nil
 	}
-	names, err := selectTests(dir, os.Getenv(PartEnv))
+	names, err := selectTests(dir, os.Getenv(PartEnv), os.Getenv(ShardEnv))
 	if err != nil {
 		return false, err
 	}

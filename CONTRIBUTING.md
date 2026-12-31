@@ -156,8 +156,9 @@ On a Linux host `just integration` starts two `go test` processes at once, each 
 `internal/testinstance` selects a part's tests by name. `TestLinuxRecipeRunsEveryTestOnce` there, part of `just test`,
 reads the recipe and fails when an integration test runs in no process or in two, or when a process has none.
 
-`EMU_IT_PART=keys just integration` (or `rest`) runs one part alone. CI does that, with a runner for each part, and
-`TestWorkflowRunsEveryPart` fails when the workflow leaves a part out.
+`EMU_IT_PART=keys just integration` (or `rest`) runs one part alone, and `EMU_IT_SHARD=1/2` with it runs one share of
+the docker package's tests in that part. CI gives each part a runner of its own and splits `rest` over two;
+`TestWorkflowRunsEveryTestOnce` fails when the workflow's entries leave a test out or run it twice.
 
 The output of each process is printed whole, under its name, once both have ended. Either one failing fails the run. So
 does a container or network of the tests that is still there up to 90 seconds later: the run lists what is left and

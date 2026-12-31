@@ -25,6 +25,7 @@ const macOnlyPackage = "internal/driver/vm"
 // process is one `go test` the Linux recipe starts: a part and the packages it is given.
 type process struct {
 	part     string
+	shard    string // set by CI's matrix, never by the recipe
 	packages []string
 }
 
@@ -127,7 +128,7 @@ func runs(t *testing.T, ps []process) [][]string {
 	for _, p := range ps {
 		var tests []string
 		for _, pkg := range p.packages {
-			names, err := selectTests(filepath.Join(root, pkg), p.part)
+			names, err := selectTests(filepath.Join(root, pkg), p.part, p.shard)
 			if err != nil {
 				t.Errorf("start %s: %v", p.part, err)
 			}
@@ -225,7 +226,7 @@ func TestUseDefaultLeavesAWholeInstance(t *testing.T) {
 }
 
 func TestSelectTestsRefusesAnUnknownPart(t *testing.T) {
-	if _, err := selectTests(filepath.Join(repoRoot, splitPackage), "kyes"); err == nil || !strings.Contains(err.Error(), PartEnv) {
+	if _, err := selectTests(filepath.Join(repoRoot, splitPackage), "kyes", ""); err == nil || !strings.Contains(err.Error(), PartEnv) {
 		t.Errorf("err = %v, want one naming %s", err, PartEnv)
 	}
 }
@@ -237,7 +238,7 @@ func TestPartPassed(t *testing.T) {
 		part, dir string
 		want      bool
 	}{{"", "", true}, {partAll, dir, true}, {partKeys, "", false}, {partKeys, dir, false}, {partKeys, dir, false}, {partRest, dir, true}} {
-		if got, err := partPassed(tc.part, tc.dir); err != nil || got != tc.want {
+		if got, err := partPassed(tc.part, "", tc.dir); err != nil || got != tc.want {
 			t.Errorf("partPassed(%q, %q) = %v, %v; want %v", tc.part, tc.dir, got, err, tc.want)
 		}
 	}
@@ -324,20 +325,45 @@ func TestOwnHostState(t *testing.T) {
 	}
 }
 
-// CI runs each part on a runner of its own, so the workflow's matrix must name every part: one it leaves out would run
-// nowhere and still pass.
-func TestWorkflowRunsEveryPart(t *testing.T) {
+// CI runs the parts on runners of their own, some in shards, so the entries of the workflow's matrix must run every test
+// exactly once between them: one they leave out would run nowhere and still pass.
+func TestWorkflowRunsEveryTestOnce(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(repoRoot, ".github/workflows/linux.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?m)^ {8}part: \[(.*)\]$`).FindStringSubmatch(string(b))
-	if m == nil {
-		t.Fatal("linux.yml has no matrix of parts")
+	recipe := map[string]process{}
+	for _, p := range recipeProcesses(linuxRecipe(t)) {
+		recipe[p.part] = p
 	}
-	got := strings.Split(m[1], ", ")
-	slices.Sort(got)
-	if want := slices.Sorted(maps.Keys(parts)); !slices.Equal(got, want) {
-		t.Errorf("linux.yml runs the parts %q, want %q", got, want)
+	var ps []process
+	for _, m := range regexp.MustCompile(`(?m)^ {10}- part: (\w+)\n(?: {12}shard: (\S+)\n)?`).FindAllStringSubmatch(string(b), -1) {
+		p, ok := recipe[m[1]]
+		if !ok {
+			t.Fatalf("linux.yml runs part %q, which the recipe does not start", m[1])
+		}
+		p.shard = m[2]
+		ps = append(ps, p)
+	}
+	for _, problem := range splitProblems(taggedTests(t), runs(t, ps)) {
+		t.Errorf("linux.yml: %s", problem)
+	}
+}
+
+func TestSelectTestsRefusesABadShard(t *testing.T) {
+	for _, shard := range []string{"2", "0/2", "3/2", "a/2", "1/0"} {
+		if _, err := selectTests(filepath.Join(repoRoot, splitPackage), partRest, shard); err == nil || !strings.Contains(err.Error(), ShardEnv) {
+			t.Errorf("%q: err = %v, want one naming %s", shard, err, ShardEnv)
+		}
+	}
+}
+
+// A shard has run only some of its part, so it never stands for the run having passed.
+func TestShardNeverPasses(t *testing.T) {
+	dir := t.TempDir()
+	for _, part := range []string{partKeys, partRest, partAll} {
+		if got, err := partPassed(part, "1/2", dir); err != nil || got {
+			t.Errorf("partPassed(%q) of a shard = %v, %v; want false", part, got, err)
+		}
 	}
 }
