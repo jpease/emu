@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/term"
 )
@@ -244,6 +245,8 @@ func exited(p proc) bool {
 // clock is the time the driver waits on: polls, the session deadline and stop grace periods.
 type clock interface {
 	now() time.Time
+	// wallAt is the time of day at which now will read t, as far as the host has slept until now (driver.WallAt).
+	wallAt(t time.Time) time.Time
 	// clocks are the time of day and the monotonic clock, from any start, which stands still while the host sleeps.
 	clocks() (wall time.Time, awake time.Duration)
 	after(d time.Duration) <-chan time.Time
@@ -255,6 +258,7 @@ type realClock struct{}
 var started = time.Now()
 
 func (realClock) now() time.Time                         { return time.Now() }
+func (realClock) wallAt(t time.Time) time.Time           { return driver.WallAt(t) }
 func (realClock) after(d time.Duration) <-chan time.Time { return time.After(d) }
 
 // clocks drops the time's monotonic reading, which Sub would use in place of the time of day.

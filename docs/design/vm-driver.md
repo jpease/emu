@@ -538,7 +538,8 @@ The table shows what enforces each cap on each route, and what still enforces it
 | `--cpus` | `docker --cpus` | `cpuCount`, rounded up, at least the image's minimum | the framework |
 
 1. At the deadline, `emu run` ends the tool, exports and stops the VM. `emu-vm --deadline` is set to the deadline
-   plus an export grace.
+   plus an export grace. Both count only the time the Mac is awake: emu passes the time of day the deadline falls at
+   when it starts `emu-vm`, which counts from there on `mach_absolute_time` (D-800).
 2. `emu run` polls every 1 s. On a breach it pauses the VM, skips the export and stops the VM, leaving the clone for
    recovery (4.7).
 3. `memorySize` is the guest's RAM. The guest pages or kills processes inside itself; there is no host-side kill and

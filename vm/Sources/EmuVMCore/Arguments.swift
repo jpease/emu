@@ -37,7 +37,8 @@ commands:
   A MAC must be a locally administered unicast address such as 02:00:00:00:00:01.
 
 run:
-  --deadline UNIX   at this time (epoch seconds), pause the VM, then stop it
+  --deadline UNIX   at this time (epoch seconds), pause the VM, then stop it. The time is read when run starts, and
+                    only the time the host is awake counts from there: each sleep of the host moves the stop on by as much
   --min-free BYTES  measure the free space on BUNDLE's volume every second; below BYTES, pause the VM, then stop it
   --grace SECONDS   how long a requested guest shutdown may take before the stop is forced (default 30)
   --slot-fd FD      an inherited descriptor of an emu slot file: locked and held open until emu-vm exits

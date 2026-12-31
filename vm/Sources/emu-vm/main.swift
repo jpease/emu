@@ -353,6 +353,8 @@ func run(_ o: RunOptions) -> Never {
     // The checks that need no VM come first, so a refused run never touches the framework. The slot descriptor is
     // checked before emu-vm opens a file of its own, which could otherwise take its number.
     guard let parent = prepareRun() else { die("the parent process has already exited", ExitCode.parentExited) }
+    // Made before anything that takes time: --deadline is counted from here, while the host is awake.
+    let clock = AwakeClock()
     if let fd = o.slotFD {
         do { try holdInherited(fd) } catch { die("\(error)") }
     }
@@ -383,7 +385,7 @@ func run(_ o: RunOptions) -> Never {
         }
     }
     do { _ = try lockFile(b.lock.path) } catch { die("\(error)") }
-    if let trip = check(o.limits, now: Date().timeIntervalSince1970, free: volumeFree(b.url.path)) {
+    if let trip = check(o.limits, now: clock.now(), free: volumeFree(b.url.path)) {
         die("not starting: \(trip.message(o.limits))", trip.exitCode)
     }
 
@@ -429,7 +431,7 @@ func run(_ o: RunOptions) -> Never {
     }
     vm.delegate = delegate
     let path = b.url.path
-    keepAlive += [vm, delegate] + watchHost(controller, parent: parent, volume: path)
+    keepAlive += [vm, delegate] + watchHost(controller, parent: parent, volume: path, clock: clock)
 
     if let save = o.save {
         let url = URL(fileURLWithPath: save)

@@ -647,7 +647,8 @@ The other fields:
   `the session did not start`. It can quote an import refusal, so a session-written path or branch name, and is
   sanitized and marked `"untrusted": true`.
 - `started_at` is when emu opened the task, `updated_at` the last state change (`null` if never started), `deadline_at`
-  the `--timeout` end (`null` unless running with a started session). All are RFC 3339 UTC.
+  the `--timeout` end as computed at the start, which a later sleep of the Mac moves on (`null` unless running with a
+  started session). All are RFC 3339 UTC.
 - `notes` says what could not be read.
 
 #### cause and retry_at

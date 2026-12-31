@@ -82,7 +82,7 @@ let controller = Controller(machine: vm, limits: Limits(grace: grace),
                             after: { delay, f in DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: f) },
                             finish: { finish($0) }, log: report)
 vm.controller = controller
-let watch = watchHost(controller, parent: parent, volume: NSTemporaryDirectory())
+let watch = watchHost(controller, parent: parent, volume: NSTemporaryDirectory(), clock: AwakeClock())
 print(startLine(pid: getpid(), mac: "02:00:00:00:00:01", bundle: "fake", platform: .macOS))
 fflush(stdout)
 report("started")

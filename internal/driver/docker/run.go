@@ -143,8 +143,11 @@ func onTerminal(cmd *exec.Cmd, o *driver.RunOptions, deadline time.Time) (starte
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = relay.Stdio()
 	cmd.SysProcAttr = term.Leader()
-	at, text := driver.DeadlineWarning(o.Timeout, deadline)
-	timer := time.AfterFunc(time.Until(at), func() { relay.Warn(text) })
+	lead, text := driver.DeadlineWarning(o.Timeout)
+	// The same moment on the monotonic clock, which emu run's own timer counts on.
+	left := time.Until(deadline)
+	end := time.Now().Add(left)
+	timer := time.AfterFunc(left-lead, func() { relay.Warn(text(driver.WallAt(end))) })
 	return relay.Started, func() { timer.Stop(); relay.Close() }, nil
 }
 
