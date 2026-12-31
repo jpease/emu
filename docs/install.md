@@ -101,8 +101,10 @@ Run `emu install` from the directory that holds the binaries (an unpacked releas
 together: emu finds `emu-vm`, `emu-confirm`, `emu-taskctl` and the `emu-precheck-*` helpers beside itself.
 
 When emu already runs from `~/.local/bin` it copies nothing. Either way, on macOS it loads the `com.emu.reap`
-LaunchAgent again with the `EMU_*` settings of your shell. The agent runs `emu reap` every 10 seconds, which stops
-sessions that outlive their deadline.
+LaunchAgent again with the `EMU_*` settings of your shell. The agent runs `emu reap` every 10 seconds. On macOS that
+removes leftover VM clones and never stops a VM, since `emu-vm` stops its own at the deadline. On Linux, where cron or a
+timer runs `emu reap` instead, it stops containers past their deadline or below their `--min-free` floor, and removes
+what a dead session left.
 
 Two things are shared by the whole machine, so by two clones of emu:
 
