@@ -209,7 +209,8 @@ integration: build
 # run writes verified.json into the default instance's state, the only thing it touches there.
 # Two processes run at once, each a part of the tests (EMU_IT_PART, internal/testinstance) as an emu instance of its
 # own: "keys" as it2, with the proxy package, as its tests mostly wait; "rest" as it. TestLinuxRecipeRunsEveryTestOnce
-# reads the `start` lines. EMU_IT_PART=keys or rest runs that part alone, as each of CI's runners does. With
+# reads the `start` lines. EMU_IT_PART=keys or rest runs that part alone, as each of CI's runners does, and
+# EMU_IT_SHARD=I/N then runs one share of it. With
 # EMU_IT_INSTANCE there is one instance, so one process runs everything. The logs are
 # printed whole once both have ended. The run also fails when a container or network of the tests is left, which it
 # lists and removes; an interrupt stops both processes and removes what they had.
@@ -223,6 +224,8 @@ integration: go-bins
     trap 'rm -rf "$run"' EXIT
     export EMU_IT_RUN="$run"
     only="${EMU_IT_PART:-all}"
+    # A shard of every part at once would leave tests out of a run that looks whole.
+    [[ -z ${EMU_IT_SHARD:-} || $only != all ]] || { echo "integration: EMU_IT_SHARD needs EMU_IT_PART" >&2; exit 1; }
     parts=()
     pids=()
     start() { # PART PACKAGE...
