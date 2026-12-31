@@ -10122,6 +10122,12 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   push to `main` always runs it.
   - **Reason:** the `xcode-27` runner is scarce. A pull request waited over 45 minutes for it after `macos` had passed.
   - **Consequence:** a macOS 27 failure outside those paths shows on `main`, after the merge.
+- **Amended (owner):** on a pull request `macos-27` also skips `go test`. It builds, vets and runs the Swift tests; a
+  push to `main` runs all of it.
+  - **Reason:** what differs between the two SDKs is `emu-vm`. No Go file uses cgo, and the job's Go tests were most of
+    its 12 minutes.
+  - **Consequence:** a Go test that fails only on a macOS 27 host shows on `main`, after the merge.
+  - **Rejected:** splitting `macos` over two jobs, which D-560 had already turned down.
 
 ### `emu down --purge` deletes a named instance's Docker objects, and only what is provably its own (#278) {#D-567}
 

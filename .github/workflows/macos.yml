@@ -1,6 +1,7 @@
-# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Two jobs run the same
+# emu is a macOS tool and most of it builds only there: Go on darwin plus the Swift VM tools. Two jobs share their
 # steps on GitHub-hosted arm64 runners: `macos` on macos-latest, whose SDK is older than macOS 27, and `macos-27` on
-# xcode-27, so both sides of emu-vm's SDK check (DECISIONS D-566) are compiled and tested. Branch protection on main
+# xcode-27, so both sides of emu-vm's SDK check (DECISIONS D-566) are compiled and tested. The Go code does not depend
+# on the SDK, so on a pull request `macos-27` builds and vets it and leaves its tests to `macos`. Branch protection on main
 # requires the check `macos`, so that job depends on no other and always runs. Tests that need Docker or
 # Virtualization.framework are tagged `integration`: linux.yml's integration job runs the container route's and the
 # proxy's, and the VM routes' stay local.
@@ -25,7 +26,9 @@ jobs:
           go-version-file: go.mod
       - run: go build ./...
       - run: go vet ./...
+      # Written so that a `github.job` that reads empty runs the tests rather than skip them.
       - run: go test -count=1 ./...
+        if: ${{ github.job != 'macos-27' || github.event_name != 'pull_request' }}
       - name: Swift tests
         run: swift test --package-path vm
   # Whether `macos-27` has anything to test. On a pull request it is skipped unless a changed file can behave
