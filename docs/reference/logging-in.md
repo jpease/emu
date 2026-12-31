@@ -196,8 +196,8 @@ that holds it, and the session gets the placeholder `emu-proxy-held` and the too
   `oauth-2025-04-20` beta added to `anthropic-beta`. It sends a key from `ANTHROPIC_AUTH_TOKEN` as a bearer token, and
   one from `ANTHROPIC_API_KEY` as `X-Api-Key`. With several in the file, the subscription token is held, then
   `ANTHROPIC_API_KEY`.
-- **Codex.** The forwarder refuses the Responses WebSocket, and codex 0.173.0 falls back to its HTTPS
-  `POST /v1/responses`, or `POST /backend-api/codex/responses` with the codex login (observed in captures).
+- **Codex.** The forwarder refuses the Responses WebSocket with 426, on which codex 0.173.0 falls back at once to its
+  HTTPS `POST /v1/responses`, or `POST /backend-api/codex/responses` with the codex login.
 - **omp.** The subscription placeholder starts with `sk-ant-oat01-` because omp takes its OAuth path only for a value
   containing `sk-ant-oat`. On `api.anthropic.com` a subscription token gets the OAuth beta, as for Claude. For the omp
   and codex logins, the forwarder allows only `POST /backend-api/codex/responses` and `GET /backend-api/codex/models` on
@@ -221,7 +221,7 @@ provider.
 
 | Checked | Rule |
 |---|---|
-| Paths and methods | Only the provider's inference paths, each with its one method: `POST` for messages, `count_tokens`, `responses` and the three Gemini verbs, `GET` for `/v1/models`. Another path gets 403, another method 405, any protocol upgrade (WebSocket included) 403. |
+| Paths and methods | Only the provider's inference paths, each with its one method: `POST` for messages, `count_tokens`, `responses` and the three Gemini verbs, `GET` for `/v1/models`. Another path gets 403, another method 405, any protocol upgrade (WebSocket included) 403, except 426 for codex's Responses WebSocket. |
 | Gemini query | Only `alt=sse`, once. Another parameter or value gets 403 naming the parameter (Google takes a key, `key` or `$key`, and a project there). |
 | Betas | An `anthropic-beta` value outside the betas Claude Code sends for plain inference (plus the OAuth beta) gets 403 naming it, so a new beta after a pin bump fails visibly. |
 | Body size | Up to 32 MiB and 250,000 JSON values (else 413). It must arrive within 60 s (else 408). |
