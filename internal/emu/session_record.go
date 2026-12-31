@@ -35,6 +35,8 @@ func newSessionRecord(ctx context.Context, c *config.Config, kind workspace.Kind
 		e.Issues, e.PRs, e.IssueList = o.Issues, o.PRs, o.IssueList
 		e.Publish = slices.Concat(o.RepoPublish, o.Publish)
 		e.Addr, e.VMSlot, e.Image, e.PID = s.Addr, s.VMSlot, s.Image, os.Getpid()
+		// Zero when unreadable: the session's deadline then bounds it in emu denied even while this process runs.
+		e.PIDStart, _, _ = sys.StartOf(e.PID)
 		e.Deadline = s.Deadline.UTC().Truncate(time.Second)
 		workspace.NoteSession(c, e)
 		r.start = true

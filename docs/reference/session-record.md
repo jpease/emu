@@ -18,8 +18,8 @@ emu quarantine --lift [repo]         # after asking, at a terminal only
 
 Every line has `event` (`start`, `end`, `import`, `outbox`, `quarantine`, `lift`, `task`, `slot`), `time`, `repo` and `slug`. Each event adds its own fields:
 
-- `start`, written once the backend starts the tool: `session` (the container's name, or the VM clone's), `tool`, `route` (`container`, `macos` or `linux-vm`), `net`, `yolo`, `issues`, `prs`, `issue_list`, `publish` (policy and flag ports), `addr` (the session network's subnet, or the macOS guest's address), `vm_slot` (0 or 1 for a macOS VM, 2 to 5 for a Linux VM), `image` (the image id, or the golden), `pid` (emu run's) and `deadline`.
-  - `deadline` is when the session is stopped even if emu run is dead, in UTC. For a container it is the `--timeout` deadline that its watcher and `emu reap` enforce. For a VM it is 10 minutes later, when emu-vm stops the VM, which leaves time for the export. emu-vm counts only the time the Mac is awake, so a VM that was running while the Mac slept can run past the recorded time.
+- `start`, written once the backend starts the tool: `session` (the container's name, or the VM clone's), `tool`, `route` (`container`, `macos` or `linux-vm`), `net`, `yolo`, `issues`, `prs`, `issue_list`, `publish` (policy and flag ports), `addr` (the session network's subnet, or the macOS guest's address), `vm_slot` (0 or 1 for a macOS VM, 2 to 5 for a Linux VM), `image` (the image id, or the golden), `pid` (emu run's), `pid_start` (when that process started, as the kernel records it, which tells it apart from a later process with the same pid) and `deadline`.
+  - `deadline` is when the session is stopped even if emu run is dead, in UTC. For a container it is the `--timeout` deadline that its watcher and `emu reap` enforce. For a VM it is 10 minutes later, when emu-vm stops the VM, which leaves time for the export. emu-vm counts only the time the Mac is awake, so a VM that was running while the Mac slept can run past the recorded time. `emu denied` and `emu allowed` hold a session to it only once its emu run is gone ([Reading the record](#reading-the-record)).
 - `slot`: a VM slot or a container session's subnet was taken. It has `vm_slot`, or `addr` for a subnet, and `purpose` (`session`, `recovery`, `verify`, `open`, `doctor`, `golden create`, `golden provision`, `golden linux` or `linux-builder`; always `session` for a subnet). Its `repo` and `slug` are empty. A session writes one before its `start` line. The proxy VM's own slots write none.
 - `end`: `session`, `exit` (emu run's status), `reason`, and `error` when the backend failed. A session whose emu run was killed has no end line; `deadline` and later lines show how long it can have run ([Reading the record](#reading-the-record)). `reason` is one of:
 
@@ -61,7 +61,7 @@ Prompts, keys and draft text are never recorded. Fields that do not apply are le
 
 `emu denied` and `emu allowed` add the session that had each client address at the time, from the `start`, `end` and `slot` lines. A session runs from its `start` line to its `end` line. A session with no `end` line runs until the earliest of these:
 
-- its `deadline`.
+- its `deadline`, unless its emu run (`pid` and `pid_start`) still runs.
 - for a VM, the next `start` or `slot` line with its `vm_slot`.
 - for a container, the next `start` or `slot` line whose subnet overlaps its own.
 
