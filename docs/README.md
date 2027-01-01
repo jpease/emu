@@ -96,3 +96,4 @@ For changing emu. Most design pages state their status near the top.
 | Learn how a macOS GitHub Actions runner would run one job per emu VM (declined) | [design/macos-runner.md](design/macos-runner.md) | [Threat model](design/macos-runner.md#3-threat-model) |
 | See where `emu run` spends its start-up time, and how HOME size changes it | [measurements/session-start-baseline.md](measurements/session-start-baseline.md) | [Totals](measurements/session-start-baseline.md#totals) |
 | See how VM guests ran without a network device, with ssh over vsock (#253) | [measurements/vsock-transport.md](measurements/vsock-transport.md) | [Linux sessions](measurements/vsock-transport.md#linux-sessions) |
+| See what suspending an idle Linux VM to disk frees, costs and breaks (#438) | [measurements/vm-suspend.md](measurements/vm-suspend.md) | [Host memory](measurements/vm-suspend.md#host-memory) |
