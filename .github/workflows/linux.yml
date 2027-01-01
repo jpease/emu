@@ -94,6 +94,23 @@ jobs:
           EMU_IT_PART: ${{ matrix.part }}
           EMU_IT_SHARD: ${{ matrix.shard }}
         run: just integration
+  # The one check branch protection on main requires for `integration` (DECISIONS D-831): the matrix's job names change
+  # with its entries, and a skipped job counts as passed. It passes when every part passed, or when `changes` found
+  # nothing to test.
+  integration-ok:
+    needs: [changes, integration]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          WANTED: ${{ needs.changes.outputs.integration }}
+          RESULT: ${{ needs.integration.result }}
+        run: |
+          echo "changes=$CHANGES integration=$WANTED result=$RESULT"
+          [[ "$RESULT" == success || ("$RESULT" == skipped && "$CHANGES" == success && "$WANTED" == false) ]]
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -289,6 +289,8 @@ jobs:
     if: needs.check.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The owner approves each publishing run (DECISIONS D-831).
+    environment: release
     permissions:
       contents: write
       id-token: write
