@@ -47,10 +47,12 @@ It makes:
 - Publish a release's images before tagging it, so its tarballs pull them (DECISIONS D-528):
   1. On `main`, run the release-image workflow and the release-linux-image workflow by hand (Actions, Run workflow;
      for release-linux-image, uncheck `build_only`).
-  2. Copy the lines their summaries print into `image.pin` and `linux-image.pin`, and commit them on `main`. A
-     workflow that finds its image already pinned prints the existing line.
-  3. Check with `go run ./ci/image-assets -check-pins`, then tag that commit. The release workflow runs the same
-     check and refuses a tag that fails it.
+  2. Copy the lines their summaries print into `image.pin` and `linux-image.pin`, and merge them into `main` through a
+     pull request. A workflow that finds its image already pinned prints the existing line.
+  3. Check with `go run ./ci/image-assets -check-pins`, then tag that commit of `main`. The release workflow runs the
+     same check and refuses a tag that fails it.
+  - Every job that publishes waits for the owner's approval of the `release` environment, on the run's page
+    (DECISIONS D-831).
 - Record any design decision in DECISIONS.md (see [Style](#style)).
 
 ## Developing emu in an emu session
