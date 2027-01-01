@@ -70,8 +70,8 @@ The host's `gitleaks` scans each branch's commits since it left `HEAD` (a merge 
 - A renamed file is scanned as a new file, so moving a file that holds a finding blocks again.
 - A file whose name ends in a backslash cannot be read by gitleaks: adding or changing one is a failed scan.
 - A finding is reported by file, line, rule and commit, never by value.
-- A finding, or a scan that fails, blocks the import like a hook change until `--accept-risky`. A pushed secret stays in
-  the public history.
+- A finding, or a scan that fails, blocks the whole import until [`--accept-secrets`](#secret-acceptance). `--accept-risky`
+  does not cover it. A pushed secret stays in the public history.
 - A finding you reviewed can be [acknowledged](#acknowledging-a-finding) instead.
 - Without `gitleaks` on `PATH`, the report says `secret scan skipped: gitleaks not installed` and the import goes ahead.
 
@@ -92,6 +92,8 @@ name fixes its content, so the same file in a rewritten or later commit blocks a
 
 - `emu import`, `emu review` and `emu land` honor the list. A task's workspace uses its repo's list. Nothing in the repo
   can add to it.
+- So does the [scan of the history](session-contents.md#secret-scan-of-the-history) a new clone or a sync gets, whose
+  refusal prints the same lines.
 - The report counts the acknowledged findings. The `emu land` window lists each one under what the host policy accepted.
 - Removing an entry makes its finding block again at the next import.
 - A failed scan blocks whatever the list holds.
@@ -133,9 +135,9 @@ would merge is a conflict. `emu land` does the same.
 
 ### Risky-path acceptance
 
-`--accept-risky` lets every blocking change and secret finding through, all or nothing. Only a person at a terminal can
-use it (see [Lead agents](lead-agents.md#lead-agents)), unless the repo's `unattended_overrides` names `accept-risky`
-([Unattended use](../guides/unattended-use.md)).
+`--accept-risky` lets every blocked path through: hooks, agent config, `context` and `block_paths`. It does not cover
+secrets. Only a person at a terminal can use it (see [Lead agents](lead-agents.md#lead-agents)), unless the repo's
+`unattended_overrides` names `accept-risky` ([Unattended use](../guides/unattended-use.md)).
 
 For finer control, a repo's `accept_risky_paths` names paths whose changes, deletions included, an import lets through.
 It lives in the host policy file and is never read from the repo. Typical entries are agent instruction files
@@ -160,6 +162,21 @@ entry accepts a path below one.
 
 Paths are matched in any case, and `block_paths`, `context` and the built-in lists also match other Unicode spellings
 that macOS opens as the same file, such as a ligature for two letters.
+
+### Secret acceptance
+
+`emu import --accept-secrets` lets every open secret finding and failed scan through. It always needs a person at a
+terminal: `accept-secrets` in `unattended_overrides` is a policy error.
+
+- A branch with a blocked path and a secret finding needs both `--accept-risky` and `--accept-secrets`. The refusal names
+  the flags the import needs.
+- An [acknowledged finding](#acknowledging-a-finding) needs no flag, unattended or not. A failed scan cannot be
+  acknowledged.
+- `emu import --task NAME` takes both flags in the same way.
+- `emu log` shows which flags an import was given.
+
+`emu land` takes neither flag. It scans the commits again, and its window lists the blocked paths and the secret scan's
+result of each commit, whatever flags the import had. Your confirmation in the window accepts both.
 
 ## From session to push
 

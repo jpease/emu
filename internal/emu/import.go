@@ -37,13 +37,13 @@ func Import(c *config.Config, o importer.ImportOptions) error {
 		doc = os.Stdout
 	}
 	if o.Task == nil {
-		return importWorkspace(c, root, slug, o.AcceptRisky, doc)
+		return importWorkspace(c, root, slug, o.Accept, doc)
 	}
 	t, err := findTask(c, root, *o.Task)
 	if err != nil {
 		return err
 	}
-	if err := importTask(c, t, o.AcceptRisky, doc); err != nil {
+	if err := importTask(c, t, o.Accept, doc); err != nil {
 		return err
 	}
 	// The owner's import ends the pause a refused automatic import put the task in (docs/design/host-tasks.md 4.4).
@@ -59,17 +59,17 @@ func Import(c *config.Config, o importer.ImportOptions) error {
 // check emu import runs and no override: a blocked branch is refused (rule R8). The task must still exist and the
 // repo at t.Repo must still be the one it belongs to.
 func ImportTask(c *config.Config, t workspace.Task) error {
-	return importTask(c, t, false, nil)
+	return importTask(c, t, importer.Overrides{}, nil)
 }
 
-// importTask imports task t's workspace; acceptRisky is emu import --task --accept-risky, the owner's override, and doc
+// importTask imports task t's workspace; accept is the owner's overrides given to emu import --task, and doc
 // the writer of --json's document (nil: the text report).
-func importTask(c *config.Config, t workspace.Task, acceptRisky bool, doc io.Writer) error {
+func importTask(c *config.Config, t workspace.Task, accept importer.Overrides, doc io.Writer) error {
 	root, err := taskRoot(c, t)
 	if err != nil {
 		return err
 	}
-	return importWorkspace(c, root, t.Slug, acceptRisky, doc)
+	return importWorkspace(c, root, t.Slug, accept, doc)
 }
 
 // taskRoot is the root of the repo task t belongs to, once it is known that the task still exists and the repo at
@@ -119,7 +119,7 @@ func findTask(c *config.Config, root repopkg.Path, name repopkg.TaskName) (works
 // importWorkspace imports slug's workspace, the repo's own or one of its tasks', into the repo at root from every
 // backend that holds one (onRoutes). It holds the workspace's lock throughout, and the git directory's lock while it
 // writes there, so imports from several workspaces into one git directory take turns.
-func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acceptRisky bool, doc io.Writer) error {
+func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, accept importer.Overrides, doc io.Writer) error {
 	repo := root.String()
 	lock, err := workspace.LockWorkspace(c, slug)
 	if err != nil {
@@ -135,7 +135,7 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 		return err
 	}
 	c.SweepTemp()
-	im := routeImport{c: c, p: p, root: root, slug: slug, acceptRisky: acceptRisky}
+	im := routeImport{c: c, p: p, root: root, slug: slug, accept: accept}
 	var docs []importer.ImportDoc
 	if doc != nil {
 		im.doc = func(d importer.ImportDoc) { docs = append(docs, d) }
@@ -159,12 +159,12 @@ func importWorkspace(c *config.Config, root repopkg.Path, slug repopkg.Slug, acc
 // routeImport is an import of slug's workspaces into the repo at root, one backend's at a time; doc, when set, is given
 // each one's document.
 type routeImport struct {
-	c           *config.Config
-	p           *policy.Policy
-	root        repopkg.Path
-	slug        repopkg.Slug
-	acceptRisky bool
-	doc         func(importer.ImportDoc)
+	c      *config.Config
+	p      *policy.Policy
+	root   repopkg.Path
+	slug   repopkg.Slug
+	accept importer.Overrides
+	doc    func(importer.ImportDoc)
 }
 
 // from imports the workspace d holds, idle as idle says; own says that d is the repo's own route.
@@ -198,9 +198,10 @@ func (im routeImport) from(d driver.Driver, idle workspace.Idle, own bool) error
 		return err
 	}
 	v = withOwner(c, root, slug, src, v)
-	a := importAcceptance(p, repo, slug, im.acceptRisky, job.Limit, d)
+	a := importAcceptance(p, repo, slug, im.accept, job.Limit, d)
 	a.Doc, a.Source, a.Seed = im.doc, src, workspace.WorkSeed(c, slug, d.Kind())
-	rec := &importRecord{c: c, e: workspace.SessionEvent{Event: workspace.EventImport, Repo: repo, Slug: slug.String(), AcceptRisky: im.acceptRisky}}
+	rec := &importRecord{c: c, e: workspace.SessionEvent{Event: workspace.EventImport, Repo: repo, Slug: slug.String(),
+		AcceptRisky: im.accept.Risky, AcceptSecrets: im.accept.Secrets}}
 	a.Record = rec.branches
 	gitDir, err := workspace.LockGitDir(c, root)
 	if err != nil {
@@ -225,15 +226,16 @@ func withOwner(c *config.Config, root repopkg.Path, slug repopkg.Slug, src impor
 }
 
 // importAcceptance is the acceptance an import of d's bundle is held to: the policy's for repo, capped at limit new
-// bytes, with the retry hint a macOS session needs, --accept-risky's override, and slug's workspace on d as the source
+// bytes, with the retry hint a macOS session needs, accept and its terminal check, and slug's workspace on d as the source
 // of the Git LFS objects the imported commits add.
-func importAcceptance(p *policy.Policy, repo string, slug repopkg.Slug, acceptRisky bool, limit sys.Size, d driver.Driver) importer.Acceptance {
-	a := acceptanceOf(p, repo, acceptRisky)
+func importAcceptance(p *policy.Policy, repo string, slug repopkg.Slug, accept importer.Overrides, limit sys.Size, d driver.Driver) importer.Acceptance {
+	a := acceptanceOf(p, repo)
+	a.Accept = accept
 	a.MaxNewBytes = limit
 	if d.Kind().VM() {
 		a.Retry = "importing again cannot fix this: start another session, then import\n" + sys.TryLine("emu run"+repopkg.NameIn(repo, slug).Flag())
 	}
-	a.Override = AcceptRiskyOverride(sys.StdConsole(), p, repo)
+	a.Override = ImportOverride(sys.StdConsole(), p, repo)
 	a.LFS = func(ctx context.Context, oids []string, w io.Writer) error { return d.ExportLFS(ctx, slug, oids, w) }
 	return a
 }
@@ -310,11 +312,19 @@ func (r *importRecord) write(err error) {
 	workspace.NoteSession(r.c, r.e)
 }
 
-// AcceptRiskyOverride is the check emu import --accept-risky passes before it lets a blocked branch through: a person
-// at con's terminal, or the repo's unattended_overrides naming accept-risky. review names the blocked branch's log.
-func AcceptRiskyOverride(con sys.Console, p *policy.Policy, repo string) func(review string) error {
+// ImportOverride is the check emu import passes before its flags let a blocked branch through: a person at con's
+// terminal. The repo's unattended_overrides naming accept-risky stands in for the person for --accept-risky, and nothing
+// does for --accept-secrets. need is the overrides the branch needs, and review names its log.
+func ImportOverride(con sys.Console, p *policy.Policy, repo string) func(need importer.Overrides, review string) error {
 	unattended := p.Unattended(repo, policy.OverrideAcceptRisky)
-	return func(review string) error { return con.Override("emu import --accept-risky", unattended, review) }
+	return func(need importer.Overrides, review string) error {
+		if !need.Secrets {
+			return con.Override("emu import "+need.Flags(), unattended, review)
+		}
+		need.Risky = need.Risky && !unattended
+		return con.OverrideAttended("emu import "+need.Flags(),
+			"no policy allows --accept-secrets unattended; a finding you reviewed can go in acknowledged_secrets instead", review)
+	}
 }
 
 // exportLimit caps the bundle, agent-controlled data written to the owner's disk, before it can fill that disk.

@@ -606,7 +606,7 @@ func TestProfileInstallsGuide(t *testing.T) {
 		}
 	}
 	for _, w := range []string{"task_start", "task_status", "task_result", "task_review", "task_send", "task_cancel", "task_land_request",
-		"untrusted", "--accept-risky", "owner confirms", "pushes"} {
+		"untrusted", "--accept-risky", "--accept-secrets", "owner confirms", "pushes"} {
 		if !strings.Contains(Guide, w) {
 			t.Errorf("the guide never mentions %q", w)
 		}

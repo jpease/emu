@@ -8,7 +8,8 @@ import (
 
 // The overrides of a security gate that unattended_overrides can let through without a terminal. accept-risky
 // (emu import --accept-risky) and outbox (emu outbox --file --yes) act on one repo and are named in its [repo]
-// table; allow (emu denied --allow --yes) widens the one proxy every session uses and is named globally.
+// table; allow (emu denied --allow --yes) widens the one proxy every session uses and is named globally. emu import
+// --accept-secrets is not one of them: it always needs a person.
 const (
 	OverrideAcceptRisky = "accept-risky"
 	OverrideOutbox      = "outbox"
@@ -36,6 +37,8 @@ func resolveUnattended(raw []string, repo bool, check func(key string, err error
 			}
 		case slices.Contains(other, v):
 			check("unattended_overrides", fmt.Errorf("%q is only allowed %s", v, where))
+		case v == "accept-secrets":
+			check("unattended_overrides", fmt.Errorf("%q is not allowed: emu import --accept-secrets always needs a person at a terminal (acknowledged_secrets lists findings you reviewed)", v))
 		default:
 			check("unattended_overrides", fmt.Errorf("unknown override %q (accept-risky and outbox per repo, allow globally)", v))
 		}

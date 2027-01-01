@@ -238,7 +238,7 @@ it.
 | Exit 0 | Imported as `emu import --task NAME` would, with no override: `imported`, branches under `refs/agent/<task workspace>/`. |
 | Exit 0, and `verify` flags an imported branch, with `task_verify_retries` left | `running` again (see [Sending a failed verify back](#sending-a-failed-verify-back)). |
 | Exit 0 with a `## Questions` section in the handoff note | `waiting`, nothing imported yet (see [Answering a waiting task](#answering-a-waiting-task)). |
-| Import refused | `refused`, with the refusal in the record and the log naming `emu import --task NAME REPO`, until it succeeds. At a terminal the owner may add `--accept-risky`. |
+| Import refused | `refused`, with the refusal in the record and the log naming `emu import --task NAME REPO`, until it succeeds. At a terminal the owner may add `--accept-risky` for blocked paths and `--accept-secrets` for secret findings. |
 | Non-zero exit, or runner died unrecorded | `ended`, nothing imported. |
 
 For an `ended` task, `detail` and `end_reason` say what stopped it. When emu or the backend stopped it, `detail` names
@@ -687,7 +687,7 @@ status reads the repo's other finished tasks' branches too.
 #### allowed_actions
 
 The next valid steps from recorded state alone. `"owner_step": true` marks one no tool runs, so the lead shows it to the
-owner. No override (`--accept-risky`) is listed, nor a verify run, which has no `--task` yet.
+owner. No override (`--accept-risky`, `--accept-secrets`) is listed, nor a verify run, which has no `--task` yet.
 
 - `cancel` while queued, running or waiting.
 - `send` exactly when `emu task send` would accept: waiting, `imported`, or the accepted `ended` cases with a

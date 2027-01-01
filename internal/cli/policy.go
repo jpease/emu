@@ -137,7 +137,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   verify_allow = ["cdn.example.com"]   # hosts verify also reaches, through the proxy (default none)
   commit_hook = "just lint"            # git's pre-commit hook in the session (both routes); advice, not a gate
   commit_msg_hook = 'check-msg "$1"'   # git's commit-msg hook in the session; $1 is the message file
-  unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky, outbox --file --yes without a terminal
+  unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky (never --accept-secrets), outbox --file --yes without a terminal
   provider_tools = ["web_search"]      # provider-side tools the key forwarder lets through for this repo
   allow_betas = ["name-2026-01-01"]    # extra anthropic-beta values the key forwarder lets through for this repo
   mcp = ["tracker"]                    # the [mcp_server] tables this repo's sessions get; mcp_dev = true: --net dev too

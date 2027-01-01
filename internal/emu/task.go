@@ -148,7 +148,7 @@ func TaskReport(c *config.Config, t workspace.Task) (importer.ReviewDoc, error) 
 	if err != nil {
 		return importer.ReviewDoc{}, err
 	}
-	return importer.TaskReport(root, t.Slug, t.Name, acceptanceOf(p, root, false), verificationOf(c, p, root, t.Slug))
+	return importer.TaskReport(root, t.Slug, t.Name, acceptanceOf(p, root), verificationOf(c, p, root, t.Slug))
 }
 
 // TaskBranchReview writes the report, commits and diff of imported branch b of task t to w, or with path only the diff
@@ -159,7 +159,7 @@ func TaskBranchReview(c *config.Config, t workspace.Task, b repopkg.BranchName, 
 	if err != nil {
 		return err
 	}
-	a, v := acceptanceOf(p, root, false), verificationOf(c, p, root, t.Slug)
+	a, v := acceptanceOf(p, root), verificationOf(c, p, root, t.Slug)
 	return importer.WriteTaskBranch(w, root, t.Slug, t.Name, b, path, a, v)
 }
 

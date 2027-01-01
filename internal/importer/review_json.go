@@ -55,7 +55,7 @@ type BranchDoc struct {
 	VerifyBase string   `json:"verify_base,omitempty"`
 	VerifyTail []string `json:"verify_tail,omitempty"`
 	// AllowedActions are the commands next valid for State, never an override: a blocked branch stays blocked, so
-	// --accept-risky is not listed. imported lists review, verify when the tip has no result, and land unless the
+	// neither --accept-risky nor --accept-secrets is listed. imported lists review, verify when the tip has no result, and land unless the
 	// verify result flags the tip; reviewed lists verify and land the same way; landed and pushed list none.
 	AllowedActions []sys.Action `json:"allowed_actions"`
 }

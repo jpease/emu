@@ -65,14 +65,14 @@ func TestAssessMixedChangeSet(t *testing.T) {
 }
 
 // Against real git: accepted changes (a deletion included) import and are listed as accepted; one blocked path next
-// to them stops the whole import and both are named; --accept-risky still lets everything through.
+// to them stops the whole import and both are named; --accept-risky still lets every path through.
 func TestImportBundleAcceptRiskyPaths(t *testing.T) {
 	accept := []string{"AGENTS.md", ".raven"}
 	for _, tc := range []struct {
 		name     string
 		edit     []string // files the agent writes
 		remove   []string // files the agent deletes
-		all      bool
+		risky    bool
 		imported bool
 		accepted []string
 		blocked  []string
@@ -83,7 +83,7 @@ func TestImportBundleAcceptRiskyPaths(t *testing.T) {
 			[]string{"AGENTS.md"}, []string{".raven/git-hooks/pre-commit"}},
 		{"hook deleted under an accepted dir", nil, []string{".raven/git-hooks/pre-commit"}, false, false,
 			nil, []string{".raven/git-hooks/pre-commit"}},
-		{"accept-risky stays all or nothing", []string{".raven/git-hooks/pre-commit", ".mcp.json"}, nil, true, true,
+		{"accept-risky takes every path", []string{".raven/git-hooks/pre-commit", ".mcp.json"}, nil, true, true,
 			nil, []string{".raven/git-hooks/pre-commit", ".mcp.json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestImportBundleAcceptRiskyPaths(t *testing.T) {
 			gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
 
 			var err error
-			a := Acceptance{All: tc.all, Paths: accept}
+			a := Acceptance{Accept: Overrides{Risky: tc.risky}, Paths: accept}
 			out := captureStdout(t, func() { err = ImportBundle(host, repo.Slug{S: "s"}, bundle, a, Verification{}) })
 			if (err == nil) != tc.imported {
 				t.Fatalf("import err = %v, want imported=%v\n%s", err, tc.imported, out)
@@ -144,7 +144,7 @@ func reportLine(out, path string) string {
 	return ""
 }
 
-// A context path in a branch blocks whether or not a rule lists it; only All lets it through, and accept_risky_paths
+// A context path in a branch blocks whether or not a rule lists it; only --accept-risky lets it through, and accept_risky_paths
 // naming it does not.
 func TestAssessBlocksCommittedContextPath(t *testing.T) {
 	for _, tc := range []struct{ name, path, ctx string }{
@@ -168,12 +168,12 @@ func TestAssessBlocksCommittedContextPath(t *testing.T) {
 			for _, a := range []Acceptance{
 				{Context: []string{tc.ctx}},
 				{Context: []string{tc.ctx}, Paths: []string{tc.path, tc.ctx}},
-				{Context: []string{tc.ctx}, All: true},
+				{Context: []string{tc.ctx}, Accept: Overrides{Risky: true}},
 			} {
 				var err error
 				out := captureStdout(t, func() { err = ImportBundle(host, repo.Slug{S: "s"}, bundle, a, Verification{}) })
-				if (err == nil) != a.All {
-					t.Fatalf("%+v: import err = %v, want imported=%v\n%s", a, err, a.All, out)
+				if (err == nil) != a.Accept.Risky {
+					t.Fatalf("%+v: import err = %v, want imported=%v\n%s", a, err, a.Accept.Risky, out)
 				}
 				if l := reportLine(out, tc.path); !strings.Contains(l, "context "+tc.ctx+": committed in the session") {
 					t.Errorf("%+v: %s not named with the context reason (%q):\n%s", a, tc.path, l, out)

@@ -158,11 +158,16 @@ type secretScan struct {
 	acknowledged []SecretFinding // those of a finished scan the host policy's acknowledged_secrets lists
 }
 
-// blocks reports whether the scan stops the import without --accept-risky: a finding the host policy does not
+// blocks reports whether the scan stops the import without --accept-secrets: a finding the host policy does not
 // acknowledge, or a scan that failed.
 // An agent can make a scan fail as easily as it can hide a secret, so a failure is treated like a finding.
 func (s secretScan) blocks() bool {
 	return s.state == scanFailed || len(s.findings) > 0
+}
+
+// listable reports whether acknowledged_secrets can hold every finding of s, so that s would no longer block.
+func (s secretScan) listable() bool {
+	return s.state == scanDone && !slices.ContainsFunc(s.findings, func(f SecretFinding) bool { return f.fingerprint() == "" })
 }
 
 func (s secretScan) String() string {
@@ -241,42 +246,67 @@ func scanSecrets(r scanRunner, repo, revs string) secretScan {
 	if !r.installed() {
 		return secretScan{state: scanSkipped}
 	}
+	out, failure := gitleaksReport(r, repo, revs)
+	if failure != "" {
+		return secretScan{state: scanFailed, failure: failure}
+	}
+	return parseGitleaksReport(out)
+}
+
+// gitleaksReport is the JSON report of r over the commits of revs in repo, or why the scan failed. env is added to the
+// environment of the git it runs.
+func gitleaksReport(r scanRunner, repo, revs string, env ...string) (out []byte, failure string) {
 	gitDir, err := repopkg.Git(context.Background(), repo, "rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return secretScan{state: scanFailed, failure: "cannot find the git directory of " + repo}
+		return nil, "cannot find the git directory of " + repo
 	}
 	cfgDir, err := os.MkdirTemp("", "emu-gitleaks-")
 	if err != nil {
-		return secretScan{state: scanFailed, failure: err.Error()}
+		return nil, err.Error()
 	}
 	defer func() { _ = os.RemoveAll(cfgDir) }()
 	if err := os.WriteFile(filepath.Join(cfgDir, "gitleaks.toml"), []byte(gitleaksConfig), 0o600); err != nil {
-		return secretScan{state: scanFailed, failure: err.Error()}
+		return nil, err.Error()
 	}
-	out, errOut, err := r.run(gitleaksArgs(revs, cfgDir), gitleaksGitEnv(strings.TrimSpace(gitDir)))
+	out, errOut, err := r.run(gitleaksArgs(revs, cfgDir), append(gitleaksGitEnv(strings.TrimSpace(gitDir)), env...))
 	// gitleaks exits 0 with an empty report when git fails, logging the error: stderr output is a failure too.
 	if msg := strings.TrimSpace(string(errOut)); err != nil || msg != "" {
 		if msg == "" {
 			msg = err.Error()
 		}
 		first, _, _ := strings.Cut(msg, "\n")
-		return secretScan{state: scanFailed, failure: first}
+		return nil, first
 	}
-	return parseGitleaksReport(out)
+	return out, ""
+}
+
+// leak is what emu reads of one finding in a gitleaks JSON report: never the value.
+type leak struct {
+	RuleID, File, Commit string
+	StartLine, EndLine   int
+}
+
+func (l leak) finding() SecretFinding {
+	return SecretFinding{Rule: l.RuleID, File: l.File, Commit: l.Commit, Line: l.StartLine}
+}
+
+func parseLeaks(out []byte) ([]leak, error) {
+	var ls []leak
+	if err := json.Unmarshal(out, &ls); err != nil {
+		return nil, fmt.Errorf("unreadable report: %w", err)
+	}
+	return ls, nil
 }
 
 // parseGitleaksReport reads a gitleaks JSON report. Only the rule, file, line and commit are kept.
 func parseGitleaksReport(out []byte) secretScan {
-	var rep []struct {
-		RuleID, File, Commit string
-		StartLine            int
-	}
-	if err := json.Unmarshal(out, &rep); err != nil {
-		return secretScan{state: scanFailed, failure: "unreadable report: " + err.Error()}
+	ls, err := parseLeaks(out)
+	if err != nil {
+		return secretScan{state: scanFailed, failure: err.Error()}
 	}
 	s := secretScan{state: scanDone}
-	for _, f := range rep {
-		s.findings = append(s.findings, SecretFinding{Rule: f.RuleID, File: f.File, Commit: f.Commit, Line: f.StartLine})
+	for _, l := range ls {
+		s.findings = append(s.findings, l.finding())
 	}
 	return s
 }

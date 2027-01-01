@@ -212,7 +212,7 @@ A repo's [named workspaces](#named-workspaces) stay. Its task workspaces, quaran
 
 `emu import` holds the repo's workspace lock, so it is refused while a session for that repo is running or another emu command holds the repo. While writing into the repo's git directory it also holds that directory's lock (`$EMU_TMP/locks/gitdir/`), shared by linked worktrees. An import from another workspace into the same git directory, such as another task's ([docs/design/host-tasks.md](../design/host-tasks.md) section 4.3), waits and says so.
 
-`emu import --task NAME [repo]` imports the workspace of the repo's task NAME, to `refs/agent/<task workspace>/*`, with the same checks and `--accept-risky` gate. Use it for a task that was cancelled or whose own import was refused. On success it marks the task `imported` ([Delegated tasks](delegated-tasks.md)).
+`emu import --task NAME [repo]` imports the workspace of the repo's task NAME, to `refs/agent/<task workspace>/*`, with the same checks and the same `--accept-risky` and `--accept-secrets` gates. Use it for a task that was cancelled or whose own import was refused. On success it marks the task `imported` ([Delegated tasks](delegated-tasks.md)).
 
 ## Git LFS in a session
 

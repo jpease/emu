@@ -88,6 +88,7 @@ type SeedSource struct {
 	work         *workCommit // the temporary commit of the host's uncommitted changes; nil seeds commits only
 	depth        int         // how many commits of history each tip gets (WithDepth); 0 is all of it
 	since        string      // with depth: the host commit the clone was last seeded or synced at; "" for a new clone
+	check        *SeedCheck  // what MakeBundle asks before it writes the history (WithCheck); nil for nothing
 }
 
 // chooseSeedSource picks the requested branch, else the branch HEAD is on; current is "" when HEAD is detached.
@@ -254,68 +255,27 @@ func TagsMergedInto(ctx context.Context, repo string, tips []string) ([]Tag, err
 	return tags, nil
 }
 
-// MakeBundle writes src's history from repo to path: its Tips, the tags merged into them, and the submodules the host
-// has at the commit those tips record (SubmoduleRefs). With a depth, or when repo is a shallow clone, the history is cut
-// (cutHistory).
+// MakeBundle writes src's history from repo to path (SeedSource.pack), once src's check, if it has one, passed it.
 func MakeBundle(ctx context.Context, repo string, src SeedSource, path string) error {
-	from, tips := src.gitDir(repo), src.Tips()
-	subs, err := readSubmodules(ctx, repo, from, tips)
+	p, err := src.pack(ctx, repo)
 	if err != nil {
 		return err
 	}
-	own, err := CutsOf(ctx, from, tips)
-	if err != nil {
+	defer p.remove()
+	if err := src.runCheck(ctx, p); err != nil {
 		return err
 	}
-	if src.depth == 0 && len(own) == 0 && len(subs.held) == 0 {
-		refs, err := TagsMergedInto(ctx, from, tips)
-		if err != nil {
-			return err
-		}
-		for _, t := range tips {
-			refs = append(refs, Tag{Ref: t})
-		}
-		return bundleRefs(ctx, from, refs, path)
-	}
-	store, err := borrowingStore(ctx, from)
-	if err != nil {
+	if err := bundleRefs(ctx, p.dir, p.refs, path); err != nil || src.check == nil || p.scratch {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(store) }()
-	refs, err := src.storeRefs(ctx, from, store, own)
-	if err != nil {
-		return err
-	}
-	commits, shallow, err := subs.lend(ctx, store)
-	if err != nil {
-		return err
-	}
-	var more []Tag
-	for _, c := range commits {
-		more = append(more, Tag{c, SubmoduleRefs + c})
-	}
-	for _, c := range shallow {
-		more = append(more, Tag{c, ShallowRefs + c})
-	}
-	if err := writeRefs(ctx, store, more); err != nil {
-		return err
-	}
-	return bundleRefs(ctx, store, append(refs, more...), path)
+	return p.unmoved(ctx, path)
 }
 
-// storeRefs gives the bare repository store, which borrows the objects of from, s's Tips and the tags merged into them,
-// and returns them. With a depth, or cuts of from's own, it cuts store's history first and adds the cuts (CutRefs), and a
-// tag outside what is left stays out.
-func (s SeedSource) storeRefs(ctx context.Context, from, store string, own []string) ([]Tag, error) {
-	var tips []Tag
-	for _, t := range s.Tips() {
-		c, err := commitOf(ctx, from, t)
-		if err != nil {
-			return nil, err
-		}
-		tips = append(tips, Tag{c, t})
-	}
-	tags, err := TagsMergedInto(ctx, from, s.Tips())
+// storeRefs gives the bare repository store, which borrows the objects of from, tips (s's Tips) and the tags merged into
+// them, and returns them. With a depth, or cuts of from's own, it cuts store's history first and adds the cuts (CutRefs),
+// and a tag outside what is left stays out.
+func (s SeedSource) storeRefs(ctx context.Context, from, store string, tips []Tag, own []string) ([]Tag, error) {
+	tags, err := TagsMergedInto(ctx, from, objectsOf(tips))
 	if err != nil {
 		return nil, err
 	}

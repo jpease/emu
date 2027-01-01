@@ -9,8 +9,8 @@ Use this page when a session did something unexpected, or imported work looks li
    left, and `emu gc` leaves them. Then it stops the session: its `emu run` gets SIGTERM, and a leftover container is
    stopped. Nothing is deleted.
 2. Run `emu log REPO`: which sessions ran (tool, `--net`, flags, when, how each ended), what each import took and
-   accepted (`--accept-risky`, `accept_risky_paths`, the secret scan) and what `emu outbox --file` sent. `emu denied`
-   and `emu allowed` name the session behind each container request. `emu review` shows what was imported.
+   accepted (`--accept-risky`, `--accept-secrets`, `accept_risky_paths`, the secret scan) and what
+   `emu outbox --file` sent. `emu denied` and `emu allowed` name the session behind each container request. `emu review` shows what was imported.
 
    `emu transcripts ls REPO` lists the copy of the CLIs' transcripts taken at each session's end. Read that copy, since
    later sessions could rewrite the ones in HOME. A path listed again in a later snapshot changed in between.

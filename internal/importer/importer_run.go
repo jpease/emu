@@ -44,7 +44,7 @@ func updateRefs(repo, script string) error {
 // sandbox; it is verified and its objects fetched with hooks off and fsck on. Each branch is assessed against
 // HEAD and its imported commits scanned for secrets; the branches are written to refs/agent/<slug>/*, under the names
 // a.Source gives them, only if none changes hooks or agent/editor config that a doesn't accept or carries a secret that
-// a doesn't acknowledge, or a.All is set. Nothing is checked out or merged. Once the refs are written, v's verify
+// a doesn't acknowledge, or a.Accept covers what does. Nothing is checked out or merged. Once the refs are written, v's verify
 // command runs against each branch tip in v.Verifier's boundary; its result flags a branch and never changes which refs
 // were written.
 //
@@ -128,22 +128,23 @@ func assessBundle(out io.Writer, repo, bundle string, a Acceptance) ([]head, []h
 	return heads, blocked, cause, reports, err
 }
 
-// refuseBlocked is ImportBundle's refusal of the blocked branches, nil when the import goes ahead: without a.All it
-// writes the review commands to out and the blocked document and refuses; with a.All, a.Override may still refuse.
+// refuseBlocked is ImportBundle's refusal of the blocked branches, nil when the import goes ahead: a.Accept covers what
+// cause needs and a.Override, if set, lets it through. A refusal writes the review commands to out and the blocked document.
 func refuseBlocked(out io.Writer, repo string, q *quarantine, blocked []head, cause blockCause, reports []branchReport, a Acceptance) error {
-	if len(blocked) > 0 && !a.All {
+	if len(blocked) == 0 {
+		return nil
+	}
+	var err error
+	if need := cause.needs(); !a.Accept.covers(need) {
+		err = blockedRefusal(repo, blocked, cause, q.reviewEnv())
+	} else if a.Override != nil {
+		err = a.Override(need, blockedLog(repo, blocked[0], q.reviewEnv()))
+	}
+	if err != nil {
 		_, _ = fmt.Fprint(out, blockedText(repo, blocked, q.reviewEnv()))
 		a.blockedDoc(repo, reports)
-		return blockedRefusal(repo, blocked, cause, q.reviewEnv())
 	}
-	if len(blocked) > 0 && a.Override != nil {
-		if err := a.Override(blockedLog(repo, blocked[0], q.reviewEnv())); err != nil {
-			_, _ = fmt.Fprint(out, blockedText(repo, blocked, q.reviewEnv()))
-			a.blockedDoc(repo, reports)
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
 // writeAndReport writes the refs of an import that went ahead, verifies the branches and writes the closing report to
@@ -325,11 +326,7 @@ func reportBranches(out io.Writer, repo string, heads []head, a Acceptance) ([]h
 		reports = append(reports, r)
 		if r.blocks() {
 			blocked = append(blocked, h)
-			for _, f := range r.v.block {
-				cause.context = cause.context || f.context
-				cause.risky = cause.risky || !f.context
-			}
-			cause.secret = cause.secret || r.secrets.blocks()
+			cause = cause.add(r)
 		}
 		_, _ = fmt.Fprint(out, r.String())
 	}

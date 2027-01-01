@@ -77,10 +77,11 @@ type SessionEvent struct {
 	Reason string `json:"reason,omitempty"` // why the session ended: see driver.EndReason; "exited" when the tool did
 
 	// import
-	Branches    []ImportedBranch `json:"branches,omitempty"`
-	AcceptRisky bool             `json:"accept_risky,omitempty"` // --accept-risky was given
-	Imported    bool             `json:"imported,omitempty"`     // the branches were written to refs/agent/<slug>/*
-	Error       string           `json:"error,omitempty"`        // import, outbox: why it stopped; call: why it was refused
+	Branches      []ImportedBranch `json:"branches,omitempty"`
+	AcceptRisky   bool             `json:"accept_risky,omitempty"`   // --accept-risky was given
+	AcceptSecrets bool             `json:"accept_secrets,omitempty"` // --accept-secrets was given
+	Imported      bool             `json:"imported,omitempty"`       // the branches were written to refs/agent/<slug>/*
+	Error         string           `json:"error,omitempty"`          // import, outbox: why it stopped; call: why it was refused
 
 	// outbox
 	Filed []FiledDraft `json:"filed,omitempty"`

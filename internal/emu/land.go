@@ -191,7 +191,7 @@ func landPush(out io.Writer, c *config.Config, root repopkg.Path, parent repopkg
 	if d, done, err := importer.Republish(out, t, pp, v); err != nil || done {
 		return d, err
 	}
-	plan, err := preparePush(c, root, t, pp, acceptanceOf(p, root.String(), false), v)
+	plan, err := preparePush(c, root, t, pp, acceptanceOf(p, root.String()), v)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +397,7 @@ func prepareLand(c *config.Config, root repopkg.Path, ts []importer.LandTarget, 
 		return importer.LandPlan{}, nil, err
 	}
 	defer lock.Release()
-	a, v := acceptanceOf(p, root.String(), false), func(s repopkg.Slug) importer.Verification { return verificationOf(c, p, root.String(), s) }
+	a, v := acceptanceOf(p, root.String()), func(s repopkg.Slug) importer.Verification { return verificationOf(c, p, root.String(), s) }
 	if leave {
 		return importer.PrepareLandable(ts, a, v)
 	}

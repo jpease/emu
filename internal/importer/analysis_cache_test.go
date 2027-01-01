@@ -272,7 +272,9 @@ func TestAnalysisCacheKeyCoversTheInputs(t *testing.T) {
 			t.Cleanup(func() { hiddenScanMaxBytes = old })
 			hiddenScanMaxBytes--
 		}, true},
-		{"--accept-risky", func(_ *testing.T, _ *analysisFixture, a *Acceptance) { a.All = true }, false},
+		{"--accept-risky --accept-secrets", func(_ *testing.T, _ *analysisFixture, a *Acceptance) {
+			a.Accept = Overrides{Risky: true, Secrets: true}
+		}, false},
 		{"MaxNewBytes", func(_ *testing.T, _ *analysisFixture, a *Acceptance) { a.MaxNewBytes = 1 }, false},
 		{"acknowledged_secrets", func(_ *testing.T, _ *analysisFixture, a *Acceptance) {
 			a.Acknowledged = []string{strings.Repeat("a", 40) + ":a:jwt:1"}
@@ -514,8 +516,8 @@ func TestPolicyDigestSeparatesLists(t *testing.T) {
 		}
 		seen[d] = a
 	}
-	if policyDigest(Acceptance{All: true, MaxNewBytes: 5}) != policyDigest(Acceptance{}) {
-		t.Error("All and MaxNewBytes decide what is done with a verdict, not what it is")
+	if policyDigest(Acceptance{Accept: Overrides{Risky: true, Secrets: true}, MaxNewBytes: 5}) != policyDigest(Acceptance{}) {
+		t.Error("Accept and MaxNewBytes decide what is done with a verdict, not what it is")
 	}
 }
 

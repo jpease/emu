@@ -79,7 +79,8 @@ type policySettings struct {
 
 	AcceptRisky []string `toml:"accept_risky_paths"` // risky paths whose changes emu import lets through
 	BlockPaths  []string `toml:"block_paths"`        // extra paths whose changes block emu import
-	// AcknowledgedSecrets are the secret findings the owner reviewed, which do not block emu import (policy_risky.go).
+	// AcknowledgedSecrets are the secret findings the owner reviewed, which block neither emu import nor the history a
+	// session is sent (policy_risky.go).
 	AcknowledgedSecrets []string `toml:"acknowledged_secrets"`
 
 	// PushRemote, PushRepo, PushAllowCI and CIPaths: where and what emu land --push may push (policy_push.go).
@@ -1140,7 +1141,8 @@ type RepoKeys struct {
 	DockerMem        *sys.Mem     // docker_mem: that engine's memory; nil when unset (the repo's mem)
 	// VerifyServices are services, when verify_docker gives the verify runs an engine to start them in.
 	VerifyServices []service.Service
-	// AcknowledgedSecrets are acknowledged_secrets: the secret findings that do not block an import.
+	// AcknowledgedSecrets are acknowledged_secrets: the secret findings that block neither an import nor a session's
+	// history.
 	AcknowledgedSecrets []string
 }
 

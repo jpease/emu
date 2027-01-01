@@ -45,7 +45,7 @@ emu schedule rm deps
     without it, `add` warns that the run may wait until `--timeout`. A `codex exec` or `codex review` schedule that
     would run in a Linux session needs it: `add` refuses one without it
     ([Codex that cannot ask for approval](../reference/running.md#codex-that-cannot-ask-for-approval)).
-  - `--accept-risky` is never passed: an import that would need it fails, and the log shows why.
+  - `--accept-risky` and `--accept-secrets` are never passed: an import that would need one fails, and the log shows why.
 
 ## When a tick skips
 

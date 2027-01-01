@@ -16,15 +16,18 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-const ImportUsage = `usage: emu import [--json] [--accept-risky] [--workspace NAME | --task NAME] [repo]
+const ImportUsage = `usage: emu import [--json] [--accept-risky] [--accept-secrets] [--workspace NAME | --task NAME] [repo]
 
 Brings the agent's branches back as refs/agent/<slug>/* after checking them for risky changes and secrets, and runs
 the repo's policy verify command, if set, on each. Nothing is checked out or merged; review before you land.
 
   repo             the git repository (default: the one containing the current directory)
-  --accept-risky   import even if a branch changes git hooks, agent or editor config, or gitleaks finds a secret in
-                   its commits (review it first); all or nothing. A security override: it needs a terminal unless
+  --accept-risky   import even if a branch changes a blocked path: git hooks, agent or editor config, a context path
+                   (review it first). It does not cover secrets. A security override: it needs a terminal unless
                    the repo's unattended_overrides in policy.toml names accept-risky
+  --accept-secrets import even if gitleaks finds a secret in a branch's commits, or its scan fails. It always needs a
+                   terminal. A finding listed in the repo's acknowledged_secrets in policy.toml needs no flag. A
+                   branch with a blocked path and a secret needs both flags
   --workspace NAME import the workspace emu run --workspace NAME made, instead of the repo's own
   --task NAME      import the workspace of the repo's task NAME (emu task start) instead of the repo's own
   --json           print one JSON object on stdout instead of the text report
@@ -34,14 +37,14 @@ Docs: {docs}/reference/review.md#the-import-report
 
 // ImportOptions is the parsed emu import command line.
 type ImportOptions struct {
-	RepoArg     string
-	AcceptRisky bool
-	Task        *repo.TaskName // --task: the task workspace to import instead of the repo's own
-	Workspace   repo.WorkspaceName
-	JSON        bool // --json: write an ImportDoc instead of the text report
+	RepoArg   string
+	Accept    Overrides
+	Task      *repo.TaskName // --task: the task workspace to import instead of the repo's own
+	Workspace repo.WorkspaceName
+	JSON      bool // --json: write an ImportDoc instead of the text report
 }
 
-// ParseImport parses [--json] [--accept-risky] [--workspace NAME | --task NAME] [repo], flags in any position.
+// ParseImport parses [--json] [--accept-risky] [--accept-secrets] [--workspace NAME | --task NAME] [repo], flags in any position.
 func ParseImport(args []string) (ImportOptions, error) {
 	args, asJSON := sys.TakeFlag(args, "--json")
 	args, task, err := repo.TakeTask(args)
@@ -58,7 +61,9 @@ func ParseImport(args []string) (ImportOptions, error) {
 		a := args[i]
 		switch {
 		case a == "--accept-risky":
-			o.AcceptRisky = true
+			o.Accept.Risky = true
+		case a == "--accept-secrets":
+			o.Accept.Secrets = true
 		case a == "-h" || a == "--help":
 			return ImportOptions{}, sys.UsageError{Help: true}
 		case strings.HasPrefix(a, "-"):
@@ -197,7 +202,7 @@ type flag struct {
 	context   bool // a committed context path: only --accept-risky lets it through
 }
 
-// verdict is import's decision for one branch: any block entry stops the import unless --accept-risky; accepted
+// verdict is import's decision for one branch's paths: any block entry stops the import unless --accept-risky; accepted
 // entries would block but the host policy lets them through; review entries are listed for reading before building.
 type verdict struct{ block, accepted, review []flag }
 
@@ -363,7 +368,7 @@ type branchReport struct {
 	status             *BranchStatus
 }
 
-// blocks reports whether the branch stops the import unless --accept-risky.
+// blocks reports whether the branch stops the import unless the flags for what it holds (blockCause.needs) are given.
 func (r branchReport) blocks() bool { return len(r.v.block) > 0 || r.secrets.blocks() }
 
 func (r branchReport) String() string {
@@ -429,24 +434,53 @@ func updateRefsScript(ns string, heads []head) string {
 }
 
 // blockCause is what stopped an import: changes to hooks or agent config, a committed context path, a secret-scan
-// finding (or a scan that failed), or any mix.
-type blockCause struct{ risky, secret, context bool }
+// finding (or a scan that failed), or any mix. listable says that acknowledged_secrets can hold every one of the findings.
+type blockCause struct{ risky, secret, context, listable bool }
 
-// reason is the refusal text naming the cause. --accept-risky overrides every cause, all or nothing, so a secret
-// finding is accepted by the same flag; the text says so, and never repeats the secret itself (the report redacts it).
+// add is c with what blocks r.
+func (c blockCause) add(r branchReport) blockCause {
+	for _, f := range r.v.block {
+		c.context = c.context || f.context
+		c.risky = c.risky || !f.context
+	}
+	if r.secrets.blocks() {
+		c.listable = r.secrets.listable() && (c.listable || !c.secret)
+		c.secret = true
+	}
+	return c
+}
+
+// needs is the flags an import blocked by c takes.
+func (c blockCause) needs() Overrides {
+	return Overrides{Risky: c.risky || c.context, Secrets: c.secret}
+}
+
+// reason is the refusal text naming the cause and the flags it needs. It never repeats the secret itself (the report
+// redacts it).
 func (c blockCause) reason() string {
+	var what, how string
 	switch {
 	case c.context:
-		return "import blocked: the session committed a context path" + riskyAndSecret(c) +
-			"\n  review the changes above; --accept-risky imports them"
+		what = "the session committed a context path" + riskyAndSecret(c)
 	case c.risky && c.secret:
-		return "import blocked: hooks or agent config changed, and the secret scan did not pass\n" +
-			"  review them; --accept-risky accepts both"
+		what = "hooks or agent config changed, and the secret scan did not pass"
 	case c.secret:
-		return "import blocked: the secret scan reported a finding or failed\n" +
-			"  --accept-risky imports the commits with the secret in them"
+		what = "the secret scan reported a finding or failed"
+	default:
+		what = "the changes above touch hooks or agent config"
 	}
-	return "import blocked: the changes above touch hooks or agent config; review them"
+	switch need := c.needs(); {
+	case need.Risky && need.Secrets:
+		how = "review them; importing them, the secret included, needs both flags: " + need.Flags()
+	case need.Secrets:
+		how = need.Flags() + " imports the commits with the secret in them"
+	default:
+		how = "review them; " + need.Flags() + " imports them"
+	}
+	if c.listable {
+		how += "\n  secret findings you reviewed can go in the repo's acknowledged_secrets in the host policy file instead"
+	}
+	return "import blocked: " + what + "\n  " + how
 }
 
 func riskyAndSecret(c blockCause) string {
@@ -479,7 +513,7 @@ func blockedLog(repo string, h head, env string) string {
 }
 
 // blockedRefusal is the refusal of an import that blocked: it names the review of the first blocked branch, never
-// --accept-risky, so a program driving emu is pointed at the review a person must do.
+// a flag that overrides it, so a program driving emu is pointed at the review a person must do.
 func blockedRefusal(repo string, blocked []head, cause blockCause, env string) error {
 	return sys.Refuse(cause.reason(), blockedLog(repo, blocked[0], env))
 }

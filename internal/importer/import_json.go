@@ -8,7 +8,7 @@ import (
 
 // ImportDoc is `emu import --json`: the branches the import assessed, as `emu review --json` prints them. Imported
 // is false for an import that blocked (a branch changes hooks or agent config, or carries a secret, and --accept-risky
-// was not given or not allowed): nothing was written, each branch's Blocking and Secrets say why, State is unimported
+// or --accept-secrets, whichever it needs, was not given or not allowed): nothing was written, each branch's Blocking and Secrets say why, State is unimported
 // and Verify not_run, and emu import exits 1 with the refusal on stderr. Branches are the session's: the document
 // follows the rules of ReviewDoc. An import from several routes prints one document (MergeImportDocs).
 type ImportDoc struct {

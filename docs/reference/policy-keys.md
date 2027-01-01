@@ -81,7 +81,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 |---|---|---|---|---|---|
 | `accept_risky_paths` | list of strings | none | repo | Paths whose changes import accepts although they would block. | [Repo-only keys](policy-file.md#repo-only-keys) |
 | `block_paths` | list of strings | none | repo | Extra paths whose changes block an import. | [Repo-only keys](policy-file.md#repo-only-keys) |
-| `acknowledged_secrets` | list of strings (`COMMIT:PATH:RULE:LINE`) | none | repo | Secret findings you reviewed, which no longer block an import. | [Acknowledging a finding](import-controls.md#acknowledging-a-finding) |
+| `acknowledged_secrets` | list of strings (`COMMIT:PATH:RULE:LINE`) | none | repo | Secret findings you reviewed, which no longer block an import, a new clone or a sync. | [Acknowledging a finding](import-controls.md#acknowledging-a-finding) |
 | `verify` | string | none | repo | Command `emu import` runs on each branch, registry proxy only. | [Verify](verify.md#verifying-imported-branches) |
 | `verify_report` | string (`FORMAT:PATH`) | none | repo | `junit` test report; only failures new against the base are flagged. Needs `verify`. | [Base report](verify.md#comparing-with-the-bases-report) |
 | `verify_timeout` | duration string | `30m` | repo | Verify time limit, `5m` to `4h`. Needs `verify`. | [Verify](verify.md#verifying-imported-branches) |
@@ -119,7 +119,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `task_tools` | table of lists (`[repo."PATH".task_tools]`, `TOOL = ["model"]`) | none | repo | Tools and models a task start may pick; none without it. `[]` means the default model. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
 | `task_notify` | bool | `false` | both | macOS notification when a task waits, imports, is refused or ends. | [Notifications](delegated-tasks.md#notifications) |
 | `machine_cap` | integer (1-16) | `2` | global | Concurrent task sessions and schedule ticks. | [Tasks](policy-file.md#tasks-and-unattended-runs) |
-| `unattended_overrides` | list of strings | none (every override needs a terminal) | both | Overrides allowed without a terminal: `allow` (global), `accept-risky` and `outbox` (repo). | [Unattended use](../guides/unattended-use.md#unattended-use) |
+| `unattended_overrides` | list of strings | none (every override needs a terminal) | both | Overrides allowed without a terminal: `allow` (global), `accept-risky` (repo, covers blocked paths only) and `outbox` (repo). | [Unattended use](../guides/unattended-use.md#unattended-use) |
 | `quiet` | string (`HH:MM-HH:MM`) | none | global | Daily local-time window (may wrap) in which scheduled runs skip. | [Scheduled runs](../guides/scheduled-runs.md#scheduled-runs) |
 
 ## Credentials and MCP

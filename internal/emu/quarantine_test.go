@@ -65,7 +65,7 @@ func TestLogJSONAndText(t *testing.T) {
 	for _, e := range []workspace.SessionEvent{
 		{Event: workspace.EventStart, Session: "emu-codex-x-1", Repo: "/r/app", Slug: slug.String(), Tool: "codex", Route: "container", Net: "dev", Addr: "172.30.1.0/24"},
 		{Event: workspace.EventEnd, Session: "emu-codex-x-1", Repo: "/r/app", Slug: slug.String(), Exit: &exit, Reason: "exited"},
-		{Event: workspace.EventImport, Repo: "/r/app", Slug: slug.String(), AcceptRisky: true, Imported: true, Branches: []workspace.ImportedBranch{
+		{Event: workspace.EventImport, Repo: "/r/app", Slug: slug.String(), AcceptRisky: true, AcceptSecrets: true, Imported: true, Branches: []workspace.ImportedBranch{
 			{Branch: "feat\x1b[31m", Commit: "0123456789abcdef", Blocked: []string{".githooks/pre-commit"}, SecretScan: "clean", Untrusted: true}}},
 		{Event: workspace.EventOutbox, Repo: "/r/app", Slug: slug.String(), Filed: []workspace.FiledDraft{{File: "a.md", Sha256: "ff", Issue: "https://github.com/a/b/issues/1", Untrusted: true}}},
 		{Event: workspace.EventStart, Session: "other", Repo: "/r/other", Slug: repopkg.SlugFor("/r/other").String()},
@@ -86,7 +86,7 @@ func TestLogJSONAndText(t *testing.T) {
 		t.Fatalf("json = %s, %v", b.String(), err)
 	}
 	br := got[2]["branches"].([]any)[0].(map[string]any)
-	if got[2]["accept_risky"] != true || got[2]["imported"] != true || br["untrusted"] != true || br["secret_scan"] != "clean" {
+	if got[2]["accept_risky"] != true || got[2]["accept_secrets"] != true || got[2]["imported"] != true || br["untrusted"] != true || br["secret_scan"] != "clean" {
 		t.Errorf("import event = %v", got[2])
 	}
 	b.Reset()
@@ -99,7 +99,7 @@ func TestLogJSONAndText(t *testing.T) {
 	}
 	text := b.String()
 	for _, want := range []string{"start      emu-codex-x-1 codex container --net dev addr 172.30.1.0/24", "end        emu-codex-x-1 exit 0 exited",
-		"imported with --accept-risky; feat", "0123456789ab secrets clean blocking .githooks/pre-commit", "a.md -> https://github.com/a/b/issues/1"} {
+		"imported with --accept-risky --accept-secrets; feat", "0123456789ab secrets clean blocking .githooks/pre-commit", "a.md -> https://github.com/a/b/issues/1"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}

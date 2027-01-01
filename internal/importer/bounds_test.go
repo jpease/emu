@@ -61,7 +61,7 @@ func TestImportRefusesFileOverHiddenScanLimit(t *testing.T) {
 	t.Cleanup(func() { hiddenScanMaxBytes = old })
 	host, agent := agentClone(t)
 	bundle := commitBlob(t, agent, "core.718", 5000)
-	err := ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{All: true}, Verification{})
+	err := ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{Accept: Overrides{Risky: true, Secrets: true}}, Verification{})
 	if err == nil {
 		t.Fatal("import of a file over the hidden-character scan limit succeeded")
 	}
@@ -79,7 +79,7 @@ func TestImportRefusesOverCeilingAndKeepsNothing(t *testing.T) {
 	host, agent := agentClone(t)
 	bundle := commitBlob(t, agent, "big.bin", 5000)
 	tip := gitT(t, agent, "rev-parse", "HEAD")
-	err := ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{All: true, MaxNewBytes: 1000}, Verification{})
+	err := ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{Accept: Overrides{Risky: true, Secrets: true}, MaxNewBytes: 1000}, Verification{})
 	var ref sys.Refusal
 	if !errors.As(err, &ref) || ref.Try != "" || !strings.Contains(err.Error(), "inflate to") || strings.Contains(err.Error(), "try:") {
 		t.Fatalf("import over the ceiling: err = %v, want a refusal naming the size and no command", err)

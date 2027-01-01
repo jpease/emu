@@ -46,6 +46,7 @@ func Sync(c *config.Config, o repopkg.SyncOptions) error {
 		return err
 	}
 	ctx := context.Background()
+	src = src.WithCheck(historyCheck(c, root))
 	err = onRoutes(ctx, c, root, slug, lock, "synced", func(d driver.Driver, idle workspace.Idle, _ bool) error {
 		if err := d.Sync(ctx, idle, root, src.WithDepth(k.SeedDepth, workspace.HostHead(c, slug, d.Kind())), ""); err != nil {
 			return err
@@ -115,7 +116,7 @@ func ResetTask(c *config.Config, t workspace.Task, base repopkg.BranchName) (str
 	if err != nil {
 		return "", err
 	}
-	src = src.WithDepth(k.SeedDepth, workspace.HostHead(c, t.Slug, d.Kind()))
+	src = src.WithDepth(k.SeedDepth, workspace.HostHead(c, t.Slug, d.Kind())).WithCheck(historyCheck(c, root))
 	if err := d.Sync(ctx, idle, root, src, commit); err != nil {
 		return "", syncRefusal(err, repo, repopkg.WorkspaceName{})
 	}

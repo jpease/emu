@@ -344,7 +344,7 @@ The shapes:
     written: each branch `state` is `imported`, and `verify`/`verify_result` come from this import's run (or a stored
     one for the same tree).
   - A blocked import (a branch changes hooks or agent config or carries a secret, without an allowed
-    `--accept-risky`) writes nothing, prints `"imported": false`, exits 1 with the refusal on stderr. Branches show why
+    `--accept-risky` or `--accept-secrets`, whichever it needs) writes nothing, prints `"imported": false`, exits 1 with the refusal on stderr. Branches show why
     in `blocking` and `secrets`, with `state` `unimported`, `verify.state` `not_run` and `allowed_actions` `[]`.
   - A failure before the branches are known (a bad bundle, no workspace) prints no document.
   - An import from two [routes](#routes) prints one document with the branches of both. `imported` is `false` when

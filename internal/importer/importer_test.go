@@ -21,8 +21,10 @@ func TestParseImport(t *testing.T) {
 	}{
 		{nil, ImportOptions{RepoArg: "."}},
 		{[]string{"repo"}, ImportOptions{RepoArg: "repo"}},
-		{[]string{"--accept-risky"}, ImportOptions{RepoArg: ".", AcceptRisky: true}},
-		{[]string{"repo", "--accept-risky"}, ImportOptions{RepoArg: "repo", AcceptRisky: true}},
+		{[]string{"--accept-risky"}, ImportOptions{RepoArg: ".", Accept: Overrides{Risky: true}}},
+		{[]string{"repo", "--accept-risky"}, ImportOptions{RepoArg: "repo", Accept: Overrides{Risky: true}}},
+		{[]string{"--accept-secrets"}, ImportOptions{RepoArg: ".", Accept: Overrides{Secrets: true}}},
+		{[]string{"--accept-secrets", "repo", "--accept-risky"}, ImportOptions{RepoArg: "repo", Accept: Overrides{Risky: true, Secrets: true}}},
 	}
 	for _, c := range cases {
 		got, err := ParseImport(c.args)
@@ -31,7 +33,7 @@ func TestParseImport(t *testing.T) {
 		}
 	}
 	got, err := ParseImport([]string{"--task", "fix-login", "repo", "--accept-risky"})
-	if err != nil || got.Task == nil || got.Task.String() != "fix-login" || got.RepoArg != "repo" || !got.AcceptRisky {
+	if err != nil || got.Task == nil || got.Task.String() != "fix-login" || got.RepoArg != "repo" || got.Accept != (Overrides{Risky: true}) {
 		t.Errorf("--task: %+v, %v", got, err)
 	}
 	for _, args := range [][]string{{"-h"}, {"--bogus"}, {"a", "b"}, {"--task"}, {"--task", "Bad"}, {"--task", "../x"}} {
@@ -302,7 +304,7 @@ func writeFile(t *testing.T, dir, name string) {
 	}
 }
 
-// importBundle against real git: a branch touching agent config must not reach refs/agent/* without acceptRisky,
+// importBundle against real git: a branch touching agent config must not reach refs/agent/* without --accept-risky,
 // also when it shares no history with HEAD.
 func TestImportBundleBlocksAgentConfig(t *testing.T) {
 	cases := []struct {
@@ -335,7 +337,7 @@ func TestImportBundleBlocksAgentConfig(t *testing.T) {
 			bundle := filepath.Join(t.TempDir(), "export.bundle")
 			gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
 
-			err := ImportBundle(host, repo.Slug{S: "slug"}, bundle, Acceptance{All: c.accept}, Verification{})
+			err := ImportBundle(host, repo.Slug{S: "slug"}, bundle, Acceptance{Accept: Overrides{Risky: c.accept}}, Verification{})
 			if (err == nil) != c.imported {
 				t.Fatalf("importBundle err = %v, want imported=%v", err, c.imported)
 			}
@@ -415,7 +417,7 @@ func TestImportBundleRefusesHostileHeadNames(t *testing.T) {
 			forged := forgeBundleHead(t, bundle, tip, name)
 			gitT(t, host, "bundle", "verify", "-q", forged)
 			before := gitT(t, host, "for-each-ref", "--format=%(refname) %(objectname)")
-			err := ImportBundle(host, repo.Slug{S: "s"}, forged, Acceptance{All: true}, Verification{})
+			err := ImportBundle(host, repo.Slug{S: "s"}, forged, Acceptance{Accept: Overrides{Risky: true, Secrets: true}}, Verification{})
 			if err == nil || !strings.Contains(err.Error(), "unexpected bundle head") {
 				t.Errorf("import err = %v, want an unexpected bundle head refusal", err)
 			}

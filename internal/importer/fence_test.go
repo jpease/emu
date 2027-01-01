@@ -47,12 +47,14 @@ func TestReviewTextFencesSessionTextWhenNotATerminal(t *testing.T) {
 	}
 }
 
-// A blocked import names the review of the blocked branch, never --accept-risky.
+// A blocked import's try line is the review of the blocked branch, never a flag that overrides the block.
 func TestBlockedRefusalNamesTheReview(t *testing.T) {
 	t.Parallel()
-	err := blockedRefusal("/r", []head{{branch: "f", sha: "abc"}, {branch: "g", sha: "def"}}, blockCause{risky: true}, "")
-	var r sys.Refusal
-	if !errors.As(err, &r) || r.Try != "git -C /r log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv HEAD..abc" {
-		t.Errorf("refusal = %#v", err)
+	for _, cause := range []blockCause{{risky: true}, {secret: true, listable: true}, {risky: true, secret: true}} {
+		err := blockedRefusal("/r", []head{{branch: "f", sha: "abc"}, {branch: "g", sha: "def"}}, cause, "")
+		var r sys.Refusal
+		if !errors.As(err, &r) || r.Try != "git -C /r log -p --root --diff-merges=separate --ignore-submodules=none --text --no-ext-diff --no-textconv HEAD..abc" {
+			t.Errorf("%+v: refusal = %#v", cause, err)
+		}
 	}
 }

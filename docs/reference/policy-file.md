@@ -66,8 +66,8 @@ claude_login = true                      # claude may use /login; it can start w
 raw_terminal = true                      # the tool's terminal output unfiltered, clipboard copy included; default false; repo only
 build_output = ["/output/", "/.venv/"]   # more build output; repo only
 accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through; repo only
-acknowledged_secrets = ["<40 hex digits>:testdata/sample.pem:private-key:1"]   # secret findings you reviewed, as the import report prints them; repo only
-unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky, outbox --file --yes without a terminal
+acknowledged_secrets = ["<40 hex digits>:testdata/sample.pem:private-key:1"]   # secret findings you reviewed, as the import report or a refused start prints them; repo only
+unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky (never --accept-secrets), outbox --file --yes without a terminal
 issues_repo = "owner/tracker"            # GitHub tracker of --issue/--pr/--issues and emu outbox; repo only
 allow_public_tracker = true              # a --yolo or scheduled run may stage a public tracker's text outside --net llm, or on it with a web tool; repo only
 gh_host = "github.example.com"           # the GitHub host the host's gh is pinned to; global only, default github.com
@@ -158,7 +158,7 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `block_paths` adds paths that block an import, with the same entry checks, compared case-insensitively, each covering everything below. They and the `context` paths also match other Unicode spellings, as macOS does; names differing only in non-ASCII letters may both match.
   - A change there blocks with `block_paths <entry>`. A deeper `accept_risky_paths` entry still accepts below it. `emu policy show` lists the key.
   - Built-in lists already block agent config (`.omp/`, `.opencode/`, `opencode.json`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.continue/`, `.roo/`, `.aider.conf.yml`, `AGENTS.override.md`, `.github/copilot-instructions.md`) and editor config (`.zed/`, `.idea/`, `.devcontainer/`). A root `.env` or `.env.*` blocks as an environment file host tools load; `.envrc` is only listed for review.
-- `acknowledged_secrets` lists secret findings you reviewed, which then do not block an import ([Acknowledging a finding](import-controls.md#acknowledging-a-finding)).
+- `acknowledged_secrets` lists secret findings you reviewed, which then do not block an import ([Acknowledging a finding](import-controls.md#acknowledging-a-finding)) or refuse a new clone or a sync ([Secret scan of the history](session-contents.md#secret-scan-of-the-history)).
   - An entry is `COMMIT:PATH:RULE:LINE`: the full 40-digit commit in lower case, the path, the rule and the line. Any other form is an error.
   - An entry matches exactly. There are no globs, and letter case counts.
 - `issues_repo` (`owner/name`, may differ from the code's repository) and `allow_public_tracker` (default `false`): see [GitHub issues and the outbox](github-outbox.md#the-tracker-and-the-hosts-gh).
@@ -210,7 +210,7 @@ Each is an error inside a `[repo]` table.
 - `emu policy show` prints `task_net llm # default`, `task_yolo true # default`, `task_verify_retries 0 # default`, `machine_cap 2 # default`, `task_notify false # default`.
 - `emu doctor --task REPO` checks a repo's task setup ([Running tasks for a repo](host-agents.md#running-tasks-for-a-repo)).
 - `unattended_overrides` lists overrides that may run with no person at a terminal (stdin or stdout not a terminal, or `--no-input`). Unset, all need one.
-  - Global: `allow` (`emu denied --allow --yes`). `[repo]`: `accept-risky` (`emu import --accept-risky`) and `outbox` (`emu outbox --file --yes`). Other values or levels are errors.
+  - Global: `allow` (`emu denied --allow --yes`). `[repo]`: `accept-risky` (`emu import --accept-risky`) and `outbox` (`emu outbox --file --yes`). Other values or levels are errors, `accept-secrets` included: `emu import --accept-secrets` always needs a terminal.
   - `emu policy show` prints both lists (`unattended_overrides allow # policy`), or `(none: every override needs a terminal) # default`.
   - Naming one lets a lead agent or script take that step with nobody reviewing ([Lead agents](../security.md#lead-agents)).
 

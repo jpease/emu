@@ -74,7 +74,7 @@ An import report lists three groups of changes per branch. [Import controls](imp
 - `ACCEPTED BY HOST POLICY`: changes the repo's `accept_risky_paths` lets through, each naming the entry that accepted it. A path declared as context is never here.
 - `REVIEW BEFORE BUILDING`: the files to read before building, each with its reason: `build, CI or toolchain`, `container build`, `dotfile`, `symlink`, `submodule` or `made executable`. A [changeset](landing.md#the-pull-request-draft-of-a-series) (`.changeset/*.md` other than `README.md`) is not listed as a `dotfile` when it is deleted or left a non-executable regular file.
 
-One blocking change stops the whole import (exit 1, no refs written). The refusal's `try:` line is the `git log -p` review of the first blocked branch. To accept, see [Risky-path acceptance](import-controls.md#risky-path-acceptance).
+One blocking change stops the whole import (exit 1, no refs written). The refusal's `try:` line is the `git log -p` review of the first blocked branch. To accept it, see [Risky-path acceptance](import-controls.md#risky-path-acceptance). A secret finding or a failed scan stops it too, and has its own flag ([Secret acceptance](import-controls.md#secret-acceptance)).
 
 `emu review` reads the policy file too and lists accepted changes the same way:
 
@@ -130,8 +130,8 @@ Every imported commit is still untrusted code (see [Model](../security.md#model)
 
   | Size | Result |
   | --- | --- |
-  | New blobs inflate to more than the free-space budget that caps the bundle | refused, even with `--accept-risky` |
-  | A branch adds a file over 256 MiB inflated | refused, even with `--accept-risky`, because the hidden-character scan does not run on one. Five such files are named with sizes. Delete them from the workspace or add them to `.gitignore` |
+  | New blobs inflate to more than the free-space budget that caps the bundle | refused, whatever flags are given |
+  | A branch adds a file over 256 MiB inflated | refused, whatever flags are given, because the hidden-character scan does not run on one. Five such files are named with sizes. Delete them from the workspace or add them to `.gitignore` |
   | A new blob over 50 MiB inflated | listed under `LARGE FILES` (20 shown, the rest counted; JSON `large_files`, `large_files_omitted`). Flags, never blocks |
 
 - Every host-side git command of import and review, and the gitleaks scan, is killed after 5 minutes (`git <command> timed out after 5m0s`). A timed-out scan is `SECRET SCAN FAILED`, which blocks.
@@ -204,7 +204,7 @@ Every `untrusted` is true: branch names, paths, authors, subjects and verify out
 
 - `action` is a stable snake_case name (`import`, `review`, `verify`, `land`, `file`).
 - `command` is the runnable, shell-quoted command line, derived from the item's state with the same commands a refusal's `try:` names.
-- It never lists an override (`--accept-risky`, `--yes`, `--force`, `denied --allow`, `outbox --accept-secret`).
+- It never lists an override (`--accept-risky`, `--accept-secrets`, `--yes`, `--force`, `denied --allow`, `outbox --accept-secret`).
 - A command carries no text a session wrote, except a branch name emu validated as a ref, quoted. Draft titles, bodies and file names never appear.
 - A lead agent may run a listed command. The gates still apply to it.
 - No `--json` command prints an error as JSON: a failure is text on stderr and a non-zero exit. So there is no `hint` field. The `try:` line of a refusal is that hint.

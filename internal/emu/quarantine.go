@@ -393,8 +393,8 @@ func importSummary(e workspace.SessionEvent) string {
 	if e.Imported {
 		what = "imported"
 	}
-	if e.AcceptRisky {
-		what += " with --accept-risky"
+	if flags := (importer.Overrides{Risky: e.AcceptRisky, Secrets: e.AcceptSecrets}).Flags(); flags != "" {
+		what += " with " + flags
 	}
 	parts := []string{what}
 	for _, b := range e.Branches {

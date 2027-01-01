@@ -218,7 +218,7 @@ func TestNoFieldOfTheResultChangesTheActions(t *testing.T) {
 		if quietTask != loudTask || quietBranch != loudBranch {
 			t.Errorf("%s: the note or detail changed the actions:\n%s\n--- versus\n%s", st.State, quietTask+quietBranch, loudTask+loudBranch)
 		}
-		for _, bad := range []string{"--accept-risky", "--yes", "--force", "--allow", "emu land"} {
+		for _, bad := range []string{"--accept-risky", "--accept-secrets", "--yes", "--force", "--allow", "emu land"} {
 			if strings.Contains(loudTask+loudBranch, bad) {
 				t.Errorf("%s: an action carries %s: %s", st.State, bad, loudTask+loudBranch)
 			}

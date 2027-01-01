@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 )
 
@@ -31,7 +32,7 @@ func TestAcceptanceComesFromTheHostPolicyOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := acceptanceOf(p, root.String(), false); a.Paths != nil || a.Context != nil || a.Acknowledged != nil || a.All {
+	if a := acceptanceOf(p, root.String()); a.Paths != nil || a.Context != nil || a.Acknowledged != nil || a.Accept != (importer.Overrides{}) {
 		t.Errorf("acceptance with no host policy = %+v, want nothing accepted", a)
 	}
 
@@ -39,8 +40,8 @@ func TestAcceptanceComesFromTheHostPolicyOnly(t *testing.T) {
 	if p, err = policy.LoadPolicy(c.ConfigDir); err != nil {
 		t.Fatal(err)
 	}
-	a := acceptanceOf(p, root.String(), true)
-	if !a.All || !slices.Equal(a.Paths, []string{"AGENTS.md", ".raven"}) || !slices.Equal(a.Context, []string{".claude"}) ||
+	a := acceptanceOf(p, root.String())
+	if !slices.Equal(a.Paths, []string{"AGENTS.md", ".raven"}) || !slices.Equal(a.Context, []string{".claude"}) ||
 		!slices.Equal(a.Acknowledged, []string{entry}) {
 		t.Errorf("acceptance from the host policy = %+v", a)
 	}
