@@ -72,7 +72,37 @@ The host's `gitleaks` scans each branch's commits since it left `HEAD` (a merge 
 - A finding is reported by file, line, rule and commit, never by value.
 - A finding, or a scan that fails, blocks the import like a hook change until `--accept-risky`. A pushed secret stays in
   the public history.
+- A finding you reviewed can be [acknowledged](#acknowledging-a-finding) instead.
 - Without `gitleaks` on `PATH`, the report says `secret scan skipped: gitleaks not installed` and the import goes ahead.
+
+##### Acknowledging a finding
+
+A false positive, such as a fake key in a test file, can be acknowledged once. The import report prints a line for each
+open finding. Add that line to `acknowledged_secrets` in the repo's table of the host policy file:
+
+```toml
+[repo."/abs/path/to/repo"]
+acknowledged_secrets = [
+  "<40 hex digits>:testdata/sample.pem:private-key:1",
+]
+```
+
+An entry is `COMMIT:PATH:RULE:LINE`. It covers the one finding with exactly that commit, path, rule and line. A commit's
+name fixes its content, so the same file in a rewritten or later commit blocks again.
+
+- `emu import`, `emu review` and `emu land` honor the list. A task's workspace uses its repo's list. Nothing in the repo
+  can add to it.
+- The report counts the acknowledged findings. The `emu land` window lists each one under what the host policy accepted.
+- Removing an entry makes its finding block again at the next import.
+- A failed scan blocks whatever the list holds.
+
+Some findings get no line and always block:
+
+- one in the commit emu makes of uncommitted changes (the tip of `emu-wip-export` or of an `emu-wip-worktree/<name>`),
+  since the next import makes another commit;
+- one in a path that is not UTF-8, or that holds U+FFFD;
+- one on a branch that deletes a file whose name ends in a backslash, since gitleaks may then name the wrong commit;
+- one in a repository with SHA-256 object names.
 
 #### Every commit is checked
 

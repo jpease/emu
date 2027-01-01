@@ -62,7 +62,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   log [--json] [repo]   print the repo's session record: each session's tool, profile, flags, start, end and why, imports, filed drafts
   quarantine [--lift] [repo]   stop the repo's sessions and freeze its workspaces for inspection: run, import, sync, clean and schedules refuse them
   transcripts ls [--json] [repo|workspace]   list the repos with archived agent transcripts, or one repo's snapshots and the files each holds
-  transcripts rm [--force] REPO   delete a repo's archived transcripts, after asking; nothing else deletes them, emu rm included
+  transcripts rm [--force] REPO   delete a repo's archived transcripts, after asking; otherwise only gc --delete with transcript_max_age does
   secrets encrypt  encrypt the env file ~/.config/emu/env at rest with dotenvx, its private key in the login Keychain (once; see emu secrets encrypt --help)
   secrets set NAME set one secret in the encrypted env file from standard input
   reap             clean up what ended sessions left: stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported VM clones and stray scratch bundles (a LaunchAgent from 'emu install' runs it every 10s)
@@ -262,6 +262,8 @@ Docs: {docs}/reference/session-record.md#quarantine
 	gcUsage = `usage: emu gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]]
 
 List idle workspaces that match every criterion and hold no unimported work; --delete removes them after asking.
+With transcript_max_age in the policy file, it also lists, and --delete deletes, the files of archived transcripts
+older than that, whatever the criteria; a quarantined repo's are kept.
 
   --older-than AGE    last used longer ago than AGE (e.g. 30d, 12h)
   --larger-than SIZE  larger than SIZE (e.g. 2g)

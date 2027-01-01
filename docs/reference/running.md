@@ -410,13 +410,16 @@ The shapes:
   - `held_key_denied`: a held-key session does not reach it.
   - `detail` is the text line's words.
   - A denied host is an answer: `allowed` is `false` and emu exits 0. A stale-proxy warning stays on stderr.
-- **`emu gc --json`:** `{"delete", "workspaces", "reclaimed_bytes", "reclaimed_exact", "go_mod_cache"}`.
+- **`emu gc --json`:** `{"delete", "workspaces", "reclaimed_bytes", "reclaimed_exact", "transcripts", "go_mod_cache"}`.
   - `workspaces` has one `{"route", "workspace", "action", "reason", "size_bytes", "last_used", "repo", "untrusted"}`
     per selected workspace. `action` is `would_remove` (without `--delete`), `removed`, `keep` (`reason` says why:
     in use, or holds unimported work) or `failed` (`reason` is the error). `size_bytes` and `last_used` are `null`
     when unknown.
   - `reclaimed_bytes` adds the sizes of the `would_remove` or `removed` ones. It is a lower bound when
     `reclaimed_exact` is `false`.
+  - `transcripts` has one `{"workspace", "repo", "action", "reason", "snapshots", "bytes"}` per repo with archived
+    transcripts older than `transcript_max_age`, `[]` without any. `action` is `would_prune`, `pruned`, `keep`
+    (`reason` is `quarantined`) or `failed` (`reason` is the error). `reclaimed_bytes` does not count them.
   - `go_mod_cache` is `{"files", "bytes"}` for what `--delete` pruned from the Go module proxy's cache, `null` when
     nothing was.
   - The `--delete` question is asked as without `--json`, and a declined one prints no document.

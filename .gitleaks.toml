@@ -4,7 +4,8 @@ title = "emu gitleaks config"
 useDefault = true
 
 # Every entry below was read and is a test fixture, a public value or a false positive; none is a credential.
-[allowlist]
+# Exempt a value, never a whole file.
+[[allowlists]]
 description = "reviewed fixtures and public values"
 regexes = [
   '''AKIAQWERTYUIOPASDFGH''',                          # keyboard-mash AWS key id, secretscan test input
@@ -15,7 +16,11 @@ regexes = [
   '''sk-oa=with=equals''',                             # asb parsing test for values containing "="
   '''sk-held-0123456789abcdef''',                      # keyproxy test key
   '''tok-(3f2a9c51-secret|SECRET-abc123)''',           # mcprun and mcpgw test tokens
+  '''^ANTHROPIC_API_KEY=sk-x$''',                      # run notes test env file
 ]
-paths = [
-  '''internal/driver/docker/image\.go''',              # a list of Go package paths, not a key
-]
+
+[[allowlists]]
+description = "a Go package path in a helper image's inputs, not a key"
+condition = "AND"
+paths = ['''^internal/driver/docker/image\.go$''']
+regexes = ['''^internal/mcpgw$''']

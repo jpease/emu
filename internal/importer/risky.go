@@ -7,14 +7,16 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Acceptance is what an import lets through of the changes that would block it. Paths and Context come from the
-// host's policy file, never from the repo.
+// Acceptance is what an import lets through of the changes that would block it. Paths, Context and Acknowledged come
+// from the host's policy file, never from the repo.
 type Acceptance struct {
 	All     bool     // --accept-risky: every blocking change and secret finding, all or nothing
 	Paths   []string // the repo's accept_risky_paths: relative, slash-separated, no trailing slash
 	Block   []string // the repo's block_paths: relative, slash-separated, no trailing slash; blocked like agent config
 	Context []string // the repo's context paths: a change to one blocks unless All is set
 	CIPaths []string // the repo's ci_paths: CI configuration a landing's ci_config list shows besides .github/workflows and .github/actions
+	// Acknowledged is the repo's acknowledged_secrets, each checked by CheckAcknowledged: secret findings that do not block.
+	Acknowledged []string
 	// Override, when set, is asked before All lets a blocked branch through, with the command that reviews it; an
 	// error refuses the import. emu import sets it to the terminal check of --accept-risky (sys.Console.Override).
 	Override func(review string) error

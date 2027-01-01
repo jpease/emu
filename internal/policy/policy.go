@@ -3,7 +3,6 @@ package policy
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -80,6 +79,8 @@ type policySettings struct {
 
 	AcceptRisky []string `toml:"accept_risky_paths"` // risky paths whose changes emu import lets through
 	BlockPaths  []string `toml:"block_paths"`        // extra paths whose changes block emu import
+	// AcknowledgedSecrets are the secret findings the owner reviewed, which do not block emu import (policy_risky.go).
+	AcknowledgedSecrets []string `toml:"acknowledged_secrets"`
 
 	// PushRemote, PushRepo, PushAllowCI and CIPaths: where and what emu land --push may push (policy_push.go).
 	PushRemote  *string  `toml:"push_remote"`
@@ -158,7 +159,7 @@ func repoOnlyKeys(s policySettings) []string {
 		{"allow_presets", s.AllowPresets != nil},
 		{"seed_uncommitted", s.SeedUncommitted != nil}, {"seed_depth", s.SeedDepth != nil},
 		{"llm_registry", s.LLMRegistry != nil}, {"raw_terminal", s.RawTerminal != nil},
-		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil},
+		{"build_output", s.BuildOutput != nil}, {"accept_risky_paths", s.AcceptRisky != nil}, {"block_paths", s.BlockPaths != nil}, {"acknowledged_secrets", s.AcknowledgedSecrets != nil},
 		{"issues_repo", s.IssuesRepo != nil}, {"allow_public_tracker", s.AllowPublicTracker != nil}, {"image", s.Image != nil}, {"apt", s.Apt != nil}, {"publish", s.Publish != nil},
 		{"verify", s.Verify != nil}, {"verify_report", s.VerifyReport != nil}, {"verify_timeout", s.VerifyTimeout != nil}, {"verify_allow", s.VerifyAllow != nil},
 		{"commit_hook", s.CommitHook != nil}, {"commit_msg_hook", s.CommitMsgHook != nil},
@@ -192,6 +193,8 @@ type policyDoc struct {
 	MachineCap *int                      `toml:"machine_cap"`
 	Runtime    *string                   `toml:"container_runtime"`
 	Repo       map[string]toml.Primitive `toml:"repo"` // each decoded by itself (decodeRepoTables)
+	// TranscriptMaxAge is global only: how long the host keeps evidence is never a repo's choice.
+	TranscriptMaxAge *string `toml:"transcript_max_age"`
 }
 
 // Policy is the parsed, validated policy file.
@@ -209,6 +212,10 @@ type Policy struct {
 	VMMem sys.Mem
 	// Quiet is the daily window in which scheduled runs skip their tick; global only, as one host runs them all.
 	Quiet sys.QuietWindow
+	// TranscriptMaxAge is transcript_max_age: emu gc --delete deletes the files of archived transcripts older than it;
+	// 0, unset, keeps them forever.
+	TranscriptMaxAge  sys.Age
+	transcriptAgeText string // the key as written
 	// KeepCLIs is cli_match = "keep": emu run does not compare the host's agent CLI with the session's. Global only, as
 	// a match serves every repo (policy_climatch.go).
 	KeepCLIs    bool
@@ -257,6 +264,7 @@ type settings struct {
 	buildOut      []string
 	accept        []string // accept_risky_paths, cleaned
 	block         []string // block_paths, cleaned
+	acknowledged  []string // acknowledged_secrets, checked
 	issues        ghctx.Repo
 	image         imageext.Name                  // "" is the base image
 	apt           []string                       // apt, sorted; image is then the extension made of it
@@ -424,7 +432,7 @@ func parsePolicy(name, text string, withRepos bool, concerns func(k ...string) b
 		errs = append(errs, fmt.Errorf("%s: vm_dir: %w", name, err))
 	}
 	errs = append(append(append(errs, p.parseVM(name, doc.vmDoc)...), p.parseHomeSeed(name, doc.HomeSeed)...), p.parseQuiet(name, doc.Quiet)...)
-	errs = append(errs, p.parseGHHost(name, doc.GHHost)...)
+	errs = append(append(errs, p.parseGHHost(name, doc.GHHost)...), p.parseTranscriptMaxAge(name, doc.TranscriptMaxAge)...)
 	errs = append(errs, p.parseCLIMatch(name, doc.CLIMatch)...)
 	errs = append(append(errs, p.parseMachineCap(name, doc.MachineCap)...), p.parseContainerRuntime(name, doc.Runtime)...)
 	errs = append(errs, p.parseMCPServers(name, doc.MCPServer)...)
@@ -591,6 +599,7 @@ func resolveRepoOnly(s policySettings, r *settings, check func(key string, err e
 	r.rawTerminal = s.RawTerminal != nil && *s.RawTerminal
 	r.accept = resolveRiskyPaths("accept_risky_paths", s.AcceptRisky, check)
 	r.block = resolveRiskyPaths("block_paths", s.BlockPaths, check)
+	r.acknowledged = resolveAcknowledged(s.AcknowledgedSecrets, check)
 	r.issues = resolveIssuesRepo(s.IssuesRepo, check)
 	r.publicTracker = s.AllowPublicTracker != nil && *s.AllowPublicTracker
 	r.image = resolveImage(s.Image, check)
@@ -1108,7 +1117,7 @@ func applyEnv(o *driver.RunOptions, env map[string]string) []Effective {
 
 // RepoKeys are the repo-only keys the commands other than emu run read: import, ls, rm, gc and clean need context
 // and build_output to tell work from copies and build output, emu sync needs base, import and review
-// accept_risky_paths and verify.
+// accept_risky_paths, acknowledged_secrets and verify.
 type RepoKeys struct {
 	SeedDepth        int // seed_depth; 0 when unset
 	Context          []string
@@ -1131,6 +1140,8 @@ type RepoKeys struct {
 	DockerMem        *sys.Mem     // docker_mem: that engine's memory; nil when unset (the repo's mem)
 	// VerifyServices are services, when verify_docker gives the verify runs an engine to start them in.
 	VerifyServices []service.Service
+	// AcknowledgedSecrets are acknowledged_secrets: the secret findings that do not block an import.
+	AcknowledgedSecrets []string
 }
 
 // Repo is root's repo-only keys; root is the repo's resolved root.
@@ -1140,7 +1151,7 @@ func (p *Policy) Repo(root string) RepoKeys {
 	if t.verifyDocker {
 		services = t.services
 	}
-	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, IssuesRepo: t.issues, PublicTracker: t.publicTracker, ProviderTools: t.tools,
+	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, AcknowledgedSecrets: t.acknowledged, IssuesRepo: t.issues, PublicTracker: t.publicTracker, ProviderTools: t.tools,
 		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem, VerifyServices: services,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }
@@ -1168,9 +1179,9 @@ func hostList(key string, hosts []string, src policySource) Effective {
 	return Effective{key, strings.Join(hosts, " "), src}
 }
 
-// pathListKeys are the settings whose value is a list of paths, shown as a TOML array so a path with a space stays
-// one entry.
-var pathListKeys = map[string]bool{"include": true, "context": true, "siblings": true, "build_output": true}
+// pathListKeys are the settings whose value is a list of paths, or of entries that hold one, shown as a TOML array so a
+// path with a space stays one entry.
+var pathListKeys = map[string]bool{"include": true, "context": true, "siblings": true, "build_output": true, "acknowledged_secrets": true}
 
 // PathList is the path-list setting key as `emu policy show` prints it: a TOML array of quoted strings, the form
 // the policy file uses.
@@ -1181,19 +1192,10 @@ func PathList(key string, paths []string, src policySource) Effective {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		b.WriteString(quoteString(p))
+		b.WriteString(sys.TOMLString(p))
 	}
 	b.WriteByte(']')
 	return Effective{key, b.String(), src}
-}
-
-// quoteString is s as a double-quoted string that both TOML and JSON read back as s.
-func quoteString(s string) string {
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s) // a string always encodes
-	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // Paths is e's paths when e is a path-list setting made by PathList, and false for any other setting.
@@ -1201,11 +1203,11 @@ func (e Effective) Paths() ([]string, bool) {
 	if !pathListKeys[e.Key] {
 		return nil, false
 	}
-	var paths []string
-	if err := json.Unmarshal([]byte(e.Value), &paths); err != nil {
+	var doc struct{ Paths []string }
+	if _, err := toml.Decode("paths = "+e.Value, &doc); err != nil {
 		return nil, false
 	}
-	return paths, true
+	return doc.Paths, true
 }
 
 // FormatEffective renders settings for `emu policy show`, one aligned line per key.

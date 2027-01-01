@@ -104,12 +104,12 @@ func scanCopies(r scanRunner, c *config.Config, files []ScanFile, todo []int, ke
 	}
 	found := map[int][]TextFinding{}
 	for _, f := range s.findings {
-		n, _, _ := strings.Cut(strings.TrimPrefix(f.file, src+"/"), "/")
+		n, _, _ := strings.Cut(strings.TrimPrefix(f.File, src+"/"), "/")
 		i, err := strconv.Atoi(n)
 		if err != nil {
 			return nil, "gitleaks named a file it was not given"
 		}
-		found[i] = append(found[i], TextFinding{Rule: f.rule, Line: f.line})
+		found[i] = append(found[i], TextFinding{Rule: f.Rule, Line: f.Line})
 	}
 	return found, ""
 }

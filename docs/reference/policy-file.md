@@ -31,6 +31,7 @@ tool = "claude"         # lets 'emu run' omit the tool; no default
 allow_dev = ["deb.debian.org"]   # extra hosts for every dev session, the macOS VM route's included; global or [repo]
 allow_llm = []              # extra hosts for every session of both profiles, every tool; global or [repo]
 quiet = "22:00-07:00"           # scheduled runs skip their tick in this daily window; global only
+transcript_max_age = "90d"      # emu gc --delete deletes archived transcripts older than this; global only; default: kept forever
 machine_cap = 2                 # task sessions and schedule ticks at once; global only
 task_notify = true              # notify (macOS) when a task waits, imports, is refused or ends; global or [repo]
 vm_mem = "24g"                  # memory all VMs (macOS, Linux, proxy) get at once, every instance's; global only
@@ -65,6 +66,7 @@ claude_login = true                      # claude may use /login; it can start w
 raw_terminal = true                      # the tool's terminal output unfiltered, clipboard copy included; default false; repo only
 build_output = ["/output/", "/.venv/"]   # more build output; repo only
 accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through; repo only
+acknowledged_secrets = ["<40 hex digits>:testdata/sample.pem:private-key:1"]   # secret findings you reviewed, as the import report prints them; repo only
 unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky, outbox --file --yes without a terminal
 issues_repo = "owner/tracker"            # GitHub tracker of --issue/--pr/--issues and emu outbox; repo only
 allow_public_tracker = true              # a --yolo or scheduled run may stage a public tracker's text outside --net llm, or on it with a web tool; repo only
@@ -156,6 +158,9 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `block_paths` adds paths that block an import, with the same entry checks, compared case-insensitively, each covering everything below. They and the `context` paths also match other Unicode spellings, as macOS does; names differing only in non-ASCII letters may both match.
   - A change there blocks with `block_paths <entry>`. A deeper `accept_risky_paths` entry still accepts below it. `emu policy show` lists the key.
   - Built-in lists already block agent config (`.omp/`, `.opencode/`, `opencode.json`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.continue/`, `.roo/`, `.aider.conf.yml`, `AGENTS.override.md`, `.github/copilot-instructions.md`) and editor config (`.zed/`, `.idea/`, `.devcontainer/`). A root `.env` or `.env.*` blocks as an environment file host tools load; `.envrc` is only listed for review.
+- `acknowledged_secrets` lists secret findings you reviewed, which then do not block an import ([Acknowledging a finding](import-controls.md#acknowledging-a-finding)).
+  - An entry is `COMMIT:PATH:RULE:LINE`: the full 40-digit commit in lower case, the path, the rule and the line. Any other form is an error.
+  - An entry matches exactly. There are no globs, and letter case counts.
 - `issues_repo` (`owner/name`, may differ from the code's repository) and `allow_public_tracker` (default `false`): see [GitHub issues and the outbox](github-outbox.md#the-tracker-and-the-hosts-gh).
 - `push_remote`, `push_repo`, `push_allow_ci_changes` and `ci_paths` belong to `emu land --push` ([Pushing a commit for a pull request](landing.md#pushing-a-commit-for-a-pull-request)).
   - `push_remote` is a remote of the host repo (letters, digits, `.`, `_`, `-`); `push_repo` is `owner/name`. `--push` refuses unless both are set, and `task_land_request` offers the push step only then.
@@ -190,6 +195,7 @@ Each is an error inside a `[repo]` table.
 - `mcp_server.NAME`: a remote MCP server for the gateway, enabled per repo with `mcp`, `mcp_dev` and `mcp_pins` ([MCP servers in a session](mcp-servers.md)).
 - `credential.NAME`: a host credential for the paths its required `paths` key lists. Only the `--net dev` sessions of a repo whose `credentials` names it use it, through the key forwarder; `credential_paths` narrows the paths ([Host credentials](logging-in.md#host-credentials-credential)).
 - `quiet = "HH:MM-HH:MM"`: a daily local-time window where scheduled runs skip their tick ([Scheduled runs](../guides/scheduled-runs.md)). It may wrap past midnight; the start is inside, the end is not. `emu policy show` prints `quiet 22:00-07:00 # policy` or `(none)`.
+- `transcript_max_age` is an age such as `90d` or `12h`; zero, a negative or any other value is an error ([Keeping transcripts for a limited time](session-record.md#keeping-transcripts-for-a-limited-time)). Unset keeps transcripts forever, and `emu policy show` prints `(unset: kept forever)`.
 - `gh_host` defaults to `github.com` ([GitHub issues and the outbox](github-outbox.md)).
 - `cli_match = "ask" | "keep"` (default `"ask"`): `"keep"` runs sessions on their own agent CLI version without checking the host's ([Matching the host's agent CLI versions](cli-match.md#what-emu-run-asks)).
 
@@ -242,7 +248,7 @@ Each is an error inside a `[repo]` table.
 - the repo's `include`, `context`, `siblings`, `commit_hook`, `commit_msg_hook`, `base`, `host_git_identity`, `seed_uncommitted`, `seed_depth`, `llm_registry`, `claude_login`, `raw_terminal`, `build_output`, `issues_repo`, `provider_tools`, `allow_betas` and `publish`, when set; path lists print as TOML arrays (`include ["My Dir", "vendor"]`), so a path with a space stays one entry;
 - the global `home_seed`, when set (`home_seed ~/.claude/CLAUDE.md, /opt/team/AGENTS.md -> .omp/agent/AGENTS.md # policy`);
 - detected build-output patterns (`build_output [...] # default`);
-- `accept_risky_paths` and `verify`, when set;
+- `accept_risky_paths`, `acknowledged_secrets` (a TOML array) and `verify`, when set;
 - `push_remote` and `push_repo` (with a note when only one is set), `push_allow_ci_changes` when true and `ci_paths`;
 - the route (`route container # policy [repo]`, `# flag` under `--force-linux`, `# default` when detected);
 - `docker`, `verify_docker` and `docker_mem`, and a `service.NAME` line for each of `services`;
@@ -250,6 +256,6 @@ Each is an error inside a `[repo]` table.
 
 `--json` prints `{"repo", "route", "policy" (the file), "settings": [{"key", "value", "source"}], "allow_dev": [...], "allow_llm": [...], "worktree_of"}`.
 
-- `settings` holds every text line in order. `value` is a string, except arrays of paths for `include`, `context`, `siblings` and `build_output`.
+- `settings` holds every text line in order. `value` is a string, except arrays for `include`, `context`, `siblings`, `build_output` and `acknowledged_secrets`.
 - `allow_dev` and `allow_llm` are the global ones, with no source, empty when unset. The repo's are in `settings`.
 - `worktree_of` appears only when a linked worktree uses its main repo's table, holding that repo's path.

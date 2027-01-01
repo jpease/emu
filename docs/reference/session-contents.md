@@ -136,7 +136,8 @@ The agent CLIs sit on the read-only root filesystem, ahead of every HOME directo
 | `emu clean --home` | HOME only. |
 
 None of them deletes the agent transcripts emu copied to the host at each session's end
-([Transcripts](session-record.md#transcripts)); `emu transcripts rm` does.
+([Transcripts](session-record.md#transcripts)); `emu transcripts rm` does, and `emu gc --delete` for old ones when
+`transcript_max_age` is set.
 
 ## What persists in HOME
 

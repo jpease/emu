@@ -45,6 +45,38 @@ func TestPolicyAcceptRiskyPaths(t *testing.T) {
 	}
 }
 
+// acknowledged_secrets is per repo, kept byte for byte, listed by policy show as entries that paste back, and refused
+// when malformed or global.
+func TestPolicyAcknowledgedSecrets(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	want := []string{commit + ":testdata/x.pem:private-key:1", commit + ":a:b \"q\" \u202e\U000e0041.txt:jwt:2"}
+	p, err := ParsePolicy("p.toml", "[repo.\"/r\"]\nacknowledged_secrets = [\""+want[0]+"\", \""+commit+`:a:b \"q\" \u202E\U000E0041.txt:jwt:2"]`+"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Repo("/r").AcknowledgedSecrets; !slices.Equal(got, want) {
+		t.Errorf("AcknowledgedSecrets = %q, want %q", got, want)
+	}
+	es := p.AcknowledgedSecretsSetting("/r")
+	if len(es) != 1 || es[0].Source != FromRepo || strings.ContainsAny(es[0].Value, "\u202e\U000e0041") {
+		t.Fatalf("policy show = %+v", es)
+	}
+	if got, ok := es[0].Paths(); !ok || !slices.Equal(got, want) {
+		t.Errorf("policy show entries = %q, %v", got, ok)
+	}
+	if p.Repo("/x").AcknowledgedSecrets != nil || p.AcknowledgedSecretsSetting("/x") != nil {
+		t.Error("acknowledged_secrets leaked to another repo")
+	}
+	if _, err := ParsePolicy("p.toml", "[repo.\"/r\"]\nacknowledged_secrets = [\"testdata/x.pem:private-key:1\"]\n"); err == nil ||
+		!strings.Contains(err.Error(), "acknowledged_secrets: ") || !strings.Contains(err.Error(), "COMMIT:PATH:RULE:LINE") {
+		t.Errorf("malformed entry: %v", err)
+	}
+	if _, err := ParsePolicy("p.toml", "acknowledged_secrets = [\""+want[0]+"\"]"); err == nil ||
+		!strings.Contains(err.Error(), "acknowledged_secrets: only allowed inside") {
+		t.Errorf("global acknowledged_secrets: %v", err)
+	}
+}
+
 // block_paths is per repo, cleaned like accept_risky_paths, listed by policy show, and refused when not a literal path.
 func TestPolicyBlockPaths(t *testing.T) {
 	p, err := ParsePolicy("p.toml", "[repo.\"/r\"]\nblock_paths = [\"tools/agent-rules/\", \".mytool\"]\n")

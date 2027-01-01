@@ -182,6 +182,30 @@ func sanitize(s string, oneLine bool) string {
 	return b.String()
 }
 
+// TOMLString is s as a TOML basic string, quotes included, that reads back as s. Every character Sanitize drops or
+// writes as <U+XXXX> is escaped, so the line is safe to print and to paste. A byte that is not UTF-8, which TOML
+// cannot hold, becomes U+FFFD.
+func TOMLString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r > 0xffff && ShownAsCodePoint(r):
+			fmt.Fprintf(&b, `\U%08X`, r)
+		case r < 0x20 || r == 0x7f || ShownAsCodePoint(r):
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 // ShownAsCodePoint reports the runes Sanitize writes as <U+XXXX>: C1 controls, every format character (Unicode
 // category Cf: bidi controls, zero-width characters, soft hyphen, BOM, the tag block), the line and paragraph
 // separators, variation selectors, the fillers that draw as blank, U+034F, U+180E and noncharacters.

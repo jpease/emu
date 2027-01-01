@@ -77,7 +77,7 @@ func (t trunkMerges) withoutTaken(log []commitChange) ([]commitChange, map[commi
 
 // without is s without the findings in a commit and file of taken.
 func (s secretScan) without(taken map[commitPath]bool) secretScan {
-	s.findings = slices.DeleteFunc(s.findings, func(f secretFinding) bool { return taken[commitPath{f.commit, f.file}] })
+	s.findings = slices.DeleteFunc(s.findings, func(f SecretFinding) bool { return taken[commitPath{f.Commit, f.File}] })
 	return s
 }
 
@@ -151,6 +151,6 @@ func withoutMergeHead(repo, hostHead, pending string, r *branchReport) {
 	}
 	r.v = r.v.within(cs)
 	differs := changedSet(cs)
-	r.secrets.findings = slices.DeleteFunc(r.secrets.findings, func(f secretFinding) bool { return !differs[f.file] })
+	r.secrets.findings = slices.DeleteFunc(r.secrets.findings, func(f SecretFinding) bool { return !differs[f.File] })
 	r.hidden = slices.DeleteFunc(r.hidden, func(f hiddenFile) bool { return !differs[f.path] })
 }

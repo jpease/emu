@@ -150,20 +150,16 @@ const (
 	scanFailed
 )
 
-// secretFinding is one gitleaks finding. It never holds the secret.
-type secretFinding struct {
-	rule, file, commit string
-	line               int
-}
-
 // secretScan is the result of scanning one branch's imported commits.
 type secretScan struct {
-	state    scanState
-	failure  string // scanFailed: why
-	findings []secretFinding
+	state        scanState
+	failure      string // scanFailed: why
+	findings     []SecretFinding
+	acknowledged []SecretFinding // those of a finished scan the host policy's acknowledged_secrets lists
 }
 
-// blocks reports whether the scan stops the import without --accept-risky: a finding, or a scan that failed.
+// blocks reports whether the scan stops the import without --accept-risky: a finding the host policy does not
+// acknowledge, or a scan that failed.
 // An agent can make a scan fail as easily as it can hide a secret, so a failure is treated like a finding.
 func (s secretScan) blocks() bool {
 	return s.state == scanFailed || len(s.findings) > 0
@@ -176,10 +172,17 @@ func (s secretScan) String() string {
 	case scanFailed:
 		return "   SECRET SCAN FAILED (gitleaks): " + sys.SanitizeLine(s.failure) + "\n" + s.findingLines()
 	case scanDone:
-		if len(s.findings) == 0 {
+		if len(s.findings)+len(s.acknowledged) == 0 {
 			return "   secret scan: clean (gitleaks)\n"
 		}
-		return s.findingLines()
+		text := s.findingLines()
+		if text == "" {
+			text = "   secret scan: no open finding (gitleaks)\n"
+		}
+		if n := len(s.acknowledged); n > 0 {
+			text += fmt.Sprintf("   secret findings acknowledged by host policy (acknowledged_secrets): %d\n", n)
+		}
+		return text + AcknowledgeText(s.findings)
 	}
 	return ""
 }
@@ -192,8 +195,7 @@ func (s secretScan) findingLines() string {
 	var b strings.Builder
 	b.WriteString("   SECRETS (gitleaks; values not shown; a pushed secret stays in the history):\n")
 	for _, f := range s.findings {
-		fmt.Fprintf(&b, "     %s:%d  %s  commit %s\n", sys.SanitizeLine(f.file), f.line, sys.SanitizeLine(f.rule),
-			sys.SanitizeLine(f.commit[:min(12, len(f.commit))]))
+		b.WriteString("     " + f.String() + "\n")
 	}
 	return b.String()
 }
@@ -215,7 +217,7 @@ func unscannedPath(log []commitChange) string {
 // scanBranch scans the commits of revs for secrets. hist and taken are branchHistory's: findings in what a merge took
 // from the host are dropped, and a change gitleaks cannot read fails the scan. A file header it cannot read, a deleted
 // file's included, also costs it the commit header before it, so a later finding can name another commit: with such a
-// name in the range no finding is dropped.
+// name in the range no finding is dropped, and none can be acknowledged.
 func scanBranch(scanner scanRunner, repo, revs string, hist []commitChange, taken map[commitPath]bool) secretScan {
 	s := scanSecrets(scanner, repo, revs)
 	misnamed := slices.ContainsFunc(hist, func(c commitChange) bool { return endsInBackslash(c.path) })
@@ -224,6 +226,9 @@ func scanBranch(scanner scanRunner, repo, revs string, hist []commitChange, take
 	}
 	if !misnamed {
 		s = s.without(taken)
+	}
+	for i := range s.findings {
+		s.findings[i].NoAck = misnamed
 	}
 	if p := unscannedPath(hist); p != "" && s.state == scanDone {
 		s.state, s.failure = scanFailed, "gitleaks cannot read a file whose name ends in a backslash: "+p
@@ -271,7 +276,7 @@ func parseGitleaksReport(out []byte) secretScan {
 	}
 	s := secretScan{state: scanDone}
 	for _, f := range rep {
-		s.findings = append(s.findings, secretFinding{rule: f.RuleID, file: f.File, commit: f.Commit, line: f.StartLine})
+		s.findings = append(s.findings, SecretFinding{Rule: f.RuleID, File: f.File, Commit: f.Commit, Line: f.StartLine})
 	}
 	return s
 }
@@ -312,7 +317,7 @@ func scanText(r scanRunner, text string) TextScan {
 	}
 	res := TextScan{}
 	for _, f := range s.findings {
-		res.Findings = append(res.Findings, TextFinding{Rule: f.rule, Line: f.line})
+		res.Findings = append(res.Findings, TextFinding{Rule: f.Rule, Line: f.Line})
 	}
 	return res
 }

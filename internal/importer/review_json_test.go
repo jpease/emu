@@ -263,7 +263,7 @@ func TestReviewJSONLeavesPlainTextAlone(t *testing.T) {
 
 func TestSecretsDocSanitizesSessionText(t *testing.T) {
 	t.Parallel()
-	s := secretScan{state: scanDone, findings: []secretFinding{{file: evil + ".env", rule: evil, line: 3, commit: "abc"}}}
+	s := secretScan{state: scanDone, findings: []SecretFinding{{File: evil + ".env", Rule: evil, Line: 3, Commit: "abc"}}}
 	d := s.doc()
 	if f := d.Findings[0]; f.File != evilShown+".env" || f.Rule != evilShown {
 		t.Errorf("finding = %+v", f)

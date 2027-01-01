@@ -32,7 +32,7 @@ Every line has `event` (`start`, `end`, `import`, `outbox`, `quarantine`, `lift`
   | `signal` | SIGTERM or SIGHUP to emu run, from `emu quarantine`, `emu schedule rm` or a logout; on a VM route also Ctrl-C in a session without a terminal |
   | `egress-lost`, `vm-exited` | macOS VM route |
 
-- `import`: `branches`, `accept_risky` (`--accept-risky` was given), `imported` (the refs were written) and `error` (why it stopped). Each branch has `branch`, `commit`, `accepted` (blocking paths `accept_risky_paths` let through), `blocked` (blocking paths found), `secret_scan` (`clean`, `findings`, `failed`, `skipped` or `not-run`) and `untrusted`. An import refused before its branches were assessed records only the error.
+- `import`: `branches`, `accept_risky` (`--accept-risky` was given), `imported` (the refs were written) and `error` (why it stopped). Each branch has `branch`, `commit`, `accepted` (blocking paths `accept_risky_paths` let through), `blocked` (blocking paths found), `secret_scan` (`clean`, `findings`, `failed`, `skipped` or `not-run`), `secrets_acknowledged` (how many findings `acknowledged_secrets` let through, which `secret_scan` leaves out; absent when none) and `untrusted`. An import refused before its branches were assessed records only the error.
   - A line holds at most 100 paths of each branch's `accepted` and `blocked`, and fewer once the import's paths reach 256 KiB. `accepted_more` and `blocked_more` count the rest.
   - A branch name over 512 bytes and an error over 4 KiB are cut and end in ` (cut)`. `emu log` skips a line over 16 MiB and says how many it skipped.
 - `outbox`: `filed` (`file`, `sha256`, `issue` URL, `untrusted`), and `error` when filing stopped.
@@ -82,17 +82,35 @@ What is copied, whichever tool the session ran:
 
 Each session gets a directory `<UTC time>-<session id>` (the id `emu log` shows) with the files under `home/`, at the paths they had, and a `manifest.json` listing their sizes and SHA-256. Files have mode 0600, directories 0700. A task's snapshots are in its repo's archive.
 
-- **A snapshot never changes.** emu writes each once. A transcript an earlier snapshot holds with the same content is not stored again (`unchanged` counts them), so a path listed twice changed in between. A session that changed no transcript gets no snapshot.
+- **A snapshot is written once.** Only [`transcript_max_age`](#keeping-transcripts-for-a-limited-time) changes one afterwards, by deleting its files. A transcript an earlier snapshot holds with the same content is not stored again (`unchanged` counts them), so a path listed twice changed in between. A session that changed no transcript gets no snapshot.
 - **The files are untrusted.** Only regular files at the paths above are copied. A symbolic or hard link, a path that leads out of HOME, a sparse file and a name the host cannot store are left out; emu warns and names them in the manifest (`left_out`, the first 100). Empty files are passed over. Names print sanitized, and emu never prints content.
-- **Limits.** A snapshot takes at most 256 MiB and 10,000 files and directories, and never more than half the state volume's free space above 10 GiB; what does not fit is left out and named. A repo's archive takes at most 2 GiB and 100,000 files and directories. When full, emu keeps every old snapshot, archives no new one and warns at each session's end until you run `emu transcripts rm REPO`.
+- **Limits.** A snapshot takes at most 256 MiB and 10,000 files and directories, and never more than half the state volume's free space above 10 GiB; what does not fit is left out and named. A repo's archive takes at most 2 GiB and 100,000 files and directories. When full, emu keeps every old snapshot, archives no new one and warns at each session's end until you run `emu transcripts rm REPO` or `emu gc --delete` prunes old files.
 - **Killed sessions.** A VM session killed before its export gets its snapshot when `emu import` or the next `emu run` recovers its clone; discarding the clone first (`emu run --fresh --force`, `emu rm --force`) loses its transcripts. On the container route the next `emu run`, `emu import`, `emu rm` or `emu clean --home` takes it before anything else.
 - **What you leave out of HOME is not archived**: on the macOS VM route a `home_exclude` entry covering one of these directories keeps it out of the archive too.
 
 A failure to archive is a warning. It never changes the session's exit status or stops an export.
 
-`emu rm`, `emu gc --delete`, `emu clean --home` and `emu task forget` delete no archived transcript. `emu rm` says what it keeps. `emu transcripts rm REPO` deletes a repo's whole archive after asking (`--force` without a terminal). Both commands take a repo path, a workspace name or a repo's basename, and work after the repo or its workspaces are gone.
+`emu rm`, `emu clean --home` and `emu task forget` delete no archived transcript, and neither does `emu gc --delete` unless the policy sets an age limit. `emu rm` says what it keeps. `emu transcripts rm REPO` deletes a repo's whole archive after asking (`--force` without a terminal). Both commands take a repo path, a workspace name or a repo's basename, and work after the repo or its workspaces are gone.
 
 Transcripts hold prompts, and whatever the agent read or a command printed, secrets included.
+
+### Keeping transcripts for a limited time
+
+Transcripts are kept forever unless the policy file sets `transcript_max_age`, a global key:
+
+```toml
+transcript_max_age = "90d"   # days, or hours, minutes or seconds: 30d, 12h
+```
+
+The value is a positive whole number with a unit, as `emu gc --older-than` takes it. It cannot be set in a `[repo]` table.
+
+With it set, `emu gc` also lists the snapshots taken longer ago than that, per repo, with their number and size. It does so whatever its `--older-than` and `--larger-than` say, which select workspaces. `emu gc --delete` deletes their files after the same question as for workspaces (`--force` skips it).
+
+- **The manifest stays.** It gets a `pruned` time, and `emu transcripts ls` shows that the files it lists are deleted. Their bytes no longer count towards the archive's size limit.
+- **A pruned file is not archived again** while its content stays the same. A changed one is.
+- **A quarantined repo keeps everything.** A mark on the repo's own workspace, a named one or a task's keeps the whole archive.
+
+A shorter limit leaves less secret data on disk, and less evidence for an incident found late.
 
 ## Quarantine
 

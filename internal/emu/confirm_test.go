@@ -45,7 +45,7 @@ func TestDestructiveCommandsNeedForceWithoutTerminal(t *testing.T) {
 	}{
 		{"rm", []string{"rm"}, []string{"/r"}, func(f bool) error { return confirmDestroy(f, "Delete?", "emu rm deletes x") }, "emu rm --force /r"},
 		{"gc", []string{"gc"}, []string{"--older-than", "30d", "--delete"}, func(f bool) error {
-			return confirmGC(ws, workspace.GCOptions{Delete: true, Force: f}, now)
+			return confirmGC(ws, oldTranscripts{}, workspace.GCOptions{Delete: true, Force: f}, now)
 		}, "emu gc --force --older-than 30d --delete"},
 		{"clean", []string{"clean"}, []string{"--caches", "/r"}, func(f bool) error {
 			return confirmClean(CleanOptions{caches: true, force: f}, ws)
@@ -91,14 +91,14 @@ func TestConfirmGCOnlyAsksBeforeDeleting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := confirmGC([]workspace.Info{old}, pol, now); err != nil {
+	if err := confirmGC([]workspace.Info{old}, oldTranscripts{}, pol, now); err != nil {
 		t.Errorf("report only: %v", err)
 	}
 	pol.Delete = true
-	if err := confirmGC(nil, pol, now); err != nil {
+	if err := confirmGC(nil, oldTranscripts{}, pol, now); err != nil {
 		t.Errorf("nothing matches: %v", err)
 	}
-	if err := confirmGC([]workspace.Info{old}, pol, now); err == nil {
+	if err := confirmGC([]workspace.Info{old}, oldTranscripts{}, pol, now); err == nil {
 		t.Error("--delete without a terminal went ahead")
 	}
 }

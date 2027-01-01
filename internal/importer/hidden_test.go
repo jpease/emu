@@ -71,7 +71,7 @@ func TestReportPathCannotStartALine(t *testing.T) {
 	r := branchReport{branch: "f", cur: "main", count: "1",
 		v:       verdict{review: []flag{{path: evil, why: "build"}}},
 		hidden:  []hiddenFile{{evil, 1}},
-		secrets: secretScan{state: scanDone, findings: []secretFinding{{file: evil, line: 1, rule: "r\nx", commit: "abcdef0123456789"}}}}
+		secrets: secretScan{state: scanDone, findings: []SecretFinding{{File: evil, Line: 1, Rule: "r\nx", Commit: "abcdef0123456789"}}}}
 	got := r.String()
 	for _, l := range strings.Split(got, "\n") {
 		if strings.HasPrefix(l, "   secret scan: clean") || strings.HasPrefix(l, "== main") {

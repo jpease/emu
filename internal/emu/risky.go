@@ -11,15 +11,16 @@ import (
 	"github.com/jpease/emu/internal/workspace"
 )
 
-// acceptanceOf is what an import of root lets through: the host policy's accept_risky_paths and context paths for
-// that repo, and every blocking change when all (--accept-risky). Nothing is read from the repo.
+// acceptanceOf is what an import of root lets through: the host policy's accept_risky_paths, context paths and
+// acknowledged_secrets for that repo, and every blocking change when all (--accept-risky). Nothing is read from the repo.
 func acceptanceOf(p *policy.Policy, root string, all bool) importer.Acceptance {
 	k := p.Repo(root)
 	var ctx []string
 	for _, pat := range repopkg.ContextPatterns(k.Context) {
 		ctx = append(ctx, strings.TrimPrefix(pat, "/"))
 	}
-	return importer.Acceptance{All: all, Paths: k.AcceptRiskyPaths, Block: k.BlockPaths, Context: ctx, CIPaths: k.CIPaths}
+	return importer.Acceptance{All: all, Paths: k.AcceptRiskyPaths, Block: k.BlockPaths, Context: ctx, CIPaths: k.CIPaths,
+		Acknowledged: k.AcknowledgedSecrets}
 }
 
 // precheckPolicy is what a session's import pre-check applies: what an import of root lets through without

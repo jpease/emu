@@ -53,6 +53,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   allow_llm = []              # extra hosts for llm, which dev inherits; global, or [repo] for that repo alone
   vm_dir = "/Volumes/Images/emu-vm"   # the VM images (an APFS volume); global only; default ~/.local/share/emu/vm
   quiet = "22:00-07:00"               # scheduled runs (emu schedule) skip their tick in this daily window, which may wrap past midnight; global only; read at each tick
+  transcript_max_age = "90d"          # emu gc --delete deletes archived transcripts older than this (30d, 12h); global only; default: kept forever
   cli_match = "keep"                  # emu run does not compare the host's agent CLI version with the session's; default "ask"; global only
   task_notify = true                  # notify (macOS) when a task waits, imports, is refused or ends; global, or [repo], which wins; default false
   gh_host = "github.example.com"      # the GitHub host the host's gh is pinned to (GH_HOST); default github.com; global only
@@ -117,6 +118,8 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   build_output = ["/output/", "/.venv/"]   # extra build output: --max-build, emu clean, never work or exported
   accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets changes to these through
   block_paths = ["tools/agent-rules"]  # emu import blocks changes to these, like agent config
+  # secret findings you reviewed, which no longer block: COMMIT:PATH:RULE:LINE, as the import report prints them
+  acknowledged_secrets = ["<40 hex digits>:testdata/sample.pem:private-key:1"]
   issues_repo = "owner/name"           # GitHub tracker of emu run --issue/--pr/--issues and emu outbox (host gh)
   allow_public_tracker = true          # a --yolo or scheduled run may stage a public issues_repo's text outside --net llm, or on it with provider_tools web_search or web_fetch
   image = "web-test"                   # container sessions run emu-web-test:latest (emu build web-test)
@@ -152,7 +155,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   [repo."/abs/path/to/repo".env]    # that repo's container sessions only; non-secret literals
   DATABASE_URL = "postgresql://postgres:password@localhost:5433/app_test"
 
-env, include, context, base, host_git_identity, seed_uncommitted, seed_depth, allow_presets, llm_registry, claude_login, raw_terminal, build_output, accept_risky_paths, block_paths, issues_repo, allow_public_tracker, image,
+env, include, context, base, host_git_identity, seed_uncommitted, seed_depth, allow_presets, llm_registry, claude_login, raw_terminal, build_output, accept_risky_paths, block_paths, acknowledged_secrets, issues_repo, allow_public_tracker, image,
 apt, publish, verify, verify_report, verify_timeout, verify_allow, commit_hook, commit_msg_hook, route, siblings, docker, verify_docker, docker_mem, services,
 provider_tools, allow_betas, mcp, mcp_dev, mcp_pins, credentials, credential_paths, task_net, task_yolo, task_verify_retries, task_tools, push_remote,
 push_repo, push_allow_ci_changes, ci_paths:
@@ -223,11 +226,11 @@ func buildPolicyShow(c *config.Config, p *policy.Policy, opts *driver.RunOptions
 	if pats := repo.BuildOf(context.Background(), dir, nil).Patterns(); len(pats) > 0 {
 		v = v.with(settingsItem(policy.PathList("build_output", pats, policy.FromDefault)))
 	}
-	return v.with(settingsItem(p.AcceptRiskySetting(dir)...), settingsItem(p.BlockPathsSetting(dir)...), settingsItem(p.VerifySetting(dir)...),
+	return v.with(settingsItem(p.AcceptRiskySetting(dir)...), settingsItem(p.BlockPathsSetting(dir)...), settingsItem(p.AcknowledgedSecretsSetting(dir)...), settingsItem(p.VerifySetting(dir)...),
 		settingsItem(p.DockerSettings(dir, opts.MemOr(def.Mem), kind)...),
 		settingsItem(p.PushSettings(dir)...),
 		allowItem("allow_dev", p.AllowDev), allowItem("allow_llm", p.AllowLLM),
-		settingsItem(p.VMSettings()...), settingsItem(p.VMMemSetting()), settingsItem(p.ContainerRuntimeSetting()), settingsItem(p.QuietSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
+		settingsItem(p.VMSettings()...), settingsItem(p.VMMemSetting()), settingsItem(p.ContainerRuntimeSetting()), settingsItem(p.QuietSetting()), settingsItem(p.TranscriptMaxAgeSetting()), settingsItem(p.CLIMatchSetting()), settingsItem(p.TaskSettings(dir)...),
 		settingsItem(p.TaskNotifySetting(dir, runtime.GOOS)),
 		settingsItem(p.UnattendedSetting(dir)...))
 }
@@ -258,7 +261,7 @@ func (v policyShowView) text() string {
 // settingDoc is one setting of `emu policy show --json`: Source is default, policy, policy [repo] or flag.
 type settingDoc struct {
 	Key    string `json:"key"`
-	Value  any    `json:"value"` // a string, or an array of paths for include, context, siblings and build_output
+	Value  any    `json:"value"` // a string, or an array for include, context, siblings, build_output and acknowledged_secrets
 	Source string `json:"source"`
 }
 

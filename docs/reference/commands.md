@@ -47,7 +47,7 @@ Contents:
 | `gc [--json] (--older-than AGE \| --larger-than SIZE)... [--delete [--force]]` | Lists idle matching workspaces without unimported work; `--delete` removes them after asking. | [Removing old workspaces](workspaces.md#removing-old-workspaces-emu-gc) |
 | `clean [--home \| --caches \| --lang NAME[,NAME]...] [--force] [--workspace NAME] [repo\|workspace]` | Deletes a repo's build output (`target/`, `node_modules/`, ...) after asking; `--caches` also its HOME dependency caches, and `--home` deletes the repo's HOME instead. | [Cleaning](build-output.md#cleaning-build-output-and-home) |
 | `transcripts ls [--json] [repo\|workspace]` | Lists archived agent transcripts. | [Transcripts](session-record.md#transcripts) |
-| `transcripts rm [--force] REPO` | Deletes a repo's archived transcripts after asking. Nothing else deletes them, `emu rm` included. | [Transcripts](session-record.md#transcripts) |
+| `transcripts rm [--force] REPO` | Deletes a repo's archived transcripts after asking. Only `emu gc --delete` with `transcript_max_age` set deletes any otherwise. | [Transcripts](session-record.md#transcripts) |
 | `quarantine [--lift] [repo]` | Stops sessions and freezes workspaces for inspection; run, import, sync, clean and schedules refuse them. | [Quarantine](session-record.md#quarantine) |
 
 ## Network and allowlist

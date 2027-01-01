@@ -43,9 +43,10 @@ func updateRefs(repo, script string) error {
 // ImportBundle is the host half of import, shared by both routes. The bundle is a plain file produced by the
 // sandbox; it is verified and its objects fetched with hooks off and fsck on. Each branch is assessed against
 // HEAD and its imported commits scanned for secrets; the branches are written to refs/agent/<slug>/*, under the names
-// a.Source gives them, only if none changes hooks or agent/editor config that a doesn't accept or carries a secret, or
-// a.All is set. Nothing is checked out or merged. Once the refs are written, v's verify command runs against each
-// branch tip in v.Verifier's boundary; its result flags a branch and never changes which refs were written.
+// a.Source gives them, only if none changes hooks or agent/editor config that a doesn't accept or carries a secret that
+// a doesn't acknowledge, or a.All is set. Nothing is checked out or merged. Once the refs are written, v's verify
+// command runs against each branch tip in v.Verifier's boundary; its result flags a branch and never changes which refs
+// were written.
 //
 // SIGINT, SIGTERM or SIGHUP before the objects are kept ends the process with nothing written. After that it never
 // does: it cancels the verify run and an LFS copy in progress, and the import runs to its end.
@@ -371,6 +372,7 @@ func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branch
 	key := a.analyses.branchKey(repo, a, h.sha, strings.Join(bases, " "), commit)
 	if r, ok := a.analyses.get(key); ok {
 		r.branch, r.cur, r.verify, r.status = h.branch, cur, h.verify, h.status
+		r.secrets = a.acknowledge(h, r.secrets)
 		return r, nil
 	}
 	cs, final, err := finalChanges(repo, bases, h.sha)
@@ -396,6 +398,7 @@ func readBranchFrom(repo, from string, h head, cur string, a Acceptance) (branch
 	r.stat, err = repopkg.Git(context.Background(), repo, "diff", "--no-ext-diff", "--no-textconv", allSubmodules, "--stat", "--stat-count=100", base, h.sha)
 	r.hasStat = err == nil
 	a.analyses.put(key, r)
+	r.secrets = a.acknowledge(h, r.secrets)
 	return r, nil
 }
 

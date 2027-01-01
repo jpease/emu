@@ -812,9 +812,13 @@ func confirmLists(r branchReport, ci, closes []string) []ConfirmList {
 	for _, f := range r.large {
 		large = append(large, fmt.Sprintf("%s  (%s)", sys.SanitizeLine(f.path), sys.Size(f.size)))
 	}
+	accepted := entries(r.v.accepted)
+	for _, f := range r.secrets.acknowledged {
+		accepted = append(accepted, f.String()+"  (secret finding; acknowledged_secrets)")
+	}
 	return []ConfirmList{
 		{ListHooksAndAgentConfig, entries(r.v.block)},
-		{ListAcceptedByPolicy, entries(r.v.accepted)},
+		{ListAcceptedByPolicy, accepted},
 		{ListReviewBeforeBuild, entries(r.v.review)},
 		{ListHiddenCharacters, hidden},
 		{ListLargeFiles, large},

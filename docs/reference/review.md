@@ -104,7 +104,13 @@ An import report ends with the [secret scan](import-controls.md#secret-scan). `e
    SECRET SCAN FAILED (gitleaks): <first error line>
    SECRETS (gitleaks; values not shown; a pushed secret stays in the history):
      config/prod.env:1  aws-access-token  commit 0123456789ab
+   secret findings acknowledged by host policy (acknowledged_secrets): 2
+   To acknowledge a false positive, add its line to acknowledged_secrets = [...] in the repo's table of the host policy file:
+     "0123456789abcdef0123456789abcdef01234567:config/prod.env:aws-access-token:1",
 ```
+
+When every finding is acknowledged, the report says `secret scan: no open finding (gitleaks)` and the count. See
+[Acknowledging a finding](import-controls.md#acknowledging-a-finding).
 
 The `--branch` diff shows the secret like any other line.
 
@@ -145,6 +151,7 @@ The bundle holds only what the host repo lacks:
 emu keeps each branch's analysis (path assessment, hidden-character and large-file scans, secret scan, counts) in `$EMU_STATE/analysis/<slug>.gob`. `emu review`, and an import of branches that did not move, then start no gitleaks and run no `git log`, `diff` or `rev-list` for them.
 
 - An entry is used only when everything it depends on is unchanged: the branch tip and its merge base with `HEAD`, the repo's `accept_risky_paths`, `block_paths` and context paths, this emu build's risk rules and size ceilings, the gitleaks binary and version, the git binary, the repo's whole git config (`git config --list`) and the environment variables that change git's output.
+- The repo's `acknowledged_secrets` is applied to the kept findings at each read, so a change to it counts at once.
 - The one thing not followed is the host's own `.gitattributes`, which can only change how the diff stat marks a binary file.
 - `emu land` never reads the file. A failed or skipped scan is never kept.
 - The file is derived data, capped at 16 MiB (most recently used first; entries unused for 30 days go). Deleting it only costs time.
@@ -164,7 +171,7 @@ emu keeps each branch's analysis (path assessment, hidden-character and large-fi
 | `"commits": [{"hash", "author", "date", "subject", "untrusted"}]` | |
 | `"hidden": [{"path", "count", "untrusted"}]` | files whose added lines carry hidden or bidi characters |
 | `"blocking"`, `"accepted"`, `"review": [{"path", "why", "untrusted"}]` | |
-| `"secrets": {"state": "clean|findings|skipped|failed|not_run", "failure", "findings": [{"file", "line", "rule", "commit", "untrusted"}]}` | |
+| `"secrets": {"state": "clean|findings|skipped|failed|not_run", "failure", "findings": [{"file", "line", "rule", "commit", "untrusted"}], "acknowledged"}` | `acknowledged`, present only above 0, counts the findings `acknowledged_secrets` lists; `state` and `findings` leave them out |
 | `"verify"` | below |
 | `"untrusted"` | |
 
@@ -207,7 +214,7 @@ Every `untrusted` is true: branch names, paths, authors, subjects and verify out
 `emu-precheck` applies `emu import`'s own rules to the session's commits. It reports the commits and paths `emu import` would block or flag, with reasons, so the agent can fix them before import.
 
 - **Build and install.** `just build` builds `bin/emu-precheck-linux-arm64`, `bin/emu-precheck-linux-amd64` and `bin/emu-precheck-darwin-arm64`. Each is a static binary bound to the SHA-256 of `bin/emu`. `just install` copies them beside `emu`. A missing helper, or one not built for this emu, leaves the session without the pre-check.
-- **Where it is.** Read-only, outside the workspace and HOME: a bind mount at `/emu-precheck` on the container route, root-owned `/private/var/emu-precheck` in the macOS VM guest. Its `policy.json` holds the host repo's HEAD at session start and the repo's `accept_risky_paths` and `block_paths`. Nothing else of the policy reaches the session.
+- **Where it is.** Read-only, outside the workspace and HOME: a bind mount at `/emu-precheck` on the container route, root-owned `/private/var/emu-precheck` in the macOS VM guest. Its `policy.json` holds the host repo's HEAD at session start and the repo's `accept_risky_paths` and `block_paths`. Nothing else of the policy reaches the session, so the pre-check also reports findings that `acknowledged_secrets` lists, and says they block.
 - **Usage.**
   - With no argument, it checks the session's commits against that HEAD. `--base REV` changes the base.
   - `--staged` checks the commit being made.

@@ -249,7 +249,7 @@ func (r *importRecord) branches(bs []importer.BranchRecord, imported bool) {
 	r.e.Imported = imported
 	for _, b := range bs {
 		r.e.Branches = append(r.e.Branches, workspace.ImportedBranch{Branch: b.Branch, Commit: b.Commit, Accepted: b.Accepted,
-			Blocked: b.Blocked, SecretScan: b.SecretScan, Untrusted: true})
+			Blocked: b.Blocked, SecretScan: b.SecretScan, SecretsAcknowledged: b.Acknowledged, Untrusted: true})
 	}
 	r.e.Branches = capPaths(r.e.Branches, recordPathBytes)
 }

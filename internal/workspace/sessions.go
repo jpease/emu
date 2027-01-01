@@ -121,6 +121,8 @@ type ImportedBranch struct {
 	BlockedMore  int      `json:"blocked_more,omitempty"`
 	SecretScan   string   `json:"secret_scan"` // clean, findings, failed, skipped, not-run
 	Untrusted    bool     `json:"untrusted"`
+	// SecretsAcknowledged is how many findings host policy's acknowledged_secrets let through; SecretScan leaves them out.
+	SecretsAcknowledged int `json:"secrets_acknowledged,omitempty"`
 }
 
 // FiledDraft is one draft emu outbox --file sent: its file name (untrusted), checksum and where it went.

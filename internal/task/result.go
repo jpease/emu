@@ -434,7 +434,7 @@ func (d ResultDoc) text() string {
 			fmt.Fprintf(&branches, "  %s %s\n", shortSHA(c.Hash), sys.SanitizeLine(c.Subject))
 		}
 		fmt.Fprintf(&branches, "  flagged: %d blocking, %d accepted, %d to review before building, %d hidden-character, %d large; secret scan %s\n",
-			len(b.Blocking), len(b.Accepted), len(b.Review), len(b.Hidden), len(b.LargeFiles), b.Secrets.State)
+			len(b.Blocking), len(b.Accepted), len(b.Review), len(b.Hidden), len(b.LargeFiles), importer.SecretsLabel(b.Secrets.State, b.Secrets.Acknowledged))
 	}
 	branches.WriteString(unchangedLine(d.Unchanged))
 	branches.WriteString(supersededLines(d.Superseded))

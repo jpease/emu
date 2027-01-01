@@ -74,7 +74,8 @@ host.
 ### Getting work out
 
 `emu import` stores a session's commits as `refs/agent/<slug>/*` and checks nothing out. A change to git hooks or agent
-config, or a secret finding, blocks the import unless you pass `--accept-risky`.
+config, or a secret finding, blocks the import unless you pass `--accept-risky`. A finding you reviewed can be
+[acknowledged in your host policy file](reference/import-controls.md#acknowledging-a-finding) instead.
 [What import blocks and lists](reference/import-controls.md#getting-work-out).
 
 `emu diff` shows a running session's work before any import. git runs inside the session's container or VM, as the

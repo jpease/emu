@@ -37,6 +37,9 @@ It makes:
 ## Submitting a change
 
 - Run `just check` before you push.
+- CI scans the whole history for secrets. `ci/secrets/scan.sh` runs the same scan locally (it needs the gitleaks version
+  the script names). A `gitleaks:allow` comment does not exempt a line there: add a false positive's exact value to
+  `.gitleaks.toml`.
 - Use Conventional Commits for commit messages.
 - Add a user-visible change to Unreleased in [CHANGELOG.md](CHANGELOG.md). Before tagging a release, rename that
   section to the version and date and add its compare link: the release workflow publishes the tag's section as the
@@ -81,6 +84,7 @@ Every parser of bytes a session wrote has a native Go fuzz target: `Fuzz*` in `f
 - `parseRawDiff` and `parseLogRaw` round-trip every path.
 - The risky classifier ignores ASCII case.
 - `Sanitize` leaves no control, C1 or bidi rune.
+- TOML reads back what `TOMLString` wrote, and `SanitizeLine` changes nothing in it.
 - `parseImagePath` round-trips every path it accepts, and its digest names a cache file under the image route's
   directory.
 - The terminal relay's filter gives the same output however its input is cut, and drops nothing from its own output.

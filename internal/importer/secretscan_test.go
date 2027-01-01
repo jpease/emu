@@ -278,9 +278,9 @@ func TestSecretFindingInAFileTakenFromTheHostIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []secretFinding{
-		{rule: "aws-access-token", file: "testdata/key.txt", commit: own, line: 1},
-		{rule: "aws-access-token", file: "a.go", commit: merge, line: 1},
+	want := []SecretFinding{
+		{Rule: "aws-access-token", File: "testdata/key.txt", Commit: own, Line: 1},
+		{Rule: "aws-access-token", File: "a.go", Commit: merge, Line: 1},
 	}
 	if !slices.Equal(r.secrets.findings, want) {
 		t.Errorf("findings = %+v, want %+v", r.secrets.findings, want)
@@ -326,7 +326,7 @@ func TestGitleaksFindsPlantedSecret(t *testing.T) {
 	}
 	var files []string
 	for _, f := range s.findings {
-		files = append(files, f.file+"@"+f.commit)
+		files = append(files, f.File+"@"+f.Commit)
 	}
 	for _, want := range []string{"leak.txt@" + sha, "merged.txt@" + merge} {
 		if !slices.Contains(files, want) {
@@ -361,8 +361,8 @@ func TestGitleaksFindsRegistryProxyURL(t *testing.T) {
 	s := scanSecrets(execRunner{name: "gitleaks"}, host, base+".."+head)
 	var files []string
 	for _, f := range s.findings {
-		if f.rule == "emu-registry-proxy-url" {
-			files = append(files, f.file)
+		if f.Rule == "emu-registry-proxy-url" {
+			files = append(files, f.File)
 		}
 	}
 	slices.Sort(files)

@@ -15,6 +15,7 @@ import (
 	"github.com/jpease/emu/internal/docker"
 	"github.com/jpease/emu/internal/driver"
 	dockerdriver "github.com/jpease/emu/internal/driver/docker"
+	"github.com/jpease/emu/internal/importer"
 	repopkg "github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/sys"
 	"github.com/jpease/emu/internal/workspace"
@@ -397,7 +398,7 @@ func importSummary(e workspace.SessionEvent) string {
 	}
 	parts := []string{what}
 	for _, b := range e.Branches {
-		s := sys.SanitizeLine(b.Branch) + " " + b.Commit[:min(12, len(b.Commit))] + " secrets " + b.SecretScan
+		s := sys.SanitizeLine(b.Branch) + " " + b.Commit[:min(12, len(b.Commit))] + " secrets " + importer.SecretsLabel(b.SecretScan, b.SecretsAcknowledged)
 		s += pathList(" accepted ", b.Accepted, b.AcceptedMore) + pathList(" blocking ", b.Blocked, b.BlockedMore)
 		parts = append(parts, s)
 	}
