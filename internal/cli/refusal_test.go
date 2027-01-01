@@ -18,6 +18,7 @@ import (
 
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -183,10 +184,10 @@ func leadingLiteral(e ast.Expr) (string, bool) {
 	return "", false
 }
 
-// isOverrideTry reports whether a try line hands out a security override (#188): emu import --accept-risky,
-// emu denied --allow --yes, emu outbox --file --yes.
+// isOverrideTry reports whether a try line hands out a security override (#188): emu import --accept-risky
+// and --accept-secrets, emu denied --allow --yes, emu outbox --file --yes.
 func isOverrideTry(try string) bool {
-	return strings.Contains(try, "--accept-risky") || strings.Contains(try, "--file --yes") ||
+	return strings.Contains(try, "--accept-risky") || strings.Contains(try, "--accept-secrets") || strings.Contains(try, "--file --yes") ||
 		(strings.Contains(try, "--allow") && strings.Contains(try, "--yes"))
 }
 
@@ -216,7 +217,8 @@ func TestSecurityRefusalsNameTheReviewCommand(t *testing.T) {
 		gates := []gate{
 			{"denied --allow --yes", deniedAllowCommand{host: "new.example", net: proxy.NetDev, yes: true}.run(allowConfig(t), con(), io.Discard), "emu policy check new.example --net dev"},
 			{"outbox --file --yes", ob.file(true, someReviewed, con()), "emu outbox --show a.md /r"},
-			{"import --accept-risky", emu.AcceptRiskyOverride(con(), none, "/r")(blockedLog), blockedLog},
+			{"import --accept-risky", emu.ImportOverride(con(), none, "/r")(importer.Overrides{Risky: true}, blockedLog), blockedLog},
+			{"import --accept-secrets", emu.ImportOverride(con(), none, "/r")(importer.Overrides{Secrets: true}, blockedLog), blockedLog},
 		}
 		if name != "stdout not a terminal" { // asking needs only stdin; these are asked, not refused, there
 			gates = append(gates,
@@ -235,8 +237,8 @@ func TestSecurityRefusalsNameTheReviewCommand(t *testing.T) {
 	}
 
 	// No try line anywhere in the source hands out an override: a literal in the try argument of sys.Refuse,
-	// Gate, Confirm or Override, or a flag given to sys.Rerun.
-	tryArg := map[string]int{"Gate": 1, "Confirm": 3, "Override": 2}
+	// Gate, Confirm, Override or OverrideAttended, or a flag given to sys.Rerun.
+	tryArg := map[string]int{"Gate": 1, "Confirm": 3, "Override": 2, "OverrideAttended": 2}
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(filepath.Join("..", "..", "internal"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -263,7 +265,7 @@ func TestSecurityRefusalsNameTheReviewCommand(t *testing.T) {
 			for _, e := range try {
 				ast.Inspect(e, func(n ast.Node) bool {
 					if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						if s, _ := strconv.Unquote(lit.Value); isOverrideTry(s) || s == "--accept-risky" {
+						if s, _ := strconv.Unquote(lit.Value); isOverrideTry(s) {
 							t.Errorf("%s: a try line names the override %q", fset.Position(lit.Pos()), s)
 						}
 					}

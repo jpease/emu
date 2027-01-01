@@ -74,7 +74,7 @@ An import report lists three groups of changes per branch. [Import controls](imp
 - `ACCEPTED BY HOST POLICY`: changes the repo's `accept_risky_paths` lets through, each naming the entry that accepted it. A path declared as context is never here.
 - `REVIEW BEFORE BUILDING`: the files to read before building, each with its reason: `build, CI or toolchain`, `container build`, `dotfile`, `symlink`, `submodule` or `made executable`. A [changeset](landing.md#the-pull-request-draft-of-a-series) (`.changeset/*.md` other than `README.md`) is not listed as a `dotfile` when it is deleted or left a non-executable regular file.
 
-One blocking change stops the whole import (exit 1, no refs written). The refusal's `try:` line is the `git log -p` review of the first blocked branch. To accept, see [Risky-path acceptance](import-controls.md#risky-path-acceptance).
+One blocking change stops the whole import (exit 1, no refs written). The refusal's `try:` line is the `git log -p` review of the first blocked branch. To accept it, see [Risky-path acceptance](import-controls.md#risky-path-acceptance). A secret finding or a failed scan stops it too, and has its own flag ([Secret acceptance](import-controls.md#secret-acceptance)).
 
 `emu review` reads the policy file too and lists accepted changes the same way:
 
@@ -104,7 +104,13 @@ An import report ends with the [secret scan](import-controls.md#secret-scan). `e
    SECRET SCAN FAILED (gitleaks): <first error line>
    SECRETS (gitleaks; values not shown; a pushed secret stays in the history):
      config/prod.env:1  aws-access-token  commit 0123456789ab
+   secret findings acknowledged by host policy (acknowledged_secrets): 2
+   To acknowledge a false positive, add its line to acknowledged_secrets = [...] in the repo's table of the host policy file:
+     "0123456789abcdef0123456789abcdef01234567:config/prod.env:aws-access-token:1",
 ```
+
+When every finding is acknowledged, the report says `secret scan: no open finding (gitleaks)` and the count. See
+[Acknowledging a finding](import-controls.md#acknowledging-a-finding).
 
 The `--branch` diff shows the secret like any other line.
 
@@ -124,8 +130,8 @@ Every imported commit is still untrusted code (see [Model](../security.md#model)
 
   | Size | Result |
   | --- | --- |
-  | New blobs inflate to more than the free-space budget that caps the bundle | refused, even with `--accept-risky` |
-  | A branch adds a file over 256 MiB inflated | refused, even with `--accept-risky`, because the hidden-character scan does not run on one. Five such files are named with sizes. Delete them from the workspace or add them to `.gitignore` |
+  | New blobs inflate to more than the free-space budget that caps the bundle | refused, whatever flags are given |
+  | A branch adds a file over 256 MiB inflated | refused, whatever flags are given, because the hidden-character scan does not run on one. Five such files are named with sizes. Delete them from the workspace or add them to `.gitignore` |
   | A new blob over 50 MiB inflated | listed under `LARGE FILES` (20 shown, the rest counted; JSON `large_files`, `large_files_omitted`). Flags, never blocks |
 
 - Every host-side git command of import and review, and the gitleaks scan, is killed after 5 minutes (`git <command> timed out after 5m0s`). A timed-out scan is `SECRET SCAN FAILED`, which blocks.
@@ -145,6 +151,7 @@ The bundle holds only what the host repo lacks:
 emu keeps each branch's analysis (path assessment, hidden-character and large-file scans, secret scan, counts) in `$EMU_STATE/analysis/<slug>.gob`. `emu review`, and an import of branches that did not move, then start no gitleaks and run no `git log`, `diff` or `rev-list` for them.
 
 - An entry is used only when everything it depends on is unchanged: the branch tip and its merge base with `HEAD`, the repo's `accept_risky_paths`, `block_paths` and context paths, this emu build's risk rules and size ceilings, the gitleaks binary and version, the git binary, the repo's whole git config (`git config --list`) and the environment variables that change git's output.
+- The repo's `acknowledged_secrets` is applied to the kept findings at each read, so a change to it counts at once.
 - The one thing not followed is the host's own `.gitattributes`, which can only change how the diff stat marks a binary file.
 - `emu land` never reads the file. A failed or skipped scan is never kept.
 - The file is derived data, capped at 16 MiB (most recently used first; entries unused for 30 days go). Deleting it only costs time.
@@ -164,7 +171,7 @@ emu keeps each branch's analysis (path assessment, hidden-character and large-fi
 | `"commits": [{"hash", "author", "date", "subject", "untrusted"}]` | |
 | `"hidden": [{"path", "count", "untrusted"}]` | files whose added lines carry hidden or bidi characters |
 | `"blocking"`, `"accepted"`, `"review": [{"path", "why", "untrusted"}]` | |
-| `"secrets": {"state": "clean|findings|skipped|failed|not_run", "failure", "findings": [{"file", "line", "rule", "commit", "untrusted"}]}` | |
+| `"secrets": {"state": "clean|findings|skipped|failed|not_run", "failure", "findings": [{"file", "line", "rule", "commit", "untrusted"}], "acknowledged"}` | `acknowledged`, present only above 0, counts the findings `acknowledged_secrets` lists; `state` and `findings` leave them out |
 | `"verify"` | below |
 | `"untrusted"` | |
 
@@ -197,7 +204,7 @@ Every `untrusted` is true: branch names, paths, authors, subjects and verify out
 
 - `action` is a stable snake_case name (`import`, `review`, `verify`, `land`, `file`).
 - `command` is the runnable, shell-quoted command line, derived from the item's state with the same commands a refusal's `try:` names.
-- It never lists an override (`--accept-risky`, `--yes`, `--force`, `denied --allow`, `outbox --accept-secret`).
+- It never lists an override (`--accept-risky`, `--accept-secrets`, `--yes`, `--force`, `denied --allow`, `outbox --accept-secret`).
 - A command carries no text a session wrote, except a branch name emu validated as a ref, quoted. Draft titles, bodies and file names never appear.
 - A lead agent may run a listed command. The gates still apply to it.
 - No `--json` command prints an error as JSON: a failure is text on stderr and a non-zero exit. So there is no `hint` field. The `try:` line of a refusal is that hint.
@@ -207,7 +214,7 @@ Every `untrusted` is true: branch names, paths, authors, subjects and verify out
 `emu-precheck` applies `emu import`'s own rules to the session's commits. It reports the commits and paths `emu import` would block or flag, with reasons, so the agent can fix them before import.
 
 - **Build and install.** `just build` builds `bin/emu-precheck-linux-arm64`, `bin/emu-precheck-linux-amd64` and `bin/emu-precheck-darwin-arm64`. Each is a static binary bound to the SHA-256 of `bin/emu`. `just install` copies them beside `emu`. A missing helper, or one not built for this emu, leaves the session without the pre-check.
-- **Where it is.** Read-only, outside the workspace and HOME: a bind mount at `/emu-precheck` on the container route, root-owned `/private/var/emu-precheck` in the macOS VM guest. Its `policy.json` holds the host repo's HEAD at session start and the repo's `accept_risky_paths` and `block_paths`. Nothing else of the policy reaches the session.
+- **Where it is.** Read-only, outside the workspace and HOME: a bind mount at `/emu-precheck` on the container route, root-owned `/private/var/emu-precheck` in the macOS VM guest. Its `policy.json` holds the host repo's HEAD at session start and the repo's `accept_risky_paths` and `block_paths`. Nothing else of the policy reaches the session, so the pre-check also reports findings that `acknowledged_secrets` lists, and says they block.
 - **Usage.**
   - With no argument, it checks the session's commits against that HEAD. `--base REV` changes the base.
   - `--staged` checks the commit being made.

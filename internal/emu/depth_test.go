@@ -316,7 +316,7 @@ func TestSyncPassesTheDepth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.synced != want.WithDepth(2, seeded) {
+	if b.synced.WithCheck(nil) != want.WithDepth(2, seeded) {
 		t.Errorf("synced %+v, want a depth of 2 since %s", b.synced, seeded)
 	}
 }

@@ -7,18 +7,43 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-// Acceptance is what an import lets through of the changes that would block it. Paths and Context come from the
-// host's policy file, never from the repo.
+// Overrides is the security overrides emu import was given, or those a blocked import needs.
+type Overrides struct {
+	Risky   bool // --accept-risky: every blocked path (hooks, agent config, context and block_paths)
+	Secrets bool // --accept-secrets: every open secret finding and failed scan
+}
+
+// Flags is o as emu import takes it, "" for none.
+func (o Overrides) Flags() string {
+	var fs []string
+	if o.Risky {
+		fs = append(fs, "--accept-risky")
+	}
+	if o.Secrets {
+		fs = append(fs, "--accept-secrets")
+	}
+	return strings.Join(fs, " ")
+}
+
+// covers reports whether o holds every override of need.
+func (o Overrides) covers(need Overrides) bool {
+	return (o.Risky || !need.Risky) && (o.Secrets || !need.Secrets)
+}
+
+// Acceptance is what an import lets through of the changes that would block it. Paths, Context and Acknowledged come
+// from the host's policy file, never from the repo.
 type Acceptance struct {
-	All     bool     // --accept-risky: every blocking change and secret finding, all or nothing
+	Accept  Overrides
 	Paths   []string // the repo's accept_risky_paths: relative, slash-separated, no trailing slash
 	Block   []string // the repo's block_paths: relative, slash-separated, no trailing slash; blocked like agent config
-	Context []string // the repo's context paths: a change to one blocks unless All is set
+	Context []string // the repo's context paths: a change to one blocks unless Accept.Risky is set
 	CIPaths []string // the repo's ci_paths: CI configuration a landing's ci_config list shows besides .github/workflows and .github/actions
-	// Override, when set, is asked before All lets a blocked branch through, with the command that reviews it; an
-	// error refuses the import. emu import sets it to the terminal check of --accept-risky (sys.Console.Override).
-	Override func(review string) error
-	// MaxNewBytes refuses an import, even with All, whose new files inflate to more than this (0: no ceiling). emu import
+	// Acknowledged is the repo's acknowledged_secrets, each checked by CheckAcknowledged: secret findings that do not block.
+	Acknowledged []string
+	// Override, when set, is asked before Accept lets a blocked branch through, with the overrides that branch needs and
+	// the command that reviews it; an error refuses the import. emu import sets it to the terminal check (emu.ImportOverride).
+	Override func(need Overrides, review string) error
+	// MaxNewBytes refuses an import, whatever Accept holds, whose new files inflate to more than this (0: no ceiling). emu import
 	// sets it to the free-space budget of the export bundle.
 	MaxNewBytes sys.Size
 	// Record, when set, is told each assessed branch once the import ends, and whether the branches were written:

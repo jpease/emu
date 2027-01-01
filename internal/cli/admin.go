@@ -32,7 +32,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   run [tool] [repo]   run an agent on a clone of the repo; the tool may come from policy.toml (see emu run --help)
                       --workspace NAME runs a second session at once, in a workspace of its own; import, review, diff, land,
                       sync, verify, outbox, mcp, rm and clean take the flag too
-  import [--json] [--accept-risky] [--task NAME] [repo]   bring the agent's work back, or task NAME's (see emu import --help)
+  import [--json] [--accept-risky] [--accept-secrets] [--task NAME] [repo]   bring the agent's work back, or task NAME's (see emu import --help)
   review [--json] [--task NAME] [--branch NAME] [repo]   list imported branches (a task's with --task), or show one's commits and diff without running repo code
   diff [--workspace NAME | --task NAME] [repo]   show what the running session of the repo has changed since its seed, committed or not; the session keeps running
   land [--json] --branch NAME [--task NAME] [--apply] [repo]   merge (or with --apply stage) one imported commit into the checked-out branch after
@@ -62,7 +62,7 @@ command to run instead. Without a terminal on stdin the same holds. 'emu --no-in
   log [--json] [repo]   print the repo's session record: each session's tool, profile, flags, start, end and why, imports, filed drafts
   quarantine [--lift] [repo]   stop the repo's sessions and freeze its workspaces for inspection: run, import, sync, clean and schedules refuse them
   transcripts ls [--json] [repo|workspace]   list the repos with archived agent transcripts, or one repo's snapshots and the files each holds
-  transcripts rm [--force] REPO   delete a repo's archived transcripts, after asking; nothing else deletes them, emu rm included
+  transcripts rm [--force] REPO   delete a repo's archived transcripts, after asking; otherwise only gc --delete with transcript_max_age does
   secrets encrypt  encrypt the env file ~/.config/emu/env at rest with dotenvx, its private key in the login Keychain (once; see emu secrets encrypt --help)
   secrets set NAME set one secret in the encrypted env file from standard input
   reap             clean up what ended sessions left: stop containers past their --timeout deadline or below their --min-free floor, remove orphan key forwarders, delete exported VM clones and stray scratch bundles (a LaunchAgent from 'emu install' runs it every 10s)
@@ -262,6 +262,8 @@ Docs: {docs}/reference/session-record.md#quarantine
 	gcUsage = `usage: emu gc [--json] (--older-than AGE | --larger-than SIZE)... [--delete [--force]]
 
 List idle workspaces that match every criterion and hold no unimported work; --delete removes them after asking.
+With transcript_max_age in the policy file, it also lists, and --delete deletes, the files of archived transcripts
+older than that, whatever the criteria; a quarantined repo's are kept.
 
   --older-than AGE    last used longer ago than AGE (e.g. 30d, 12h)
   --larger-than SIZE  larger than SIZE (e.g. 2g)

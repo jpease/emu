@@ -108,6 +108,10 @@ func TestOverrideNeedsATerminal(t *testing.T) {
 		case tc.want != "" && (!errors.As(err, &r) || r.Try != "emu show x" || !strings.Contains(r.What, tc.want)):
 			t.Errorf("%s: %v, want a refusal naming emu show x and %q", name, err, tc.want)
 		}
+		if got := tc.con.OverrideAttended("emu x --yes", "no policy does", "emu show x"); (got == nil) != (tc.want == "") ||
+			(got != nil && (!strings.Contains(got.Error(), "no policy does") || strings.Contains(got.Error(), "unattended_overrides"))) {
+			t.Errorf("%s: OverrideAttended = %v", name, got)
+		}
 		if err := tc.con.Override("emu x --yes", true, "emu show x"); err != nil {
 			t.Errorf("%s, unattended by policy: %v", name, err)
 		}

@@ -509,23 +509,24 @@ func (d *Driver) queueSeed(ctx context.Context, w wsDir, s driver.SeedSpec) erro
 		return err
 	}
 	defer done()
-	info := seedInfo{Branch: src.Branch(), Base: src.Base()}
-	info.Name, info.Email = repo.CloneIdentity(ctx, root, s.HostIdentity)
-	b, err := jsonLine(info)
-	if err != nil {
-		return err
-	}
-	if err := config.WriteAtomic(w.pending(seedFile), b, 0o600); err != nil {
-		return err
-	}
 	sys.Info("seeding %s from %s (%s) at the session's start", filepath.Base(string(w)), root, src)
 	repo.NoteSubmodules(ctx, root, src, false)
-	repo.StageLFS(ctx, root, src, w.pending(lfsTar), filepath.Base(string(w)))
 	tmp := w.pending(seedBundle + ".tmp")
-	if err := repo.MakeBundle(ctx, root, src, tmp); err != nil {
+	if err := repo.MakeBundle(ctx, root, src, tmp); err != nil { // first, since it can refuse the seed
 		_ = os.Remove(tmp)
 		return err
 	}
+	info := seedInfo{Branch: src.Branch(), Base: src.Base()}
+	info.Name, info.Email = repo.CloneIdentity(ctx, root, s.HostIdentity)
+	b, err := jsonLine(info)
+	if err == nil {
+		err = config.WriteAtomic(w.pending(seedFile), b, 0o600)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	repo.StageLFS(ctx, root, src, w.pending(lfsTar), filepath.Base(string(w)))
 	return os.Rename(tmp, w.pending(seedBundle)) // its presence marks the store seeded
 }
 

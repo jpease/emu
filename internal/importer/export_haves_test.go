@@ -367,7 +367,7 @@ func TestPrerequisitesSkipNoCommits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			refs, objects := gitT(t, host, "for-each-ref"), gitT(t, host, "count-objects", "-v")
-			out, err := importInto(t, host, tc.bundle, Acceptance{All: true})
+			out, err := importInto(t, host, tc.bundle, Acceptance{Accept: Overrides{Risky: true, Secrets: true}})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("import err = %v, want %q\n%s", err, tc.want, out)
 			}

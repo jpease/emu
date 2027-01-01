@@ -34,12 +34,14 @@ func TestUnattendedOverridesParse(t *testing.T) {
 
 func TestUnattendedOverridesRejectUnknownAndMisplacedValues(t *testing.T) {
 	for text, want := range map[string]string{
-		"unattended_overrides = [\"force\"]\n":                       `unknown override "force"`,
-		"[repo.\"/r\"]\nunattended_overrides = [\"accept_risky\"]\n": `unknown override "accept_risky"`,
-		"unattended_overrides = [\"outbox\"]\n":                      `"outbox" is only allowed inside a [repo`,
-		"unattended_overrides = [\"accept-risky\"]\n":                `"accept-risky" is only allowed inside a [repo`,
-		"[repo.\"/r\"]\nunattended_overrides = [\"allow\"]\n":        `"allow" is only allowed outside [repo] tables`,
-		"unattended_overrides = \"allow\"\n":                         "unattended_overrides",
+		"unattended_overrides = [\"force\"]\n":                                           `unknown override "force"`,
+		"[repo.\"/r\"]\nunattended_overrides = [\"accept_risky\"]\n":                     `unknown override "accept_risky"`,
+		"unattended_overrides = [\"outbox\"]\n":                                          `"outbox" is only allowed inside a [repo`,
+		"unattended_overrides = [\"accept-risky\"]\n":                                    `"accept-risky" is only allowed inside a [repo`,
+		"unattended_overrides = [\"accept-secrets\"]\n":                                  `"accept-secrets" is not allowed: emu import --accept-secrets always needs a person`,
+		"[repo.\"/r\"]\nunattended_overrides = [\"accept-risky\", \"accept-secrets\"]\n": `"accept-secrets" is not allowed: emu import --accept-secrets always needs a person`,
+		"[repo.\"/r\"]\nunattended_overrides = [\"allow\"]\n":                            `"allow" is only allowed outside [repo] tables`,
+		"unattended_overrides = \"allow\"\n":                                             "unattended_overrides",
 	} {
 		if _, err := ParsePolicy("p", text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want %q", text, err, want)

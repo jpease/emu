@@ -533,7 +533,7 @@ func runIn(ctx context.Context, c *config.Config, o *driver.RunOptions, root rep
 	}
 	w := workspace.Info{Kind: d.Kind(), Slug: slug}
 	sctx, span = sys.StartSpan(ctx, spanPreflight)
-	err = preflight(c, sctx, d, o, root, w, idle, lock)
+	err = preflight(c, sctx, d, o, root, rp, w, idle, lock)
 	span.End(err)
 	if err != nil {
 		return 0, "", err
@@ -772,16 +772,8 @@ func runSession(c *config.Config, ctx context.Context, d driver.Driver, o *drive
 // buildSizeWarn prints the warning. The seed bundles the policy base, else a task's default trunk (o.Trunk). seeded is
 // the clone Driver.Seed made, nil for none, also with an error.
 func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, idle workspace.Idle) (size *buildSizeWarn, seeded *newClone, err error) {
-	slug := rp.slug
-	spec := driver.SeedSpec{Root: root, Slug: slug, Branch: o.Branch, Base: o.Base, Include: rp.include, Context: rp.context,
-		HomeSeed: rp.homeSeed, Siblings: rp.siblings, HostIdentity: o.HostGitIdentity, Depth: o.SeedDepth}
-	if o.Base == nil && o.Trunk != nil {
-		spec.Base, spec.BaseFrom = o.Trunk, repopkg.BaseFromOriginHead
-	}
 	var clone newClone
-	if o.Uncommitted {
-		spec.WorkCommit = &clone.workSeed
-	}
+	spec := seedSpec(o, root, rp, &clone)
 	err = sys.InSpan(ctx, spanSeed, func(ctx context.Context) error {
 		made, err := d.Seed(ctx, idle, spec)
 		if made {
@@ -792,7 +784,20 @@ func seedSession(ctx context.Context, d driver.Driver, o *driver.RunOptions, roo
 	if err != nil {
 		return nil, seeded, err
 	}
-	return startBuildSizeWarn(ctx, slug, rp.build, o.MaxBuild, func(ctx context.Context, b repopkg.Build) (sys.Size, error) { return d.Size(ctx, slug, b) }), seeded, nil
+	return startBuildSizeWarn(ctx, rp.slug, rp.build, o.MaxBuild, func(ctx context.Context, b repopkg.Build) (sys.Size, error) { return d.Size(ctx, rp.slug, b) }), seeded, nil
+}
+
+// seedSpec is what the session of o needs in its workspace; a seed says in clone what it made.
+func seedSpec(o *driver.RunOptions, root repopkg.Path, rp resolvedRun, clone *newClone) driver.SeedSpec {
+	spec := driver.SeedSpec{Root: root, Slug: rp.slug, Branch: o.Branch, Base: o.Base, Include: rp.include, Context: rp.context,
+		HomeSeed: rp.homeSeed, Siblings: rp.siblings, HostIdentity: o.HostGitIdentity, Depth: o.SeedDepth, Check: rp.history}
+	if o.Base == nil && o.Trunk != nil {
+		spec.Base, spec.BaseFrom = o.Trunk, repopkg.BaseFromOriginHead
+	}
+	if o.Uncommitted {
+		spec.WorkCommit = &clone.workSeed
+	}
+	return spec
 }
 
 // runTool stages the session's MCP gateway, guide and emu-verify and reads its import pre-check's policy into s, then
@@ -850,6 +855,7 @@ type resolvedRun struct {
 	build            repopkg.Build
 	homeSeed         homeseed.Seed
 	siblings         siblings.Plan
+	history          repopkg.SeedCheck // what the history of a new clone has to pass (historyCheck)
 }
 
 // refuseShellFlags refuses a shell session whose first argument after -- starts with "-": for the shell tool what
@@ -890,7 +896,7 @@ func resolveRun(ctx context.Context, c *config.Config, o *driver.RunOptions, roo
 			return resolvedRun{}, err
 		}
 	}
-	r := resolvedRun{slug: slug, build: repopkg.BuildOf(ctx, repo, o.BuildOutput)}
+	r := resolvedRun{slug: slug, build: repopkg.BuildOf(ctx, repo, o.BuildOutput), history: historyCheck(c, root)}
 	if r.include, err = checkedIncludes(root, o, r.build); err != nil {
 		return resolvedRun{}, err
 	}
@@ -953,7 +959,7 @@ func checkedIncludes(root repopkg.Path, o *driver.RunOptions, build repopkg.Buil
 
 // preflight checks the backend for the workspace w, idle as idle says, and under --fresh discards the clone (and, when the
 // workspace is another repository's, its HOME and those of the other routes).
-func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, w workspace.Info, idle workspace.Idle, lock *workspace.Lock) error {
+func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver.RunOptions, root repopkg.Path, rp resolvedRun, w workspace.Info, idle workspace.Idle, lock *workspace.Lock) error {
 	sctx, span := sys.StartSpan(ctx, spanDoctor)
 	err := d.Doctor(sctx, root, o.MinFree)
 	span.End(err)
@@ -968,10 +974,8 @@ func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver
 	}
 	if o.Fresh {
 		// Before anything is discarded: what the new clone would hold must be seedable.
-		if o.Uncommitted {
-			if err := checkUncommitted(ctx, c, root); err != nil {
-				return err
-			}
+		if err := driver.CheckSeed(ctx, c, seedSpec(o, root, rp, &newClone{})); err != nil {
+			return err
 		}
 		sctx, span = sys.StartSpan(ctx, spanFresh)
 		err = freshDiscard(c, sctx, d, o, root, w, idle, lock)
@@ -981,21 +985,6 @@ func preflight(c *config.Config, ctx context.Context, d driver.Driver, o *driver
 		}
 	}
 	return nil
-}
-
-// checkUncommitted refuses when the repo at root has uncommitted changes that a seed refuses (SeedSource.WithUncommitted).
-func checkUncommitted(ctx context.Context, c *config.Config, root repopkg.Path) error {
-	src, err := repopkg.ResolveSeedSource(ctx, root.String(), nil)
-	if err != nil {
-		return err
-	}
-	dir, err := c.MkTemp(config.TempSeed, 0o700)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	_, _, err = src.WithUncommitted(ctx, root.String(), dir)
-	return err
 }
 
 // freshTarget is a workspace --fresh discards: w on d, proven idle.

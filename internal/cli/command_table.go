@@ -109,6 +109,7 @@ var commandRoot = commandSpec{name: "emu", usage: shortUsage, flags: []flagSpec{
 		operands: []valueHint{dir("repo")},
 		flags: []flagSpec{
 			{"--accept-risky", valueHint{}, "import despite changes to hooks or agent config (needs a terminal unless policy allows it)"},
+			{"--accept-secrets", valueHint{}, "import despite a secret finding or a failed secret scan (always needs a terminal)"},
 			{"--workspace", text("NAME"), "import this named workspace of the repo instead of the repo's own"},
 			{"--task", text("NAME"), "import the workspace of the repo's task NAME instead of the repo's own"},
 			{"--json", valueHint{}, "print the imported branches as one JSON object instead of the text report"},

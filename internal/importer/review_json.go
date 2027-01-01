@@ -55,7 +55,7 @@ type BranchDoc struct {
 	VerifyBase string   `json:"verify_base,omitempty"`
 	VerifyTail []string `json:"verify_tail,omitempty"`
 	// AllowedActions are the commands next valid for State, never an override: a blocked branch stays blocked, so
-	// --accept-risky is not listed. imported lists review, verify when the tip has no result, and land unless the
+	// neither --accept-risky nor --accept-secrets is listed. imported lists review, verify when the tip has no result, and land unless the
 	// verify result flags the tip; reviewed lists verify and land the same way; landed and pushed list none.
 	AllowedActions []sys.Action `json:"allowed_actions"`
 }
@@ -110,10 +110,12 @@ type FlagDoc struct {
 }
 
 // SecretsDoc is the gitleaks scan: State is clean, findings, skipped (gitleaks not installed), failed or not_run.
+// Findings and State leave out the findings the host policy acknowledges; Acknowledged counts them.
 type SecretsDoc struct {
-	State    string       `json:"state"`
-	Failure  string       `json:"failure,omitempty"`
-	Findings []FindingDoc `json:"findings"` // never the secret itself
+	State        string       `json:"state"`
+	Failure      string       `json:"failure,omitempty"`
+	Findings     []FindingDoc `json:"findings"` // never the secret itself
+	Acknowledged int          `json:"acknowledged,omitempty"`
 }
 
 // FindingDoc is one gitleaks finding.
@@ -134,9 +136,9 @@ func flagDocs(fs []flag) []FlagDoc {
 }
 
 func (s secretScan) doc() SecretsDoc {
-	d := SecretsDoc{State: "not_run", Failure: sys.SanitizeLine(s.failure), Findings: make([]FindingDoc, len(s.findings))}
+	d := SecretsDoc{State: "not_run", Failure: sys.SanitizeLine(s.failure), Findings: make([]FindingDoc, len(s.findings)), Acknowledged: len(s.acknowledged)}
 	for i, f := range s.findings {
-		d.Findings[i] = FindingDoc{sys.SanitizeLine(f.file), f.line, sys.SanitizeLine(f.rule), f.commit, true}
+		d.Findings[i] = FindingDoc{sys.SanitizeLine(f.File), f.Line, sys.SanitizeLine(f.Rule), f.Commit, true}
 	}
 	switch {
 	case s.state == scanSkipped:

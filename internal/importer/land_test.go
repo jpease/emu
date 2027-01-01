@@ -469,6 +469,7 @@ func TestParseLand(t *testing.T) {
 		{[]string{"--branch", "feat", "--yes"}, false},
 		{[]string{"--branch", "feat", "--force"}, false},
 		{[]string{"--branch", "feat", "--accept-risky"}, false},
+		{[]string{"--branch", "feat", "--accept-secrets"}, false},
 		{[]string{"--branch", "feat", "--no-confirm"}, false},
 		// A series: each --task names the --branch after it.
 		{[]string{"--task", "a", "--branch", "x", "--task", "b", "--branch", "y", "r"}, true},

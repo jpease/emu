@@ -623,6 +623,30 @@ func RemoveUnquarantined(c *config.Config, w Info, destroy func() error, drop bo
 	return false, nil
 }
 
+// AnyQuarantined reports whether a workspace whose slug covers accepts is quarantined.
+func AnyQuarantined(c *config.Config, covers func(repo.Slug) bool) bool {
+	for slug, r := range LoadRecords(c) {
+		if r.Quarantine != nil && covers(slug) {
+			return true
+		}
+	}
+	return false
+}
+
+// UnlessQuarantined runs f unless AnyQuarantined. It holds the tasks lock of the repo parent, under which
+// QuarantineRepo marks, so no mark is set between the check and what f does.
+func UnlessQuarantined(c *config.Config, parent repo.Slug, covers func(repo.Slug) bool, f func() error) (quarantined bool, err error) {
+	l, err := lockTasks(c, parent)
+	if err != nil {
+		return false, err
+	}
+	defer l.release()
+	if AnyQuarantined(c, covers) {
+		return true, nil
+	}
+	return false, f()
+}
+
 // LiftRepoQuarantine removes the marks QuarantineRepo set: the repo's, refused as LiftQuarantine refuses when there is
 // none, then each task workspace's and named workspace's.
 func LiftRepoQuarantine(c *config.Config, parent repo.Slug) error {

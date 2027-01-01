@@ -5,7 +5,7 @@ set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 import? 'private.just'
 
 # Scripts that run as root on the host or in the macOS VM guest; they stay Bash (system bash 3.2 compatible).
-scripts := "vm/host/vm-pf vm/host/install.sh vm/host/guest/admin-setup.sh vm/host/guest/provision.sh vm/host/guest/agent.sh vm/host/guest/linux/build.sh vm/host/guest/linux/provision.sh vm/host/guest/linux/guest.sh image/emu-entrypoint.sh image/extensions/web-test/emu-pg scripts/preflight.sh"
+scripts := "vm/host/vm-pf vm/host/install.sh vm/host/guest/admin-setup.sh vm/host/guest/provision.sh vm/host/guest/agent.sh vm/host/guest/linux/build.sh vm/host/guest/linux/provision.sh vm/host/guest/linux/guest.sh image/emu-entrypoint.sh image/extensions/web-test/emu-pg scripts/preflight.sh ci/secrets/scan.sh"
 
 # Signing identity for the macOS binaries. "-" (the default) signs ad hoc. The release workflow sets EMU_SIGN_IDENTITY to
 # a Developer ID Application identity, which also gets the hardened runtime and a secure timestamp.

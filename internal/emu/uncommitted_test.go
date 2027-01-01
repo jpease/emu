@@ -46,6 +46,9 @@ func (b *realClones) Seed(ctx context.Context, idle workspace.Idle, s driver.See
 		return false, err
 	}
 	defer done()
+	if err := repo.CheckSeed(ctx, s.Root.String(), src); err != nil { // seedClone takes no refusal
+		return false, err
+	}
 	b.clones[idle.Slug] = seedClone(b.t, s.Root.String(), src)
 	return b.sessions.Seed(ctx, idle, s)
 }

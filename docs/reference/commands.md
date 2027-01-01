@@ -22,7 +22,7 @@ Contents:
 | Command | What it does | Section |
 | --- | --- | --- |
 | `run [tool] [repo]` | Runs an agent on a clone of the repo; the tool may come from `policy.toml`. `--workspace NAME` runs a [second session](running.md#a-second-session-on-one-repo). | [Running sessions](running.md#options) |
-| `import [--json] [--accept-risky] [--workspace NAME \| --task NAME] [repo]` | Brings the agent's work back as refs, or that of a named workspace or a task. | [The import report](review.md#the-import-report) |
+| `import [--json] [--accept-risky] [--accept-secrets] [--workspace NAME \| --task NAME] [repo]` | Brings the agent's work back as refs, or that of a named workspace or a task. | [The import report](review.md#the-import-report) |
 | `land [--json] [--new-branch] [repo]` | Lands all ready branches after confirmation; `[--workspace NAME \| --task NAME] --branch NAME` (repeatable) picks commits, `--apply` stages one, `--push` pushes one for a pull request, `land --abort [repo]` undoes an interrupted landing. | [Landing a commit](landing.md#landing-a-commit) |
 | `land --import [--workspace NAME] [--new-branch] [repo]` | Imports, prints each ready branch's diff, then lands them after confirmation. | [Importing and landing in one step](landing.md#importing-and-landing-in-one-step) |
 | `sync [--workspace NAME] [--branch NAME] [repo]` | Fetches the host's branch into the workspace's `refs/host/`; refused while a session is live. | [Iterating on a repo](../guides/iterating-on-a-repo.md) |
@@ -47,7 +47,7 @@ Contents:
 | `gc [--json] (--older-than AGE \| --larger-than SIZE)... [--delete [--force]]` | Lists idle matching workspaces without unimported work; `--delete` removes them after asking. | [Removing old workspaces](workspaces.md#removing-old-workspaces-emu-gc) |
 | `clean [--home \| --caches \| --lang NAME[,NAME]...] [--force] [--workspace NAME] [repo\|workspace]` | Deletes a repo's build output (`target/`, `node_modules/`, ...) after asking; `--caches` also its HOME dependency caches, and `--home` deletes the repo's HOME instead. | [Cleaning](build-output.md#cleaning-build-output-and-home) |
 | `transcripts ls [--json] [repo\|workspace]` | Lists archived agent transcripts. | [Transcripts](session-record.md#transcripts) |
-| `transcripts rm [--force] REPO` | Deletes a repo's archived transcripts after asking. Nothing else deletes them, `emu rm` included. | [Transcripts](session-record.md#transcripts) |
+| `transcripts rm [--force] REPO` | Deletes a repo's archived transcripts after asking. Only `emu gc --delete` with `transcript_max_age` set deletes any otherwise. | [Transcripts](session-record.md#transcripts) |
 | `quarantine [--lift] [repo]` | Stops sessions and freezes workspaces for inspection; run, import, sync, clean and schedules refuse them. | [Quarantine](session-record.md#quarantine) |
 
 ## Network and allowlist

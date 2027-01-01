@@ -379,14 +379,28 @@ func GCLine(w Info, kept string, err error, del bool, now time.Time) (line strin
 // GCDoc is `emu gc --json`: every workspace the criteria selected and what became of it. Action is would_remove (gc
 // only reports), removed, keep (Reason says why: in use, holds unimported work, quarantined or used since it was
 // listed) or failed (Reason is the error). ReclaimedBytes adds the sizes of the would_remove or removed workspaces, and is a lower bound when ReclaimedExact is
-// false (a size was not measured). GoModCache is what --delete pruned from the Go module proxy's cache, null when
+// false (a size was not measured). Transcripts has one entry per repo with archived transcripts older than the
+// policy's transcript_max_age. GoModCache is what --delete pruned from the Go module proxy's cache, null when
 // nothing was. gc exits 1 when a workspace failed or the pruning did, whatever it printed.
 type GCDoc struct {
-	Delete         bool         `json:"delete"`
-	Workspaces     []GCRowDoc   `json:"workspaces"`
-	ReclaimedBytes int64        `json:"reclaimed_bytes"`
-	ReclaimedExact bool         `json:"reclaimed_exact"`
-	GoModCache     *GCPrunedDoc `json:"go_mod_cache"`
+	Delete         bool               `json:"delete"`
+	Workspaces     []GCRowDoc         `json:"workspaces"`
+	ReclaimedBytes int64              `json:"reclaimed_bytes"`
+	ReclaimedExact bool               `json:"reclaimed_exact"`
+	Transcripts    []GCTranscriptsDoc `json:"transcripts"`
+	GoModCache     *GCPrunedDoc       `json:"go_mod_cache"`
+}
+
+// GCTranscriptsDoc is one repo's old transcripts. Action is would_prune (gc only reports), pruned, keep (Reason:
+// quarantined) or failed (Reason is the error). Snapshots and Bytes are those whose files are past the limit, or with
+// pruned those whose files were deleted.
+type GCTranscriptsDoc struct {
+	Workspace string `json:"workspace"`
+	Repo      string `json:"repo"`
+	Action    string `json:"action"`
+	Reason    string `json:"reason"`
+	Snapshots int    `json:"snapshots"`
+	Bytes     int64  `json:"bytes"`
 }
 
 // GCRowDoc is one selected workspace. SizeBytes is null when it was not measured, LastUsed when unknown; Repo is ""
@@ -410,7 +424,7 @@ type GCPrunedDoc struct {
 
 // NewGCDoc is the document of a gc with nothing selected yet.
 func NewGCDoc(del bool) GCDoc {
-	return GCDoc{Delete: del, Workspaces: []GCRowDoc{}, ReclaimedExact: true}
+	return GCDoc{Delete: del, Workspaces: []GCRowDoc{}, Transcripts: []GCTranscriptsDoc{}, ReclaimedExact: true}
 }
 
 // Add records w's outcome as GCLine reports it, and adds its size to the reclaimed total when taken.

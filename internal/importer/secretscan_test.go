@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jpease/emu/internal/repo"
+	"github.com/jpease/emu/internal/sys"
 )
 
 // plantedSecret is an AWS access key id in the shape gitleaks' default rules flag. It is not a real key.
@@ -187,7 +188,7 @@ func capture(t *testing.T, f **os.File, fn func()) string {
 }
 
 // A secret in an imported commit is reported by import and by emu review, never with its value, and blocks the
-// import like a hook change until --accept-risky; a clean scan and a missing gitleaks are stated.
+// import until --accept-secrets; a clean scan and a missing gitleaks are stated.
 func TestImportBundleReportsSecrets(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -215,7 +216,7 @@ func TestImportBundleReportsSecrets(t *testing.T) {
 
 			var err error
 			out := captureStdout(t, func() {
-				err = ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{All: tc.accept}, Verification{})
+				err = ImportBundle(host, repo.Slug{S: "s"}, bundle, Acceptance{Accept: Overrides{Secrets: tc.accept}}, Verification{})
 			})
 			if (err == nil) != tc.imported {
 				t.Fatalf("import err = %v, want imported=%v\n%s", err, tc.imported, out)
@@ -253,6 +254,65 @@ func TestImportBundleReportsSecrets(t *testing.T) {
 	}
 }
 
+// Each override lets through its own kind alone: a branch with a blocked path and a secret, or a failed scan, takes both
+// flags, and the refusal names the ones it takes. The terminal check is asked about what the branch needs, no more.
+func TestImportOverridesByKind(t *testing.T) {
+	risky, secrets, both := Overrides{Risky: true}, Overrides{Secrets: true}, Overrides{Risky: true, Secrets: true}
+	leak := func(sha string) *fakeScanner { return &fakeScanner{out: leakReport(sha)} }
+	failed := func(string) *fakeScanner { return &fakeScanner{err: "boom"} }
+	clean := func(string) *fakeScanner { return &fakeScanner{out: "[]"} }
+	for _, tc := range []struct {
+		name    string
+		hook    bool // the branch also changes a git hook
+		scanner func(sha string) *fakeScanner
+		needs   Overrides
+	}{
+		{"hook and secret", true, leak, both},
+		{"hook and failed scan", true, failed, both},
+		{"hook", true, clean, risky},
+		{"secret", false, leak, secrets},
+		{"failed scan", false, failed, secrets},
+	} {
+		for _, accept := range []Overrides{{}, risky, secrets, both} {
+			t.Run(tc.name+" with "+accept.Flags(), func(t *testing.T) {
+				host, agent := agentClone(t)
+				if tc.hook {
+					commitFile(t, agent, ".githooks/pre-commit", "#!/bin/sh\n")
+				}
+				commitFile(t, agent, "config/prod.env", "key = "+plantedSecret+"\n")
+				bundle := filepath.Join(t.TempDir(), "export.bundle")
+				gitT(t, agent, "bundle", "create", "-q", bundle, "--branches")
+				var asked []Overrides
+				a := Acceptance{Accept: accept, scanner: tc.scanner(gitT(t, agent, "rev-parse", "HEAD")),
+					Override: func(need Overrides, _ string) error { asked = append(asked, need); return nil }}
+				var err error
+				out := captureStdout(t, func() { err = ImportBundle(host, repo.Slug{S: "s"}, bundle, a, Verification{}) })
+
+				imported := accept == both || accept == tc.needs
+				if (err == nil) != imported {
+					t.Fatalf("import err = %v, want imported=%v\n%s", err, imported, out)
+				}
+				if refs := gitT(t, host, "for-each-ref", "refs/agent/"); (refs != "") != imported {
+					t.Errorf("refs/agent/* = %q, want imported=%v", refs, imported)
+				}
+				if imported {
+					if !slices.Equal(asked, []Overrides{tc.needs}) {
+						t.Errorf("the terminal check was asked about %+v, want %+v once", asked, tc.needs)
+					}
+					return
+				}
+				var r sys.Refusal
+				if !errors.As(err, &r) || len(asked) != 0 {
+					t.Fatalf("err = %v, asked %+v; want a refusal before the terminal check", err, asked)
+				}
+				if strings.Contains(r.What, "--accept-risky") != tc.needs.Risky || strings.Contains(r.What, "--accept-secrets") != tc.needs.Secrets {
+					t.Errorf("refusal %q, want it to name %s only", r.What, tc.needs.Flags())
+				}
+			})
+		}
+	}
+}
+
 // A finding in a file a merge takes unchanged from the host's history is the owner's; under another commit or path it
 // is the session's.
 func TestSecretFindingInAFileTakenFromTheHostIsDropped(t *testing.T) {
@@ -278,9 +338,9 @@ func TestSecretFindingInAFileTakenFromTheHostIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []secretFinding{
-		{rule: "aws-access-token", file: "testdata/key.txt", commit: own, line: 1},
-		{rule: "aws-access-token", file: "a.go", commit: merge, line: 1},
+	want := []SecretFinding{
+		{Rule: "aws-access-token", File: "testdata/key.txt", Commit: own, Line: 1},
+		{Rule: "aws-access-token", File: "a.go", Commit: merge, Line: 1},
 	}
 	if !slices.Equal(r.secrets.findings, want) {
 		t.Errorf("findings = %+v, want %+v", r.secrets.findings, want)
@@ -326,7 +386,7 @@ func TestGitleaksFindsPlantedSecret(t *testing.T) {
 	}
 	var files []string
 	for _, f := range s.findings {
-		files = append(files, f.file+"@"+f.commit)
+		files = append(files, f.File+"@"+f.Commit)
 	}
 	for _, want := range []string{"leak.txt@" + sha, "merged.txt@" + merge} {
 		if !slices.Contains(files, want) {
@@ -361,8 +421,8 @@ func TestGitleaksFindsRegistryProxyURL(t *testing.T) {
 	s := scanSecrets(execRunner{name: "gitleaks"}, host, base+".."+head)
 	var files []string
 	for _, f := range s.findings {
-		if f.rule == "emu-registry-proxy-url" {
-			files = append(files, f.file)
+		if f.Rule == "emu-registry-proxy-url" {
+			files = append(files, f.File)
 		}
 	}
 	slices.Sort(files)

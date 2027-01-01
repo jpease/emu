@@ -112,34 +112,19 @@ func MemKilledMessage(mem sys.Mem, raise string) string {
 // stay out. done removes the temporary commit of the uncommitted changes (SeedSpec.WorkCommit) once the seed is
 // bundled.
 func SeedSource(ctx context.Context, c *config.Config, s SeedSpec) (src repo.SeedSource, done func(), err error) {
-	root := s.Root.String()
-	fail := func(err error) (repo.SeedSource, func(), error) { return repo.SeedSource{}, nil, err }
-	if src, err = repo.ResolveSeedSource(ctx, root, s.Branch); err != nil {
-		return fail(err)
+	src, u, done, err := seedSource(ctx, c, s)
+	if err != nil {
+		return repo.SeedSource{}, nil, err
 	}
-	if src, err = src.WithBaseFrom(ctx, root, s.Base, s.BaseFrom); err != nil {
-		return fail(err)
-	}
-	src = src.WithDepth(s.Depth, "")
 	if s.WorkCommit == nil {
-		if repo.HasUncommitted(ctx, root) {
+		if root := s.Root.String(); repo.HasUncommitted(ctx, root) {
 			hint := ""
 			if s.Branch == nil { // --uncommitted takes no --branch, and a task always has one
 				hint = "\n  --uncommitted seeds those to tracked files"
 			}
 			sys.Note("uncommitted changes are not cloned: %s%s", root, hint)
 		}
-		return src, func() {}, nil
-	}
-	dir, err := c.MkTemp(config.TempSeed, 0o700)
-	if err != nil {
-		return fail(err)
-	}
-	done = func() { _ = os.RemoveAll(dir) }
-	src, u, err := src.WithUncommitted(ctx, root, dir)
-	if err != nil {
-		done()
-		return fail(err)
+		return src, done, nil
 	}
 	*s.WorkCommit = u.Commit
 	if len(u.Staged) > 0 {
@@ -149,6 +134,41 @@ func SeedSource(ctx context.Context, c *config.Config, s SeedSpec) (src repo.See
 		sys.Note("untracked files are not cloned; git add one, or name it with --include\n%s", pathLines(u.Untracked))
 	}
 	return src, done, nil
+}
+
+// CheckSeed refuses what a seed of s would refuse of its repo now: a branch the repo lacks, uncommitted changes that
+// cannot be seeded, and a history s.Check refuses. It makes no clone.
+func CheckSeed(ctx context.Context, c *config.Config, s SeedSpec) error {
+	src, _, done, err := seedSource(ctx, c, s)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return repo.CheckSeed(ctx, s.Root.String(), src)
+}
+
+// seedSource is SeedSource without its notes. u is what it took of the uncommitted changes.
+func seedSource(ctx context.Context, c *config.Config, s SeedSpec) (src repo.SeedSource, u repo.Uncommitted, done func(), err error) {
+	root := s.Root.String()
+	if src, err = repo.ResolveSeedSource(ctx, root, s.Branch); err != nil {
+		return src, u, nil, err
+	}
+	if src, err = src.WithBaseFrom(ctx, root, s.Base, s.BaseFrom); err != nil {
+		return src, u, nil, err
+	}
+	src = src.WithDepth(s.Depth, "").WithCheck(s.Check)
+	if s.WorkCommit == nil {
+		return src, u, func() {}, nil
+	}
+	dir, err := c.MkTemp(config.TempSeed, 0o700)
+	if err != nil {
+		return src, u, nil, err
+	}
+	done = func() { _ = os.RemoveAll(dir) }
+	if src, u, err = src.WithUncommitted(ctx, root, dir); err != nil {
+		done()
+	}
+	return src, u, done, err
 }
 
 // pathLines is the first of paths, a line each, and how many more there are.

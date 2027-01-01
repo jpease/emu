@@ -158,8 +158,7 @@ volumes. The bundle and the pack fetched from it each take its size.
 - It lists new blobs over 50 MiB inflated under `LARGE FILES`, read from object headers and never inflated.
 - It refuses a branch that adds a file over 256 MiB inflated, naming the file and its size, because the
   hidden-character scan cannot run on it. Delete the file or add it to `.gitignore`.
-- It refuses when the new blobs together inflate to more than the bundle's free-space budget. `--accept-risky` does not
-  lift that.
+- It refuses when the new blobs together inflate to more than the bundle's free-space budget. No flag lifts that.
 - Each host-side git command and the secret scan is killed after 5 minutes. A timed-out scan is a failed scan, which
   blocks.
 

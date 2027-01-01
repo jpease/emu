@@ -3,8 +3,8 @@ package sys
 import "strings"
 
 // Action is one next step a lead agent may take, as `allowed_actions` lists it in --json output: a stable snake_case
-// name and the runnable shell command for it. A command never carries an override (--accept-risky, --yes, --force,
-// denied --allow) and never session-authored text beyond a host-validated branch name, quoted.
+// name and the runnable shell command for it. A command never carries an override (--accept-risky, --accept-secrets, --yes,
+// --force, denied --allow) and never session-authored text beyond a host-validated branch name, quoted.
 type Action struct {
 	Action  string `json:"action"`
 	Command string `json:"command"`

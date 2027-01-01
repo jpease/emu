@@ -127,11 +127,12 @@ func TestBlockCauseReason(t *testing.T) {
 		want    []string
 		notWant []string
 	}{
-		{"risky only", blockCause{risky: true}, []string{"hooks or agent config"}, []string{"secret"}},
-		{"secret only", blockCause{secret: true}, []string{"secret scan", "--accept-risky"}, []string{"hooks", "agent config"}},
+		{"risky only", blockCause{risky: true}, []string{"hooks or agent config", "--accept-risky"}, []string{"secret"}},
+		{"failed scan", blockCause{secret: true}, []string{"secret scan", "--accept-secrets"}, []string{"hooks", "agent config", "--accept-risky", "acknowledged_secrets"}},
+		{"findings", blockCause{secret: true, listable: true}, []string{"secret scan", "--accept-secrets", "acknowledged_secrets"}, []string{"--accept-risky"}},
 		{"context", blockCause{context: true}, []string{"context path", "--accept-risky"}, []string{"secret"}},
-		{"context and secret", blockCause{context: true, secret: true}, []string{"context path", "secret scan"}, nil},
-		{"both", blockCause{risky: true, secret: true}, []string{"hooks or agent config", "secret scan", "--accept-risky"}, nil},
+		{"context and secret", blockCause{context: true, secret: true}, []string{"context path", "secret scan", "--accept-risky --accept-secrets"}, nil},
+		{"both", blockCause{risky: true, secret: true}, []string{"hooks or agent config", "secret scan", "--accept-risky --accept-secrets"}, nil},
 	} {
 		got := tc.c.reason()
 		for _, w := range tc.want {

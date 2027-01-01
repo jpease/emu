@@ -92,10 +92,19 @@ func archivedRepo(c *config.Config, owner repo.Slug) string {
 
 func printSnapshots(w io.Writer, owner repo.Slug, snaps []transcripts.Snapshot, used transcripts.Usage) error {
 	var b strings.Builder
+	var earlierPruned bool
 	for _, s := range snaps {
 		fmt.Fprintf(&b, "%s  %s  %s  %d files (%s)", s.Taken.Local().Format(time.RFC3339), sys.SanitizeLine(s.Session), s.Route, len(s.Files), s.Size().Short())
 		if s.Unchanged > 0 {
 			fmt.Fprintf(&b, ", %d unchanged since an earlier snapshot", s.Unchanged)
+			if earlierPruned {
+				b.WriteString(" (a pruned one no longer holds its files)")
+			}
+		}
+		gone := ""
+		if s.Pruned != nil {
+			earlierPruned, gone = true, "  (pruned)"
+			fmt.Fprintf(&b, ", pruned %s: the files are deleted", s.Pruned.Local().Format(time.RFC3339))
 		}
 		if s.LeftOutCount > 0 {
 			fmt.Fprintf(&b, ", %d left out", s.LeftOutCount)
@@ -105,7 +114,7 @@ func printSnapshots(w io.Writer, owner repo.Slug, snaps []transcripts.Snapshot, 
 		}
 		fmt.Fprintf(&b, "\n  %s\n", s.Dir)
 		for _, f := range s.Files {
-			fmt.Fprintf(&b, "    %-6s  %7s  %s\n", f.Tool, sys.Size(f.Size).Short(), sys.SanitizeLine(f.Path))
+			fmt.Fprintf(&b, "    %-6s  %7s  %s%s\n", f.Tool, sys.Size(f.Size).Short(), sys.SanitizeLine(f.Path), gone)
 		}
 		for _, l := range s.LeftOut {
 			fmt.Fprintf(&b, "    left out  %s: %s\n", sys.SanitizeLine(l.Path), l.Reason)

@@ -36,7 +36,7 @@ deletes nothing and boots nothing.
 | each golden, trial and scratch bundle in `vm_dir` | `emu vm golden rm NAME`, or `emu reap` for a stray scratch bundle. Images that sessions or a provision need show `-` |
 | `Go module cache` | nothing to do: emu keeps it under its limit |
 | `lead tool profiles` (`emu host setup`, `emu lead`) | no command; shown so the total is accounted for |
-| each repo's transcripts | `emu transcripts rm REPO` ([Transcripts](session-record.md#transcripts)) |
+| each repo's transcripts | `emu transcripts rm REPO`, or `emu gc --delete` for old ones with [`transcript_max_age`](session-record.md#keeping-transcripts-for-a-limited-time) set ([Transcripts](session-record.md#transcripts)) |
 
 Sizes are allocated blocks. APFS and reflink clones share blocks, so deleting one can free less than its size. Docker
 images and build cache of a Linux host's container route are not listed ([Reclaiming disk
@@ -212,7 +212,7 @@ A repo's [named workspaces](#named-workspaces) stay. Its task workspaces, quaran
 
 `emu import` holds the repo's workspace lock, so it is refused while a session for that repo is running or another emu command holds the repo. While writing into the repo's git directory it also holds that directory's lock (`$EMU_TMP/locks/gitdir/`), shared by linked worktrees. An import from another workspace into the same git directory, such as another task's ([docs/design/host-tasks.md](../design/host-tasks.md) section 4.3), waits and says so.
 
-`emu import --task NAME [repo]` imports the workspace of the repo's task NAME, to `refs/agent/<task workspace>/*`, with the same checks and `--accept-risky` gate. Use it for a task that was cancelled or whose own import was refused. On success it marks the task `imported` ([Delegated tasks](delegated-tasks.md)).
+`emu import --task NAME [repo]` imports the workspace of the repo's task NAME, to `refs/agent/<task workspace>/*`, with the same checks and the same `--accept-risky` and `--accept-secrets` gates. Use it for a task that was cancelled or whose own import was refused. On success it marks the task `imported` ([Delegated tasks](delegated-tasks.md)).
 
 ## Git LFS in a session
 
@@ -245,6 +245,8 @@ On import, commits carry pointers only. The clone's filter stores a changed LFS 
 
 `gc` never deletes unimported work. Under a workspace it keeps because its source repo is gone, it prints the
 `emu rm --archive` command that removes it. Workspaces that are in use, hold unimported work or cannot be measured are listed as kept; remove those with `rm --force`. On the container route the space is freed on Docker's disk, the VM file system that holds every volume.
+
+With [`transcript_max_age`](session-record.md#keeping-transcripts-for-a-limited-time) in the policy file, `gc` also lists archived transcripts older than that, and `--delete` deletes their files.
 
 `gc` reads each workspace's record again when its turn comes. It keeps one quarantined meanwhile (`quarantined`) and one that no longer matches `--older-than` (`used since it was listed`).
 

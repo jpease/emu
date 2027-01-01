@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver/vm"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/schedule"
 	"github.com/jpease/emu/internal/sys"
@@ -256,7 +257,7 @@ func TestParseCommand(t *testing.T) {
 		{[]string{"allowed", "5"}, proxyLogCommand{kind: "TCP_TUNNEL", lines: 5}},
 		{[]string{"ls"}, lsCommand{}},
 		{[]string{"rm", "--force", "r"}, rmCommand{Target: "r", Force: true}},
-		{[]string{"import", "--accept-risky"}, importCommand{RepoArg: ".", AcceptRisky: true}},
+		{[]string{"import", "--accept-risky"}, importCommand{RepoArg: ".", Accept: importer.Overrides{Risky: true}}},
 		{[]string{"import", "r"}, importCommand{RepoArg: "r"}},
 		{[]string{"completion", "zsh"}, completionCommand{shellZsh}},
 		{[]string{"completion", "fish"}, completionCommand{shellFish}},

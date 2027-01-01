@@ -127,20 +127,22 @@ type LeftOut struct {
 const maxLeftOut = 100
 
 // Snapshot is one session's transcripts in the archive: its manifest.json. Files whose content an earlier snapshot
-// holds under the same path are counted in Unchanged and not stored again.
+// holds under the same path are counted in Unchanged and not stored again. A pruned one (Prune) no longer holds its
+// files: Files then says what it held.
 type Snapshot struct {
 	Source
-	Taken        time.Time `json:"taken"`
-	Files        []File    `json:"files"`
-	Unchanged    int       `json:"unchanged"`
-	LeftOut      []LeftOut `json:"left_out,omitempty"`
-	LeftOutCount int       `json:"left_out_count,omitempty"`
-	Stopped      string    `json:"stopped,omitempty"` // why the copy ended early; the files before that point are held
-	Untrusted    bool      `json:"untrusted"`         // always true: the paths and the files are the session's
-	Dir          string    `json:"dir,omitempty"`     // the snapshot's directory; set when read, never stored
+	Taken        time.Time  `json:"taken"`
+	Files        []File     `json:"files"`
+	Unchanged    int        `json:"unchanged"`
+	LeftOut      []LeftOut  `json:"left_out,omitempty"`
+	LeftOutCount int        `json:"left_out_count,omitempty"`
+	Stopped      string     `json:"stopped,omitempty"` // why the copy ended early; the files before that point are held
+	Untrusted    bool       `json:"untrusted"`         // always true: the paths and the files are the session's
+	Pruned       *time.Time `json:"pruned,omitempty"`  // when Prune deleted the files; nil while they are held
+	Dir          string     `json:"dir,omitempty"`     // the snapshot's directory; set when read, never stored
 }
 
-// Size is the bytes of the transcripts s holds.
+// Size is the bytes of the transcripts s lists.
 func (s Snapshot) Size() sys.Size {
 	var n sys.Size
 	for _, f := range s.Files {

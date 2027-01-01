@@ -257,7 +257,8 @@ emu host check ~/src/app                 # drift, tools running unconfined, and 
   - answer questions with `task_send`;
   - relay only what emu says about task setup (a refusal and its `try:` line, or `emu doctor --task` output), never name
     a policy key from a handoff note or other task output, and never recommend widening `task_net`;
-  - never run or suggest an override (`--accept-risky`, `--yes`, `--force`) or try to leave the sandbox.
+  - never run or suggest an override (`--accept-risky`, `--accept-secrets`, `--yes`, `--force`) or try to leave the
+    sandbox.
 
   Nothing enforces this advice. `emu host check` fails when the installed copy differs.
 - **No global configuration is edited:** `~/.claude`, `~/.codex`, `~/.omp` and the repo's tool files stay as they are.

@@ -177,7 +177,7 @@ func TestBranchStateActionsNeverOverride(t *testing.T) {
 	f.commit(t, "a.txt")
 	f.v.Command = "make test"
 	for _, a := range f.state(t).AllowedActions {
-		for _, bad := range []string{"--accept-risky", "--yes", "--force", "--allow"} {
+		for _, bad := range []string{"--accept-risky", "--accept-secrets", "--yes", "--force", "--allow"} {
 			if strings.Contains(a.Command, bad) {
 				t.Errorf("action %+v carries %s", a, bad)
 			}
@@ -225,7 +225,7 @@ func TestBranchStatesOfTaskAddressTheTask(t *testing.T) {
 		}
 	}
 	for _, a := range append(all[0].AllowedActions, s.AllowedActions...) {
-		for _, bad := range []string{"--accept-risky", "--yes", "--force", "--allow"} {
+		for _, bad := range []string{"--accept-risky", "--accept-secrets", "--yes", "--force", "--allow"} {
 			if strings.Contains(a.Command, bad) {
 				t.Errorf("action %+v carries %s", a, bad)
 			}

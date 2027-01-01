@@ -272,8 +272,13 @@ func TestAnalysisCacheKeyCoversTheInputs(t *testing.T) {
 			t.Cleanup(func() { hiddenScanMaxBytes = old })
 			hiddenScanMaxBytes--
 		}, true},
-		{"--accept-risky", func(_ *testing.T, _ *analysisFixture, a *Acceptance) { a.All = true }, false},
+		{"--accept-risky --accept-secrets", func(_ *testing.T, _ *analysisFixture, a *Acceptance) {
+			a.Accept = Overrides{Risky: true, Secrets: true}
+		}, false},
 		{"MaxNewBytes", func(_ *testing.T, _ *analysisFixture, a *Acceptance) { a.MaxNewBytes = 1 }, false},
+		{"acknowledged_secrets", func(_ *testing.T, _ *analysisFixture, a *Acceptance) {
+			a.Acknowledged = []string{strings.Repeat("a", 40) + ":a:jwt:1"}
+		}, false},
 		{"nothing", func(*testing.T, *analysisFixture, *Acceptance) {}, false},
 	}
 	for _, tc := range cases {
@@ -459,7 +464,7 @@ func TestAnalysisRecordCoversEveryReportField(t *testing.T) {
 			review: []flag{{path: "c", why: "d"}}},
 		touched: []touched{{path: "caf\xe9", commits: []string{"c1", "c2"}, inFinal: true}, {path: "p", commits: []string{"c3"}}},
 		hidden:  []hiddenFile{{"h\xfe", 2}}, large: []largeFile{{"l", 1 << 40}},
-		secrets: secretScan{state: scanDone, findings: []secretFinding{{rule: "aws", file: "f\xff", commit: "abc", line: 7}}}}
+		secrets: secretScan{state: scanDone, findings: []SecretFinding{{Rule: "aws", File: "f\xff", Commit: "abc", Line: 7, NoAck: true}}}}
 	data, err := encodeAnalysis(r)
 	if err != nil {
 		t.Fatal(err)
@@ -511,8 +516,8 @@ func TestPolicyDigestSeparatesLists(t *testing.T) {
 		}
 		seen[d] = a
 	}
-	if policyDigest(Acceptance{All: true, MaxNewBytes: 5}) != policyDigest(Acceptance{}) {
-		t.Error("All and MaxNewBytes decide what is done with a verdict, not what it is")
+	if policyDigest(Acceptance{Accept: Overrides{Risky: true, Secrets: true}, MaxNewBytes: 5}) != policyDigest(Acceptance{}) {
+		t.Error("Accept and MaxNewBytes decide what is done with a verdict, not what it is")
 	}
 }
 

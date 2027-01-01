@@ -39,7 +39,8 @@ Untracked files reach the clone only when you name them:
 
 Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.netrc`, `.ssh`, `.env*`,
 `~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)). So is a
-`home_seed` or `siblings` file in which `gitleaks` finds a secret.
+`home_seed` or `siblings` file in which `gitleaks` finds a secret, and a history that holds one
+([Secret scan of the history](#secret-scan-of-the-history)).
 
 ### Uncommitted changes
 
@@ -93,6 +94,52 @@ A new clone has the whole history of the seeded branch, so a file deleted long a
 - [Submodules](#submodules-in-a-session) come with their whole history. The [verify run](verify.md) of an import has the
   whole history of the repo too.
 
+### Secret scan of the history
+
+emu scans the git history a session is about to get with the host's `gitleaks`. It does so when `emu run` or a task makes
+a new clone, at `emu sync`, and when `emu task send --base` resets a task. A finding refuses the command before anything
+is sent, and before `--fresh` discards the old clone. A session in a clone that exists gets no history, so its start
+scans nothing.
+
+**What is scanned:**
+
+- Every commit the clone gets: those of the seeded branch, of the policy `base` and of each submodule. A tag adds none.
+- A secret that a later commit deleted counts, since the clone still holds it.
+- With `seed_depth`, the commits within the depth. The oldest of them brings all of its files, so all of them are
+  scanned. A finding there names the commit that wrote the line, which can be older than the depth.
+- The changes that `--uncommitted` or `seed_uncommitted` adds.
+
+The rules are those of [an import's scan](import-controls.md#secret-scan). The repo's `.gitleaks.toml`,
+`.gitleaksignore` and `gitleaks:allow` comments are ignored.
+
+**What to do about a finding.** The refusal lists rule, file, line and commit, never the value.
+
+- Rotate a real key. Everyone with the history has it, and `seed_depth` only hides it from sessions.
+- For a false positive, paste the lines the refusal prints into `acknowledged_secrets` in the repo's table of the host
+  policy file ([Acknowledging a finding](import-controls.md#acknowledging-a-finding)). No flag and no prompt does this. A
+  task uses its repo's table.
+- A finding in uncommitted changes cannot be acknowledged. Remove the secret, or commit the change and acknowledge that
+  commit.
+
+**When it cannot scan.** A scan that fails refuses too, whatever the list holds. A file whose name ends in a backslash,
+anywhere in the history, fails the scan. Without `gitleaks` on `PATH`, a note says that nothing was scanned and the
+command goes on.
+
+**Each commit is scanned once.** emu keeps the findings, never a value, in `$EMU_STATE/history-scan/<repo slug>.json`
+(mode 600). A later scan reads only new commits, or older ones after you raised `seed_depth`. With `seed_depth`, the
+oldest commit of each new clone is scanned with all of its files. A new `gitleaks` or a new rule set starts over. A file
+unused for 30 days is dropped.
+
+**What is not scanned:**
+
+- commit messages, author names, tag messages, and branch and tag names;
+- the content of Git LFS files, of which the scan sees the pointers;
+- binary files, archives and the paths `gitleaks`' default rules leave out, such as lockfiles;
+- the history that the [verify runs](verify.md) of `emu import` and `emu verify` get;
+- a VM you open with `emu vm open`, which holds no repo;
+- a nested `.git` that `include` copies: its packed history is not read;
+- a clone that an emu without this scan made. `emu run --fresh` makes a scanned one.
+
 ### Commit author
 
 A session's clone commits as `agent <agent@localhost>`. Your `user.name` and `user.email` do not enter its configuration.
@@ -136,7 +183,8 @@ The agent CLIs sit on the read-only root filesystem, ahead of every HOME directo
 | `emu clean --home` | HOME only. |
 
 None of them deletes the agent transcripts emu copied to the host at each session's end
-([Transcripts](session-record.md#transcripts)); `emu transcripts rm` does.
+([Transcripts](session-record.md#transcripts)); `emu transcripts rm` does, and `emu gc --delete` for old ones when
+`transcript_max_age` is set.
 
 ## What persists in HOME
 

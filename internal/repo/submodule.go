@@ -158,7 +158,7 @@ func submoduleCopy(ctx context.Context, repo string, l gitlink, name string) str
 type SubmoduleStore struct {
 	Dir     string
 	Commits []string // the commits the submodules are recorded at
-	Shallow []string // the commits whose parents the host's copies lack
+	Shallow []string // the commits of their history whose parents the host's copies lack
 }
 
 // Remove deletes the store.
@@ -201,8 +201,12 @@ func borrowingStore(ctx context.Context, gitDir string) (string, error) {
 }
 
 // lend lets the bare repository dir borrow the objects of the held submodules too. commits are those they are recorded
-// at, and shallow those whose parents the host's copies lack.
+// at, and shallow those of their history whose parents the host's copies lack. A copy can be cut on a branch of its own
+// too, which is no part of the seed.
 func (s submoduleSet) lend(ctx context.Context, dir string) (commits, shallow []string, err error) {
+	if len(s.held) == 0 {
+		return nil, nil, nil
+	}
 	borrowed, lent := "", map[string]bool{}
 	for _, m := range s.held {
 		if !slices.Contains(commits, m.commit) {
@@ -227,7 +231,15 @@ func (s submoduleSet) lend(ctx context.Context, dir string) (commits, shallow []
 		return nil, nil, err
 	}
 	// Without the cuts git would look for the parents the host's copies lack.
-	return commits, shallow, appendFile(filepath.Join(dir, "shallow"), strings.Join(append(shallow, ""), "\n"))
+	if err := appendFile(filepath.Join(dir, "shallow"), strings.Join(append(shallow, ""), "\n")); err != nil {
+		return nil, nil, err
+	}
+	// Read in dir, where a cut of one copy also cuts the history of another copy of the same submodule.
+	if shallow, err = CutsOf(ctx, dir, commits); err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(shallow)
+	return commits, slices.Compact(shallow), nil
 }
 
 // shallowCommits is the commits at which the history in gitDir is cut; none for a full one.

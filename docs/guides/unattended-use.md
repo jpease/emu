@@ -9,15 +9,20 @@ anything and never reads stdin, so a scheduled or piped run cannot hang.
   `run --fresh` it also discards unimported work. `emu rm --archive DIR` implies `--force` once it has saved that
   work in DIR. On a terminal the deletions ask `[y/N]` first.
 
-Three flags override a security gate:
+These flags override a security gate:
 
-- `emu import --accept-risky` (when a branch would block);
+- `emu import --accept-risky` (when a branch changes a blocked path);
 - `emu denied --allow HOST --yes`;
 - `emu outbox --file --yes`.
 
 Each needs a person. It refuses when stdin or stdout is not a terminal or `--no-input` is set, unless
 `unattended_overrides` in `policy.toml` names it: `allow` globally, `accept-risky` and `outbox` in the repo's `[repo]`
 table (see [Policy file](../reference/policy-file.md)). `emu schedule` never passes them.
+
+`emu import --accept-secrets` (when a branch holds a secret finding or its scan failed) always needs a person at a
+terminal. No policy value allows it unattended, and `accept-risky` does not cover it. An unattended import passes a
+finding only when the repo's `acknowledged_secrets` lists it
+([Acknowledging a finding](../reference/import-controls.md#acknowledging-a-finding)).
 
 Every refusal prints `error: <what>` then `try: <command>`, the next command to run. That is an `emu`, `git`, `sudo`
 or `brew` command, or `${EDITOR:-vi}` on the file to edit. Usually it gets past the refusal.

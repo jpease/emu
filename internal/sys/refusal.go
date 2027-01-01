@@ -82,6 +82,12 @@ func (c Console) Override(flag string, unattended bool, review string) error {
 	if unattended {
 		return nil
 	}
+	return c.OverrideAttended(flag, "policy.toml unattended_overrides can allow it unattended", review)
+}
+
+// OverrideAttended is Override for a flag that no policy lets through without a person; note is what the refusal says
+// about getting by without one.
+func (c Console) OverrideAttended(flag, note, review string) error {
 	why := ""
 	switch {
 	case c.NoInput:
@@ -92,7 +98,7 @@ func (c Console) Override(flag string, unattended bool, review string) error {
 		return nil
 	}
 	return Refuse(flag+" overrides a security check and needs a person at a terminal, but "+why+
-		" (policy.toml unattended_overrides can allow it unattended); review what it would let through", review)
+		" ("+note+"); review what it would let through", review)
 }
 
 // Ask writes question and "[y/N]" and reads one line; only y or yes accepts, and end of input declines.

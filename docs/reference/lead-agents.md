@@ -42,22 +42,24 @@ holds only the branch names of `branches`.
 
 An import blocked by a hook, agent-config change or secret finding, `emu denied --allow` and `emu outbox --file` refuse
 with a `try:` line that shows what is refused (`git log -p` of the branch, `emu policy check HOST` or
-`emu outbox --show NAME`), never `--accept-risky` or `--yes`. The flags stay in `--help` and the reference.
+`emu outbox --show NAME`), never `--accept-risky`, `--accept-secrets` or `--yes`. The `error:` text of a blocked import
+names the flags it needs, for the owner. The flags stay in `--help` and the reference.
 
 #### Overrides need a terminal
 
 `emu import --accept-risky` (once a branch would block), `emu denied --allow --yes` and `emu outbox --file --yes` refuse
 when stdin or stdout is not a terminal or `--no-input` is set. The owner opts a step in with
 [`unattended_overrides`](policy-file.md#tasks-and-unattended-runs), which lets a lead agent or script take it with nobody
-reviewing. `emu schedule` never passes these flags.
+reviewing. `emu import --accept-secrets` refuses in the same way, and no policy value opts it in. `emu schedule` never
+passes these flags.
 
 #### It lists the next valid commands
 
 `emu ls --json`, `emu review --json` and `emu outbox --json` carry `allowed_actions`, a list of `{"action", "command"}`
 (a stable snake_case name and a runnable, shell-quoted command) derived from each item's state. It holds the commands a
 refusal's `try:` names (`import`, `review`, `file`) and a branch's next steps (`verify`, and `land`, which still asks for
-confirmation), never an override (`--accept-risky`, `--yes`, `--force`, `denied --allow`), and no session-written text
-except a validated, quoted branch name. Shapes are in [JSON output](running.md#json-output).
+confirmation), never an override (`--accept-risky`, `--accept-secrets`, `--yes`, `--force`, `denied --allow`), and no
+session-written text except a validated, quoted branch name. Shapes are in [JSON output](running.md#json-output).
 
 ### What the control surface and the profile restrict
 
@@ -105,8 +107,8 @@ Even under the profile, a prompt-injected lead agent can do the following. `emu 
 - **omp:** write its own state in its agent directory (sessions, blobs, databases; nothing loaded as configuration or
   instructions). Its hooks and extensions were not tested under srt. The repo's `.omp/config.yml` still sets what omp's
   overlay does not.
-- **Anything you do outside the profile.** A person, or an agent you let in, who runs `emu import --accept-risky`,
-  `emu land` or `git merge` in your terminal is not stopped by it.
+- **Anything you do outside the profile.** A person, or an agent you let in, who runs `emu import` with
+  `--accept-risky` or `--accept-secrets`, `emu land` or `git merge` in your terminal is not stopped by it.
 
 It also cannot cover:
 

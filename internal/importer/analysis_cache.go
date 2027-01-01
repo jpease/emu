@@ -29,7 +29,8 @@ import (
 //
 //   - the branch: its tip, and the merge base it is assessed from (or the empty tree when it has no common history);
 //   - the policy that shapes the verdict: Acceptance's Paths, Block and Context (All, Override, MaxNewBytes, Record and
-//     Doc decide what is done with a verdict, not what it is);
+//     Doc decide what is done with a verdict, not what it is). Acknowledged is not part of it: an entry holds every
+//     finding of the scan, and each read applies its own run's list to them (Acceptance.acknowledge);
 //   - emu: analysisVersion, the rule list (patterns, risks and reasons) with executablePaths, the ceilings maxRawLen,
 //     maxRawEntries, maxLargeFiles, largeBlobBytes and hiddenScanMaxBytes, and the emu binary (path, size, modification time), which carries the code
 //     the version cannot see, such as the set of hidden characters;
@@ -50,7 +51,7 @@ import (
 // holds at most maxAnalysisFile bytes of entries (this run's first, then the most recently used), and an entry unused
 // for maxAnalysisAge is dropped. Two emu processes that write it at once leave one's entries or the other's, never a
 // torn file (config.WriteAtomic).
-const analysisVersion = 5
+const analysisVersion = 6
 
 const (
 	maxAnalysisEntry = 1 << 20  // bytes of one encoded entry
@@ -317,7 +318,7 @@ type analysisRecord struct {
 	Touched                 []touchedRecord
 	Hidden                  []hiddenRecord
 	Large                   []largeRecord
-	Findings                []findingRecord
+	Findings                []SecretFinding
 }
 
 type flagRecord struct {
@@ -341,13 +342,8 @@ type largeRecord struct {
 	Size int64
 }
 
-type findingRecord struct {
-	Rule, File, Commit string
-	Line               int
-}
-
 func encodeAnalysis(r branchReport) ([]byte, error) {
-	rec := analysisRecord{Count: r.count, Stat: r.stat, HasStat: r.hasStat,
+	rec := analysisRecord{Count: r.count, Stat: r.stat, HasStat: r.hasStat, Findings: r.secrets.findings,
 		Block: flagRecords(r.v.block), Accepted: flagRecords(r.v.accepted), Review: flagRecords(r.v.review)}
 	for _, t := range r.touched {
 		rec.Touched = append(rec.Touched, touchedRecord{t.path, t.commits, t.inFinal})
@@ -357,9 +353,6 @@ func encodeAnalysis(r branchReport) ([]byte, error) {
 	}
 	for _, l := range r.large {
 		rec.Large = append(rec.Large, largeRecord{l.path, l.size})
-	}
-	for _, f := range r.secrets.findings {
-		rec.Findings = append(rec.Findings, findingRecord{f.rule, f.file, f.commit, f.line})
 	}
 	var b bytes.Buffer
 	err := gob.NewEncoder(&b).Encode(rec)
@@ -376,7 +369,7 @@ func decodeAnalysis(data []byte) (analysisRecord, error) {
 func (rec analysisRecord) report() branchReport {
 	r := branchReport{count: rec.Count, stat: rec.Stat, hasStat: rec.HasStat,
 		v:       verdict{block: flags(rec.Block), accepted: flags(rec.Accepted), review: flags(rec.Review)},
-		secrets: secretScan{state: scanDone}}
+		secrets: secretScan{state: scanDone, findings: rec.Findings}}
 	for _, t := range rec.Touched {
 		r.touched = append(r.touched, touched{t.Path, t.Commits, t.InFinal})
 	}
@@ -385,9 +378,6 @@ func (rec analysisRecord) report() branchReport {
 	}
 	for _, l := range rec.Large {
 		r.large = append(r.large, largeFile{l.Path, l.Size})
-	}
-	for _, f := range rec.Findings {
-		r.secrets.findings = append(r.secrets.findings, secretFinding{rule: f.Rule, file: f.File, commit: f.Commit, line: f.Line})
 	}
 	return r
 }

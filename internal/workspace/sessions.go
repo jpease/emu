@@ -77,10 +77,11 @@ type SessionEvent struct {
 	Reason string `json:"reason,omitempty"` // why the session ended: see driver.EndReason; "exited" when the tool did
 
 	// import
-	Branches    []ImportedBranch `json:"branches,omitempty"`
-	AcceptRisky bool             `json:"accept_risky,omitempty"` // --accept-risky was given
-	Imported    bool             `json:"imported,omitempty"`     // the branches were written to refs/agent/<slug>/*
-	Error       string           `json:"error,omitempty"`        // import, outbox: why it stopped; call: why it was refused
+	Branches      []ImportedBranch `json:"branches,omitempty"`
+	AcceptRisky   bool             `json:"accept_risky,omitempty"`   // --accept-risky was given
+	AcceptSecrets bool             `json:"accept_secrets,omitempty"` // --accept-secrets was given
+	Imported      bool             `json:"imported,omitempty"`       // the branches were written to refs/agent/<slug>/*
+	Error         string           `json:"error,omitempty"`          // import, outbox: why it stopped; call: why it was refused
 
 	// outbox
 	Filed []FiledDraft `json:"filed,omitempty"`
@@ -121,6 +122,8 @@ type ImportedBranch struct {
 	BlockedMore  int      `json:"blocked_more,omitempty"`
 	SecretScan   string   `json:"secret_scan"` // clean, findings, failed, skipped, not-run
 	Untrusted    bool     `json:"untrusted"`
+	// SecretsAcknowledged is how many findings host policy's acknowledged_secrets let through; SecretScan leaves them out.
+	SecretsAcknowledged int `json:"secrets_acknowledged,omitempty"`
 }
 
 // FiledDraft is one draft emu outbox --file sent: its file name (untrusted), checksum and where it went.

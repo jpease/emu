@@ -15,10 +15,16 @@ loads a pf firewall filter that accepts inbound traffic only from the host. Desi
 The repo is **not mounted**. The agent works on a clone of one branch, seeded from a `git bundle`. Untracked files
 reach it only when you name them, and credential files from your home are refused. Uncommitted changes to tracked files
 reach it only with `emu run --uncommitted` or the policy key `seed_uncommitted`. A changed credential file then stops the
-run, judged by its name. emu does not scan the changes for secrets.
+run, judged by its name.
 
 The clone has the whole history of the branch, deleted files included. The policy key `seed_depth` limits it to the last
 commits ([History depth](reference/session-contents.md#history-depth)).
+
+Before it sends any history to a session, emu scans it with the host's `gitleaks`: the seeded branch, the `base`, the
+submodules and uncommitted changes. A secret, or a scan that fails, refuses the start, the sync or the task's reset.
+Only an entry in your host policy file lets a reviewed finding through. Without `gitleaks` nothing is scanned, and a note
+says so. Verify runs, Git LFS files and commit messages are not scanned.
+[What is scanned](reference/session-contents.md#secret-scan-of-the-history).
 [What the clone holds](reference/session-contents.md#host-files-never-exposed).
 
 ### No credentials
@@ -74,7 +80,9 @@ host.
 ### Getting work out
 
 `emu import` stores a session's commits as `refs/agent/<slug>/*` and checks nothing out. A change to git hooks or agent
-config, or a secret finding, blocks the import unless you pass `--accept-risky`.
+config blocks the import unless you pass `--accept-risky`. A secret finding or a failed secret scan blocks it unless you
+pass `--accept-secrets` at a terminal. A finding you reviewed can be
+[acknowledged in your host policy file](reference/import-controls.md#acknowledging-a-finding) instead.
 [What import blocks and lists](reference/import-controls.md#getting-work-out).
 
 `emu diff` shows a running session's work before any import. git runs inside the session's container or VM, as the

@@ -8,6 +8,14 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Security
 
+- **Breaking:** `emu run`, tasks and `emu sync` scan the git history a session would get with the host's `gitleaks`:
+  deleted files, submodules, the `base` and uncommitted changes included. A secret or a failed scan refuses. To upgrade,
+  rotate a real key, and paste the lines the refusal prints for false positives into the repo's `acknowledged_secrets`
+  ([What a session holds](docs/reference/session-contents.md), #577).
+- **Breaking:** `emu import --accept-risky` no longer accepts secret findings or a failed secret scan, also where
+  `unattended_overrides` names `accept-risky`. To upgrade, pass the new `--accept-secrets`, which always needs a
+  terminal, or list findings you reviewed in `acknowledged_secrets`. A branch with a blocked path and a secret needs both
+  flags ([Import controls](docs/reference/import-controls.md), #578).
 - **Breaking:** a claude session needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the env file, because a
   `/login` made inside a session can start cloud work outside the sandbox. A repo whose HOME holds such a login is
   refused. To upgrade, run `claude setup-token` on the host and add the token, then `emu clean --home` the repo. To keep
@@ -43,6 +51,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Added
 
+- `acknowledged_secrets` in a repo's `[repo]` table lists secret findings you reviewed, which then no longer block. The
+  reports print the line to paste for each open finding (#577, #578).
+- `transcript_max_age`: `emu gc` lists archived transcripts older than it and `emu gc --delete` deletes their files,
+  except a quarantined repo's. Unset, transcripts are kept forever (#580).
+- CI scans the repository's whole history for secrets; run it locally with `ci/secrets/scan.sh` (#579).
 - `emu disk` shows what emu keeps on disk (workspaces, golden images, the Go module cache, transcripts), its size and
   the command that frees it. `emu help` now lists it and `emu gc`, the low-disk refusals name it, and `emu gc` names the
   removal of a workspace whose source repo is gone.

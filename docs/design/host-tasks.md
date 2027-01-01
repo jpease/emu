@@ -142,7 +142,7 @@ These rules say what emu trusts. Each later task cites them by number.
 - **R7. Pushing is the owner's `git push`, or `emu land --push` behind the owner's confirmation** (D-045, D-128,
   amended by #43; D-194, docs/design/pr-landing.md).
 - **R8. Overrides stay a person's step** (D-066). No task verb and no control-surface tool passes `--accept-risky`,
-  `--yes`, `--force` or `denied --allow`. A task's automatic import passes none, just as a schedule tick (one run of
+  `--accept-secrets`, `--yes`, `--force` or `denied --allow`. A task's automatic import passes none, just as a schedule tick (one run of
   `emu schedule`) passes none (D-044).
 - **R9. Every task action is recorded** with the surface it came through (section 7), so `emu log` can reconstruct
   what an injected lead agent did.

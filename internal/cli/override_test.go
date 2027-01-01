@@ -10,6 +10,7 @@ import (
 
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/ghctx"
+	"github.com/jpease/emu/internal/importer"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/repo"
@@ -18,7 +19,7 @@ import (
 
 // The three security overrides (emu denied --allow --yes, emu outbox --file --yes, emu import --accept-risky) need
 // a person at a terminal: each refuses without a terminal on stdin or stdout and under --no-input, and passes when
-// unattended_overrides names it. At a terminal they pass with no policy.
+// unattended_overrides names it. At a terminal they pass with no policy. emu import --accept-secrets needs the person whatever policy says.
 func TestOverridesNeedATerminal(t *testing.T) {
 	none, err := policy.ParsePolicy("policy.toml", "")
 	if err != nil {
@@ -62,9 +63,14 @@ func TestOverridesNeedATerminal(t *testing.T) {
 		check("outbox --file --yes, policy outbox", ob.file(true, someReviewed, con), true)
 
 		const review = "git -C /r log -p HEAD..abc"
-		check("import --accept-risky", emu.AcceptRiskyOverride(con, none, "/r")(review), atTerminal)
-		check("import --accept-risky, policy accept-risky", emu.AcceptRiskyOverride(con, named, "/")(review), true)
+		risky, secrets, both := importer.Overrides{Risky: true}, importer.Overrides{Secrets: true}, importer.Overrides{Risky: true, Secrets: true}
+		check("import --accept-risky", emu.ImportOverride(con, none, "/r")(risky, review), atTerminal)
+		check("import --accept-risky, policy accept-risky", emu.ImportOverride(con, named, "/")(risky, review), true)
+		// No policy lets a secret through without a person.
+		check("import --accept-secrets", emu.ImportOverride(con, none, "/r")(secrets, review), atTerminal)
+		check("import --accept-secrets, policy accept-risky", emu.ImportOverride(con, named, "/")(secrets, review), atTerminal)
+		check("import with both, policy accept-risky", emu.ImportOverride(con, named, "/")(both, review), atTerminal)
 		// A repo's table names only that repo's overrides.
-		check("import --accept-risky, another repo", emu.AcceptRiskyOverride(con, named, "/other")(review), atTerminal)
+		check("import --accept-risky, another repo", emu.ImportOverride(con, named, "/other")(risky, review), atTerminal)
 	}
 }

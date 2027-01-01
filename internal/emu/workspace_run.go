@@ -549,16 +549,17 @@ func workspaceNames(ws []workspace.Info) string {
 const keptForWork = "unimported work: "
 
 // GC reports, or with --delete removes, the workspaces the policy selects that are idle and hold no work the host
-// lacks. Anything else is kept and listed with the reason. --delete also prunes the Go module proxy's cache.
+// lacks. Anything else is kept and listed with the reason. The same goes for the files of archived transcripts older
+// than the policy's transcript_max_age. --delete also prunes the Go module proxy's cache.
 func GC(c *config.Config, o workspace.GCOptions) error {
 	inv := inventory(c, true)
 	printNotes(inv.Notes)
 	now := time.Now()
-	if err := confirmGC(inv.WS, o, now); err != nil {
+	old, failed := agedTranscripts(c, now)
+	if err := confirmGC(inv.WS, old, o, now); err != nil {
 		return err
 	}
 	var taken []workspace.Info
-	var failed error
 	doc := workspace.NewGCDoc(o.Delete)
 	left := map[repopkg.Slug]int{}
 	for _, w := range inv.WS {
@@ -590,14 +591,27 @@ func GC(c *config.Config, o workspace.GCOptions) error {
 		taken = append(taken, w)
 		left[w.Slug]--
 	}
+	anyOld, err := gcTranscripts(c, old, o, &doc, now)
+	failed = errors.Join(failed, err)
 	if !o.JSON {
-		fmt.Print(workspace.GCSummary(taken, o.Delete))
+		printGCSummary(taken, o.Delete, anyOld)
 	}
 	failed = errors.Join(failed, gcPrune(c, o, &doc, now))
 	if o.JSON {
 		failed = errors.Join(failed, sys.WriteJSON(os.Stdout, doc))
 	}
 	return failed
+}
+
+// printGCSummary is gc's closing line. With no workspace taken, old transcripts alone still ask for --delete, and
+// their own lines have said what it did.
+func printGCSummary(taken []workspace.Info, del, anyOld bool) {
+	switch {
+	case len(taken) > 0 || !anyOld:
+		fmt.Print(workspace.GCSummary(taken, del))
+	case !del:
+		fmt.Println("rerun with --delete to remove them")
+	}
 }
 
 // gcPrune is --delete's last step, the Go module cache's pruning, reported on stdout or, with --json, in doc; it does
@@ -628,9 +642,9 @@ func pruneGoModCache(c *config.Config, now time.Time) (*workspace.GCPrunedDoc, e
 	return &workspace.GCPrunedDoc{Files: got.Files, Bytes: got.Bytes}, nil
 }
 
-// confirmGC settles --delete before any workspace goes: nothing is asked when no workspace matches or gc only
-// reports.
-func confirmGC(all []workspace.Info, o workspace.GCOptions, now time.Time) error {
+// confirmGC settles --delete before anything goes: nothing is asked when no workspace matches and no transcript is
+// old, or gc only reports.
+func confirmGC(all []workspace.Info, old oldTranscripts, o workspace.GCOptions, now time.Time) error {
 	if !o.Delete {
 		return nil
 	}
@@ -640,11 +654,20 @@ func confirmGC(all []workspace.Info, o workspace.GCOptions, now time.Time) error
 			picked = append(picked, w)
 		}
 	}
-	if len(picked) == 0 {
+	var questions, effects []string
+	if len(picked) > 0 {
+		questions = append(questions, fmt.Sprintf("Delete the idle workspaces among %s (%s) that hold no unimported work?", workspaceNames(picked), workspace.Reclaimed(picked)))
+		effects = append(effects, workspaceNames(picked)+" if idle")
+	}
+	if total := old.removable(); total.Snapshots > 0 {
+		files := fmt.Sprintf("the archived transcript files older than %s (%s)", old.maxAgeText, transcripts.Usage{Snapshots: total.Snapshots, Size: total.Size})
+		questions = append(questions, "Delete "+files+"? No session could change that copy.")
+		effects = append(effects, files)
+	}
+	if len(questions) == 0 {
 		return nil
 	}
-	return confirmDestroy(o.Force, fmt.Sprintf("Delete the idle workspaces among %s (%s) that hold no unimported work?", workspaceNames(picked), workspace.Reclaimed(picked)),
-		"emu gc --delete deletes "+workspaceNames(picked)+" if idle")
+	return confirmDestroy(o.Force, strings.Join(questions, " "), "emu gc --delete deletes "+strings.Join(effects, ", and "))
 }
 
 // collect is gc for one workspace: the reason it is kept, or "" once it is removed (only reported without --delete).

@@ -24,7 +24,8 @@ type PrecheckPolicy struct {
 	Context          []string `json:"context"`
 }
 
-// NewPrecheckPolicy is a's paths with hostHead; a.All, which only the owner's --accept-risky sets, is not carried.
+// NewPrecheckPolicy is a's paths with hostHead. a.Accept, which only the owner's flags set, is not carried, nor is
+// a.Acknowledged: the session is not told which findings the owner passed over, so the pre-check still reports them.
 func NewPrecheckPolicy(a Acceptance, hostHead string) PrecheckPolicy {
 	return PrecheckPolicy{HostHead: hostHead, AcceptRiskyPaths: a.Paths, BlockPaths: a.Block, Context: a.Context}
 }

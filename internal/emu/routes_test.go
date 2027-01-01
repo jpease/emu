@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,6 +91,64 @@ func (r *twoRoutes) importIt(t *testing.T, asJSON bool) (string, error) {
 	var err error
 	out := stdoutOf(t, func() { err = Import(r.c, importer.ImportOptions{RepoArg: r.host, JSON: asJSON}) })
 	return out, err
+}
+
+// fakeGitleaks puts a gitleaks running the shell lines scan first in PATH.
+func fakeGitleaks(t *testing.T, scan string) {
+	t.Helper()
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" = version ]; then echo 1; exit 0; fi\n" + scan + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gitleaks"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// With nobody at a terminal, a policy naming accept-risky lets a hook change through but no failed secret scan, whatever
+// flags are given. The session record keeps which were.
+func TestUnattendedImportNeverAcceptsSecrets(t *testing.T) {
+	r := newTwoRoutes(t)
+	root, err := repo.ResolveRepo(context.Background(), r.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.c.ConfigDir = policyFor(t, root, `unattended_overrides = ["accept-risky"]`).ConfigDir
+	r.store(t, r.macOS, ".githooks/pre-commit")
+	risky, both := importer.Overrides{Risky: true}, importer.Overrides{Risky: true, Secrets: true}
+	run := func(accept importer.Overrides) error {
+		var err error
+		stdoutOf(t, func() { err = Import(r.c, importer.ImportOptions{RepoArg: r.host, Accept: accept}) })
+		return err
+	}
+
+	fakeGitleaks(t, "echo boom >&2; exit 1")
+	for _, accept := range []importer.Overrides{risky, both} {
+		if err := run(accept); err == nil || !strings.Contains(err.Error(), "--accept-secrets") {
+			t.Errorf("import %s of a failed scan: %v, want a refusal naming --accept-secrets", accept.Flags(), err)
+		}
+	}
+	if got := r.refs(t); len(got) != 0 {
+		t.Errorf("a refused import wrote %v", got)
+	}
+	fakeGitleaks(t, "echo '[]'")
+	if err := run(risky); err != nil {
+		t.Errorf("import --accept-risky of a hook change and a clean scan: %v", err)
+	}
+
+	evs, err := workspace.ReadRepoSessions(r.c, r.slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type given struct{ risky, secrets, imported bool }
+	var got []given
+	for _, e := range evs {
+		if e.Event == workspace.EventImport {
+			got = append(got, given{e.AcceptRisky, e.AcceptSecrets, e.Imported})
+		}
+	}
+	if want := []given{{true, false, false}, {true, true, false}, {true, false, true}}; !slices.Equal(got, want) {
+		t.Errorf("session record of the imports = %+v, want %+v", got, want)
+	}
 }
 
 // emu import brings back the workspace of each route, those of the route --force-linux took under a prefix of their

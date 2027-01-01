@@ -3,6 +3,8 @@ package policy
 import (
 	"fmt"
 	"strings"
+
+	"github.com/jpease/emu/internal/importer"
 )
 
 // cleanRiskyPath checks one accept_risky_paths or block_paths entry: a literal path relative to the repo root, naming that file or
@@ -37,6 +39,30 @@ func resolveRiskyPaths(key string, raw []string, check func(key string, err erro
 		}
 	}
 	return out
+}
+
+// resolveAcknowledged checks the acknowledged_secrets entries, reporting each refused one through check, and returns
+// the others.
+func resolveAcknowledged(raw []string, check func(key string, err error)) []string {
+	var out []string
+	for _, entry := range raw {
+		err := importer.CheckAcknowledged(entry)
+		check("acknowledged_secrets", err)
+		if err == nil {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// AcknowledgedSecretsSetting is root's acknowledged_secrets as `emu policy show` prints it, or nothing when the repo's
+// table does not set it.
+func (p *Policy) AcknowledgedSecretsSetting(root string) []Effective {
+	t := p.table(root)
+	if len(t.acknowledged) == 0 {
+		return nil
+	}
+	return []Effective{PathList("acknowledged_secrets", t.acknowledged, FromRepo)}
 }
 
 // AcceptRiskySetting is root's accept_risky_paths as `emu policy show` prints it, or nothing when the repo's table

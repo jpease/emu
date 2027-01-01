@@ -3,7 +3,27 @@ package sys
 import (
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
+
+// FuzzTOMLString: TOML reads the string back (a byte that is not UTF-8 as U+FFFD), and nothing in it is a character
+// SanitizeLine changes.
+func FuzzTOMLString(f *testing.F) {
+	for _, s := range []string{"plain", `a:b "q" \n`, "\x00\x1b[31m\x7f\n\r\t", "\u202e\u0085\ufeff", "\U000e0041\U0001ffff", "\xff", ""} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		q := TOMLString(s)
+		var doc struct{ V string }
+		if _, err := toml.Decode("v = "+q, &doc); err != nil || doc.V != string([]rune(s)) {
+			t.Errorf("TOMLString(%q) = %s reads back as %q, %v", s, q, doc.V, err)
+		}
+		if SanitizeLine(q) != q {
+			t.Errorf("TOMLString(%q) = %q carries a character SanitizeLine changes", s, q)
+		}
+	})
+}
 
 // FuzzSanitize: the output carries no C0 control (but tab and newline), no DEL, no C1, bidi or other rune that
 // ShownAsCodePoint lists; SanitizeLine also carries no newline, carriage return or tab; both are idempotent.
