@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/sys"
@@ -12,7 +13,7 @@ import (
 // SeedCheck decides whether the history h may leave the host: its error stops the seed or sync that would carry it.
 type SeedCheck func(ctx context.Context, h SeedHistory) error
 
-// SeedHistory is every commit a seed or sync carries.
+// SeedHistory is every commit a seed or sync carries, whichever ref of the bundle brings it.
 type SeedHistory struct {
 	GitDir string // where git reads the commits; their history is cut there as the seed's is
 	Host   string // where git reads the seeded branches' history before those cuts too
@@ -22,7 +23,7 @@ type SeedHistory struct {
 	Parts      []HistoryPart
 }
 
-// HistoryPart is the commits of the seeded branches, newest first, or those of one submodule.
+// HistoryPart is commits of the repo itself, newest first, or those of one submodule. Each commit is in one part.
 type HistoryPart struct {
 	Submodule string // the submodule's path; "" for the repo itself
 	Commits   []string
@@ -67,8 +68,7 @@ type seedPack struct {
 	scratch bool // dir is a borrowing store of the pack's own, whose refs nothing else moves
 	host    string
 	work    string
-	heads   []Tag // the seeded branches
-	refs    []Tag // heads included
+	refs    []Tag
 	subs    []submodule
 }
 
@@ -92,23 +92,24 @@ func (s SeedSource) pack(ctx context.Context, repo string) (seedPack, error) {
 		return p, err
 	}
 	p.subs = subs.held
-	if p.heads, err = s.heads(ctx, from); err != nil {
+	heads, err := s.heads(ctx, from)
+	if err != nil {
 		return p, err
 	}
-	own, err := CutsOf(ctx, from, objectsOf(p.heads))
+	own, err := CutsOf(ctx, from, objectsOf(heads))
 	if err != nil {
 		return p, err
 	}
 	if s.depth == 0 && len(own) == 0 && len(subs.held) == 0 {
-		tags, err := TagsMergedInto(ctx, from, objectsOf(p.heads))
-		p.refs = append(tags, p.heads...)
+		tags, err := TagsMergedInto(ctx, from, objectsOf(heads))
+		p.refs = append(tags, heads...)
 		return p, err
 	}
 	if p.dir, err = borrowingStore(ctx, from); err != nil {
 		return p, err
 	}
 	p.scratch = true
-	if p.refs, err = s.fillStore(ctx, from, p.dir, p.heads, own, subs); err != nil {
+	if p.refs, err = s.fillStore(ctx, from, p.dir, heads, own, subs); err != nil {
 		p.remove()
 	}
 	return p, err
@@ -155,7 +156,8 @@ func objectsOf(refs []Tag) []string {
 	return out
 }
 
-// history lists the commits of p. Its tags add none.
+// history lists the commits of p from all of its refs, since a cut (CutRefs, ShallowRefs) can bring commits that no
+// branch reaches: git shows no parents of the cut before it.
 func (p seedPack) history(ctx context.Context) (SeedHistory, error) {
 	h := SeedHistory{GitDir: p.dir, Host: p.host, WorkCommit: p.work, Cut: map[string]bool{}}
 	cuts, err := shallowCommits(ctx, p.dir)
@@ -165,16 +167,26 @@ func (p seedPack) history(ctx context.Context) (SeedHistory, error) {
 	for _, c := range cuts {
 		h.Cut[c] = true
 	}
+	listed := map[string]bool{}
 	add := func(submodule string, revs ...string) error {
 		// A bundle holds the commits themselves, whatever refs/replace shows in their place.
-		out, err := Git(ctx, p.dir, append([]string{"--no-replace-objects", "rev-list"}, revs...)...)
+		out, err := gitWith(ctx, p.dir, nil, strings.NewReader(strings.Join(revs, "\n")+"\n"), "--no-replace-objects", "rev-list", "--stdin")
 		if err != nil {
 			return sys.Errorf("cannot list the history of the seed")
 		}
-		h.Parts = append(h.Parts, HistoryPart{submodule, strings.Fields(out)})
+		commits := slices.DeleteFunc(strings.Fields(string(out)), func(c string) bool { return listed[c] })
+		for _, c := range commits {
+			listed[c] = true
+		}
+		if len(commits) > 0 {
+			h.Parts = append(h.Parts, HistoryPart{submodule, commits})
+		}
 		return nil
 	}
-	if err := add("", objectsOf(p.heads)...); err != nil {
+	own := slices.DeleteFunc(slices.Clone(p.refs), func(r Tag) bool {
+		return strings.HasPrefix(r.Ref, SubmoduleRefs) || strings.HasPrefix(r.Ref, ShallowRefs)
+	})
+	if err := add("", objectsOf(own)...); err != nil || len(p.subs) == 0 {
 		return h, err
 	}
 	for _, m := range p.subs {
@@ -182,7 +194,7 @@ func (p seedPack) history(ctx context.Context) (SeedHistory, error) {
 			return h, err
 		}
 	}
-	return h, nil
+	return h, add("", objectsOf(p.refs)...) // whatever else the bundle would hold
 }
 
 // unmoved refuses the bundle at path when a ref moved since p read it: it could hold commits no check saw.

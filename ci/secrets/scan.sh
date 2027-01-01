@@ -22,6 +22,14 @@ if [ -e .gitleaksignore ]; then
   fail ".gitleaksignore is not allowed; exempt a false positive in .gitleaks.toml"
 fi
 
+# gitleaks cannot read a file name that ends in a backslash: it passes over the file, and reports no error.
+names="$(mktemp)"
+trap 'rm -f "$names"' EXIT
+git log --all --full-history --diff-merges=first-parent --no-renames --diff-filter=d --name-only -z --format= >"$names"
+if grep -z '\\$' "$names" >/dev/null; then
+  fail "a file name ends in a backslash, which gitleaks cannot read"
+fi
+
 # The log options add what a plain `git log -p` leaves out: changes made in merge commits, and files that .gitattributes
 # or a diff driver would show as binary or rewritten.
 status=0

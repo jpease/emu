@@ -48,25 +48,38 @@ func historyOf(ctx context.Context, gitDir string, revs []string) (map[string]bo
 }
 
 // cutHistory cuts the history of the bare repository store, which borrows the objects of from, at what a bundle of tips
-// holds, and returns the cuts as CutRefs: s's depth and, always, own, the commits from is cut at itself.
+// holds, and returns the cuts as CutRefs: s's depth and, always, own, the commits from is cut at itself. A cut at the
+// depth that lies behind another one is left out, since its ref would bring a commit the clone has no use for. One of
+// cutsSince stays: the clone joins it to the commits it has.
 func (s SeedSource) cutHistory(ctx context.Context, from, store string, tips []Tag, own []string) ([]Tag, error) {
-	cuts := own
+	cuts, atDepth := own, false
 	if s.depth > 0 {
 		var ok bool
 		var err error
 		cuts, ok, err = s.cutsSince(ctx, from, tips, own)
 		if err == nil && !ok {
+			atDepth = true
 			cuts, err = s.cutsAtDepth(ctx, from, tips)
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
+	if err := appendFile(filepath.Join(store, "shallow"), strings.Join(append(cuts, ""), "\n")); err != nil {
+		return nil, err
+	}
+	if atDepth {
+		held, err := historyOf(ctx, store, objectsOf(tips))
+		if err != nil {
+			return nil, err
+		}
+		cuts = slices.DeleteFunc(cuts, func(c string) bool { return !held[c] })
+	}
 	refs := make([]Tag, len(cuts))
 	for i, c := range cuts {
 		refs[i] = Tag{c, CutRefs + c}
 	}
-	return refs, appendFile(filepath.Join(store, "shallow"), strings.Join(append(cuts, ""), "\n"))
+	return refs, nil
 }
 
 // cutsAtDepth is the cuts that leave the first of tips, the seeded branch, s.depth commits of history. The base gets as

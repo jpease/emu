@@ -12036,6 +12036,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - The scan covers the seeded branch, the base, the submodules' histories and uncommitted changes.
   - The check runs in `repo.MakeBundle`, on the commits about to be bundled, so every route and command that sends
     history passes it. A ref that moves meanwhile refuses the bundle. `--fresh` also checks before it discards.
+  - The commits are listed from every ref of the bundle, the cuts included: git shows no parents of a cut, so a cut
+    behind another one is on no branch's history. A cut at the depth that no branch reaches, and a submodule copy's cut
+    on another branch, are not sent.
   - With `seed_depth` the commit at the cut is scanned as a whole tree, because the seed holds all of it. `git blame` on
     the host names the commit that wrote the line, and the finding is reported there.
   - `$EMU_STATE/history-scan/<slug>.json` keeps the findings of each commit, never a value, for one gitleaks and rule

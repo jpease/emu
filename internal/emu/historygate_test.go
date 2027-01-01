@@ -132,6 +132,71 @@ func TestHistoryCheckNamesTheSubmodule(t *testing.T) {
 	}
 }
 
+// A key in a commit that only a cut brings refuses: the first commit of a merged branch, deleted again by the next one,
+// and the tree at the cut of a shallow submodule.
+func TestHistoryCheckSeesWhatACutBrings(t *testing.T) {
+	failure := ""
+	grepHistory(t, &failure)
+	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir(), TmpDir: t.TempDir()}
+	refused := func(what, host string, src repo.SeedSource, want string) {
+		t.Helper()
+		bundle := filepath.Join(t.TempDir(), "b")
+		err := repo.MakeBundle(context.Background(), host, src.WithCheck(historyCheck(c, repo.Path{Root: host})), bundle)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", what, err, want)
+		}
+		if _, err := os.Stat(bundle); !os.IsNotExist(err) {
+			t.Errorf("%s: a bundle was made: %v", what, err)
+		}
+	}
+
+	host, _ := agentClone(t)
+	gitT(t, host, "checkout", "-q", "-b", "work")
+	synced := commitBody(t, host, "work.txt", "work\n")
+	gitT(t, host, "checkout", "-q", "main")
+	leak := commitBody(t, host, "key.txt", "LEAK\n")
+	gitT(t, host, "rm", "-q", "key.txt")
+	gitT(t, host, "commit", "-qm", "remove it")
+	gitT(t, host, "checkout", "-q", "work")
+	gitT(t, host, "merge", "-q", "--no-edit", "main")
+	refused("a merged branch", host, cutSource(t, host, 3, synced), "key.txt:1  fake-rule  commit "+leak[:12])
+
+	lib := t.TempDir()
+	gitT(t, lib, "init", "-q", "-b", "main")
+	commitBody(t, lib, "key.txt", "LEAK\n")
+	commitBody(t, lib, "lib.txt", "lib\n")
+	host, _ = agentClone(t)
+	gitT(t, host, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "--depth", "1", "file://"+lib, "vendor/lib")
+	gitT(t, host, "commit", "-qm", "add the submodule")
+	refused("a shallow submodule", host, cutSource(t, host, 0, ""), "submodule vendor/lib: key.txt:1  fake-rule")
+}
+
+// A base whose depth reaches behind the commit the branch is cut at makes a whole clone without what lies behind it.
+func TestSeedWithoutACutBehindAnother(t *testing.T) {
+	t.Parallel()
+	host, _ := agentClone(t)
+	behind := commitBody(t, host, "key.txt", "LEAK\n")
+	gitT(t, host, "rm", "-q", "key.txt")
+	gitT(t, host, "commit", "-qm", "remove it")
+	gitT(t, host, "checkout", "-q", "-b", "trunk")
+	commitBody(t, host, "trunk.txt", "trunk\n")
+	gitT(t, host, "checkout", "-q", "main")
+	commitBody(t, host, "a.txt", "a\n")
+	commitBody(t, host, "b.txt", "b\n")
+	src, err := cutSource(t, host, 3, "").WithBase(context.Background(), host, &repo.BranchName{Name: "trunk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := seedClone(t, host, src)
+	gitT(t, clone, "fsck")
+	if head, base := gitT(t, clone, "rev-list", "--count", "HEAD"), gitT(t, clone, "rev-list", "--count", "origin/trunk"); head != "3" || base != "2" {
+		t.Errorf("%s and %s commits, want 3 and 2", head, base)
+	}
+	if _, err := gitOut(clone, "cat-file", "-e", behind); err == nil {
+		t.Error("the commit behind the cut is in the clone")
+	}
+}
+
 // bundleSyncs is a backend whose sync makes the bundle and sends it nowhere.
 type bundleSyncs struct {
 	*sessions
