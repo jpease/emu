@@ -178,6 +178,9 @@ type RunOptions struct {
 	// the profile (AllowedHosts).
 	AllowLLM []proxy.Host
 	AllowDev []proxy.Host
+	// MCPUnasked are the repo's policy mcp servers with read or auto tools, whose calls the gateway sends without asking
+	// the owner.
+	MCPUnasked []string
 	// ClaudeLogin is the repo's policy claude_login: a claude session may run without a held key and use a login made
 	// inside it, which can start work on the vendor's machines, outside the network rules.
 	ClaudeLogin bool

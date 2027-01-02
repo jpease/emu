@@ -82,7 +82,7 @@ type Host struct {
 	Backend func(root repo.Path) workspace.TaskBackend
 	// CheckIssues refuses, before a runner exists, issues a task names (D-522): no issues_repo in p for root, or a
 	// public tracker the task's network profile and policy do not allow.
-	CheckIssues func(p *policy.Policy, root string, issues []int) error
+	CheckIssues func(p *policy.Policy, root string, o *driver.RunOptions) error
 	// CheckRun refuses, before a runner exists, a session of options o of the repo at root that its route could not
 	// work with: a codex task that cannot ask for approval in a Linux session (emu.CheckCodexTask, D-805); nil checks
 	// nothing.
@@ -136,8 +136,8 @@ func StdHost(c *config.Config) (Host, error) {
 		Drafts:  func(t workspace.Task) (int, error) { return emu.TaskDrafts(c, t) },
 		Handoff: func(t workspace.Task) ([]byte, error) { return emu.TaskHandoff(c, t) },
 		Backend: func(root repo.Path) workspace.TaskBackend { return emu.TaskBackend(c, root) },
-		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
-			return emu.CheckTaskIssues(context.Background(), c, p, root, issues, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
+		CheckIssues: func(p *policy.Policy, root string, o *driver.RunOptions) error {
+			return emu.CheckTaskIssues(context.Background(), c, p, root, o, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost})
 		},
 		CheckRun: func(root repo.Path, o *driver.RunOptions) error {
 			return emu.CheckCodexTask(context.Background(), c, root, o)
@@ -356,7 +356,7 @@ func (h Host) checkStart(o StartOptions, r located) (*driver.RunOptions, error) 
 		return nil, err
 	}
 	if len(o.Issues) > 0 {
-		if err := h.CheckIssues(r.policy, r.here.String(), o.Issues); err != nil {
+		if err := h.CheckIssues(r.policy, r.here.String(), opts); err != nil {
 			return nil, err
 		}
 	}

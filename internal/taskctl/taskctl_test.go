@@ -162,8 +162,8 @@ func newFixture(t *testing.T, liveRunner bool) *fixture {
 		Spawn:   func(d sys.Detached) (int, error) { return f.spawn(t, d) },
 		Session: f.session,
 		Import:  func(workspace.Task) error { return nil },
-		CheckIssues: func(p *policy.Policy, root string, issues []int) error {
-			return emu.CheckTaskIssues(context.Background(), f.c, p, root, issues, visGH{f})
+		CheckIssues: func(p *policy.Policy, root string, o *driver.RunOptions) error {
+			return emu.CheckTaskIssues(context.Background(), f.c, p, root, o, visGH{f})
 		},
 		Capacity: func(p *policy.Policy, root repo.Path) emu.CapacityTotals {
 			free := func() (sys.Size, error) { return 100 * sys.GiB, nil }

@@ -235,9 +235,18 @@ for `--yolo` runs, tasks and schedules, unless:
 - the repo's `allow_public_tracker` policy key says otherwise; or
 - the run names issues with `--issue N`, and an owner, member or collaborator wrote every issue and comment.
 
-An `llm` session counts as `dev` here when its repo's policy lets it reach past `llm`: `provider_tools` with `web_fetch`
-or `web_search`, which the provider runs on its own machines, or a `claude_login` in use. `llm_registry` does not count,
-so a public tracker's text reaches such a session unchecked, with the slow channel above.
+An `llm` session counts as `dev` here when something lets it reach past the model API:
+
+- `provider_tools` with `web_fetch` or `web_search`, which the provider runs on its own machines;
+- a `claude_login` in use;
+- codex or gemini without a key or shared login on the host, since a login made in the session talks to the vendor
+  itself, past the key forwarder's checks;
+- a host in `allow_llm`, global or the repo's; or
+- an `mcp` server with `read` or `auto` tools, whose calls are sent without asking you.
+
+These do not count, so a public tracker's text reaches such a session unchecked: `llm_registry`, with the slow channel
+above, `code_execution`, omp without a held credential, whose sessions reach no vendor host, and an `mcp` server with
+`write` tools only, whose calls wait for you to file them.
 
 ### macOS UI tests
 

@@ -55,7 +55,8 @@ Add hosts with two keys in [`~/.config/emu/policy.toml`](policy-file.md) (`EMU_C
 of the file they reach every session:
 
 - `allow_dev` extends the `dev` profile (and the macOS VM route's `dev` listeners), for every tool.
-- `allow_llm` extends both profiles, for every tool, `shell` included. Use it sparingly: `llm` is the narrow profile. A
+- `allow_llm` extends both profiles, for every tool, `shell` included. Use it sparingly: `llm` is the narrow profile, and
+  a host here has emu check [public trackers](github-outbox.md#the-tracker-and-the-hosts-gh) on `llm` too. A
   vendor host listed there reaches every tool's sessions, but a held-key session's own provider API host stays
   refused (for codex also `chatgpt.com`).
 

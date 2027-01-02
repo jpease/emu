@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/emu"
 	"github.com/jpease/emu/internal/ghctx"
-	"github.com/jpease/emu/internal/keyproxy"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/repo"
 	"github.com/jpease/emu/internal/slotfile"
@@ -58,17 +58,17 @@ type Host struct {
 	Sessions func(repoRoot string) (int, error)
 	Stop     func(repoRoot string, pid int) error
 	// Tracker reads what the public-tracker rule needs of the repo's policy (#211); nil skips the check.
-	Tracker func(root string) (Tracker, error)
+	Tracker func(root string, o AddOptions) (Tracker, error)
 	// Admit takes what a tick of rec needs of the host, or returns emu.NoRoom; nil takes nothing.
 	Admit func(rec Record) (emu.Admission, error)
 }
 
 // Tracker is the GitHub tracker of a repo's --issue, --pr and --issues, as schedule add needs to judge it.
 type Tracker struct {
-	Repo       ghctx.Repo              // zero when the repo's policy names none
-	Visibility func() string           // asks gh; "" when it cannot say
-	Allowed    bool                    // the repo's policy allow_public_tracker
-	Tools      []keyproxy.ProviderTool // the repo's policy provider_tools
+	Repo       ghctx.Repo    // zero when the repo's policy names none
+	Visibility func() string // asks gh; "" when it cannot say
+	Allowed    bool          // the repo's policy allow_public_tracker
+	Reach      ghctx.Reach   // what a tick's session reaches
 }
 
 // StdHost is this process's host: the user's home, its scheduler, the terminal, and git for the repo. It refuses
@@ -106,19 +106,8 @@ func StdHost(c *config.Config) (Host, error) {
 		EndReason: func(root string, since time.Time) (string, error) {
 			return endReason(&config.Config{StateDir: stateDir}, root, since)
 		},
-		Tracker: func(root string) (Tracker, error) {
-			p, err := policy.LoadPolicyFor(configDir, root)
-			if err != nil {
-				return Tracker{}, err
-			}
-			k := p.Repo(root)
-			return Tracker{Repo: k.IssuesRepo, Allowed: k.PublicTracker, Tools: k.ProviderTools, Visibility: func() string {
-				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-				defer cancel()
-				return ghctx.RepoVisibility(ctx, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost}, k.IssuesRepo)
-			}}, nil
-		},
-		Admit: func(rec Record) (emu.Admission, error) { return admitTick(c, rec) },
+		Tracker: func(root string, o AddOptions) (Tracker, error) { return trackerOf(c, root, o) },
+		Admit:   func(rec Record) (emu.Admission, error) { return admitTick(c, rec) },
 	}, nil
 }
 
@@ -596,18 +585,44 @@ func repoSlug(root string) (repo.Slug, error) {
 	return repo.SlugOf(r)
 }
 
+// trackerOf is the tracker of the repo at root and what a tick of o reaches, with the repo's policy applied to o's
+// stored emu run arguments as the tick applies it. A tick never uses claude_login.
+func trackerOf(c *config.Config, root string, o AddOptions) (Tracker, error) {
+	p, err := policy.LoadPolicyFor(c.ConfigDir, root)
+	if err != nil {
+		return Tracker{}, err
+	}
+	ro, err := emu.ParseRun(o.RunArgs)
+	if err != nil {
+		return Tracker{}, err
+	}
+	p.Apply(ro, root, driver.Defaults{})
+	if ro.IssuesRepo.IsZero() {
+		return Tracker{}, nil
+	}
+	reach, err := emu.TrackerReach(c, ro)
+	if err != nil {
+		return Tracker{}, err
+	}
+	return Tracker{Repo: ro.IssuesRepo, Allowed: ro.AllowPublicTracker, Reach: reach, Visibility: func() string {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		return ghctx.RepoVisibility(ctx, ghctx.HostGH{Dir: os.TempDir(), Host: p.GHHost}, ro.IssuesRepo)
+	}}, nil
+}
+
 // checkTracker applies the public-tracker rule to a schedule that stages GitHub context outside --net llm, or on it
-// with the repo's provider_tools widening it: the warning line is printed, and since a schedule is unattended the add is
-// refused unless the repo's policy has allow_public_tracker (#211). A tick never uses claude_login.
+// when something widens the session (ghctx.Reach): the warning line is printed, and since a schedule is unattended the
+// add is refused unless the repo's policy has allow_public_tracker (#211).
 func (h Host) checkTracker(o AddOptions, root string) error {
 	if !o.GHContext || h.Tracker == nil {
 		return nil
 	}
-	t, err := h.Tracker(root)
+	t, err := h.Tracker(root, o)
 	if err != nil {
 		return err
 	}
-	reach := ghctx.Reach{Net: o.Net, Tools: t.Tools}
+	reach := t.Reach
 	if t.Repo.IsZero() || reach.Exempt() {
 		return nil
 	}

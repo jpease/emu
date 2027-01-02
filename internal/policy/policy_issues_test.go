@@ -148,8 +148,8 @@ func TestPublicTrackerAndGHHostKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.GHHost != "ghe.example.com" || !p.Repo("/r/app").PublicTracker || p.Repo("/r/other").PublicTracker {
-		t.Errorf("host %q, app %v, other %v", p.GHHost, p.Repo("/r/app").PublicTracker, p.Repo("/r/other").PublicTracker)
+	if p.GHHost != "ghe.example.com" {
+		t.Errorf("host %q", p.GHHost)
 	}
 	var o driver.RunOptions
 	es := p.Apply(&o, "/r/app", driver.Defaults{})

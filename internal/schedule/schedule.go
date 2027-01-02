@@ -91,9 +91,8 @@ type AddOptions struct {
 	RepoArg string   // --repo; "." when not given
 	RunArgs []string // emu run's arguments, --net llm added when they name no profile; never the repo
 	Yolo    bool     // RunArgs pass --yolo
-	// GHContext: RunArgs stage GitHub context (--issue, --pr or --issues); Net is the network profile they run on.
+	// GHContext: RunArgs stage GitHub context (--issue, --pr or --issues).
 	GHContext bool
-	Net       string
 	Yes       bool
 	Notify    bool            // --notify: a macOS notification for every tick's result
 	MaxLoad   float64         // --max-load: skip a tick above this 1-minute load average; 0: the core count
@@ -131,10 +130,6 @@ func ParseAdd(args []string) (AddOptions, error) {
 	}
 	o.Yolo = ro.Yolo
 	o.GHContext = len(ro.Issues)+len(ro.PRs) > 0 || ro.IssueList
-	o.Net = string(proxy.NetLLM)
-	if ro.Given["--net"] {
-		o.Net = string(ro.Net)
-	}
 	return o, nil
 }
 
