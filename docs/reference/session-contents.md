@@ -39,7 +39,7 @@ Untracked files reach the clone only when you name them:
 
 Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.netrc`, `.ssh`, `.env*`,
 `~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)). So is a
-`home_seed` or `siblings` file in which `gitleaks` finds a secret, and a history that holds one
+`home_seed`, `siblings` or `context` file in which `gitleaks` finds a secret, and a history that holds one
 ([Secret scan of the history](#secret-scan-of-the-history)).
 
 ### Uncommitted changes

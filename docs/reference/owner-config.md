@@ -65,9 +65,9 @@ entries to `policy.toml`, so every repo's sessions get them, starting with this 
 
 ## Secret scan of copied files
 
-`emu run` scans the files of `home_seed` and [`siblings`](build-output.md#sibling-directories-siblings) with the host's
-`gitleaks` before it copies anything. It uses the rules of [an import's scan](import-controls.md), and ignores
-`gitleaks:allow` comments too.
+`emu run` scans the files of `home_seed`, [`siblings`](build-output.md#sibling-directories-siblings) and policy
+[`context`](build-output.md#agent-instructions-kept-out-of-git-context) with the host's `gitleaks` before it copies
+anything. It uses the rules of [an import's scan](import-controls.md), and ignores `gitleaks:allow` comments too.
 
 - A finding refuses the start. The refusal names the file, the line and the rule, never the value.
 - A scan that fails refuses the start.

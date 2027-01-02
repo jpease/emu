@@ -136,6 +136,8 @@ instructions that the host keeps out of git, for example in `.git/info/exclude`.
 - must be a literal name (no `*`, `?`, `[` or `\`).
 - must not match the `home_seed` deny list or be a nested `.git`, and nor may anything below it (refused, naming the
   file).
+- must hold no secret that `gitleaks` finds (refused, naming the file, line and rule;
+  [Secret scan of copied files](owner-config.md#secret-scan-of-copied-files)).
 
 The paths get the same resolve-twice and symlink checks as `include`.
 
