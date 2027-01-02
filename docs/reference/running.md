@@ -118,8 +118,9 @@ repo a longer `idle_timeout` or `"off"`.
 ## Sessions at a terminal
 
 When stdin and stdout are both terminals, emu stands between your terminal and the tool. The tool runs on a terminal of
-its own, of the same size as yours. Keys, Ctrl-C, resizing and the exit status work as without emu. Without a terminal
-none of this section applies, and the tool's output is passed on unchanged.
+its own, of the same size as yours. Keys, Ctrl-C, resizing and the exit status work as without emu. When
+either is not a terminal, only the filter applies, to
+[what still goes to a terminal](#when-input-or-output-is-redirected).
 
 ### Pasting and dragging files
 
@@ -184,6 +185,23 @@ What you may notice:
 
 To pass everything unchanged for one repo, set `raw_terminal = true` in its `[repo]` table. A session can then read and
 write your clipboard as far as your terminal allows it.
+
+### When input or output is redirected
+
+When stdin or stdout is not a terminal, as in `echo … | emu run …` or `emu run … > file`, emu looks at stdout and stderr
+one by one:
+
+- **A terminal** gets the filtered output. Besides the list above, emu leaves out what only a tool that reads your
+  terminal can use:
+  - every request, also those a tool may otherwise make;
+  - the alternate screen, mouse and focus reporting, bracketed paste, keyboard and keypad modes, and reports of a new
+    window size or colour scheme;
+  - a title, link or other sequence that is over 4 KiB or that the tool does not finish.
+- **A file or a pipe** gets every byte as the tool wrote it, so binary output and diffs arrive whole. `emu run … | cat`,
+  `| tee` and `| less -R` therefore pass the sequences on to your terminal, as does showing a saved file later. Use
+  `less` without `-R`, or `cat -v`, to look at output you do not trust.
+
+`raw_terminal = true` turns the filter off here too.
 
 ### How a session leaves your terminal
 

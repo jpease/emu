@@ -40,6 +40,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   (GHSA-v5c3-2cw9-c288).
 - The terminal filter drops an escape sequence that a pause splits before it could be judged, so a query cannot reach
   the terminal that way (GHSA-q9m2-85wx-r828).
+- emu filters what a session sends to your terminal also when stdin or stdout is redirected. Before, such a run could set
+  your clipboard or have your terminal type into your shell. Files and pipes still get every byte, and `raw_terminal`
+  turns the filter off ([Redirected sessions](docs/reference/running.md#when-input-or-output-is-redirected),
+  GHSA-xmf7-28f8-7x5x).
 - A Git LFS batch request that is slow to arrive no longer holds up other sessions' downloads, and may be at most
   128 KiB (GHSA-mjj8-cm89-64hc).
 - `cdn.playwright.dev` is no longer on the `dev` allowlist. A repo whose sessions download Playwright's browsers adds

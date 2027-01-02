@@ -93,7 +93,7 @@ type policySettings struct {
 	// AllowPublicTracker lets a --yolo or scheduled run stage a public issues_repo's text outside --net llm (#211).
 	AllowPublicTracker *bool `toml:"allow_public_tracker"`
 
-	RawTerminal *bool `toml:"raw_terminal"` // the terminal relay passes the tool's output unfiltered (D-701)
+	RawTerminal *bool `toml:"raw_terminal"` // the tool's output goes to a terminal unfiltered (D-701)
 
 	Image *string  `toml:"image"` // the image extension the repo's container sessions run (policy_image.go)
 	Apt   []string `toml:"apt"`   // Debian packages emu builds into the image the repo's sessions run (policy_apt.go)

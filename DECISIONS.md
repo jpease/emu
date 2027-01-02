@@ -10832,6 +10832,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - No limit for a session at a terminal: an abandoned one would keep its slot.
   - A desktop notification: macOS only, and macOS can drop one without an error (D-561).
+- **Amended (GHSA-xmf7-28f8-7x5x):** without a terminal on both stdin and stdout there is still no relay and no warning.
+  Standard output and standard error are then judged one by one: one that is a terminal goes through the filter of D-701,
+  and one that is a file or a pipe stays byte for byte. When both are one terminal the tool gets one pipe for them, which
+  keeps the order of its writes.
 
 ### The relay filters what a tool sends to the terminal (#460) {#D-701}
 
@@ -10874,6 +10878,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Answering the requests in emu: the answers differ per terminal, and a wrong one is worse than none.
   - A list of what passes: every new drawing sequence would need a release of emu.
+- **Amended (GHSA-xmf7-28f8-7x5x):** the filter also runs without the relay, on what goes to a terminal (D-700).
+  - It then drops the requests it otherwise passes too, since no tool can read the answer, and the modes that only serve
+    a tool that reads the terminal or fills its screen: the alternate screen, mouse, focus, bracketed paste, the
+    keyboard's and keypad's modes, and the reports of a new size or colour scheme.
+  - It writes only whole sequences, titles and links included, so a line of emu's own never lands inside one. One over
+    4,096 bytes, or unfinished at the end, is dropped.
+  - `raw_terminal` turns it off there too. Output that emu captures, as for a task, is not filtered here.
+  - **Rejected:** filtering files and pipes, which corrupts binary output and some diffs. `emu run … | cat` therefore
+    still shows what the session wrote, and `docs/security.md` says so.
 
 ### `vm_dir` defaults to a directory under the home directory (#423) {#D-705}
 
