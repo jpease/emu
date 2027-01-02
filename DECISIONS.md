@@ -798,6 +798,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Amended (#407):**
   - A `code_interpreter` tool's `container` passes only as a new one (`{"type": "auto"}`) with no `file_ids`. A string
     (a stored container), another container type, stored files and any other JSON type are refused.
+  - A `network_policy` on that container, or on a shell environment, passes only as type `disabled`
+    (GHSA-whfg-pvg5-hrfg, `TestNetworkPolicyRefused`). It is read only there, so a function's parameter may have the
+    name.
   - A `local_shell_call` action's `env` maps the names of the variables the client sets to their values, so its keys
     are not checked as field names (a variable `FILE_ID` is not a file id). Its values must be strings, so nothing the
     walk checks can sit under it. The rest of the action, and an `env` under any other item type, are walked as before

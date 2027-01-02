@@ -275,7 +275,8 @@ The repo-only policy key `provider_tools = ["web_search"]` re-allows named provi
 sessions. The names are `web_search`, `web_fetch` and `code_execution`; any other value is a policy error. Remote MCP
 servers and stored objects stay refused. With `code_execution` allowed:
 
-- OpenAI's `code_interpreter` passes only with a new container (`{"type": "auto"}`) given no `file_ids`.
+- OpenAI's `code_interpreter` passes only with a new container (`{"type": "auto"}`) given no `file_ids`. A
+  `network_policy` other than `{"type": "disabled"}` is refused, so the container cannot be given network access.
 - An Anthropic code execution result that lists the files the code wrote by file id is refused when the client sends
   it back on the next turn. The forwarder cannot tell it from a reference to another repo's file.
 
