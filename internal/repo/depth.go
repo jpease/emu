@@ -53,10 +53,11 @@ func historyOf(ctx context.Context, gitDir string, revs []string) (map[string]bo
 // cutsSince stays: the clone joins it to the commits it has.
 func (s SeedSource) cutHistory(ctx context.Context, from, store string, tips []Tag, own []string) ([]Tag, error) {
 	cuts, atDepth := own, false
+	var joins []string // bundled commits that a cut hides in store
 	if s.depth > 0 {
 		var ok bool
 		var err error
-		cuts, ok, err = s.cutsSince(ctx, from, tips, own)
+		cuts, joins, ok, err = s.cutsSince(ctx, from, tips, own)
 		if err == nil && !ok {
 			atDepth = true
 			cuts, err = s.cutsAtDepth(ctx, from, tips)
@@ -75,11 +76,13 @@ func (s SeedSource) cutHistory(ctx context.Context, from, store string, tips []T
 		}
 		cuts = slices.DeleteFunc(cuts, func(c string) bool { return !held[c] })
 	}
-	refs := make([]Tag, len(cuts))
-	for i, c := range cuts {
-		refs[i] = Tag{c, CutRefs + c}
+	// joins are named like cuts but are not in store's shallow file: the clone has their parents, so it joins them.
+	var refs []Tag
+	for _, c := range slices.Concat(cuts, joins) {
+		refs = append(refs, Tag{c, CutRefs + c})
 	}
-	return refs, nil
+	slices.SortFunc(refs, func(a, b Tag) int { return strings.Compare(a.Ref, b.Ref) })
+	return slices.Compact(refs), nil
 }
 
 // cutsAtDepth is the cuts that leave the first of tips, the seeded branch, s.depth commits of history. The base gets as
@@ -118,14 +121,15 @@ func (s SeedSource) shallowHistory(ctx context.Context, from string, tip Tag) (c
 }
 
 // cutsSince is the cuts of a bundle that holds tips and every commit of theirs that s.since does not reach: those of
-// them with a parent outside it, one of own among them, whose parents git does not show. ok is false when s.since says
-// nothing about the clone.
-func (s SeedSource) cutsSince(ctx context.Context, from string, tips []Tag, own []string) (cuts []string, ok bool, err error) {
+// them with a parent outside it, one of own among them, whose parents git does not show. joins is the parents a cut has
+// among the bundled commits: git hides all parents of a cut, so the bundle names these too. ok is false when s.since
+// says nothing about the clone.
+func (s SeedSource) cutsSince(ctx context.Context, from string, tips []Tag, own []string) (cuts, joins []string, ok bool, err error) {
 	if !ObjectID.MatchString(s.since) {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	if _, err := Git(ctx, from, "cat-file", "-e", s.since+"^{commit}"); err != nil {
-		return nil, false, nil // the host dropped it
+		return nil, nil, false, nil // the host dropped it
 	}
 	args := []string{"rev-list", "--parents"}
 	for _, t := range tips {
@@ -133,7 +137,7 @@ func (s SeedSource) cutsSince(ctx context.Context, from string, tips []Tag, own 
 	}
 	out, err := Git(ctx, from, append(args, "^"+s.since)...)
 	if err != nil {
-		return nil, false, sys.Errorf("cannot list the commits since %s", s.since)
+		return nil, nil, false, sys.Errorf("cannot list the commits since %s", s.since)
 	}
 	parents := map[string][]string{}
 	for l := range strings.Lines(out) {
@@ -144,7 +148,7 @@ func (s SeedSource) cutsSince(ctx context.Context, from string, tips []Tag, own 
 		if _, in := parents[t.Object]; !in {
 			p, err := Git(ctx, from, "rev-list", "--parents", "--no-walk", t.Object)
 			if err != nil {
-				return nil, false, sys.Errorf("cannot read commit %s", t.Object)
+				return nil, nil, false, sys.Errorf("cannot read commit %s", t.Object)
 			}
 			parents[t.Object] = strings.Fields(p)[1:]
 		}
@@ -155,12 +159,16 @@ func (s SeedSource) cutsSince(ctx context.Context, from string, tips []Tag, own 
 		}
 	}
 	for c, ps := range parents {
+		var held []string
 		for _, p := range ps {
-			if _, in := parents[p]; !in {
-				cuts = append(cuts, c)
-				break
+			if _, in := parents[p]; in {
+				held = append(held, p)
 			}
 		}
+		if len(held) < len(ps) {
+			cuts = append(cuts, c)
+			joins = append(joins, held...)
+		}
 	}
-	return cuts, true, nil
+	return cuts, joins, true, nil
 }

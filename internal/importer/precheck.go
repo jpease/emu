@@ -22,16 +22,20 @@ type PrecheckPolicy struct {
 	AcceptRiskyPaths []string `json:"accept_risky_paths"`
 	BlockPaths       []string `json:"block_paths"`
 	Context          []string `json:"context"`
+	// AcknowledgedSecrets names findings by commit, path, rule and line, never their values.
+	AcknowledgedSecrets []string `json:"acknowledged_secrets"`
 }
 
-// NewPrecheckPolicy is a's paths with hostHead. a.Accept, which only the owner's flags set, is not carried, nor is
-// a.Acknowledged: the session is not told which findings the owner passed over, so the pre-check still reports them.
+// NewPrecheckPolicy is a's paths and acknowledged_secrets with hostHead. a.Accept, which only the owner's flags set, is
+// not carried. The acknowledged findings go along so that the pre-check does not advise rewriting a commit the owner
+// passed over, which would end the entry (D-828).
 func NewPrecheckPolicy(a Acceptance, hostHead string) PrecheckPolicy {
-	return PrecheckPolicy{HostHead: hostHead, AcceptRiskyPaths: a.Paths, BlockPaths: a.Block, Context: a.Context}
+	return PrecheckPolicy{HostHead: hostHead, AcceptRiskyPaths: a.Paths, BlockPaths: a.Block, Context: a.Context,
+		AcknowledgedSecrets: a.Acknowledged}
 }
 
 func (p PrecheckPolicy) acceptance() Acceptance {
-	return Acceptance{Paths: p.AcceptRiskyPaths, Block: p.BlockPaths, Context: p.Context}
+	return Acceptance{Paths: p.AcceptRiskyPaths, Block: p.BlockPaths, Context: p.Context, Acknowledged: p.AcknowledgedSecrets}
 }
 
 // acceptedText lists the host policy's accept_risky_paths for the agent (D-144).

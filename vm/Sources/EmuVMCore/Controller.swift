@@ -73,12 +73,18 @@ public func removesSeed(seeded: Bool, _ cause: StopCause) -> Bool {
     seeded && cause == .guest
 }
 
+/// The time since `since`, as the log says it.
+public func elapsed(_ since: Date) -> String { String(format: "%.1fs", Date().timeIntervalSince(since)) }
+
 /// The VM as the controller drives it. VZVirtualMachine in emu-vm, a fake in the tests.
 public protocol Machine: AnyObject {
     var canRequestStop: Bool { get }
     /// Asks the guest to shut down; the guest's stop is reported through Controller.guestStopped.
     func requestStop() throws
     func pause(_ done: @escaping (Error?) -> Void)
+    /// Saves the paused VM's state to url; a failed save leaves the VM paused and unchanged.
+    func save(to url: URL, _ done: @escaping (Error?) -> Void)
+    func resume(_ done: @escaping (Error?) -> Void)
     /// Stops the VM without the guest's cooperation.
     func stop(_ done: @escaping (Error?) -> Void)
 }
@@ -182,11 +188,42 @@ public final class Controller {
         end(ExitCode.error)
     }
 
-    /// Claims the VM for an operation that ends the process itself (saving its state), unless it is already ending.
-    public func takeOver() -> Bool {
-        guard phase == .running else { return false }
+    /// SIGUSR1: pauses the VM, saves its state to url and ends the process, unless an ending is already under way.
+    /// A VM that could not be paused or saved runs on. With no url (run without --save) the signal does nothing.
+    public func save(to url: URL?) {
+        guard let url else { return log("ignored SIGUSR1: run was not given --save") }
+        guard phase == .running else { return }
         phase = .halting(ExitCode.ok)
-        return true
+        let t = Date()
+        machine.pause { [self] e in
+            if let e {
+                log("error: pause: \(e)")
+                return runOn()
+            }
+            machine.save(to: url) { [self] e in
+                guard let e else {
+                    log("saved state to \(url.path) in \(elapsed(t))")
+                    return end(ExitCode.ok)
+                }
+                log("error: save: \(e)")
+                machine.resume { [self] e in
+                    if let e {
+                        log("error: resume: \(e)")
+                        return end(ExitCode.error)
+                    }
+                    runOn()
+                }
+            }
+        }
+    }
+
+    /// Goes back to running after a save that failed. The parent may have exited meanwhile.
+    func runOn() {
+        guard phase == .halting(ExitCode.ok) else { return }
+        phase = .running
+        guard parentGone else { return }
+        stopCodes = (ExitCode.parentExited, ExitCode.parentExited)
+        requestShutdown("the parent process exited")
     }
 
     /// Ends the process with code, once.

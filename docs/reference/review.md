@@ -214,7 +214,7 @@ Every `untrusted` is true: branch names, paths, authors, subjects and verify out
 `emu-precheck` applies `emu import`'s own rules to the session's commits. It reports the commits and paths `emu import` would block or flag, with reasons, so the agent can fix them before import.
 
 - **Build and install.** `just build` builds `bin/emu-precheck-linux-arm64`, `bin/emu-precheck-linux-amd64` and `bin/emu-precheck-darwin-arm64`. Each is a static binary bound to the SHA-256 of `bin/emu`. `just install` copies them beside `emu`. A missing helper, or one not built for this emu, leaves the session without the pre-check.
-- **Where it is.** Read-only, outside the workspace and HOME: a bind mount at `/emu-precheck` on the container route, root-owned `/private/var/emu-precheck` in the macOS VM guest. Its `policy.json` holds the host repo's HEAD at session start and the repo's `accept_risky_paths` and `block_paths`. Nothing else of the policy reaches the session, so the pre-check also reports findings that `acknowledged_secrets` lists, and says they block.
+- **Where it is.** Read-only, outside the workspace and HOME: a bind mount at `/emu-precheck` on the container route, root-owned `/private/var/emu-precheck` in the macOS VM guest. Its `policy.json` holds the host repo's HEAD at session start and the repo's `accept_risky_paths`, `block_paths`, context paths and `acknowledged_secrets`, so the pre-check passes the findings the owner acknowledged. An entry names a finding by commit, path, rule and line, and holds no secret value.
 - **Usage.**
   - With no argument, it checks the session's commits against that HEAD. `--base REV` changes the base.
   - `--staged` checks the commit being made.

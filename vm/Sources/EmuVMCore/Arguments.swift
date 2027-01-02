@@ -42,7 +42,8 @@ run:
   --min-free BYTES  measure the free space on BUNDLE's volume every second; below BYTES, pause the VM, then stop it
   --grace SECONDS   how long a requested guest shutdown may take before the stop is forced (default 30)
   --slot-fd FD      an inherited descriptor of an emu slot file: locked and held open until emu-vm exits
-  --save STATE      on SIGUSR1, pause the VM, save its state to STATE and exit
+  --save STATE      on SIGUSR1, pause the VM, save its state to STATE and exit; a VM whose save fails runs on.
+                    Without the flag, SIGUSR1 is ignored
 macOS only:
   --share TAG=PATH  a virtiofs share; the guest mounts it with mount_virtiofs TAG DIR (:ro for read-only)
   --gui             show the display in a window; closing it stops the VM as a signal does

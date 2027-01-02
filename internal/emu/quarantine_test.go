@@ -132,7 +132,7 @@ func TestLiftNeedsATerminal(t *testing.T) {
 	} {
 		var r sys.Refusal
 		err := liftQuarantine(c, con, root, slug)
-		if !errors.As(err, &r) || r.Try != "emu log "+sys.ShellQuote(root.String()) {
+		if !errors.As(err, &r) || r.Try != "emu log "+sys.ShellQuote(root.String()) || strings.Contains(r.Error(), "can allow") {
 			t.Errorf("%s: %v, want a refusal naming emu log", name, err)
 		}
 	}
