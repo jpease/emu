@@ -58,9 +58,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `code_execution` in `provider_tools`. To upgrade, remove the `network_policy` from the client's tool settings
   (GHSA-whfg-pvg5-hrfg).
   Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
-- **Breaking:** the key forwarder refuses an OpenAI request whose `input` names a container (`container_id`), as a
-  replayed `code_interpreter_call` item does, because OpenAI reuses that container. codex sends no such item. To
-  upgrade, leave those items out of the `input` your client sends back (GHSA-vvhc-68vh-c7hj).
+- **Breaking:** the key forwarder refuses an OpenAI request whose `input` names a container (`container_id`), which
+  OpenAI would reuse, or holds a `code_interpreter_call` item, whose outputs can name URLs. codex sends no such item. To
+  upgrade, leave those items out of the `input` your client sends back (GHSA-vvhc-68vh-c7hj, GHSA-966w-m5qp-95j8).
   Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - A container session can no longer reach the image route, which only the Linux VM route's Docker engine uses
   (GHSA-v5c3-2cw9-c288).

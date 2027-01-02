@@ -2972,6 +2972,9 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
     whose calls wait for the owner.
   - **Implementer:** all three entry points build the session's options by applying the policy to them, as the session's
     start does. A server counts whether or not it is logged in.
+- **Accepted (owner):** what an MCP server returns, during the session or as a filed result, gets no public-tracker
+  check. emu cannot tell whether a server holds strangers' text, and refusing every repo with `read` tools would block
+  most unattended MCP use. docs/security.md says so.
 
 ### A repo's HOME can be reset alone, and reopening it wider than its narrowest use warns (#206) {#D-101}
 

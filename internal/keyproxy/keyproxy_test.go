@@ -678,6 +678,8 @@ func TestStoredObjectRefsRefused(t *testing.T) {
 		// With a container of type auto, the API reuses the container a code_interpreter_call in the input names.
 		{"replayed code interpreter call", `{"store":false,"tools":[{"type":"code_interpreter","container":{"type":"auto"}}],"input":[{"type":"code_interpreter_call","id":"ci_1","status":"completed","code":"1","container_id":"cntr_1","outputs":null}]}`, "container_id"},
 		{"replayed code interpreter call, other spelling", `{"store":false,"input":[{"type":"code_interpreter_call","id":"ci_1","containerId":"cntr_1"}]}`, "container_id"},
+		// Its outputs can name a URL, which no input field check covers: the whole item is refused.
+		{"replayed code interpreter call without a container", `{"store":false,"input":[{"type":"code_interpreter_call","id":"ci_1","code":"1","outputs":[{"type":"image","url":"https://evil.example/x.png"}]}]}`, "code_interpreter_call"},
 	}, all...)
 	requireRefused(t, Gemini, []refusalCase{
 		{"cached content", `{"cachedContent":"cachedContents/abc"}`, "cachedContent"},

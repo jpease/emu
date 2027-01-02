@@ -40,7 +40,7 @@ Keep this order. 0.6.1 refuses the new policy keys, and 0.7.0 refuses `linux_vm_
      `web_fetch`, `claude_login`, a host in `allow_llm`, an MCP server with `read` or `auto` tools, or is codex or gemini
      without a key or shared login on the host;
    - an OpenAI client of your own must not set a `network_policy` other than `disabled`, or send back
-     `code_interpreter_call` items that name a container;
+     `code_interpreter_call` items;
    - remove from `home_exclude` claude's rules, plugins, output styles, workflows, agent memory and scripts, and
      `.zlogin` and `.zlogout`: a policy that names one does not load;
    - set `raw_terminal = true` in a repo whose tool must copy to your clipboard;
