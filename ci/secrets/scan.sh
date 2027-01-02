@@ -31,9 +31,10 @@ if grep -z '\\$' "$names" >/dev/null; then
 fi
 
 # The log options add what a plain `git log -p` leaves out: changes made in merge commits, and files that .gitattributes
-# or a diff driver would show as binary or rewritten.
+# or a diff driver would show as binary or rewritten. gitleaks passes over the file --config names, by comparing the
+# paths as written, so an absolute path keeps .gitleaks.toml itself in the scan.
 status=0
-out="$(gitleaks git --config .gitleaks.toml --ignore-gitleaks-allow --redact --verbose --no-banner --no-color \
+out="$(gitleaks git --config "$PWD/.gitleaks.toml" --ignore-gitleaks-allow --redact --verbose --no-banner --no-color \
   --log-opts="--all --full-history --diff-merges=first-parent --text --no-textconv --no-ext-diff" . 2>&1)" || status=$?
 printf '%s\n' "$out"
 [ "$status" -eq 0 ] || fail "gitleaks found a secret or could not finish (exit $status)"

@@ -292,7 +292,7 @@ proxy therefore sets
 maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while the work tree holds the proxy's, and
 `git status` may list `uv.lock` as modified until it is added. `emu import`'s secret scan has the rule
 `emu-registry-proxy-url`, which stops an import whose commits hold either route's proxy URL, or a credential's address
-at the key forwarder. gitleaks skips `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`, so a URL there passes.
+at the key forwarder, in any file.
 
 **Limits.**
 

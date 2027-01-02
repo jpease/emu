@@ -76,8 +76,8 @@ entries to `policy.toml`, so every repo's sessions get them, starting with this 
 - An unchanged file is not scanned again. emu keeps the findings in `$EMU_STATE/secret-scan.json` (mode 600), by a digest
   of the file's name and content. A new `gitleaks` or a new rule set starts the list over, and an entry unused for 30
   days is dropped.
-- `gitleaks` passes over binary files, archives and the paths its default rules leave out, such as lockfiles and
-  `node_modules`.
+- No path is exempt, but `gitleaks` passes over a file with an archive's name (`.zip`, `.gz`) and one whose first bytes
+  are those of an archive, a PDF, a font or a program. It does not read UTF-16 text either. Images are scanned.
 
 For `--include` and policy `include` a finding is [a warning](build-output.md#extra-paths-in-the-clone-include). The
 siblings an import's verify run gets are scanned the same way, and a finding there means that verify does not run.

@@ -39,7 +39,7 @@ It makes:
 - Run `just check` before you push.
 - CI scans the whole history for secrets. `ci/secrets/scan.sh` runs the same scan locally (it needs the gitleaks version
   the script names). A `gitleaks:allow` comment does not exempt a line there: add a false positive's exact value to
-  `.gitleaks.toml`.
+  `.gitleaks.toml`. The rules are `internal/importer/gitleaks.toml`, which `ci/secrets/rules.sh` writes.
 - Use Conventional Commits for commit messages.
 - Add a user-visible change to Unreleased in [CHANGELOG.md](CHANGELOG.md). Before tagging a release, rename that
   section to the version and date and add its compare link: the release workflow publishes the tag's section as the

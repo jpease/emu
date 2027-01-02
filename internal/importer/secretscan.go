@@ -3,6 +3,7 @@ package importer
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,12 +101,18 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 // secretScanner scans every imported branch, in emu import and emu review.
 var secretScanner scanRunner = execRunner{name: "gitleaks"}
 
-// gitleaksConfig is the only rule set the scan uses: gitleaks' defaults, from a file emu writes, plus one rule of
-// emu's own. Passing it with --config keeps a .gitleaks.toml in the repo from allowlisting anything. The extra rule
+// gitleaksRules are gitleaks' default rules without their path exemptions (ci/secrets/rules.sh, DECISIONS D-840).
+//
+//go:embed gitleaks.toml
+var gitleaksRules string
+
+// gitleaksConfig is the only rule set the scan uses: gitleaksRules plus one rule of emu's own. It does not extend the
+// defaults in the host's gitleaks, whose path exemptions no config can remove. Passing it with --config keeps a
+// .gitleaks.toml in the repo from allowlisting anything. The extra rule
 // finds the URL of a dev session's registry proxy (driver.RegistryEnv, #243) or of a credential at its key forwarder
 // (driver.CredentialEnv) in any file: a lockfile or config the
 // session wrote with it breaks outside the session, as uv.lock would without the session's clean filter.
-const gitleaksConfig = "[extend]\nuseDefault = true\n\n[[rules]]\nid = \"emu-registry-proxy-url\"\n" +
+var gitleaksConfig = gitleaksRules + "\n[[rules]]\nid = \"emu-registry-proxy-url\"\n" +
 	"description = \"a URL of a session's registry proxy or key forwarder, which works only inside the session\"\n" +
 	"regex = '''(?:emu-goproxy:3150|127\\.0\\.0\\.1:3131)/(?:npm|pypi|crates|maven|rubygems|nuget)/|(?:-keys:8080|127\\.0\\.0\\.1:3129)/cred/'''\n"
 

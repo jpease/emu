@@ -63,8 +63,12 @@ The host's `gitleaks` scans each branch's commits since it left `HEAD` (a merge 
 
 - It runs `gitleaks git` from `PATH` (`brew install gitleaks`) in a temporary directory of emu's, on the repo's git
   directory.
-- It uses gitleaks' default rules from a config emu writes, with `--ignore-gitleaks-allow`. The repo's
-  `.gitleaks.toml`, `.gitleaksignore` and `gitleaks:allow` comments are ignored, and nothing from the repo runs.
+- It uses emu's copy of gitleaks' default rules (8.30.1), with `--ignore-gitleaks-allow`, so a newer `gitleaks` on the
+  host brings no new rules. The repo's `.gitleaks.toml`, `.gitleaksignore` and `gitleaks:allow` comments are ignored,
+  and nothing from the repo runs.
+- No path is exempt. gitleaks' own defaults leave out images, fonts, lockfiles, `node_modules` and more; emu scans them.
+  Of a `go.sum`, the lines of the form `module version h1:hash=` are no finding of the rule `generic-api-key`.
+- Compressed content, such as an archive's files, and UTF-16 text are not read.
 - git runs with hooks, `fsmonitor`, `textconv` and external diff drivers off. Your `color.*`, `log.*`, `diff.*` and
   `format.pretty` settings do not change what is scanned.
 - A renamed file is scanned as a new file, so moving a file that holds a finding blocks again.

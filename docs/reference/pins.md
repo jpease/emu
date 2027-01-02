@@ -51,6 +51,9 @@ dropped once a pin bump passes it.
      the cooldown ago. Review the lock diff (new packages, changed `hasInstallScript`).
    - Then capture the CLIs' requests again with `internal/keyproxy/testdata/capture/run.sh` and run
      `go test ./internal/keyproxy`. A capture the forwarder refuses means the filter needs review. Do not edit the fixture to make it pass.
+   - `gitleaks`: also bump `.github/workflows/secrets.yml` and `ci/secrets/scan.sh`. Then put the SHA-256 of the new
+     version's `config/gitleaks.toml` in `ci/secrets/rules.sh`, run it, and review the change to
+     `internal/importer/gitleaks.toml`, the rules of every secret scan. A test fails while the versions differ.
    - rebar3: replace `REBAR3_SHA512` with `shasum -a 512` of the release's `rebar3` file.
    - `semgrep`: regenerate `image/semgrep-requirements.txt` with the command in its header, the old file in place as the
      `-o` target so uv keeps the other pins. Keep the header's dependency overrides until the new semgrep allows the fixed
