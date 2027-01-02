@@ -57,7 +57,7 @@ var commandLines = []struct {
 	{[]string{"mcp", "drop"}, "usage: emu mcp drop "},
 	{[]string{"reap"}, "usage: emu reap\n"},
 	{[]string{"setup"}, "usage: emu setup\n"},
-	{[]string{"upgrade"}, "usage: emu upgrade\n"},
+	{[]string{"upgrade"}, "usage: emu upgrade [--dry-run]\n"},
 	{[]string{"install"}, "usage: emu install [--dry-run]\n"},
 	{[]string{"version"}, "usage: emu version\n"},
 	{[]string{"doctor"}, "usage: emu doctor [--json] [--task REPO]\n"},

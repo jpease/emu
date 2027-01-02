@@ -190,8 +190,9 @@ From a clone:
 git pull && just build && bin/emu upgrade      # on Linux, just go-bins instead of just build
 ```
 
-`emu upgrade` first looks for live sessions and for VM sessions that ended before their work was exported. It stops
-there and names them, with nothing changed. Then it takes each step whose inputs changed, in this order:
+`emu upgrade` first loads your whole policy and looks for live sessions and for VM sessions that ended before their work
+was exported. It stops there and names what is in the way, with nothing changed. Then it takes each step whose inputs
+changed, in this order:
 
 1. copy the binaries into `~/.local/bin` and, on macOS, reload the reaper (`emu install`);
 2. replace the macOS VM route's pf helper (`emu vm install`), after asking, since it uses sudo;
@@ -204,7 +205,14 @@ there and names them, with nothing changed. Then it takes each step whose inputs
 Steps 2 and 5 apply only to a host that set up the macOS VM route. The macOS golden also counts as out of date after you
 update Xcode or change `vm_tools`. With nothing out of date, `emu upgrade` changes nothing. After a failure, fix what it
 reports and run it again. Without a terminal, or with `--no-input`, it stops at step 2 or 5 when that step is needed and
-prints its command.
+prints its command. It looks for live sessions again before steps 4 and 5, and a restart that failed or was left out
+runs the next time.
+
+`emu upgrade --dry-run` lists the steps that are out of date, whether sudo or provisioning is needed and what is in the
+way, and changes nothing. It judges the images and goldens as the new build, the one you run it from, would make them.
+
+Do not run `just install` before `emu upgrade`: it replaces the installed `emu`, which is the one that can export work a
+killed VM session left behind.
 
 [reference/upgrading.md](reference/upgrading.md) lists what a release may need beyond this, and how to recover a VM
 session killed before it exported.

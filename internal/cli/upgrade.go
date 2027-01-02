@@ -2,8 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
-
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jpease/emu/internal/config"
@@ -14,13 +18,13 @@ import (
 	"github.com/jpease/emu/internal/sys"
 )
 
-const upgradeUsage = `usage: emu upgrade
+const upgradeUsage = `usage: emu upgrade [--dry-run]
 
 Bring this host up to date with the emu that runs it. Fetch the new emu first and run this from it: ./emu upgrade in an
 unpacked release, or bin/emu upgrade in a checkout after just build (on Linux just go-bins).
 
-It first looks for live sessions and for VM sessions whose work was never exported, and stops there if it finds any.
-Then it takes each step whose inputs changed:
+It first loads the whole policy and looks for live sessions and for VM sessions whose work was never exported, and stops
+there if one of them is in the way. Then it takes each step whose inputs changed:
 
   1. copy the binaries into ~/.local/bin and, on macOS, load the reaper (emu install)
   2. replace the macOS VM route's pf helper, after asking, since it uses sudo (emu vm install)
@@ -30,26 +34,44 @@ Then it takes each step whose inputs changed:
   6. check the host (emu doctor)
 
 Steps 2 and 5 are for hosts that set up the macOS VM route. Without a terminal, or with --no-input, it stops at the one
-that has to ask and prints its command. With nothing out of date it changes nothing. After a failure, run it again.
+that has to ask and prints its command. It looks for live sessions again before steps 4 and 5. With nothing out of date
+it changes nothing. After a failure, run it again.
+
+  --dry-run  list the steps that are out of date, whether sudo or provisioning is needed and what is in the way; change
+             nothing. It judges the images and goldens as the emu it runs from, the new build, would make them.
 
 Docs: {docs}/install.md#upgrading
 `
 
-type upgradeCommand struct{}
+type upgradeCommand struct{ dryRun bool }
+
+func parseUpgrade(args []string) (Command, error) {
+	rest, dry := sys.TakeFlag(args, "--dry-run")
+	if _, err := operands(rest, 0); err != nil {
+		return nil, err
+	}
+	return upgradeCommand{dryRun: dry}, nil
+}
 
 // RootRefusal is why emu upgrade does not run as root; Execute refuses before it writes anything.
 func (upgradeCommand) RootRefusal() string {
 	return "run it as yourself; it asks for sudo when it needs it\n" + sys.TryLine("emu upgrade")
 }
 
-func (upgradeCommand) Exec(c *config.Config) error {
+func (o upgradeCommand) Exec(c *config.Config) error {
 	steps, err := newHostSteps(c, "emu upgrade")
 	if err != nil {
 		return err
 	}
 	installed := *c
 	installed.ExeDir = steps.inst.dstDir
-	u := hostUpgrade{hostSteps: steps,
+	if o.dryRun {
+		// Nothing gets installed, so the running build's own helpers judge what is out of date.
+		installed = *c
+		steps.env = hostDoctorEnv(c)
+		steps.extensions = func() ([]string, error) { return extensionsBehind(c) }
+	}
+	u := hostUpgrade{hostSteps: steps, conf: c,
 		live: func(ctx context.Context) (int, error) {
 			if err := docker.NeedDocker(ctx); err != nil {
 				return 0, err
@@ -68,12 +90,16 @@ func (upgradeCommand) Exec(c *config.Config) error {
 		u.pfInstalled = vmdriver.PFHelperInstalled
 		u.staleMacGolden = func(ctx context.Context) (bool, error) { return vmdriver.MacGoldenStale(ctx, &installed) }
 	}
+	if o.dryRun {
+		return u.dryRun(context.Background())
+	}
 	return u.run(context.Background())
 }
 
 // hostUpgrade is emu upgrade. The fields of the VM routes are used on macOS alone.
 type hostUpgrade struct {
 	hostSteps
+	conf           *config.Config
 	live           func(context.Context) (int, error)
 	unexported     func(context.Context) ([]vmdriver.UnexportedClone, error)
 	pfInstalled    func() bool // emu vm install has run here
@@ -85,32 +111,43 @@ func (u hostUpgrade) run(ctx context.Context) error {
 	if err := u.checkWork(ctx); err != nil {
 		return err
 	}
-	changed, err := u.install(ctx)
-	if err != nil {
+	changed := false
+	// note keeps that a step changed the host. On macOS that leaves the proxy VM to be reloaded, which is recorded at
+	// once: the run may stop before it gets there.
+	note := func(did bool, err error) error {
+		if !did {
+			return err
+		}
+		changed = true
+		if u.env.GOOS == "darwin" {
+			return errors.Join(err, u.oweReload())
+		}
+		return err
+	}
+	if err := note(u.install(ctx)); err != nil {
 		return err
 	}
 	pf := true
 	if u.env.GOOS == "darwin" {
-		var did bool
-		if did, pf, err = u.pfHelper(ctx); err != nil {
+		did, ok, err := u.pfHelper(ctx)
+		if err := note(did, err); err != nil {
 			return err
 		}
-		changed = changed || did
+		pf = ok
 	}
-	did, err := u.images(ctx)
-	if err != nil {
+	if err := note(u.images(ctx)); err != nil {
 		return err
 	}
-	changed = changed || did
-	// Before the macOS golden, where an upgrade that cannot ask stops: run again, it would not know of the steps above.
-	if did, err = u.proxy(ctx, changed); err != nil {
+	// Before the macOS golden, which takes an hour or more and may be left to the owner.
+	did, err := u.proxy(ctx)
+	if err != nil {
 		return err
 	}
 	changed = changed || did
 	all := pf
 	if u.env.GOOS == "darwin" {
-		var ok bool
-		if did, ok, err = u.macGolden(ctx, pf); err != nil {
+		did, ok, err := u.macGolden(ctx, pf)
+		if err != nil {
 			return err
 		}
 		changed, all = changed || did, all && ok
@@ -133,17 +170,46 @@ func upgradeResult(all, changed bool) string {
 	return "nothing to do: this host was up to date with this emu"
 }
 
-// checkWork refuses the upgrade while a session is live, or while a stopped VM session's clone may hold work the store
-// lacks: a newer emu may not reach the guest of an older one's clone, or takes it for one that never started.
+// checkWork refuses the upgrade before it changes anything: the policy must load, no session be live and no work be
+// left unexported.
 func (u hostUpgrade) checkWork(ctx context.Context) error {
-	n, err := u.live(ctx)
-	if err != nil {
+	if err := u.checkPolicy(); err != nil {
+		return fmt.Errorf("%w\n  nothing was changed; fix the policy, then run emu upgrade again", err)
+	}
+	if err := u.checkLive(ctx); err != nil {
 		return err
 	}
-	if n > 0 {
-		return sys.Refuse(fmt.Sprintf("%d session(s) live, and an upgrade replaces what they run on; nothing was changed\n"+
-			"  end them first; this lists them:", n), "emu ls")
+	return u.checkUnexported(ctx)
+}
+
+// checkPolicy loads the whole policy, [repo] tables included, as the steps after the install do.
+func (u hostUpgrade) checkPolicy() error {
+	_, err := policy.Load(u.conf)
+	return err
+}
+
+func (u hostUpgrade) checkLive(ctx context.Context) error {
+	n, err := u.live(ctx)
+	if err != nil || n == 0 {
+		return err
 	}
+	return sys.Refuse(fmt.Sprintf("%d session(s) live, and an upgrade replaces what they run on; nothing was changed\n"+
+		"  end them first; this lists them:", n), "emu ls")
+}
+
+// stillIdle refuses step when a session has started since checkWork: the steps before it can take an hour.
+func (u hostUpgrade) stillIdle(ctx context.Context, step string) error {
+	n, err := u.live(ctx)
+	if err != nil || n == 0 {
+		return err
+	}
+	return sys.Refuse(fmt.Sprintf("%d session(s) started during the upgrade, so %s was not run\n"+
+		"  end them, then run emu upgrade again: it goes on from there\n  this lists them:", n, step), "emu ls")
+}
+
+// checkUnexported refuses while a stopped VM session's clone may hold work the store lacks: a newer emu may not reach
+// the guest of an older one's clone, or takes it for one that never started.
+func (u hostUpgrade) checkUnexported(ctx context.Context) error {
 	if u.unexported == nil {
 		return nil
 	}
@@ -236,18 +302,139 @@ func (u hostUpgrade) macGolden(ctx context.Context, pf bool) (did, ok bool, err 
 		sys.Say(u.w, sys.NoteLine, "macOS VM sessions keep the older golden until you run it\n%s", sys.TryLine("emu vm golden provision"))
 		return false, false, nil
 	}
+	if err := u.stillIdle(ctx, "emu vm golden provision"); err != nil {
+		return false, false, err
+	}
 	return true, true, u.step("vm", "golden", "provision")
 }
 
-// proxy restarts a proxy that serves an older allowlist. On macOS it also stops the proxy VM after any other step: a
-// running one keeps the images it booted with, and the next session boots a new one. No session is live (checkWork).
-func (u hostUpgrade) proxy(ctx context.Context, changed bool) (bool, error) {
-	stale, err := u.staleProxy(ctx)
-	if err != nil {
+// proxy restarts a proxy that serves an older allowlist, or that an earlier step or run left to be reloaded. On macOS
+// every step that changes the host does: a running proxy VM keeps the images it booted with, and the next session boots
+// a new one.
+func (u hostUpgrade) proxy(ctx context.Context) (bool, error) {
+	due, err := u.reloadDue(ctx)
+	if err != nil || !due {
 		return false, err
 	}
-	if !stale && (!changed || u.env.GOOS != "darwin") {
+	// Recorded before the attempt: a reload that fails halfway can leave a proxy that no longer reads as old.
+	if err := u.oweReload(); err != nil {
+		return false, err
+	}
+	if err := u.stillIdle(ctx, "emu reload"); err != nil {
+		return false, err
+	}
+	if err := u.step("reload"); err != nil {
+		return true, err
+	}
+	return true, os.Remove(u.owedFile())
+}
+
+// reloadDue reports whether the proxy has to be reloaded as the host is now.
+func (u hostUpgrade) reloadDue(ctx context.Context) (bool, error) {
+	stale, err := u.staleProxy(ctx)
+	if err != nil || stale {
+		return stale, err
+	}
+	_, err = os.Stat(u.owedFile())
+	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
-	return true, u.step("reload")
+	return err == nil, err
+}
+
+// owedFile exists while a reload is left to do, so the next run does it.
+func (u hostUpgrade) owedFile() string { return filepath.Join(u.conf.StateDir, "upgrade-reload-owed") }
+
+func (u hostUpgrade) oweReload() error {
+	if err := os.MkdirAll(u.conf.StateDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(u.owedFile(), nil, 0o600)
+}
+
+// dryRun lists the steps run would take and what is in its way. It asks nothing and changes nothing.
+func (u hostUpgrade) dryRun(ctx context.Context) error {
+	var blockers []string
+	block := func(err error) {
+		if err != nil && !slices.Contains(blockers, err.Error()) {
+			blockers = append(blockers, err.Error())
+		}
+	}
+	block(u.checkPolicy())
+	block(u.checkLive(ctx))
+	block(u.checkUnexported(ctx))
+	p := u.plan(ctx, block)
+
+	sys.Section(u.w, "emu upgrade --dry-run: nothing is changed")
+	_, _ = fmt.Fprintln(u.w, "images and goldens are judged as the emu this runs from, the new build, would make them")
+	if len(p.steps) == 0 {
+		_, _ = fmt.Fprintln(u.w, "steps: nothing to do")
+	} else {
+		_, _ = fmt.Fprintf(u.w, "steps, followed by emu doctor:\n  %s\n", strings.Join(p.steps, "\n  "))
+	}
+	if p.unknown != "" {
+		sys.Say(u.w, sys.WarnLine, "%s", p.unknown)
+	}
+	_, _ = fmt.Fprintf(u.w, "sudo: %s\nmacOS golden provisioning: %s\n", needed(p.sudo), needed(p.provision))
+	if len(blockers) == 0 {
+		_, _ = fmt.Fprintln(u.w, "blockers: none")
+		return nil
+	}
+	_, _ = fmt.Fprintf(u.w, "blockers:\n  %s\n", strings.Join(blockers, "\n  "))
+	return nil
+}
+
+// upgradePlan is what dryRun found stale; unknown says why the macOS golden could not be judged.
+type upgradePlan struct {
+	steps           []string
+	sudo, provision bool
+	unknown         string
+}
+
+// plan judges each of run's steps, and hands what would stop one to block.
+func (u hostUpgrade) plan(ctx context.Context, block func(error)) (p upgradePlan) {
+	installStale, err := u.installStale(ctx)
+	block(err)
+	if installStale {
+		p.steps = append(p.steps, "emu install: copy the binaries into ~/.local/bin, and load the reaper on macOS")
+	}
+	if u.env.GOOS == "darwin" && u.pfInstalled() {
+		problems, _, err := u.env.PFHelper(ctx)
+		block(err)
+		if p.sudo = len(problems) > 0; p.sudo {
+			p.steps = append(p.steps, "emu vm install: replace the pf helper; asks first, and uses sudo")
+		}
+	}
+	behind, err := u.imagesBehind(ctx)
+	block(err)
+	if behind {
+		line := "emu build refresh: rebuild the images"
+		if u.env.GOOS == "darwin" {
+			line = "emu build refresh, emu vm golden linux: rebuild the images and the Linux golden"
+		}
+		p.steps = append(p.steps, line)
+	}
+	due, err := u.reloadDue(ctx)
+	block(err)
+	if due || u.env.GOOS == "darwin" && len(p.steps) > 0 {
+		p.steps = append(p.steps, "emu reload: restart the proxy")
+	}
+	if u.env.GOOS == "darwin" {
+		stale, err := u.staleMacGolden(ctx)
+		switch {
+		case err != nil:
+			p.unknown = fmt.Sprintf("cannot tell whether the macOS golden is out of date: %v", err)
+		case stale:
+			p.provision = true
+			p.steps = append(p.steps, "emu vm golden provision: takes an hour or more; asks first")
+		}
+	}
+	return p
+}
+
+func needed(b bool) string {
+	if b {
+		return "needed"
+	}
+	return "not needed"
 }

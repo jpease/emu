@@ -1,7 +1,8 @@
 # Upgrading
 
-[`emu upgrade`](../install.md#upgrading), run from the new build, takes every step an upgrade needs on this host. This
-section says what each step is for, what `emu upgrade` leaves to you, and what to do about a VM session that was killed.
+[`emu upgrade`](../install.md#upgrading), run from the new build, installs it and renews what it made on this host. It
+does not edit your policy, credentials or scripts. This page says what each step is for, what is left to you, and what to
+do about a VM session that was killed. Coming from 0.6.1, follow [0.6.1 to 0.7.0](#061-to-070).
 
 **Before you upgrade, with the old build still installed.** If a macOS VM session was killed before it exported, its
 clone is in `vm_dir/sessions/`. Running `emu import` in that repo boots the clone and exports it into the store. A clone
@@ -11,6 +12,38 @@ before it installs the new build.
 
 `emu upgrade` renews what is out of date of these: the container image and the image extensions, the Linux golden, the
 proxy, and on a host with the macOS VM route the host helper and the macOS golden. The rest of this list is yours to do.
+
+## 0.6.1 to 0.7.0
+
+Keep this order. 0.6.1 refuses the new policy keys, and 0.7.0 refuses `linux_vm_mem` before it can export anything.
+
+1. With 0.6.1 still installed, end your sessions and run `emu import` in each repo whose VM session was killed before it
+   exported.
+2. Fetch 0.7.0 and build it, without installing: unpack the release tarball, or `git pull && just build` (on Linux
+   `just go-bins`). Do not run `just install` first. `emu upgrade` installs, after it has looked for unexported work with
+   0.6.1 still in place.
+3. Change what applies to you in `~/.config/emu/policy.toml`, the env file and your scripts:
+   - rename `linux_vm_mem` to `vm_mem`. It now caps macOS, Linux and proxy VMs together;
+   - add `paths` to each `[credential.NAME]` table (`paths = ["/"]` for every path);
+   - remove from `[repo]` tables `ghcr.io`, `pkg-containers.githubusercontent.com`, `plugins.gradle.org`,
+     `rubygems.org`, `www.nuget.org`, `central.sonatype.com` and `ossrh-staging-api.central.sonatype.com`: emu serves
+     their content itself;
+   - remove `upload.pypi.org` and `test.pypi.org` from `[repo]` tables and `verify_allow`;
+   - in the env file, set `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) or `ANTHROPIC_API_KEY`. In a repo whose HOME
+     holds a `/login`, run `emu clean --home`, or set `claude_login = true` in its `[repo]` table to keep that login;
+   - a `dev` session that opens github.com itself (`curl`, prebuilt npm downloads, SwiftPM binary targets) needs
+     `github.com` and its download host in the repo's `allow_dev`. Nothing can be pushed to GitHub from a session;
+   - a repo that downloads Playwright's browsers needs `cdn.playwright.dev` in `allow_dev`, and a copy of the `web-test`
+     extension needs it in `build-hosts`;
+   - private Hex organizations do not work in sessions;
+   - a `--net llm` run with `web_search`, `web_fetch` or `claude_login` on issue text from outside collaborators needs
+     `allow_public_tracker`;
+   - in scripts, replace `emu import --accept-risky` for secrets with `--accept-secrets` (needs a terminal).
+4. Run `emu upgrade --dry-run` from the new build (`./emu` or `bin/emu`), then `emu upgrade`.
+5. Start a session in each repo. emu now scans the history with `gitleaks` and refuses a secret: rotate a real key, and
+   add a false positive's printed line to the repo's `acknowledged_secrets`.
+
+## Every upgrade
 
 **What some upgrades need:**
 

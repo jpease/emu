@@ -12,25 +12,30 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   deleted files, submodules, the `base` and uncommitted changes included. A secret or a failed scan refuses. To upgrade,
   rotate a real key, and paste the lines the refusal prints for false positives into the repo's `acknowledged_secrets`
   ([What a session holds](docs/reference/session-contents.md), #577).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - **Breaking:** `emu import --accept-risky` no longer accepts secret findings or a failed secret scan, also where
   `unattended_overrides` names `accept-risky`. To upgrade, pass the new `--accept-secrets`, which always needs a
   terminal, or list findings you reviewed in `acknowledged_secrets`. A branch with a blocked path and a secret needs both
   flags ([Import controls](docs/reference/import-controls.md), #578).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - **Breaking:** a claude session needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the env file, because a
   `/login` made inside a session can start cloud work outside the sandbox. A repo whose HOME holds such a login is
   refused. To upgrade, run `claude setup-token` on the host and add the token, then `emu clean --home` the repo. To keep
   using `/login` instead, set `claude_login = true` in the repo's `[repo]` table: the claude sessions you start there with
   `emu run` then hold no key, while `emu task` and scheduled runs still do (GHSA-3wvg-cxrc-rw34).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - The MCP gateway refuses a call to a tool that the session has not listed with its approved definition. Before, a
   session that skipped `tools/list` could call a tool that had changed since you approved it (GHSA-6fcm-wq64-x8hp).
 - A global `allow_dev` or `allow_llm` that names a package or image registry host now warns, and so does
   `emu denied --allow`, since a session that reaches one directly can publish there (GHSA-vwg7-hgxp-p3wq).
 - **Breaking:** a `[repo]` table or `verify_allow` that lists `upload.pypi.org` or `test.pypi.org` is refused. To
   upgrade, remove the host (GHSA-vwg7-hgxp-p3wq).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - **Breaking:** `--net llm` no longer exempts a session from the public-tracker check when `provider_tools` has
   `web_search` or `web_fetch`, or the session uses its own login through `claude_login`. Such a `--yolo` run, task or
   schedule is refused unless an owner, member or collaborator wrote all the named text. To upgrade, set
   `allow_public_tracker`, or drop the key that widens the session (GHSA-gr3w-m74w-pvgx).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - `emu run` and `emu mcp tools NAME --approve` warn when `mcp_pins` names an argument that no approved tool declares,
   such as a misspelled one (GHSA-c6xc-c4h5-fvhf).
 - The MCP gateway records an `auto` call before it sends it, refuses the call when its log is full, and waits for the
@@ -61,8 +66,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   removal of a workspace whose source repo is gone.
 - emu works in a repo that is itself a shallow clone.
 - `emu setup` takes a host from an unpacked release to a first session. After a failure it goes on where it stopped (#425).
-- `emu upgrade`, run from a new build, does every step an upgrade needs on this host. It stops first at live sessions and
-  unexported work (#426).
+- `emu upgrade`, run from a new build, installs it and renews what is out of date on this host. It stops first at a
+  policy that does not load, live sessions and unexported work. `--dry-run` lists the steps and what is in the way (#426).
 - Releases have Linux tarballs (x86-64 and arm64), and `emu install` works on Linux: it copies the files and prints how
   to schedule `emu reap` (#428).
 - `emu diff` shows what a running session or task has changed so far, committed or not, without stopping it (#453).
@@ -142,9 +147,10 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - A codex session with a held `OPENAI_API_KEY` replaces a codex login in the repo's HOME.
 - Up to eight Linux VM sessions run at once on macOS, up from four, as far as `vm_mem` allows (#435).
 - **Breaking:** a `[repo]` table can no longer list `ghcr.io` or `pkg-containers.githubusercontent.com`: the image route
-  serves their public images.
+  serves their public images. Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - **Breaking:** a `[repo]` table can no longer list `plugins.gradle.org`, `rubygems.org`, `www.nuget.org`,
   `central.sonatype.com` or `ossrh-staging-api.central.sonatype.com`: the registry proxy serves their packages.
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - `emu down --purge` names the instance's `vm_dir` among the directories it leaves.
 - The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
   usage.
@@ -155,8 +161,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   dependencies of package managers work. A tool that opens github.com itself is refused: scripts that call `curl`, npm
   packages that download a prebuilt file, SwiftPM binary targets, CocoaPods `:http` sources. List `github.com` and its
   download host in the repo's `allow_dev` to open it again (#442).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - **Breaking:** Hex packages, Hex and rebar3 come through the registry proxy too. Private Hex organizations do not work in
-  sessions yet.
+  sessions yet. Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - `trunk.cocoapods.org`, where CocoaPods publishes, is no longer on the Swift list. `pod install` does not use it.
 - `vm_dir` has a default, `~/.local/share/emu/vm`, so `emu vm golden linux` works without a policy file (#423).
 - On a Mac with less than 16 GB, a session's default memory fits the VM memory cap. `emu doctor` shows how many default
@@ -166,7 +173,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   and opens the confirmation window. `emu land --import` does the same later (#452).
 - **Breaking:** `vm_mem` replaces `linux_vm_mem` and caps the memory of all macOS, Linux and proxy VMs together. A
   policy that sets `linux_vm_mem` is refused until you rename the key. The field in `emu ls --json` and `task_info` has
-  the new name too (#433).
+  the new name too (#433). Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - `emu task start` takes the task's machine slot, session slot and memory in one step. When any is full it is refused,
   or queued with `--wait`, and a schedule's tick skips (#432).
 - `machine_cap` counts only tasks and schedule ticks. Open VM sessions no longer refuse a task or skip a tick (#434).
@@ -177,6 +184,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `verify_allow` is set. A command that needs GitHub fails in the session as it does at import (#468).
 - **Breaking:** a `[credential.NAME]` table must set `paths`; without it the policy does not load. A repo's dev sessions
   get only the credentials its `credentials` key lists. `emu policy show` prints the line to add (#447).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - `emu help all`, shell completion and the commands page list the advanced commands in a group of their own (#461).
 - Closing the window of a VM, as in the manual step of `emu vm golden create`, now stops the VM. Before, the VM kept
   running with no window.
