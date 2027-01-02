@@ -88,7 +88,7 @@ func TestGitleaksArgsIgnoreRepoControls(t *testing.T) {
 		t.Errorf("config %q, ignore path %q and scanned directory %q are not emu's own directory", cfg, ignore, args[len(args)-1])
 	}
 	if f.config != gitleaksConfig {
-		t.Errorf("config content = %q, want %q", f.config, gitleaksConfig)
+		t.Error("the scan did not run with emu's config")
 	}
 	if _, err := os.Stat(ignore); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("config dir %s left behind: %v", ignore, err)
@@ -415,6 +415,9 @@ func TestGitleaksFindsRegistryProxyURL(t *testing.T) {
 	commitFile(t, agent, "maven-wrapper.properties", "distributionUrl=http://emu-goproxy:3150/maven/central/org/apache/maven/x.zip\n")
 	commitFile(t, agent, "pylock.toml", "url = \"http://emu-app-1a2b3c-7-keys:8080/cred/wheels/files/x.whl\"\n")
 	commitFile(t, agent, "requirements.txt", "--extra-index-url http://127.0.0.1:3129/cred/wheels/simple/\n")
+	for _, lock := range []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock"} {
+		commitFile(t, agent, lock, "resolved \"http://127.0.0.1:3131/npm/x/-/x-1.0.0.tgz\"\n")
+	}
 	commitFile(t, agent, "ok.txt", "https://pypi.org/simple http://127.0.0.1:3131/elsewhere\n")
 	head := gitT(t, agent, "rev-parse", "HEAD")
 	gitT(t, host, "fetch", "-q", agent, "main:refs/agent/s/main")
@@ -426,8 +429,9 @@ func TestGitleaksFindsRegistryProxyURL(t *testing.T) {
 		}
 	}
 	slices.Sort(files)
-	if s.state != scanDone || !slices.Equal(files, []string{".npmrc", "maven-wrapper.properties", "pylock.toml", "requirements.txt", "uv.lock"}) {
-		t.Errorf("scan %+v: proxy URL findings in %q, want the five files with one", s, files)
+	if s.state != scanDone || !slices.Equal(files, []string{".npmrc", "maven-wrapper.properties", "package-lock.json",
+		"pnpm-lock.yaml", "pylock.toml", "requirements.txt", "uv.lock", "yarn.lock"}) {
+		t.Errorf("scan %+v: proxy URL findings in %q, want the eight files with one", s, files)
 	}
 }
 

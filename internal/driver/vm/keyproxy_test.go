@@ -16,6 +16,7 @@ import (
 
 	shipped "github.com/jpease/emu"
 	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/goproxy"
 	"github.com/jpease/emu/internal/guide"
 	"github.com/jpease/emu/internal/keyproxy"
@@ -223,6 +224,9 @@ func TestSessionHoldsKey(t *testing.T) {
 	if remote := kp.args[len(kp.args)-1]; !isSidecar(kp, roleKeyProxy) || !kp.setpgid || !strings.Contains(remote, " "+strconv.Itoa(proxy.SquidPortKeys)+" --provider ") ||
 		kp.args[slices.Index(kp.args, "-l")+1] != linuxAdmin || strings.Contains(strings.Join(kp.args, " "), fakeKey) {
 		t.Errorf("forwarder %+v", kp)
+	}
+	if !strings.Contains(kp.args[len(kp.args)-1], dockerdriver.SidecarLogOpts) {
+		t.Errorf("the forwarder's log in the proxy VM is not bounded: %q", kp.args)
 	}
 	fwd := guestPort + ":" + r.d.proxyVM().sock(proxy.VMListener(0, proxy.NetDev, proxy.ClassOf(tool.ToolClaude, true)).Port)
 	if !slices.ContainsFunc(r.starts, func(s procSpec) bool { return slices.Contains(s.args, fwd) }) {

@@ -260,10 +260,10 @@ field. The reason names it.
 The Responses API stores a response unless the request sets `store: false`, so the OpenAI route refuses a request
 without it. The ChatGPT route refuses `store: true` only.
 
-On both Responses routes, every object under `input`, whatever its item type, is checked for a file id, a file URL, an
-image or audio URL that is not `data:` and an item reference. The exception is the `env` of a `local_shell_call`
-action: a map of variable names whose values must be strings, so a variable named `FILE_ID` passes. A `shell_call` in a
-hosted environment is refused.
+On both Responses routes, every object under `input`, whatever its item type, is checked for a file id, a file URL, a
+container id, an image or audio URL that is not `data:` and an item reference. The exception is the `env` of a
+`local_shell_call` action: a map of variable names whose values must be strings, so a variable named `FILE_ID` passes. A
+`shell_call` in a hosted environment is refused.
 
 A checked field holding a JSON type the checks do not read there is refused (one object or a string where a list is
 expected, a number for a message's content, a list element that is not an object). A key sent twice in one object is
@@ -275,7 +275,10 @@ The repo-only policy key `provider_tools = ["web_search"]` re-allows named provi
 sessions. The names are `web_search`, `web_fetch` and `code_execution`; any other value is a policy error. Remote MCP
 servers and stored objects stay refused. With `code_execution` allowed:
 
-- OpenAI's `code_interpreter` passes only with a new container (`{"type": "auto"}`) given no `file_ids`.
+- OpenAI's `code_interpreter` passes only with a new container (`{"type": "auto"}`) given no `file_ids`. A
+  `network_policy` other than `{"type": "disabled"}` is refused, so the container cannot be given network access.
+- A `code_interpreter_call` item sent back in `input` names the container that ran it, which OpenAI would reuse, so it
+  is refused. Leave those items out of the next turn's `input`.
 - An Anthropic code execution result that lists the files the code wrote by file id is refused when the client sends
   it back on the next turn. The forwarder cannot tell it from a reference to another repo's file.
 

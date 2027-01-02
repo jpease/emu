@@ -544,17 +544,28 @@ func (c *checker) openAIToolChoice(v any) {
 }
 
 // shellEnvironment checks the environment of o, a shell tool or a shell_call item: the shell runs on the client unless
-// it names a provider-hosted one.
+// it names a provider-hosted one, and no network_policy may open its network.
 func (c *checker) shellEnvironment(o *object) {
 	if env := c.get(o, "environment"); env != nil {
 		if typ, _ := c.get(obj(env), "type").(string); typ != "local" {
 			c.refuse("a provider-hosted shell environment is not forwarded")
 		}
+		c.networkPolicy(obj(env))
+	}
+}
+
+// networkPolicy refuses a network_policy of o, a provider-side container or shell environment, other than type
+// disabled: it opens the network of a machine outside the session's allowlist.
+func (c *checker) networkPolicy(o *object) {
+	if p := c.object("network_policy", c.get(o, "network_policy")); p != nil {
+		if typ, _ := c.get(p, "type").(string); typ != "disabled" {
+			c.refuse("a network_policy other than type disabled is not forwarded")
+		}
 	}
 }
 
 // codeInterpreterContainer checks a code_interpreter tool's container: only a new one the provider makes for the
-// request ({"type": "auto"}) given no stored files passes. A string names a stored container; any other value is a
+// request ({"type": "auto"}) given no stored files and no network passes. A string names a stored container; any other value is a
 // shape the check does not read.
 func (c *checker) codeInterpreterContainer(v any) {
 	switch v := v.(type) {
@@ -565,6 +576,7 @@ func (c *checker) codeInterpreterContainer(v any) {
 		if typ, _ := c.get(v, "type").(string); typ != "auto" {
 			c.refuse("a code_interpreter container other than a new one (type auto) is not forwarded")
 		}
+		c.networkPolicy(v)
 		if ids, ok := c.field(v, "file_ids"); ok && ids != nil {
 			if a, isList := ids.([]any); !isList || len(a) > 0 {
 				c.refuse("a code_interpreter container given stored files (file_ids) is not forwarded")
@@ -616,6 +628,10 @@ func (c *checker) openAIObject(o *object, shellAction bool) {
 	}
 	if c.set(o, "file_url") {
 		c.refuse("input that names a remote file (file_url) is not forwarded")
+	}
+	// A replayed code_interpreter_call names its container, which a code_interpreter tool of type auto then reuses.
+	if c.set(o, "container_id") {
+		c.refuse("input that names a stored container (container_id) is not forwarded")
 	}
 	if u, ok := c.field(o, "image_url"); ok && u != nil {
 		if s, _ := u.(string); !strings.HasPrefix(s, "data:") {

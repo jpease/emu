@@ -2,6 +2,7 @@ package emu
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 
@@ -18,10 +19,21 @@ var scanFiles = importer.ScanFiles
 // maxFindingLines caps the findings one message lists.
 const maxFindingLines = 20
 
-// checkCopies scans what a start copies from the host, once every check by name has passed: a secret in a home_seed or
-// siblings file refuses the start, and one in an include path is a warning.
+// checkCopies scans what a start copies from the host, once every check by name has passed: a secret in a home_seed,
+// siblings or context file refuses the start, and one in an include path is a warning.
 func checkCopies(c *config.Config, root repopkg.Path, r resolvedRun) error {
-	unscanned, err := refuseSecrets(c, append(r.homeSeed.Sources(), r.siblings.Seed.Sources()...))
+	files := append(r.homeSeed.Sources(), r.siblings.Seed.Sources()...)
+	for _, p := range r.context {
+		// No size limit: a context path has none, so all of it is copied.
+		in, _, err := p.Files(root, math.MaxInt64)
+		if err != nil {
+			return err
+		}
+		for _, f := range in {
+			files = append(files, homeseed.Source{Label: repopkg.ContextLabel, Path: filepath.Join(root.String(), f), Dest: filepath.ToSlash(f)})
+		}
+	}
+	unscanned, err := refuseSecrets(c, files)
 	if err != nil {
 		return err
 	}

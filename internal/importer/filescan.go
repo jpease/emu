@@ -18,7 +18,7 @@ import (
 
 // ScanFile is a host file to scan for secrets.
 type ScanFile struct {
-	Name string // relative and slash-separated: what the rules' path patterns match
+	Name string // relative and slash-separated: some rules apply to certain names only
 	Path string // the regular file to read
 }
 
@@ -37,8 +37,8 @@ type FileScan struct {
 
 // ScanFiles scans host files with the rules and flags of an import's scan. gitleaks reads private copies, so what it
 // scanned is what the cache's key names. A file whose name and content were scanned before, by the same gitleaks with
-// the same rules, is answered from the cache in $EMU_STATE. gitleaks passes over a file it takes for a binary one, and
-// over the paths its default rules leave out.
+// the same rules, is answered from the cache in $EMU_STATE. gitleaks passes over a file with an archive's
+// name, and one whose first bytes it takes for an archive, a PDF, a font or a program.
 func ScanFiles(c *config.Config, files []ScanFile) FileScan {
 	return scanFiles(secretScanner, c, files, time.Now())
 }

@@ -69,7 +69,7 @@ accept_risky_paths = ["AGENTS.md", ".agents/", ".raven/"]   # emu import lets ch
 acknowledged_secrets = ["<40 hex digits>:testdata/sample.pem:private-key:1"]   # secret findings you reviewed, as the import report or a refused start prints them; repo only
 unattended_overrides = ["accept-risky", "outbox"]   # import --accept-risky (never --accept-secrets), outbox --file --yes without a terminal
 issues_repo = "owner/tracker"            # GitHub tracker of --issue/--pr/--issues and emu outbox; repo only
-allow_public_tracker = true              # a --yolo or scheduled run may stage a public tracker's text outside --net llm, or on it with a web tool; repo only
+allow_public_tracker = true              # a --yolo or scheduled run may stage a public tracker's text outside --net llm, or on it when something widens the session; repo only
 gh_host = "github.example.com"           # the GitHub host the host's gh is pinned to; global only, default github.com
 image = "web-test"                       # sessions run emu-web-test:latest; repo only, container and Linux VM routes
 # apt = ["libasound2-dev"]               # instead of image: Debian packages in an image emu builds; repo only, same routes
@@ -150,7 +150,7 @@ A key marked `repo` in [policy keys](policy-keys.md) is an error at the top leve
 - `seed_depth` (unset: the whole history) gives a new clone the last N commits, N at least 1 ([History depth](session-contents.md#history-depth)). An existing workspace keeps its history until `--fresh`.
 - `llm_registry` (default `false`) gives the repo's `llm` sessions and tasks the read-only registry proxy and nothing else. It opens a channel out: see [Registries for llm sessions](allowlist.md#registries-for-llm-sessions).
 - `claude_login` (default `false`): without it a claude session needs a held key, and one whose HOME holds a login is refused. With it, the sessions you start with `emu run` hold no key and use their own login. See [Claude logins](logging-in.md#claude-logins).
-- `raw_terminal` (default `false`) turns off the filter on what a tool sends to your terminal, for a tool that needs clipboard copy: see [What the tool cannot send to your terminal](running.md#what-the-tool-cannot-send-to-your-terminal).
+- `raw_terminal` (default `false`) turns off the filter on what a tool sends to your terminal, redirected sessions included, for a tool that needs clipboard copy: see [What the tool cannot send to your terminal](running.md#what-the-tool-cannot-send-to-your-terminal).
 - `accept_risky_paths` names paths whose changes `emu import` accepts although they would block it: git hooks, git checkout config (`.gitattributes`, `.lfsconfig`, `.gitmodules`), agent config, `.env` files and editor config (see [Reviewing imported work](review.md)).
   - Entries are literal repo-relative paths: no `*`, `?`, `[`, `\`, leading `/`, empty, `.` or `..` component, nothing under `.git`. A trailing `/` is optional.
   - They compare case-insensitively and cover the path and everything below. Another Unicode spelling (a ligature, a decomposed accent) is not accepted by the plain entry, although `block_paths` and `context` match it.

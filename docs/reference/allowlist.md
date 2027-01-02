@@ -55,7 +55,8 @@ Add hosts with two keys in [`~/.config/emu/policy.toml`](policy-file.md) (`EMU_C
 of the file they reach every session:
 
 - `allow_dev` extends the `dev` profile (and the macOS VM route's `dev` listeners), for every tool.
-- `allow_llm` extends both profiles, for every tool, `shell` included. Use it sparingly: `llm` is the narrow profile. A
+- `allow_llm` extends both profiles, for every tool, `shell` included. Use it sparingly: `llm` is the narrow profile, and
+  a host here has emu check [public trackers](github-outbox.md#the-tracker-and-the-hosts-gh) on `llm` too. A
   vendor host listed there reaches every tool's sessions, but a held-key session's own provider API host stays
   refused (for codex also `chatgpt.com`).
 
@@ -284,6 +285,8 @@ What does not work with Hex in a session:
   set up or tested. Until then vendor them.
 - Whatever asks Hex's API: `mix hex.publish`, `mix hex.user`, `mix hex.info`, `mix hex.search`.
 - `mix hex.docs fetch`.
+- `mix local.hex` as it is. The Linux image's Hex is in `/opt/mix`, which the session cannot write. To install another
+  version, first run `export MIX_ARCHIVES="$HOME/.mix/archives"`, and keep it set for later `mix` commands.
 
 **Lockfiles.** npm's `package-lock.json` keeps `registry.npmjs.org` URLs, and pnpm's lockfile and Cargo.lock name no
 proxy. uv has no mirror setting, so it rewrites `uv.lock` to the proxy's URLs. The git of a session with the registry
@@ -292,7 +295,7 @@ proxy therefore sets
 maps the URLs back to PyPI's on `git add`. The commit holds PyPI's lock while the work tree holds the proxy's, and
 `git status` may list `uv.lock` as modified until it is added. `emu import`'s secret scan has the rule
 `emu-registry-proxy-url`, which stops an import whose commits hold either route's proxy URL, or a credential's address
-at the key forwarder. gitleaks skips `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`, so a URL there passes.
+at the key forwarder, in any file.
 
 **Limits.**
 

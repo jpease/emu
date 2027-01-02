@@ -437,8 +437,8 @@ Implemented by #264, with the workspace from #263 and the tool and model choice 
   reopens D-039 for tasks only). A codex task with `task_yolo` false in a Linux session could run no command, so `start`
   and `send` refuse it (D-805).
 - The prompt gets the same gitleaks secret scan as `send` text, and a finding refuses the start (D-135).
-- The #211 rule applies (D-100): staged public-tracker text is refused outside `--net llm`, and on it when the repo's
-  `provider_tools` has `web_fetch` or `web_search`. A task stages only the issues its start names (D-522). Without a
+- The #211 rule applies (D-100): staged public-tracker text is refused outside `--net llm`, and on it when
+  something widens the session (D-100 lists what). A task stages only the issues its start names (D-522). Without a
   terminal, `emu run`'s own check refuses a public tracker's text there, unless the repo's `allow_public_tracker` says
   otherwise or an owner, member or collaborator wrote every issue and comment the start names (D-524).
 - A tool and model (`--tool`, `--model`) are accepted only from the repo's owner-written `task_tools` list (#282,

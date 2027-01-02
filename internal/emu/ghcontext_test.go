@@ -14,9 +14,11 @@ import (
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/ghctx"
 	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/login"
 	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/proxy"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/tool"
 )
 
 func TestParseRunGitHubContextFlags(t *testing.T) {
@@ -226,12 +228,22 @@ func TestRefuseStrangersCapsTheListAndTriesThePolicyKey(t *testing.T) {
 	for i := 1; i <= maxStrangersShown+3; i++ {
 		parts = append(parts, fmt.Sprintf("comment %d of issue #1 is by an author associated as NONE", i))
 	}
-	err := refuseStrangers(o, "LINE", parts)
+	err := refuseStrangers(o, reachOf(t, o), "LINE", parts)
 	rf := sys.RefusalOf(err.Error())
 	if !strings.HasPrefix(rf.What, "LINE\n  refused") || !strings.Contains(rf.What, "comment 5 of issue #1") || strings.Contains(rf.What, "comment 6 of issue #1") ||
 		!strings.Contains(rf.What, " and 3 more") || !strings.Contains(rf.What, "\n  fix: task_net = \"llm\" in [repo.\"/r/app\"]") || rf.Try != "" {
 		t.Errorf("refusal %q, try %q", rf.What, rf.Try)
 	}
+}
+
+// reachOf is TrackerReach of o on a host without credentials.
+func reachOf(t *testing.T, o *driver.RunOptions) ghctx.Reach {
+	t.Helper()
+	r, err := TrackerReach(&config.Config{ConfigDir: "/cfg", StateDir: "/state"}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 // A task's refusal names the policy key that sets its network on a fix line, being an edit and not a command, since
@@ -249,7 +261,7 @@ func TestTrackerRefusalNamesTaskNetForATask(t *testing.T) {
 		{"session", false, "emu run --net llm", "task_net"},
 	} {
 		o := &driver.RunOptions{IssuesRepo: repo, Net: proxy.NetDev, Yolo: true, RepoArg: "/r/app", Task: tc.task}
-		_, err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, true, false)
+		_, err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, reachOf(t, o), true, false)
 		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.not) {
 			t.Errorf("%s: err %v", tc.name, err)
 			continue
@@ -322,10 +334,97 @@ func TestTrackerRefusalOnDevNamesTheWideningKeyToo(t *testing.T) {
 	repo, _ := ghctx.ParseRepo("acme/tracker")
 	for task, net := range map[bool]string{false: "use --net llm", true: `task_net = "llm"`} {
 		o := &driver.RunOptions{IssuesRepo: repo, Net: proxy.NetDev, Task: task, ProviderTools: []keyproxy.ProviderTool{keyproxy.WebFetch}}
-		_, err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, true, false)
+		_, err := checkTracker(context.Background(), &fakeGH{visibility: "PUBLIC"}, o, reachOf(t, o), true, false)
 		if err == nil || !strings.Contains(err.Error(), net) || !strings.Contains(err.Error(), "remove web_fetch from provider_tools") {
 			t.Errorf("task %v: err %v", task, err)
 		}
+	}
+}
+
+// widenings are what the public-tracker rule asks of an llm session's credential, allow_llm and MCP servers.
+var widenings = []struct {
+	name   string
+	tool   tool.Tool
+	global string // policy.toml above the [repo] table
+	table  string // in it
+	env    string // the host's env file
+	login  bool   // the host holds the tool's shared login
+	names  string // what widens the session, as the warning says it; "" for an exempt one
+	fix    string
+}{
+	{"codex, nothing held", tool.ToolCodex, "", "", "GEMINI_API_KEY=k\n", false, "codex without a held credential", "emu login add codex"},
+	{"codex, an empty key", tool.ToolCodex, "", "", "OPENAI_API_KEY=\n", false, "codex without a held credential", "emu login add codex"},
+	{"codex, a key", tool.ToolCodex, "", "", "OPENAI_API_KEY=k\n", false, "", ""},
+	{"codex, a key command", tool.ToolCodex, "", "", "OPENAI_API_KEY!=false\n", false, "", ""},
+	{"codex, the shared login", tool.ToolCodex, "", "", "", true, "", ""},
+	{"gemini, nothing held", tool.ToolGemini, "", "", "OPENAI_API_KEY=k\n", false, "gemini without a held credential", "set GEMINI_API_KEY in "},
+	{"gemini, a key", tool.ToolGemini, "", "", "GEMINI_API_KEY=k\n", false, "", ""},
+	{"omp, nothing held", tool.ToolOmp, "", "", "", false, "", ""},
+	{"global allow_llm", tool.ToolClaude, "allow_llm = [\"example.com\"]\n", "", "", false, "global allow_llm", "remove the global allow_llm"},
+	{"the repo's allow_llm", tool.ToolClaude, "", "allow_llm = [\"example.com\"]\n", "", false, "widened by allow_llm", "table of policy.toml, remove allow_llm"},
+	{"an MCP read tool", tool.ToolClaude, mcpServer("read"), "mcp = [\"tracker\"]\n", "", false, "mcp tracker", "remove tracker from mcp"},
+	{"an MCP auto tool", tool.ToolClaude, mcpServer("auto"), "mcp = [\"tracker\"]\n", "", false, "mcp tracker", "remove tracker from mcp"},
+	{"MCP write tools alone", tool.ToolClaude, mcpServer("write"), "mcp = [\"tracker\"]\n", "", false, "", ""},
+	{"an MCP server the repo does not enable", tool.ToolClaude, mcpServer("read"), "", "", false, "", ""},
+	{"code execution", tool.ToolClaude, "", "provider_tools = [\"code_execution\"]\n", "", false, "", ""},
+}
+
+// mcpServer is a server with one tool, of class.
+func mcpServer(class string) string {
+	return "[mcp_server.tracker]\nurl = \"https://mcp.example.com/mcp\"\n" + class + " = [\"look\"]\n"
+}
+
+// holdCredentials writes c's env file, and a shared login of t when login.
+func holdCredentials(t *testing.T, c *config.Config, tl tool.Tool, env string, shared bool) {
+	t.Helper()
+	writeOwnerOnly(t, filepath.Join(c.ConfigDir, "env"), env)
+	if shared {
+		writeOwnerOnly(t, filepath.Join(login.Open(c.StateDir, string(tl)).Dir(), "credential.json"), "{}")
+	}
+}
+
+func writeOwnerOnly(t *testing.T, path, text string) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(text), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// emu run judges the session by its policy and the host's credentials before it stages the tracker's text.
+func TestRunChecksAPublicTrackerForEachWidening(t *testing.T) {
+	r := newTwoWorkspaces(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho '{\"visibility\":\"PUBLIC\"}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, tc := range widenings {
+		t.Run(tc.name, func(t *testing.T) {
+			r.c.StateDir = t.TempDir()
+			holdCredentials(t, r.c, tc.tool, tc.env, tc.login)
+			writeOwnerOnly(t, filepath.Join(r.c.ConfigDir, policy.PolicyFile),
+				fmt.Sprintf("%s[repo.%q]\nissues_repo = \"acme/tracker\"\n%s", tc.global, r.host, tc.table))
+			o, err := ParseRun([]string{"--net", "llm", "--yolo", "--issues", string(tc.tool), r.host})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := captureStderr(t, func() { _, err = RunTrial(context.Background(), r.c, o) })
+			if err == nil {
+				t.Fatal("the fake gh lists no issues, so the run cannot start")
+			}
+			if tc.names == "" {
+				if strings.Contains(out+err.Error(), "is public") || !strings.Contains(out, "fetching GitHub context") {
+					t.Errorf("an exempt session was checked: %v\n%s", err, out)
+				}
+				return
+			}
+			if !strings.Contains(err.Error(), "is public") || !strings.Contains(err.Error(), tc.names) || !strings.Contains(err.Error(), tc.fix) {
+				t.Errorf("err %v; want a refusal naming %q and %q", err, tc.names, tc.fix)
+			}
+		})
+	}
+	if len(r.b.ran) != 0 {
+		t.Error("a session ran")
 	}
 }
 

@@ -1,7 +1,9 @@
 title = "emu gitleaks config"
 
+# The rules emu itself scans with: gitleaks' defaults without their path exemptions. The path is relative to the
+# working directory, so gitleaks must run in the repository's root.
 [extend]
-useDefault = true
+path = "internal/importer/gitleaks.toml"
 
 # Every entry below was read and is a test fixture, a public value or a false positive; none is a credential.
 # Exempt a value, never a whole file.

@@ -18,6 +18,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   terminal, or list findings you reviewed in `acknowledged_secrets`. A branch with a blocked path and a secret needs both
   flags ([Import controls](docs/reference/import-controls.md), #578).
   Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
+- **Breaking:** the secret scans of imports, git history and copied files, and CI's, exempt no path. Before, a key in an
+  image, a font, a lockfile, `go.sum`, `node_modules` or vendored code passed. Every repo is scanned again once, which
+  takes longer with many fonts or images, and a secret found there refuses until you act. To upgrade, rotate a real key,
+  and paste the lines the refusal prints for false positives into `acknowledged_secrets`. emu now brings its
+  own copy of the rules ([Import controls](docs/reference/import-controls.md#secret-scan), #583).
 - **Breaking:** a claude session needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the env file, because a
   `/login` made inside a session can start cloud work outside the sandbox. A repo whose HOME holds such a login is
   refused. To upgrade, run `claude setup-token` on the host and add the token, then `emu clean --home` the repo. To keep
@@ -36,15 +41,31 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   schedule is refused unless an owner, member or collaborator wrote all the named text. To upgrade, set
   `allow_public_tracker`, or drop the key that widens the session (GHSA-gr3w-m74w-pvgx).
   Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
+- **Breaking:** the public-tracker check on `--net llm` also covers codex and gemini sessions without a key or shared login
+  on the host, sessions with a host in `allow_llm` (global or the repo's), and repos that enable an MCP server with `read`
+  or `auto` tools. Such a `--yolo` run, task or schedule is refused unless an owner, member or collaborator wrote all the
+  named text. To upgrade, run `emu login add codex` or set the provider's key in the env file, remove the `allow_llm` hosts
+  or the server the refusal names, or set `allow_public_tracker` ([Tracker](docs/reference/github-outbox.md#the-tracker-and-the-hosts-gh),
+  GHSA-fwj4-mqxm-45fr).
 - `emu run` and `emu mcp tools NAME --approve` warn when `mcp_pins` names an argument that no approved tool declares,
   such as a misspelled one (GHSA-c6xc-c4h5-fvhf).
 - The MCP gateway records an `auto` call before it sends it, refuses the call when its log is full, and waits for the
   calls in flight when a session ends (GHSA-f3c5-4664-ww8v).
 - `emu import` limits the memory git may allocate for one object of a session's bundle to 1 GiB (GHSA-w8j2-wj52-c2mp).
+- **Breaking:** the key forwarder refuses an OpenAI request whose `network_policy` is not type `disabled`, also with
+  `code_execution` in `provider_tools`. To upgrade, remove the `network_policy` from the client's tool settings
+  (GHSA-whfg-pvg5-hrfg).
+- **Breaking:** the key forwarder refuses an OpenAI request whose `input` names a container (`container_id`), as a
+  replayed `code_interpreter_call` item does, because OpenAI reuses that container. codex sends no such item. To
+  upgrade, leave those items out of the `input` your client sends back (GHSA-vvhc-68vh-c7hj).
 - A container session can no longer reach the image route, which only the Linux VM route's Docker engine uses
   (GHSA-v5c3-2cw9-c288).
 - The terminal filter drops an escape sequence that a pause splits before it could be judged, so a query cannot reach
   the terminal that way (GHSA-q9m2-85wx-r828).
+- emu filters what a session sends to your terminal also when stdin or stdout is redirected. Before, such a run could set
+  your clipboard or have your terminal type into your shell. Files and pipes still get every byte, and `raw_terminal`
+  turns the filter off ([Redirected sessions](docs/reference/running.md#when-input-or-output-is-redirected),
+  GHSA-xmf7-28f8-7x5x).
 - A Git LFS batch request that is slow to arrive no longer holds up other sessions' downloads, and may be at most
   128 KiB (GHSA-mjj8-cm89-64hc).
 - `cdn.playwright.dev` is no longer on the `dev` allowlist. A repo whose sessions download Playwright's browsers adds
@@ -53,6 +74,37 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   alone. `EMU_PORT_BASE` accepts 1024 to 65513, and a named instance keeps clear of 3128-3150 (#551).
 - A Linux VM has no memory balloon device, and `emu-vm run` no longer takes `--balloon` (#550).
 - emu warns about a `[repo]` table whose path is not the root of a git repo, which applied to no session (#552).
+- The logs Docker keeps of the key forwarder, the MCP gateway, the proxy and the registry proxy have a size limit, and a
+  logged request's method and path are cut to a fixed length (GHSA-h9fj-8rxx-496x).
+- Large or crafted model requests no longer end a session's key forwarder by using up its memory. Requests it has no room
+  for get a 503 to retry, and a request body of more than 250,000 JSON values gets a 413 (GHSA-h9fj-8rxx-496x).
+- The proxy's `access.log` is rotated while the proxy runs. It was checked only when an emu command started the proxy or
+  read the log, so it could grow without limit between those (GHSA-h9fj-8rxx-496x).
+- **Breaking:** the list of changed config in HOME includes claude's rules, plugins, output styles, workflows, agent
+  memory and scripts, and `.zlogin` and `.zlogout`. A policy whose `home_exclude` names one of those paths does not load.
+  To upgrade, remove it from `home_exclude` (GHSA-pj4c-jgp9-hxqv).
+- A download client that stops reading no longer keeps other sessions waiting (GHSA-7848-8q57-f6vw).
+- The outbox preview lists images in every form GitHub renders (GHSA-2qpg-c736-56gf).
+- After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end, so a VM slot
+  no longer keeps an earlier repo's hosts (GHSA-hf4v-p4x4-jhcg).
+- The key forwarder checks tools wherever a request can define or choose one, a message block that declares a tool
+  included, and refuses content types it does not know. In 0.6.1 and earlier, a session with a held Anthropic key could
+  turn on a provider tool such as web fetch that `provider_tools` did not allow (GHSA-wjm6-jv67-4v62).
+- **Breaking:** Hex packages, Hex and rebar3 come through the registry proxy, and `dev` sessions no longer reach the Hex
+  hosts, which take uploads. Private Hex organizations do not work in sessions yet. To upgrade, vendor their packages and
+  run `mix hex.publish` on the host. To run `mix local.hex` in a Linux session, set a writable `MIX_ARCHIVES` first
+  (GHSA-2rc7-4gvp-29hm).
+- **Breaking:** `emu run` scans `home_seed`, `siblings` and policy `context` files with gitleaks and refuses to copy one
+  that holds a secret. For `--include` and policy `include` it warns. To upgrade, remove the secret or list narrower
+  paths (GHSA-hhpx-g5h2-vf2g).
+- A lead agent can no longer read the repo's `.git`. `emu host check` lists the denied paths (GHSA-j8p5-45c8-qhj9).
+- **Breaking:** at a terminal, emu keeps the tool from reaching your clipboard or having your terminal type text of its
+  choice. To keep copying from inside a tool, set `raw_terminal = true` in the repo's `[repo]` table
+  (GHSA-xmf7-28f8-7x5x).
+- `emu run` warns when a `dev` session opens a workspace that a session on untrusted input used. It lists changes to the
+  workspace's `.git/config` and `.git/hooks` (GHSA-gp53-m538-mwwc).
+- The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
+  usage (GHSA-r75g-fr67-j9x3).
 
 ### Added
 
@@ -88,13 +140,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu run --workspace NAME` runs a second session on a repo at once, with its own clone, HOME and imported refs. A run
   that finds the workspace busy offers one (#454).
 - `emu run` warns when a repo's HOME holds a login its sessions can read, and says how to keep it on the host (#444).
-- `emu run` scans `home_seed` and `siblings` files with gitleaks and refuses to copy one that holds a secret. For
-  `--include` it warns.
-- `emu run` warns when a `dev` session opens a workspace that a session on untrusted input used. It lists changes to the
-  workspace's `.git/config` and `.git/hooks`.
-- A session at a terminal is warned before `--timeout` ends it, and then told how to go on. emu keeps the tool from
-  reaching your clipboard or having your terminal type text of its choice, unless the repo sets `raw_terminal = true`. It
-  also switches off terminal modes the tool left on (#460).
+- A session at a terminal is warned before `--timeout` ends it, and then told how to go on. emu also switches off
+  terminal modes the tool left on (#460).
 - Sessions, `emu sync` and the import's verify run have the tags on the seeded history, so `git describe` works. An
   import does not bring them back (#470).
 - The repo policy key `llm_registry` lets `llm` sessions and tasks install packages through emu's read-only registry
@@ -141,9 +188,6 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
-- The key forwarder checks tools wherever a request can define or choose one, and refuses content types it does not know.
-- The list of changed config in HOME includes claude's rules, plugins, output styles, workflows, agent memory and scripts,
-  and `.zlogin` and `.zlogout`. `home_exclude` can no longer name those paths.
 - A codex session with a held `OPENAI_API_KEY` replaces a codex login in the repo's HOME.
 - Up to eight Linux VM sessions run at once on macOS, up from four, as far as `vm_mem` allows (#435).
 - **Breaking:** a `[repo]` table can no longer list `ghcr.io` or `pkg-containers.githubusercontent.com`: the image route
@@ -152,11 +196,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `central.sonatype.com` or `ossrh-staging-api.central.sonatype.com`: the registry proxy serves their packages.
   Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - `emu down --purge` names the instance's `vm_dir` among the directories it leaves.
-- The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
-  usage.
 - A session with a held key or a shared login reaches none of its vendor's hosts itself. `allow_llm` can add one back
   (#443).
-- A lead agent can no longer read the repo's `.git`. `emu host check` lists the denied paths.
 - **Breaking:** `dev` sessions read GitHub through emu's registry proxy and cannot push there. git, Git LFS and the git
   dependencies of package managers work. A tool that opens github.com itself is refused: scripts that call `curl`, npm
   packages that download a prebuilt file, SwiftPM binary targets, CocoaPods `:http` sources. List `github.com` and its
@@ -260,9 +301,6 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `emu vm golden create` has made a base image whose admin account has another name. It warned that it
   `cannot set the guest's clock`. A clone that an earlier emu made, or one whose admin key you have replaced since, still
   gets the warning and is exported all the same (#547).
-- After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end.
-- A download client that stops reading no longer keeps other sessions waiting.
-- The outbox preview lists images in every form GitHub renders.
 - `emu run claude`, `codex` and `omp` start at a terminal when emu's key forwarder holds the key (#443).
 - A session start no longer lists files that emu or the image wrote as changed, and it names a changed
   `.git/info/attributes` or `.git/info/exclude`. Its hints for a task name the task's workspace.
@@ -316,12 +354,6 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu land` accepts the confirmation of a series of about 95 commits or more (#492).
 - `emu land`'s suggested commands keep `--apply`, and `--new-branch` suggests no branch that does not exist yet (#493).
 - The pull request draft of a series names the issues of `issues_repo` in full when it is another repository (#491).
-- The logs Docker keeps of the key forwarder, the MCP gateway, the proxy and the registry proxy have a size limit, and a
-  logged request's method and path are cut to a fixed length.
-- Large or crafted model requests no longer end a session's key forwarder by using up its memory. Requests it has no room
-  for get a 503 to retry, and a request body of more than 250,000 JSON values gets a 413.
-- The proxy's `access.log` is rotated while the proxy runs. It was checked only when an emu command started the proxy or
-  read the log, so it could grow without limit between those.
 - `emu run` no longer says a session sees an old clone after you land that workspace's own work with `emu land` (#449).
 - A resumed `emu run` notes uncommitted host changes, which are not in the session (#450).
 - `emu doctor --task`'s memory check says what happens to tasks over the memory cap (#430). It counts `docker_mem` for

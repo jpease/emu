@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jpease/emu/internal/ghctx"
-	"github.com/jpease/emu/internal/keyproxy"
+	"github.com/jpease/emu/internal/config"
+	"github.com/jpease/emu/internal/policy"
 	"github.com/jpease/emu/internal/sys"
 )
 
@@ -577,50 +578,80 @@ func TestPlistEnvironment(t *testing.T) {
 }
 
 func TestAddWarnsOrRefusesOnPublicTracker(t *testing.T) {
-	tracker, err := ghctx.ParseRepo("acme/tracker")
-	if err != nil {
-		t.Fatal(err)
-	}
 	const line = "issues_repo acme/tracker is public: anyone can write its text ("
-	web := []keyproxy.ProviderTool{keyproxy.WebSearch}
+	const web = "provider_tools = [\"web_search\"]\n"
+	const keyed = "OPENAI_API_KEY=k\nGEMINI_API_KEY=k\n"
+	const allow = "allow_public_tracker = true\n"
+	const removeWeb = "remove web_search from provider_tools"
+	mcp := func(class string) string {
+		return "[mcp_server.tracker]\nurl = \"https://mcp.example.com/mcp\"\n" + class + " = [\"look\"]\n"
+	}
 	for _, tc := range []struct {
 		name   string
 		args   []string
 		vis    string
-		allow  bool
-		tools  []keyproxy.ProviderTool
-		look   bool // the tracker's visibility is looked up
+		global string // policy.toml above the [repo] table
+		table  string // in it
+		env    string // the host's env file
+		look   bool   // the tracker's visibility is looked up
 		warn   bool
-		refuse bool
+		fix    string // the refusal's way out; "" for an accepted add
 	}{
-		{"default llm", []string{"--issues", "claude"}, "PUBLIC", false, nil, false, false, false},
-		{"default llm with a web tool", []string{"--issues", "claude"}, "PUBLIC", false, web, true, true, true},
-		{"default llm with a web tool, opted in", []string{"--issues", "claude"}, "PUBLIC", true, web, true, true, false},
-		{"dev public refused", []string{"--net", "dev", "--issues", "claude"}, "PUBLIC", false, nil, true, true, true},
-		{"dev public yolo refused", []string{"--net", "dev", "--yolo", "--issue", "3", "claude"}, "PUBLIC", false, nil, true, true, true},
-		{"dev public opted in", []string{"--net", "dev", "--pr", "3", "claude"}, "PUBLIC", true, nil, true, true, false},
-		{"dev private", []string{"--net", "dev", "--issues", "claude"}, "PRIVATE", false, nil, true, false, false},
-		{"dev without context", []string{"--net", "dev", "claude"}, "PUBLIC", false, nil, false, false, false},
+		{"default llm", []string{"--issues", "claude"}, "PUBLIC", "", "", "", false, false, ""},
+		{"a policy net is not the schedule's", []string{"--issues", "claude"}, "PUBLIC", "", "net = \"dev\"\n", "", false, false, ""},
+		{"a web tool", []string{"--issues", "claude"}, "PUBLIC", "", web, "", true, true, removeWeb},
+		{"a web tool, opted in", []string{"--issues", "claude"}, "PUBLIC", "", web + allow, "", true, true, ""},
+		{"claude_login, which no tick uses", []string{"--issues", "claude"}, "PUBLIC", "", "claude_login = true\n", "", false, false, ""},
+		{"codex, nothing held", []string{"--issues", "codex"}, "PUBLIC", "", "", "", true, true, "emu login add codex"},
+		{"the policy's tool is codex, nothing held", []string{"--issues"}, "PUBLIC", "", "tool = \"codex\"\n", "", true, true, "emu login add codex"},
+		{"codex, a key", []string{"--issues", "codex"}, "PUBLIC", "", "", keyed, false, false, ""},
+		{"gemini, nothing held", []string{"--issues", "gemini"}, "PUBLIC", "", "", "", true, true, "set GEMINI_API_KEY in "},
+		{"gemini, a key", []string{"--issues", "gemini"}, "PUBLIC", "", "", keyed, false, false, ""},
+		{"omp, nothing held", []string{"--issues", "omp"}, "PUBLIC", "", "", "", false, false, ""},
+		{"global allow_llm", []string{"--issues", "claude"}, "PUBLIC", "allow_llm = [\"example.com\"]\n", "", "", true, true, "remove the global allow_llm"},
+		{"the repo's allow_llm", []string{"--issues", "claude"}, "PUBLIC", "", "allow_llm = [\"example.com\"]\n", "", true, true, "remove allow_llm"},
+		{"an MCP read tool", []string{"--issues", "claude"}, "PUBLIC", mcp("read"), "mcp = [\"tracker\"]\n", "", true, true, "remove tracker from mcp"},
+		{"an MCP auto tool", []string{"--issues", "claude"}, "PUBLIC", mcp("auto"), "mcp = [\"tracker\"]\n", "", true, true, "remove tracker from mcp"},
+		{"MCP write tools alone", []string{"--issues", "claude"}, "PUBLIC", mcp("write"), "mcp = [\"tracker\"]\n", "", false, false, ""},
+		{"dev public refused", []string{"--net", "dev", "--issues", "claude"}, "PUBLIC", "", "", "", true, true, "--net llm"},
+		{"dev public yolo refused", []string{"--net", "dev", "--yolo", "--issue", "3", "claude"}, "PUBLIC", "", "", "", true, true, "--net llm"},
+		{"dev public opted in", []string{"--net", "dev", "--pr", "3", "claude"}, "PUBLIC", "", allow, "", true, true, ""},
+		{"dev private", []string{"--net", "dev", "--issues", "claude"}, "PRIVATE", "", "", "", true, false, ""},
+		{"dev without context", []string{"--net", "dev", "claude"}, "PUBLIC", "", "", "", false, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, fl, out := testHost(t)
 			looked := false
-			h.Tracker = func(string) (Tracker, error) {
-				return Tracker{Repo: tracker, Visibility: func() string { looked = true; return tc.vis }, Allowed: tc.allow, Tools: tc.tools}, nil
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.Repo = func(string) (string, error) { return root, nil }
+			c := &config.Config{ConfigDir: t.TempDir(), StateDir: h.StateDir}
+			table := fmt.Sprintf("%s[repo.%q]\nissues_repo = \"acme/tracker\"\n%s", tc.global, root, tc.table)
+			if err := errors.Join(os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile), []byte(table), 0o600),
+				os.WriteFile(filepath.Join(c.ConfigDir, "env"), []byte(tc.env), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			h.Tracker = func(root string, o AddOptions) (Tracker, error) {
+				tr, err := trackerOf(c, root, o)
+				tr.Visibility = func() string { looked = true; return tc.vis }
+				return tr, err
 			}
 			o := mustParseAdd(t, append([]string{"s", "--every", "6h", "--yes", "--"}, tc.args...)...)
-			err := Add(h, o)
+			err = Add(h, o)
 			if looked != tc.look {
 				t.Errorf("tracker looked up %v, want %v", looked, tc.look)
 			}
 			if has := strings.Contains(out.String(), line); has != tc.warn {
 				t.Errorf("warning present %v, want %v:\n%s", has, tc.warn, out)
 			}
-			if tc.refuse {
+			if tc.fix != "" {
 				if err == nil || len(fl.calls) != 0 || exists(filepath.Join(h.StateDir, "schedules", "s.json")) {
 					t.Fatalf("want a refusal that installs nothing: err %v, launchctl %q", err, fl.calls)
 				}
-				if said := out.String() + err.Error(); strings.Contains(said, "use --net llm") == (tc.tools != nil) || strings.Contains(said, "remove web_search from provider_tools") != (tc.tools != nil) {
+				dev := slices.Contains(tc.args, "dev")
+				if said := out.String() + err.Error(); !strings.Contains(err.Error(), tc.fix) || strings.Contains(said, "use --net llm") != dev {
 					t.Errorf("the way out does not fit the session: %q", said)
 				}
 			} else if err != nil {

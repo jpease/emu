@@ -81,7 +81,6 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 	cmd := reapable(dockercli.Docker(p.args...))
 	cmd.Env = append(os.Environ(), env...)
 	idle := driver.NewIdleWatch(o.IdleTimeout, p.tty, time.Now)
-	cmd.Stdout, cmd.Stderr = idle.Writer(o.StdoutOr(os.Stdout)), idle.Writer(os.Stderr)
 	started, ended := func() {}, func() {}
 	if p.tty {
 		var err error
@@ -90,6 +89,9 @@ func superviseContainer(ctx context.Context, p containerPlan, env []string, disk
 			return 127, true
 		}
 		defer ended() // also when a panic ends the session
+	} else {
+		stdout, stderr := term.Output(o.StdoutOr(os.Stdout), os.Stderr, o.RawTerminal)
+		cmd.Stdout, cmd.Stderr = idle.Writer(stdout), idle.Writer(stderr)
 	}
 	stop := make(chan struct{})
 	var watchers sync.WaitGroup

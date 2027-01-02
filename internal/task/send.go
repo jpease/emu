@@ -102,7 +102,7 @@ func (h Host) checkSend(o SendOptions) (repo.Path, workspace.Task, *policy.Polic
 		return root, t, nil, err
 	}
 	if len(t.Issues) > 0 {
-		if err := h.CheckIssues(p, root.String(), t.Issues); err != nil {
+		if err := h.CheckIssues(p, root.String(), opts); err != nil {
 			return root, t, nil, err
 		}
 	}

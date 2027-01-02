@@ -39,7 +39,7 @@ Untracked files reach the clone only when you name them:
 
 Credential, token, key and session stores (`.credentials.json`, `auth.json`, `.netrc`, `.ssh`, `.env*`,
 `~/.config/emu`, ...) are refused before anything is copied (see [Owner config in HOME](owner-config.md)). So is a
-`home_seed` or `siblings` file in which `gitleaks` finds a secret, and a history that holds one
+`home_seed`, `siblings` or `context` file in which `gitleaks` finds a secret, and a history that holds one
 ([Secret scan of the history](#secret-scan-of-the-history)).
 
 ### Uncommitted changes
@@ -134,7 +134,8 @@ unused for 30 days is dropped.
 
 - commit messages, author names, tag messages, and branch and tag names;
 - the content of Git LFS files, of which the scan sees the pointers;
-- binary files, archives and the paths `gitleaks`' default rules leave out, such as lockfiles;
+- compressed or encoded content: an archive's files, a compressed PDF stream, UTF-16 text. Every other file is scanned
+  byte by byte, binary ones included, whatever its name;
 - the history that the [verify runs](verify.md) of `emu import` and `emu verify` get;
 - a VM you open with `emu vm open`, which holds no repo;
 - a nested `.git` that `include` copies: its packed history is not read;
