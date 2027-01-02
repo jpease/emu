@@ -23,6 +23,8 @@ final class FakeVM: Machine {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.controller?.guestStopped() }
     }
     func pause(_ done: @escaping (Error?) -> Void) { DispatchQueue.main.async { done(nil) } }
+    func save(to url: URL, _ done: @escaping (Error?) -> Void) { DispatchQueue.main.async { done(nil) } }
+    func resume(_ done: @escaping (Error?) -> Void) { DispatchQueue.main.async { done(nil) } }
     func stop(_ done: @escaping (Error?) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { done(nil) }
     }

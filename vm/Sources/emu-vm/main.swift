@@ -10,7 +10,6 @@ func die(_ msg: String, _ code: Int32 = ExitCode.error) -> Never {
     exit(code)
 }
 
-func elapsed(_ since: Date) -> String { String(format: "%.1fs", Date().timeIntervalSince(since)) }
 
 extension VMBundle {
     func macAddress() throws -> VZMACAddress {
@@ -318,6 +317,15 @@ final class VZMachine: Machine {
             if case .failure(let e) = r { done(e) } else { done(nil) }
         }
     }
+    func save(to url: URL, _ done: @escaping (Error?) -> Void) {
+        vm.saveMachineStateTo(url: url, completionHandler: done)
+    }
+    func resume(_ done: @escaping (Error?) -> Void) {
+        guard vm.canResume else { return done(Failure("the VM cannot be resumed in its current state")) }
+        vm.resume { r in
+            if case .failure(let e) = r { done(e) } else { done(nil) }
+        }
+    }
     func stop(_ done: @escaping (Error?) -> Void) {
         guard vm.canStop else { return done(Failure("the VM cannot be stopped in its current state")) }
         vm.stop(completionHandler: done)
@@ -433,27 +441,9 @@ func run(_ o: RunOptions) -> Never {
     let path = b.url.path
     keepAlive += [vm, delegate] + watchHost(controller, parent: parent, volume: path, clock: clock)
 
-    if let save = o.save {
-        let url = URL(fileURLWithPath: save)
-        keepAlive.append(onSignal(SIGUSR1) {
-            guard controller.takeOver() else { return }
-            let t = Date()
-            vm.pause { r in
-                if case .failure(let e) = r {
-                    log("error: pause: \(e)")
-                    return controller.end(ExitCode.error)
-                }
-                vm.saveMachineStateTo(url: url) { e in
-                    if let e {
-                        log("error: save: \(e)")
-                        return controller.end(ExitCode.error)
-                    }
-                    log("saved state to \(url.path) in \(elapsed(t))")
-                    controller.end(ExitCode.ok)
-                }
-            }
-        } as AnyObject)
-    }
+    // Handled without --save too: SIGUSR1's default action would kill the process and the VM with it.
+    let saveURL = o.save.map { URL(fileURLWithPath: $0) }
+    keepAlive.append(onSignal(SIGUSR1) { controller.save(to: saveURL) } as AnyObject)
 
     let start = Date()
     // Set once the start (or restore) call has returned; the callback runs on the main queue, after run's setup.

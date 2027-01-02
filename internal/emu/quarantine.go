@@ -81,7 +81,7 @@ func liftQuarantine(c *config.Config, con sys.Console, root repopkg.Path, slug r
 		return workspace.LiftQuarantine(c, slug) // its refusal
 	}
 	review := "emu log " + sys.ShellQuote(root.String())
-	if err := con.Override("emu quarantine --lift", false, review); err != nil {
+	if err := con.OverrideAttended("emu quarantine --lift", "no policy allows it unattended", review); err != nil {
 		return err
 	}
 	ok, err := con.Ask(fmt.Sprintf("Lift the quarantine of %s? Runs, imports and schedules use it again.", root))

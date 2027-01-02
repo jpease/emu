@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -154,5 +155,31 @@ func TestPrecheckNeedsHostHead(t *testing.T) {
 	var out strings.Builder
 	if blocks, err := Precheck(&out, agent, p, "HEAD~1"); err != nil || !blocks || !strings.Contains(out.String(), ".mcp.json  (agent config)") {
 		t.Errorf("--base HEAD~1: blocks %v, err %v\n%s", blocks, err, out.String())
+	}
+}
+
+// A finding the host policy acknowledges does not block the session's pre-check either (#585), so it never advises
+// rewriting the commit, which would end the acknowledgement.
+func TestPrecheckKnowsAcknowledgedSecrets(t *testing.T) {
+	t.Parallel()
+	f := newAnalysisFixture(t)
+	head := gitT(t, f.repo, "rev-parse", "HEAD")
+	sha := f.branch(t, "a", "a.txt", "x\n")
+	gitT(t, f.repo, "branch", "work", sha) // the pre-check reads the session's local branches
+	finding := SecretFinding{Rule: "jwt", File: "a.txt", Commit: sha, Line: 1}
+	staged, err := json.Marshal(NewPrecheckPolicy(Acceptance{Acknowledged: pasted(t, finding.AcknowledgeEntry())}, head))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p PrecheckPolicy
+	if err := json.Unmarshal(staged, &p); err != nil {
+		t.Fatal(err)
+	}
+	a := p.acceptance()
+	f.scanner.out = scanReport(t, finding)
+	a.scanner = f.scanner
+	rs, err := precheckReports(f.repo, head, a)
+	if err != nil || len(rs) != 1 || rs[0].precheckBlocks() || len(rs[0].secrets.acknowledged) != 1 {
+		t.Fatalf("precheckReports = %+v, %v; want one passing report with an acknowledged finding", rs, err)
 	}
 }

@@ -12008,8 +12008,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   name fixes its content, so an entry covers only what the owner read.
 - **Consequence:** a rewritten commit needs a new entry. A failed scan is never acknowledged, nor is a finding in emu's
   commit of uncommitted changes, in a path that is not UTF-8, or in a range where gitleaks may name the wrong commit.
-  The analysis cache keeps every finding and each run applies its own list, so a removed entry blocks at once. The
-  in-session pre-check is not told the list and still reports such findings as blocking.
+  The analysis cache keeps every finding and each run applies its own list, so a removed entry blocks at once.
+- **Amended (#585, owner):** the in-session pre-check gets the list as it stood at session start, so it passes what the
+  import passes and does not advise rewriting an acknowledged commit, which would end the entry. The session sees each
+  entry's commit, path, rule and line. An entry holds no secret value.
 - **Rejected:** entries by path or rule alone, which would also pass a later real secret; the repo's `.gitleaksignore`,
   which the session can write.
 

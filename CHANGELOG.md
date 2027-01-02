@@ -210,6 +210,13 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Fixed
 
+- With `seed_depth`, `emu sync` after a merge of a branch with two or more new commits left the synced branch without a
+  common history with the session's clone (#584).
+- The in-session import pre-check passes findings that `acknowledged_secrets` lists. Before, it reported them as blocking
+  and could advise rewriting the commit, which ends the acknowledgement (#585).
+- The refusals of `emu quarantine --lift` and `emu mcp tools NAME --approve` without a terminal no longer say
+  `unattended_overrides` can allow them (#586).
+- `emu-vm` no longer loses the VM when `--save` fails or when it gets SIGUSR1 without `--save` (#573, #574).
 - A VM session on a Mac that slept for more than 10 minutes could be stopped before emu had saved its work. `emu-vm` now
   counts `--timeout` only while the Mac is awake, as emu does, and the warning before the limit names the time the
   session then ends at (#562).

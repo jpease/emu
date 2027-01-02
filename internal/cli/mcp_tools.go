@@ -129,7 +129,7 @@ func (o mcpToolsCommand) Exec(c *config.Config) error {
 		return err
 	}
 	if o.approve {
-		if err := sys.StdConsole().Override("--approve", false, "emu mcp tools "+o.name); err != nil {
+		if err := sys.StdConsole().OverrideAttended("--approve", "no policy allows it unattended", "emu mcp tools "+o.name); err != nil {
 			return err
 		}
 	}

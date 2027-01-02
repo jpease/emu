@@ -170,6 +170,7 @@ func TestSyncOfACutClone(t *testing.T) {
 	}
 	gitT(t, host, "checkout", "-q", "-b", "side", "HEAD~6")
 	commitBody(t, host, "side.txt", "side\n")
+	commitBody(t, host, "side.txt", "side again\n")
 	gitT(t, host, "checkout", "-q", "main")
 	gitT(t, host, "merge", "-q", "--no-edit", "side", "-X", "ours")
 	for n := range 5 {
@@ -192,8 +193,8 @@ func TestSyncOfACutClone(t *testing.T) {
 		switch name {
 		case "cut":
 			gitT(t, clone, "merge", "-q", "--ff-only", "refs/host/main")
-			if n := gitT(t, clone, "rev-list", "--count", "HEAD"); n != "10" { // three, a merge, the side commit and five
-				t.Errorf("%s commits after the merge, want 10", n)
+			if n := gitT(t, clone, "rev-list", "--count", "HEAD"); n != "11" { // three, a merge, the two side commits and five
+				t.Errorf("%s commits after the merge, want 11", n)
 			}
 			if st := statusOfCloneAt(t, host, clone, repo.Slug{S: "s"}, head); st != (workspace.WorkState{}) {
 				t.Errorf("after the merge: %+v", st)

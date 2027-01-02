@@ -9,6 +9,8 @@ final class FakeMachine: Machine {
     var requestError: Error?
     var pauseError: Error?
     var stopError: Error?
+    var saveError: Error?
+    var resumeError: Error?
     var hang = false
     var calls: [String] = []
     var onCall: ((String) -> Void)?
@@ -24,6 +26,14 @@ final class FakeMachine: Machine {
     func pause(_ done: @escaping (Error?) -> Void) {
         record("pause")
         if !hang { done(pauseError) }
+    }
+    func save(to url: URL, _ done: @escaping (Error?) -> Void) {
+        record("save")
+        if !hang { done(saveError) }
+    }
+    func resume(_ done: @escaping (Error?) -> Void) {
+        record("resume")
+        if !hang { done(resumeError) }
     }
     func stop(_ done: @escaping (Error?) -> Void) {
         record("stop")
@@ -52,6 +62,8 @@ final class Rig {
 }
 
 final class ControllerTests: XCTestCase {
+    let state = URL(fileURLWithPath: "/nowhere/state")
+
     func testCheck() {
         let l = Limits(deadline: 1000, minFree: 100)
         XCTAssertNil(check(l, now: 999.9, free: 100))
@@ -103,7 +115,8 @@ final class ControllerTests: XCTestCase {
         XCTAssertEqual(deadline.controller.stopCause, .halted)
 
         let saved = Rig()
-        XCTAssertTrue(saved.controller.takeOver())
+        saved.machine.hang = true
+        saved.controller.save(to: state)
         XCTAssertEqual(saved.controller.stopCause, .halted)
     }
 
@@ -257,21 +270,66 @@ final class ControllerTests: XCTestCase {
         XCTAssertEqual(r.exits, [ExitCode.error])
     }
 
-    func testTakeOverBlocksOtherEndings() {
+    func testSaveExitsAndBlocksOtherEndings() {
         let r = Rig()
-        XCTAssertTrue(r.controller.takeOver())
-        XCTAssertFalse(r.controller.takeOver())
+        r.machine.hang = true
+        r.controller.save(to: state)
+        r.controller.save(to: state)
         r.controller.tick(now: 1000, free: 0)
         r.controller.signal("SIGTERM")
-        r.controller.parentDied()
-        XCTAssertEqual(r.machine.calls, [])
-        r.controller.end(ExitCode.ok)
-        XCTAssertEqual(r.exits, [ExitCode.ok])
+        XCTAssertEqual(r.machine.calls, ["pause"])
+
+        let done = Rig()
+        done.controller.save(to: state)
+        XCTAssertEqual(done.machine.calls, ["pause", "save"])
+        XCTAssertEqual(done.exits, [ExitCode.ok])
     }
 
-    func testTakeOverRefusedWhileStopping() {
+    func testFailedSaveResumesTheVM() {
+        let r = Rig()
+        r.machine.saveError = Boom()
+        r.controller.save(to: state)
+        XCTAssertEqual(r.machine.calls, ["pause", "save", "resume"])
+        XCTAssertEqual(r.exits, [])
+        XCTAssertEqual(r.controller.phase, .running)
+    }
+
+    func testFailedPauseLeavesTheVMRunning() {
+        let r = Rig()
+        r.machine.pauseError = Boom()
+        r.controller.save(to: state)
+        XCTAssertEqual(r.machine.calls, ["pause"])
+        XCTAssertEqual(r.exits, [])
+        XCTAssertEqual(r.controller.phase, .running)
+    }
+
+    func testFailedResumeAfterFailedSaveExits() {
+        let r = Rig()
+        r.machine.saveError = Boom()
+        r.machine.resumeError = Boom()
+        r.controller.save(to: state)
+        XCTAssertEqual(r.exits, [ExitCode.error])
+    }
+
+    func testParentExitDuringAFailedSaveStillStopsTheVM() {
+        let r = Rig()
+        r.machine.saveError = Boom()
+        r.machine.onCall = { if $0 == "save" { r.controller.parentDied() } }
+        r.controller.save(to: state)
+        XCTAssertEqual(r.machine.calls, ["pause", "save", "resume", "requestStop"])
+    }
+
+    func testSaveWithoutAStateFileIsIgnored() {
+        let r = Rig()
+        r.controller.save(to: nil)
+        XCTAssertEqual(r.machine.calls, [])
+        XCTAssertEqual(r.controller.phase, .running)
+    }
+
+    func testSaveRefusedWhileStopping() {
         let r = Rig()
         r.controller.signal("SIGTERM")
-        XCTAssertFalse(r.controller.takeOver())
+        r.controller.save(to: state)
+        XCTAssertEqual(r.machine.calls, ["requestStop"])
     }
 }
