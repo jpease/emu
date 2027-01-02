@@ -25,6 +25,7 @@ type upgradeHost struct {
 	macStale   bool
 	macErr     error
 	proxyStale bool
+	starts     string // the emu command during which a session starts
 }
 
 func newUpgradeHost(t *testing.T, goos string) *upgradeHost {
@@ -39,12 +40,15 @@ func newUpgradeHost(t *testing.T, goos string) *upgradeHost {
 	return h
 }
 
-func (h *upgradeHost) upgrade() error {
+func (h *upgradeHost) upgrade() error { return h.command().run(context.Background()) }
+
+// command is an emu upgrade on h, with what it did before forgotten.
+func (h *upgradeHost) command() hostUpgrade {
 	h.calls = nil
 	h.agents.calls = []string{"install"} // the reaper setup loaded
 	h.out.Reset()
 	h.con.Reset()
-	u := hostUpgrade{hostSteps: h.steps("emu upgrade"),
+	u := hostUpgrade{hostSteps: h.steps("emu upgrade"), conf: h.conf,
 		live:        func(context.Context) (int, error) { return h.live, nil },
 		unexported:  func(context.Context) ([]vmdriver.UnexportedClone, error) { return h.clones, nil },
 		pfInstalled: func() bool { return h.pf },
@@ -56,7 +60,14 @@ func (h *upgradeHost) upgrade() error {
 	emu := u.emu
 	u.emu = func(args ...string) error {
 		err := emu(args...)
-		switch strings.Join(args, " ") {
+		line := strings.Join(args, " ")
+		if line == h.starts {
+			h.live = 1
+		}
+		if err != nil {
+			return err
+		}
+		switch line {
 		case "vm install":
 			h.pfProblems = nil
 		case "vm golden provision":
@@ -64,9 +75,9 @@ func (h *upgradeHost) upgrade() error {
 		case "reload":
 			h.proxyStale = false
 		}
-		return err
+		return nil
 	}
-	return u.run(context.Background())
+	return u
 }
 
 // newBuild gives the directory emu runs from another emu than the installed one.
@@ -243,6 +254,109 @@ func TestUpgradeRunsOnlyTheStaleSteps(t *testing.T) {
 	h.extensions = []string{"web-test"}
 	if err := h.upgrade(); err != nil || !slices.Equal(h.calls, []string{"build refresh", "doctor"}) {
 		t.Errorf("edited extension: %v, emu commands %q", err, h.calls)
+	}
+}
+
+// A [repo] table this build refuses stops the upgrade before anything changes.
+func TestUpgradeLoadsTheWholePolicyBeforeInstalling(t *testing.T) {
+	h := newUpgradeHost(t, "linux")
+	h.newBuild()
+	if err := os.MkdirAll(h.conf.ConfigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	table := "[repo.\"" + filepath.Join(h.home, "gone") + "\"]\n"
+	if err := os.WriteFile(filepath.Join(h.conf.ConfigDir, "policy.toml"), []byte(table), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := h.upgrade()
+	if err == nil || !strings.Contains(err.Error(), "the path does not exist") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("error %v, want the table's fault with nothing changed", err)
+	}
+	if len(h.calls) != 0 || h.read(filepath.Join(h.home, ".local", "bin", "emu")) != "binary emu" {
+		t.Errorf("something changed: %q", h.calls)
+	}
+}
+
+// A session that starts during a long step stops the upgrade before the step that would cut it off, and the run after
+// it takes that step.
+func TestUpgradeLooksForSessionsAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name, starts string
+		ran, rest    []string
+	}{
+		{"before the proxy", "vm golden linux",
+			[]string{"build refresh", "vm golden linux"}, []string{"reload", "vm golden provision", "doctor"}},
+		{"before provisioning", "reload",
+			[]string{"build refresh", "vm golden linux", "reload"}, []string{"vm golden provision", "doctor"}},
+	} {
+		h := newUpgradeHost(t, "darwin")
+		h.macStale, h.base, h.golden, h.starts = true, false, false, tc.starts
+		h.answers.lines = []string{"y"}
+		var r sys.Refusal
+		if err := h.upgrade(); !errors.As(err, &r) || r.Try != "emu ls" || !slices.Equal(h.calls, tc.ran) {
+			t.Errorf("%s: %v, emu commands %q, want a refusal after %q", tc.name, err, h.calls, tc.ran)
+		}
+		h.live, h.starts, h.answers.lines = 0, "", []string{"y"}
+		if err := h.upgrade(); err != nil || !slices.Equal(h.calls, tc.rest) {
+			t.Errorf("%s, run again: %v, emu commands %q, want %q", tc.name, err, h.calls, tc.rest)
+		}
+	}
+}
+
+// A reload that failed is taken by the next run, though nothing else is out of date by then, and not by the one after.
+func TestUpgradeRetriesAFailedReload(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		h := newUpgradeHost(t, goos)
+		h.fail = "reload"
+		if goos == "darwin" {
+			h.base, h.golden = false, false
+		} else {
+			h.proxyStale = true
+		}
+		if err := h.upgrade(); err == nil {
+			t.Fatalf("%s: a failed reload passed", goos)
+		}
+		// The restart got far enough that the proxy no longer reads as old.
+		h.fail, h.proxyStale = "", false
+		if err := h.upgrade(); err != nil || !slices.Equal(h.calls, []string{"reload", "doctor"}) {
+			t.Errorf("%s: run again: %v, emu commands %q", goos, err, h.calls)
+		}
+		if err := h.upgrade(); err != nil || !slices.Equal(h.calls, []string{"doctor"}) {
+			t.Errorf("%s: third run: %v, emu commands %q", goos, err, h.calls)
+		}
+	}
+}
+
+// --dry-run names the steps a run would take and what stands in its way, asks nothing and changes nothing.
+func TestUpgradeDryRun(t *testing.T) {
+	h := newUpgradeHost(t, "darwin")
+	h.newBuild()
+	h.live, h.base, h.golden, h.macStale = 2, false, false, true
+	h.pf, h.pfProblems = true, []string{"vm-pf differs"}
+	if err := h.command().dryRun(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"new build", "emu install", "emu vm install", "emu build refresh", "emu vm golden linux", "emu reload",
+		"emu vm golden provision", "sudo: needed", "provisioning: needed", "2 session(s) live"} {
+		if !strings.Contains(h.out.String(), w) {
+			t.Errorf("the output lacks %q:\n%s", w, h.out.String())
+		}
+	}
+	if len(h.calls) != 0 || h.con.Len() != 0 || h.read(filepath.Join(h.home, ".local", "bin", "emu")) != "binary emu" {
+		t.Errorf("it changed or asked something: %q %q", h.calls, h.con.String())
+	}
+	if _, err := os.Stat(h.conf.StateDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("it wrote state: %v", err)
+	}
+
+	h = newUpgradeHost(t, "linux")
+	if err := h.command().dryRun(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"nothing to do", "sudo: not needed", "blockers: none"} {
+		if !strings.Contains(h.out.String(), w) {
+			t.Errorf("an up-to-date host: the output lacks %q:\n%s", w, h.out.String())
+		}
 	}
 }
 

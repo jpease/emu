@@ -89,14 +89,20 @@ func (h hostSteps) install(ctx context.Context) (did bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	stale, err := h.installStale(ctx)
+	if err != nil || !stale {
+		return false, err
+	}
+	return true, h.inst.apply(job)
+}
+
+// installStale reports whether install has anything to do.
+func (h hostSteps) installStale(ctx context.Context) (bool, error) {
 	current, err := h.inst.current()
 	if err != nil {
 		return false, err
 	}
-	if current && (h.env.GOOS != "darwin" || allOK(macReaperChecks(ctx, h.env))) {
-		return false, nil
-	}
-	return true, h.inst.apply(job)
+	return !current || h.env.GOOS == "darwin" && !allOK(macReaperChecks(ctx, h.env)), nil
 }
 
 func allOK(checks []doctorCheck) bool {

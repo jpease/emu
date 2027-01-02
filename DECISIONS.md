@@ -11547,6 +11547,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - Downloading the release: it needs a way to verify the download, and the clone and the tarball differ.
   - Asking before the provisioning: `emu upgrade` was the request, and the run says how long it takes.
 - **Amended (D-761):** it asks before the provisioning after all, and restarts the proxy ahead of it.
+- **Amended (#426):**
+  - The whole policy, `[repo]` tables included, loads before the install.
+  - Live sessions are counted again before `emu reload` and before the provisioning. A start is not locked out, so one
+    that begins during a step itself is not seen.
+  - A reload that is due is recorded in `$EMU_STATE/upgrade-reload-owed` until `emu reload` succeeds: a later run finds
+    the images up to date and could not tell.
+  - `--dry-run` uses the running build's helpers, asks nothing and exits 0 with blockers listed.
+  - Breaking changes that need the owner's edits are one checklist in `docs/reference/upgrading.md`. Code that detects
+    each one would go stale after the release.
 
 ### Eight Linux VM slots, with a second Squid in the proxy VM for the last four (#435; D-400, D-402 amended) {#D-755}
 
