@@ -16,6 +16,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `unattended_overrides` names `accept-risky`. To upgrade, pass the new `--accept-secrets`, which always needs a
   terminal, or list findings you reviewed in `acknowledged_secrets`. A branch with a blocked path and a secret needs both
   flags ([Import controls](docs/reference/import-controls.md), #578).
+- **Breaking:** the secret scans of imports, git history and copied files, and CI's, exempt no path. Before, a key in an
+  image, a font, a lockfile, `go.sum`, `node_modules` or vendored code passed. Every repo is scanned again once, which
+  takes longer with many fonts or images, and a secret found there refuses until you act. To upgrade, rotate a real key,
+  and paste the lines the refusal prints for false positives into `acknowledged_secrets`. emu now brings its
+  own copy of the rules ([Import controls](docs/reference/import-controls.md#secret-scan), #583).
 - **Breaking:** a claude session needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the env file, because a
   `/login` made inside a session can start cloud work outside the sandbox. A repo whose HOME holds such a login is
   refused. To upgrade, run `claude setup-token` on the host and add the token, then `emu clean --home` the repo. To keep

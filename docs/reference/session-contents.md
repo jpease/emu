@@ -134,7 +134,8 @@ unused for 30 days is dropped.
 
 - commit messages, author names, tag messages, and branch and tag names;
 - the content of Git LFS files, of which the scan sees the pointers;
-- binary files, archives and the paths `gitleaks`' default rules leave out, such as lockfiles;
+- compressed or encoded content: an archive's files, a compressed PDF stream, UTF-16 text. Every other file is scanned
+  byte by byte, binary ones included, whatever its name;
 - the history that the [verify runs](verify.md) of `emu import` and `emu verify` get;
 - a VM you open with `emu vm open`, which holds no repo;
 - a nested `.git` that `include` copies: its packed history is not read;
