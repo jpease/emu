@@ -25,8 +25,8 @@ func TestEventIsAnInstantAtTheReportedWallTime(t *testing.T) {
 	if ev.Parent != got["parent"].ID || ev.Start != ev.End || ev.Kind != "work" {
 		t.Errorf("event = %+v, want an instant under parent", ev)
 	}
-	// The anchor is sampled from both clocks once, so it may differ from the epoch's wall reading by their drift.
-	if off := traceAnchor(t, path) + ev.Start - at.UnixNano(); off < -int64(time.Millisecond) || off > int64(time.Millisecond) {
+	// The anchor and start_ns are both taken from the epoch's wall reading, so no second clock reading lies between them.
+	if off := traceAnchor(t, path) + ev.Start - at.UnixNano(); off != 0 {
 		t.Errorf("anchor + start_ns is %d ns off the reported time", off)
 	}
 	if _, ok := got["never"]; ok {

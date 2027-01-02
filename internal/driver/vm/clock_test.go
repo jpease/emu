@@ -59,6 +59,10 @@ func TestSlowConnectionSetsTheClockAgain(t *testing.T) {
 			r := newRig(t)
 			r.seed()
 			r.pinGolden()
+			// The guest takes and prints whole seconds, so the offset emu reads depends on the fraction of the host's
+			// second and on the real time the commands take: both are fixed here.
+			r.clk.still = true
+			r.clk.made = time.Date(2026, 11, 26, 12, 0, 0, int(500*time.Millisecond), time.UTC)
 			r.onClockSet = func() {
 				d := tc.slow[len(r.clockSets)-1]
 				r.guestOff -= d

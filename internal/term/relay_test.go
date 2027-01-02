@@ -3,9 +3,11 @@ package term
 import (
 	"bytes"
 	_ "embed"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -193,9 +195,17 @@ func TestRelayOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Close()
-	o.await(t, "20000\r\nend")
-	if n := strings.Count(o.screen(), "\r\n"); n < 20000 {
-		t.Errorf("%d lines", n)
+	o.await(t, "end")
+	// macOS can put a second CR before a line feed on a pseudo-terminal whose output queue is full, which shows the
+	// same; how often depends on how fast the relay reads.
+	shown := regexp.MustCompile(`\r+\n`).ReplaceAllString(o.screen(), "\r\n")
+	var want strings.Builder
+	for i := 1; i <= 20000; i++ {
+		fmt.Fprintf(&want, "%d\r\n", i)
+	}
+	want.WriteString("end")
+	if !strings.Contains(shown, want.String()) {
+		t.Errorf("the last output is not whole: %d lines, ending %q", strings.Count(shown, "\r\n"), shown[max(0, len(shown)-100):])
 	}
 }
 
