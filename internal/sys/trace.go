@@ -395,7 +395,7 @@ func startTrace(path string) (func(), error) {
 		return nil, err
 	}
 	t := &tracer{f: f, open: map[SpanID]*Span{}}
-	hdr := fmt.Sprintf("{\"trace\":1,\"anchor_unix_ns\":%d,\"pid\":%d}\n", time.Now().UnixNano()-int64(Elapsed()), os.Getpid())
+	hdr := fmt.Sprintf("{\"trace\":1,\"anchor_unix_ns\":%d,\"pid\":%d}\n", traceEpoch.UnixNano(), os.Getpid())
 	t.write([]byte(hdr))
 	t.root = t.start(0, "emu.run", nil)
 	if !curTrace.CompareAndSwap(nil, t) {
