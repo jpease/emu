@@ -256,6 +256,7 @@ func (s *stream) introduce(b byte) {
 			s.drop()
 			return
 		}
+		s.modes.private([]int{66}, b == '=') // the same as mode 66
 		s.finish(b)
 	default:
 		s.saved = b == '7' || s.saved && b != '8' && b != 'c'
@@ -317,6 +318,10 @@ func (s *stream) judgeCSI(final byte) {
 		*s.modes.stack()++
 	case c.is("<", 'u'):
 		s.modes.pop(max(c.numbers()[0], 1))
+	case c.is("=", 'u'):
+		s.modes.set(c.numbers())
+	case c.is(">", 'm'), c.is(">", 'n'), c.is(">", 'f'):
+		s.modes.modifiedKeys(c.params, c.numbers(), final)
 	case c.answered():
 		s.asked = true
 	}
@@ -524,11 +529,6 @@ func (c csiSeq) dropped() bool {
 	return false
 }
 
-// readerModes are the private modes, besides inputModes, that change what a terminal sends: cursor keys and keypad,
-// scrolling on the alternate screen, kitty's paste events, Windows key events, and the reports of a new colour scheme or
-// size.
-var readerModes = []int{1, 66, 1007, 2031, 2048, 5522, 9001}
-
 // toolMode reports whether c sets, resets, saves or restores a mode that only serves a tool that reads the terminal or
 // fills its screen: what the terminal sends, and the alternate screen.
 func (c csiSeq) toolMode() bool {
@@ -539,7 +539,7 @@ func (c csiSeq) toolMode() bool {
 	case "?h", "?l", "?s", "?r":
 		// Terminals may read a number with a subparameter, or one too large, as another mode's.
 		return bytes.ContainsRune(c.params, ':') || slices.ContainsFunc(c.numbers(), func(n int) bool {
-			return n > 9999 || slices.Contains(altModes, n) || slices.Contains(inputModes, n) || slices.Contains(readerModes, n)
+			return n > 9999 || slices.Contains(altModes, n) || slices.Contains(inputModes, n)
 		})
 	}
 	return false

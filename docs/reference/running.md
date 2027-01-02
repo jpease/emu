@@ -205,8 +205,9 @@ one by one:
 
 ### How a session leaves your terminal
 
-When the tool ends, or emu ends it, emu switches off what the tool switched on and left on: the alternate screen, mouse
-and focus reporting, bracketed paste and pushed keyboard flags. It then prints again what it said during the session.
+When the tool ends, or emu ends it, emu switches off what the tool switched on and left on: the alternate screen, mouse,
+focus, colour-scheme and size reporting, bracketed paste, and the keyboard and keypad settings. It then prints again what
+it said during the session.
 It discards input that has arrived and that nobody has read, so a late answer does not reach your shell.
 
 ## Routes

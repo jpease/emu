@@ -70,6 +70,10 @@ vendor's hosts and no other vendor's. With a key or shared login the key forward
 The OAuth tokens of remote MCP (Model Context Protocol) servers stay on the host. A gateway forwards read tools and
 queues write tools for `emu mcp file`. [Gateway details](reference/network-controls.md#remote-mcp-servers).
 
+What a server returns, to a `read` or `auto` call or as the result of a filed one, can be text that strangers wrote.
+emu cannot tell, so the [public-tracker check](#what-the-allowlist-does-not-stop) does not cover it. Enable only servers whose content
+you would let the session read.
+
 ### Container
 
 The session container has a read-only root filesystem, no added capabilities, and CPU, memory, process and time limits.

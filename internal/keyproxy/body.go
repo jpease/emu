@@ -633,6 +633,10 @@ func (c *checker) openAIObject(o *object, shellAction bool) {
 	if c.set(o, "container_id") {
 		c.refuse("input that names a stored container (container_id) is not forwarded")
 	}
+	// The whole item, not a field of it: its outputs name URLs too. codex sends none back.
+	if typ == "code_interpreter_call" {
+		c.refuse("a code_interpreter_call item in the input is not forwarded")
+	}
 	if u, ok := c.field(o, "image_url"); ok && u != nil {
 		if s, _ := u.(string); !strings.HasPrefix(s, "data:") {
 			c.refuse("an image given by URL rather than inline data is not forwarded")

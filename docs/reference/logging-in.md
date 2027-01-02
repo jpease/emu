@@ -277,8 +277,8 @@ servers and stored objects stay refused. With `code_execution` allowed:
 
 - OpenAI's `code_interpreter` passes only with a new container (`{"type": "auto"}`) given no `file_ids`. A
   `network_policy` other than `{"type": "disabled"}` is refused, so the container cannot be given network access.
-- A `code_interpreter_call` item sent back in `input` names the container that ran it, which OpenAI would reuse, so it
-  is refused. Leave those items out of the next turn's `input`.
+- A `code_interpreter_call` item sent back in `input` is refused: it names the container that ran it, which OpenAI would
+  reuse, and its outputs can name URLs. Leave those items out of the next turn's `input`.
 - An Anthropic code execution result that lists the files the code wrote by file id is refused when the client sends
   it back on the next turn. The forwarder cannot tell it from a reference to another repo's file.
 
