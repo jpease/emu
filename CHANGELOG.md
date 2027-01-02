@@ -108,6 +108,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - **Breaking:** at a terminal, emu keeps the tool from reaching your clipboard or having your terminal type text of its
   choice. To keep copying from inside a tool, set `raw_terminal = true` in the repo's `[repo]` table
   (GHSA-xmf7-28f8-7x5x).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - `emu run` warns when a `dev` session opens a workspace that a session on untrusted input used. It lists changes to the
   workspace's `.git/config` and `.git/hooks` (GHSA-gp53-m538-mwwc).
 - The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
