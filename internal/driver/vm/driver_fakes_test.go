@@ -42,6 +42,7 @@ type autoClock struct {
 	slept time.Duration // how long the host slept, for clocks
 	late  time.Duration // how long commands took beyond the real time, for clocks
 	auto  time.Duration
+	still bool // clocks leave out the real time, for a test whose result would depend on it
 	// onAdvance, when set before the session, runs after each wait has let time pass and before the waiter sees it.
 	onAdvance func()
 }
@@ -63,11 +64,14 @@ func (c *autoClock) wallAt(t time.Time) time.Time {
 	return t.Add(c.slept)
 }
 
-// clocks run in real time, whatever the waits let pass, and jump by slept and late.
+// clocks run in real time unless still, whatever the waits let pass, and jump by slept and late.
 func (c *autoClock) clocks() (time.Time, time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	awake := time.Since(c.made) + c.late
+	awake := c.late
+	if !c.still {
+		awake += time.Since(c.made)
+	}
 	return c.made.Round(0).Add(awake + c.slept), awake
 }
 
