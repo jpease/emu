@@ -23,6 +23,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   takes longer with many fonts or images, and a secret found there refuses until you act. To upgrade, rotate a real key,
   and paste the lines the refusal prints for false positives into `acknowledged_secrets`. emu now brings its
   own copy of the rules ([Import controls](docs/reference/import-controls.md#secret-scan), #583).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - **Breaking:** a claude session needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the env file, because a
   `/login` made inside a session can start cloud work outside the sandbox. A repo whose HOME holds such a login is
   refused. To upgrade, run `claude setup-token` on the host and add the token, then `emu clean --home` the repo. To keep
@@ -47,6 +48,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   named text. To upgrade, run `emu login add codex` or set the provider's key in the env file, remove the `allow_llm` hosts
   or the server the refusal names, or set `allow_public_tracker` ([Tracker](docs/reference/github-outbox.md#the-tracker-and-the-hosts-gh),
   GHSA-fwj4-mqxm-45fr).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - `emu run` and `emu mcp tools NAME --approve` warn when `mcp_pins` names an argument that no approved tool declares,
   such as a misspelled one (GHSA-c6xc-c4h5-fvhf).
 - The MCP gateway records an `auto` call before it sends it, refuses the call when its log is full, and waits for the
@@ -55,9 +57,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - **Breaking:** the key forwarder refuses an OpenAI request whose `network_policy` is not type `disabled`, also with
   `code_execution` in `provider_tools`. To upgrade, remove the `network_policy` from the client's tool settings
   (GHSA-whfg-pvg5-hrfg).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - **Breaking:** the key forwarder refuses an OpenAI request whose `input` names a container (`container_id`), as a
   replayed `code_interpreter_call` item does, because OpenAI reuses that container. codex sends no such item. To
   upgrade, leave those items out of the `input` your client sends back (GHSA-vvhc-68vh-c7hj).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - A container session can no longer reach the image route, which only the Linux VM route's Docker engine uses
   (GHSA-v5c3-2cw9-c288).
 - The terminal filter drops an escape sequence that a pause splits before it could be judged, so a query cannot reach
@@ -83,6 +87,7 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - **Breaking:** the list of changed config in HOME includes claude's rules, plugins, output styles, workflows, agent
   memory and scripts, and `.zlogin` and `.zlogout`. A policy whose `home_exclude` names one of those paths does not load.
   To upgrade, remove it from `home_exclude` (GHSA-pj4c-jgp9-hxqv).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - A download client that stops reading no longer keeps other sessions waiting (GHSA-7848-8q57-f6vw).
 - The outbox preview lists images in every form GitHub renders (GHSA-2qpg-c736-56gf).
 - After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end, so a VM slot
@@ -94,9 +99,11 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   hosts, which take uploads. Private Hex organizations do not work in sessions yet. To upgrade, vendor their packages and
   run `mix hex.publish` on the host. To run `mix local.hex` in a Linux session, set a writable `MIX_ARCHIVES` first
   (GHSA-2rc7-4gvp-29hm).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - **Breaking:** `emu run` scans `home_seed`, `siblings` and policy `context` files with gitleaks and refuses to copy one
   that holds a secret. For `--include` and policy `include` it warns. To upgrade, remove the secret or list narrower
   paths (GHSA-hhpx-g5h2-vf2g).
+  Upgrade steps: [0.6.1 to 0.7.0](docs/reference/upgrading.md#061-to-070).
 - A lead agent can no longer read the repo's `.git`. `emu host check` lists the denied paths (GHSA-j8p5-45c8-qhj9).
 - **Breaking:** at a terminal, emu keeps the tool from reaching your clipboard or having your terminal type text of its
   choice. To keep copying from inside a tool, set `raw_terminal = true` in the repo's `[repo]` table

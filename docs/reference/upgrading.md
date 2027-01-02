@@ -36,12 +36,20 @@ Keep this order. 0.6.1 refuses the new policy keys, and 0.7.0 refuses `linux_vm_
    - a repo that downloads Playwright's browsers needs `cdn.playwright.dev` in `allow_dev`, and a copy of the `web-test`
      extension needs it in `build-hosts`;
    - private Hex organizations do not work in sessions;
-   - a `--net llm` run with `web_search`, `web_fetch` or `claude_login` on issue text from outside collaborators needs
-     `allow_public_tracker`;
+   - a `--net llm` run on issue text from outside collaborators needs `allow_public_tracker` when it has `web_search`,
+     `web_fetch`, `claude_login`, a host in `allow_llm`, an MCP server with `read` or `auto` tools, or is codex or gemini
+     without a key or shared login on the host;
+   - an OpenAI client of your own must not set a `network_policy` other than `disabled`, or send back
+     `code_interpreter_call` items that name a container;
+   - remove from `home_exclude` claude's rules, plugins, output styles, workflows, agent memory and scripts, and
+     `.zlogin` and `.zlogout`: a policy that names one does not load;
+   - set `raw_terminal = true` in a repo whose tool must copy to your clipboard;
+   - to run `mix local.hex` in a Linux session, set a writable `MIX_ARCHIVES` first;
    - in scripts, replace `emu import --accept-risky` for secrets with `--accept-secrets` (needs a terminal).
 4. Run `emu upgrade --dry-run` from the new build (`./emu` or `bin/emu`), then `emu upgrade`.
-5. Start a session in each repo. emu now scans the history with `gitleaks` and refuses a secret: rotate a real key, and
-   add a false positive's printed line to the repo's `acknowledged_secrets`.
+5. Start a session in each repo. emu now scans the history, `home_seed`, `siblings` and `context` files with `gitleaks`,
+   exempting no path, and refuses a secret: rotate a real key, add a history false positive's printed line to the repo's
+   `acknowledged_secrets`, or narrow the copied paths.
 
 ## Every upgrade
 
