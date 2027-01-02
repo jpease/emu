@@ -284,6 +284,8 @@ What does not work with Hex in a session:
   set up or tested. Until then vendor them.
 - Whatever asks Hex's API: `mix hex.publish`, `mix hex.user`, `mix hex.info`, `mix hex.search`.
 - `mix hex.docs fetch`.
+- `mix local.hex` as it is. The Linux image's Hex is in `/opt/mix`, which the session cannot write. To install another
+  version, first run `export MIX_ARCHIVES="$HOME/.mix/archives"`, and keep it set for later `mix` commands.
 
 **Lockfiles.** npm's `package-lock.json` keeps `registry.npmjs.org` URLs, and pnpm's lockfile and Cargo.lock name no
 proxy. uv has no mirror setting, so it rewrites `uv.lock` to the proxy's URLs. The git of a session with the registry

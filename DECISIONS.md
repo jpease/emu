@@ -34,7 +34,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512, D-785, D-805
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760, D-768, D-827
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757, D-766, D-767, D-772, D-795, D-796
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747, D-768, D-780, D-781, D-830
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747, D-768, D-780, D-781, D-830, D-844
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758, D-767, D-771, D-800, D-820, D-825
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-762, D-763, D-765, D-767, D-772, D-815
@@ -12076,3 +12076,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   administrator could push past the required checks, and the `integration` job was not one of them.
 - **Consequence:** a release takes an approval for each publishing run. The pin lines reach `main` through a pull
   request. The owner cannot approve a pull request of their own, so none is required.
+
+### Policy `context` files are scanned like `home_seed` files {#D-844}
+
+- **Decision (owner: scan them; implementer: no size limit):** a start scans every file below a `context` path with the
+  host's gitleaks and refuses a finding, as for `home_seed` and `siblings` (GHSA-hhpx-g5h2-vf2g). `context` has no size
+  limit, so the scan has none either, and no file is passed over for its size.
+- **Consequence:** a large `context` directory is scanned whole. Files already found clean are not scanned again.

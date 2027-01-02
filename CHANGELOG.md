@@ -52,6 +52,37 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   alone. `EMU_PORT_BASE` accepts 1024 to 65513, and a named instance keeps clear of 3128-3150 (#551).
 - A Linux VM has no memory balloon device, and `emu-vm run` no longer takes `--balloon` (#550).
 - emu warns about a `[repo]` table whose path is not the root of a git repo, which applied to no session (#552).
+- The logs Docker keeps of the key forwarder, the MCP gateway, the proxy and the registry proxy have a size limit, and a
+  logged request's method and path are cut to a fixed length (GHSA-h9fj-8rxx-496x).
+- Large or crafted model requests no longer end a session's key forwarder by using up its memory. Requests it has no room
+  for get a 503 to retry, and a request body of more than 250,000 JSON values gets a 413 (GHSA-h9fj-8rxx-496x).
+- The proxy's `access.log` is rotated while the proxy runs. It was checked only when an emu command started the proxy or
+  read the log, so it could grow without limit between those (GHSA-h9fj-8rxx-496x).
+- **Breaking:** the list of changed config in HOME includes claude's rules, plugins, output styles, workflows, agent
+  memory and scripts, and `.zlogin` and `.zlogout`. A policy whose `home_exclude` names one of those paths does not load.
+  To upgrade, remove it from `home_exclude` (GHSA-pj4c-jgp9-hxqv).
+- A download client that stops reading no longer keeps other sessions waiting (GHSA-7848-8q57-f6vw).
+- The outbox preview lists images in every form GitHub renders (GHSA-2qpg-c736-56gf).
+- After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end, so a VM slot
+  no longer keeps an earlier repo's hosts (GHSA-hf4v-p4x4-jhcg).
+- The key forwarder checks tools wherever a request can define or choose one, a message block that declares a tool
+  included, and refuses content types it does not know. In 0.6.1 and earlier, a session with a held Anthropic key could
+  turn on a provider tool such as web fetch that `provider_tools` did not allow (GHSA-wjm6-jv67-4v62).
+- **Breaking:** Hex packages, Hex and rebar3 come through the registry proxy, and `dev` sessions no longer reach the Hex
+  hosts, which take uploads. Private Hex organizations do not work in sessions yet. To upgrade, vendor their packages and
+  run `mix hex.publish` on the host. To run `mix local.hex` in a Linux session, set a writable `MIX_ARCHIVES` first
+  (GHSA-2rc7-4gvp-29hm).
+- **Breaking:** `emu run` scans `home_seed`, `siblings` and policy `context` files with gitleaks and refuses to copy one
+  that holds a secret. For `--include` and policy `include` it warns. To upgrade, remove the secret or list narrower
+  paths (GHSA-hhpx-g5h2-vf2g).
+- A lead agent can no longer read the repo's `.git`. `emu host check` lists the denied paths (GHSA-j8p5-45c8-qhj9).
+- **Breaking:** at a terminal, emu keeps the tool from reaching your clipboard or having your terminal type text of its
+  choice. To keep copying from inside a tool, set `raw_terminal = true` in the repo's `[repo]` table
+  (GHSA-xmf7-28f8-7x5x).
+- `emu run` warns when a `dev` session opens a workspace that a session on untrusted input used. It lists changes to the
+  workspace's `.git/config` and `.git/hooks` (GHSA-gp53-m538-mwwc).
+- The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
+  usage (GHSA-r75g-fr67-j9x3).
 
 ### Added
 
@@ -87,13 +118,8 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu run --workspace NAME` runs a second session on a repo at once, with its own clone, HOME and imported refs. A run
   that finds the workspace busy offers one (#454).
 - `emu run` warns when a repo's HOME holds a login its sessions can read, and says how to keep it on the host (#444).
-- `emu run` scans `home_seed` and `siblings` files with gitleaks and refuses to copy one that holds a secret. For
-  `--include` it warns.
-- `emu run` warns when a `dev` session opens a workspace that a session on untrusted input used. It lists changes to the
-  workspace's `.git/config` and `.git/hooks`.
-- A session at a terminal is warned before `--timeout` ends it, and then told how to go on. emu keeps the tool from
-  reaching your clipboard or having your terminal type text of its choice, unless the repo sets `raw_terminal = true`. It
-  also switches off terminal modes the tool left on (#460).
+- A session at a terminal is warned before `--timeout` ends it, and then told how to go on. emu also switches off
+  terminal modes the tool left on (#460).
 - Sessions, `emu sync` and the import's verify run have the tags on the seeded history, so `git describe` works. An
   import does not bring them back (#470).
 - The repo policy key `llm_registry` lets `llm` sessions and tasks install packages through emu's read-only registry
@@ -140,9 +166,6 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 
 ### Changed
 
-- The key forwarder checks tools wherever a request can define or choose one, and refuses content types it does not know.
-- The list of changed config in HOME includes claude's rules, plugins, output styles, workflows, agent memory and scripts,
-  and `.zlogin` and `.zlogout`. `home_exclude` can no longer name those paths.
 - A codex session with a held `OPENAI_API_KEY` replaces a codex login in the repo's HOME.
 - Up to eight Linux VM sessions run at once on macOS, up from four, as far as `vm_mem` allows (#435).
 - **Breaking:** a `[repo]` table can no longer list `ghcr.io` or `pkg-containers.githubusercontent.com`: the image route
@@ -150,17 +173,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - **Breaking:** a `[repo]` table can no longer list `plugins.gradle.org`, `rubygems.org`, `www.nuget.org`,
   `central.sonatype.com` or `ossrh-staging-api.central.sonatype.com`: the registry proxy serves their packages.
 - `emu down --purge` names the instance's `vm_dir` among the directories it leaves.
-- The shared codex login stays in the key forwarder. A codex session no longer gets its access token, and shows no plan or
-  usage.
 - A session with a held key or a shared login reaches none of its vendor's hosts itself. `allow_llm` can add one back
   (#443).
-- A lead agent can no longer read the repo's `.git`. `emu host check` lists the denied paths.
 - **Breaking:** `dev` sessions read GitHub through emu's registry proxy and cannot push there. git, Git LFS and the git
   dependencies of package managers work. A tool that opens github.com itself is refused: scripts that call `curl`, npm
   packages that download a prebuilt file, SwiftPM binary targets, CocoaPods `:http` sources. List `github.com` and its
   download host in the repo's `allow_dev` to open it again (#442).
-- **Breaking:** Hex packages, Hex and rebar3 come through the registry proxy too. Private Hex organizations do not work in
-  sessions yet.
 - `trunk.cocoapods.org`, where CocoaPods publishes, is no longer on the Swift list. `pod install` does not use it.
 - `vm_dir` has a default, `~/.local/share/emu/vm`, so `emu vm golden linux` works without a policy file (#423).
 - On a Mac with less than 16 GB, a session's default memory fits the VM memory cap. `emu doctor` shows how many default
@@ -256,9 +274,6 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `emu vm golden create` has made a base image whose admin account has another name. It warned that it
   `cannot set the guest's clock`. A clone that an earlier emu made, or one whose admin key you have replaced since, still
   gets the warning and is exported all the same (#547).
-- After an interrupted session start, the proxy's per-repo hosts are loaded again at the next start or end.
-- A download client that stops reading no longer keeps other sessions waiting.
-- The outbox preview lists images in every form GitHub renders.
 - `emu run claude`, `codex` and `omp` start at a terminal when emu's key forwarder holds the key (#443).
 - A session start no longer lists files that emu or the image wrote as changed, and it names a changed
   `.git/info/attributes` or `.git/info/exclude`. Its hints for a task name the task's workspace.
@@ -312,12 +327,6 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - `emu land` accepts the confirmation of a series of about 95 commits or more (#492).
 - `emu land`'s suggested commands keep `--apply`, and `--new-branch` suggests no branch that does not exist yet (#493).
 - The pull request draft of a series names the issues of `issues_repo` in full when it is another repository (#491).
-- The logs Docker keeps of the key forwarder, the MCP gateway, the proxy and the registry proxy have a size limit, and a
-  logged request's method and path are cut to a fixed length.
-- Large or crafted model requests no longer end a session's key forwarder by using up its memory. Requests it has no room
-  for get a 503 to retry, and a request body of more than 250,000 JSON values gets a 413.
-- The proxy's `access.log` is rotated while the proxy runs. It was checked only when an emu command started the proxy or
-  read the log, so it could grow without limit between those.
 - `emu run` no longer says a session sees an old clone after you land that workspace's own work with `emu land` (#449).
 - A resumed `emu run` notes uncommitted host changes, which are not in the session (#450).
 - `emu doctor --task`'s memory check says what happens to tasks over the memory cap (#430). It counts `docker_mem` for

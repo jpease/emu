@@ -13,9 +13,14 @@ loads a pf firewall filter that accepts inbound traffic only from the host. Desi
 ### Host files never exposed
 
 The repo is **not mounted**. The agent works on a clone of one branch, seeded from a `git bundle`. Untracked files
-reach it only when you name them, and credential files from your home are refused. Uncommitted changes to tracked files
-reach it only with `emu run --uncommitted` or the policy key `seed_uncommitted`. A changed credential file then stops the
-run, judged by its name.
+reach it only when you name them. Uncommitted changes to tracked files reach it only with `emu run --uncommitted` or the
+policy key `seed_uncommitted`. A changed credential file then stops the run, judged by its name.
+
+What `home_seed`, `siblings` and policy `context` name is checked twice before it is copied. A file or directory whose
+name is on the credential deny list is refused, and then `gitleaks` scans what the files hold: a finding refuses the
+start. `--include` and policy `include` are your explicit choice, so both checks only warn. The scan finds the patterns
+`gitleaks` knows and passes over binary files and archives, so it is no proof that a file holds no secret.
+[What is scanned](reference/owner-config.md#secret-scan-of-copied-files).
 
 The clone has the whole history of the branch, deleted files included. The policy key `seed_depth` limits it to the last
 commits ([History depth](reference/session-contents.md#history-depth)).

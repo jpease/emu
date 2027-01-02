@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jpease/emu/internal/driver"
+	dockerdriver "github.com/jpease/emu/internal/driver/docker"
 	"github.com/jpease/emu/internal/mcpauth"
 	"github.com/jpease/emu/internal/mcpgw"
 	"github.com/jpease/emu/internal/mcprun"
@@ -122,6 +123,9 @@ func TestSessionMCPGateway(t *testing.T) {
 	if remote := gw.args[len(gw.args)-1]; !gw.setpgid || !strings.Contains(remote, " "+strconv.Itoa(proxy.SquidPortMCP)+" --socket ") ||
 		!strings.Contains(gw.args[slices.Index(gw.args, "-l")+1], linuxAdmin) {
 		t.Errorf("gateway %+v", gw)
+	}
+	if !strings.Contains(gw.args[len(gw.args)-1], dockerdriver.SidecarLogOpts) {
+		t.Errorf("the gateway's log in the proxy VM is not bounded: %q", gw.args)
 	}
 	if filepath.Dir(filepath.Dir(sock)) != r.c.TmpDir || dirMode != 0o700 || !strings.HasPrefix(filepath.Base(filepath.Dir(sock)), "mcp-") {
 		t.Errorf("socket %s: its directory, mode %v during the session, is not a 0700 mcp- one in EMU_TMP %s", sock, dirMode, r.c.TmpDir)
