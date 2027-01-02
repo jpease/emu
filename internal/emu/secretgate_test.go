@@ -124,3 +124,34 @@ func TestIncludeOverTheLimitIsNotScanned(t *testing.T) {
 		t.Error("above the limit: every file is listed")
 	}
 }
+
+// A secret in a policy context file refuses the start, as one in home_seed does, naming key, file, line and rule.
+func TestRunRefusesASecretInContext(t *testing.T) {
+	root := hostRepo(t, "README.md")
+	writeAll(t, root.String(), "notes/deep/keys.txt")
+	c := &config.Config{ConfigDir: t.TempDir(), TmpDir: t.TempDir(), StateDir: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, policy.PolicyFile),
+		[]byte("tool = \"shell\"\n\n[repo.\""+root.String()+"\"]\ncontext = [\"notes\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := scanFiles
+	t.Cleanup(func() { scanFiles = old })
+	scanFiles = func(_ *config.Config, files []importer.ScanFile) importer.FileScan {
+		var s importer.FileScan
+		for i, f := range files {
+			if f.Name == "notes/deep/keys.txt" {
+				s.Findings = append(s.Findings, importer.FileFinding{File: i, TextFinding: importer.TextFinding{Rule: "github-pat", Line: 3}})
+			}
+		}
+		return s
+	}
+	o, err := ParseRun([]string{root.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = resolveRun(context.Background(), c, o, root, docker.Driver{Config: c})
+	want := "policy context " + filepath.Join(root.String(), "notes/deep/keys.txt") + ":3  github-pat"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("resolveRun = %v, want a refusal with %q", err, want)
+	}
+}

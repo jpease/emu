@@ -121,7 +121,7 @@ global keys) or policy [repo] (the repo's table), then the global extra allowlis
   # secret findings you reviewed, which no longer block: COMMIT:PATH:RULE:LINE, as the import report prints them
   acknowledged_secrets = ["<40 hex digits>:testdata/sample.pem:private-key:1"]
   issues_repo = "owner/name"           # GitHub tracker of emu run --issue/--pr/--issues and emu outbox (host gh)
-  allow_public_tracker = true          # a --yolo or scheduled run may stage a public issues_repo's text outside --net llm, or on it with provider_tools web_search or web_fetch
+  allow_public_tracker = true          # a --yolo or scheduled run may stage a public issues_repo's text outside --net llm, or on it when something widens the session
   image = "web-test"                   # container sessions run emu-web-test:latest (emu build web-test)
   # apt = ["libasound2-dev"]           # instead of image: Debian packages emu run offers to build into the sessions' image
   publish = [3000]                     # container and VM sessions publish these at 127.0.0.N like emu run --publish

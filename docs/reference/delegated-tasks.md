@@ -157,11 +157,12 @@ task as a session that did not start, with `gh`'s error in its detail; `start` a
 `start` refuses at once, creating nothing, when:
 
 - the repo's policy has no `issues_repo`;
-- the task runs on `--net dev` (`task_net = "dev"`), or the repo's `provider_tools` has `web_fetch` or `web_search`, and
-  the tracker is public or its visibility cannot be read, unless the policy sets `allow_public_tracker` or an owner,
+- the task runs on `--net dev` (`task_net = "dev"`), or
+  [something widens its `llm` session](github-outbox.md#the-tracker-and-the-hosts-gh), such as `allow_llm`, and the
+  tracker is public or its visibility cannot be read, unless the policy sets `allow_public_tracker` or an owner,
   member or collaborator wrote every issue and comment (`start` reads this from `gh`). The refusal for another author's
-  comment names its number and author association, never its text. `--net llm`, the default, checks nothing without
-  those tools.
+  comment names its number and author association, never its text. `--net llm`, the default, checks nothing when
+  nothing widens it.
 
 `send` checks the rule again before it resumes, and each session applies it again when it starts, so a comment a
 stranger added in between ends the task as one whose session did not start.

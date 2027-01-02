@@ -25,14 +25,15 @@ const maxSeq = 4096
 type state int
 
 const (
-	ground  state = iota
-	escape        // after ESC, with any intermediate bytes
-	csi           // in a CSI sequence
-	csiSkip       // in an over-long CSI sequence, already dropped
-	oscNum        // in an OSC string, its number not complete
-	strHold       // in an OSC string that is judged at its end
-	strPass       // in a string that goes through as it comes
-	strSkip       // in a string that is dropped
+	ground   state = iota
+	escape         // after ESC, with any intermediate bytes
+	csi            // in a CSI sequence
+	csiSkip        // in an over-long CSI sequence, already dropped
+	oscNum         // in an OSC string, its number not complete
+	strHold        // in an OSC string that is judged at its end
+	strPass        // in a string that goes through as it comes
+	strWhole       // in a string that goes through once it is whole
+	strSkip        // in a string that is dropped
 )
 
 // stream splits a tool's output into text and control sequences, keeping its place between writes. With pass unset it
@@ -42,10 +43,15 @@ const (
 // An incomplete sequence is held until it is judged. flush lets the terminal have it early; a sequence that is then
 // dropped is ended with CAN. An OSC string that is judged at its end never goes out early, since some terminals run a
 // string that CAN ends: flush drops it.
+//
+// With oneWay set no tool can read the terminal, as without the relay (ttyWriter). The filter then drops every request
+// and the modes that only serve a tool that reads the terminal or fills its screen, and write returns whole sequences
+// only.
 type stream struct {
-	pass  bool // everything goes through unchanged; the stream only keeps its place
-	state state
-	osc   bool // the string is an OSC, which BEL ends too
+	pass   bool // everything goes through unchanged; the stream only keeps its place
+	oneWay bool
+	state  state
+	osc    bool // the string is an OSC, which BEL ends too
 
 	seq    []byte // the sequence so far, unless its state streams or skips it
 	sent   int    // how much of seq flush has written
@@ -168,7 +174,7 @@ func (s *stream) text(c []byte) {
 	case oscNum:
 		s.judgeNumber()
 		s.text(c)
-	case strHold:
+	case strHold, strWhole:
 		if len(s.seq) >= maxSeq {
 			s.skipString()
 			return
@@ -245,6 +251,12 @@ func (s *stream) introduce(b byte) {
 		s.asked = s.asked || s.pass
 	case 'Z': // the older form of the identity request
 		s.drop()
+	case '=', '>': // what the keypad sends
+		if s.oneWay {
+			s.drop()
+			return
+		}
+		s.finish(b)
 	default:
 		s.saved = b == '7' || s.saved && b != '8' && b != 'c'
 		if b == 'c' { // the terminal starts over
@@ -286,7 +298,7 @@ func (s *stream) inCSI(b byte) {
 
 func (s *stream) judgeCSI(final byte) {
 	c := parseCSI(s.seq[2:], final)
-	if c.dropped() {
+	if c.dropped() || s.oneWay && (c.answered() || c.toolMode()) {
 		s.drop()
 		return
 	}
@@ -342,9 +354,10 @@ func (s *stream) inStringText(b byte) {
 		s.inString(b)
 	case s.state == strPass:
 		s.out = append(s.out, b)
-	case s.state == strHold && len(s.seq) >= maxSeq:
+	case s.state != strHold && s.state != strWhole:
+	case len(s.seq) >= maxSeq:
 		s.skipString()
-	case s.state == strHold:
+	default:
 		s.hold(b)
 	}
 }
@@ -353,6 +366,10 @@ func (s *stream) inStringText(b byte) {
 func (s *stream) judgeNumber() {
 	switch oscVerdict(s.seq[2:]) {
 	case strPass:
+		if s.oneWay {
+			s.state = strWhole
+			return
+		}
 		s.out = append(s.out, s.seq[s.sent:]...)
 		s.seq, s.sent = s.seq[:0], 0
 		s.state = strPass
@@ -383,7 +400,7 @@ func (s *stream) endString(b byte) {
 	s.strEsc = false
 	if s.state == strHold {
 		switch body := s.seq[2:]; {
-		case oscColourQuery(body):
+		case oscColourQuery(body) && !s.oneWay:
 			s.asked = true
 		case oscAsks(body):
 			s.drop()
@@ -503,6 +520,27 @@ func (c csiSeq) dropped() bool {
 		first, _, _ := bytes.Cut(bytes.ReplaceAll(c.params, []byte(":"), []byte(";")), []byte(";"))
 		n, err := strconv.Atoi(string(first))
 		return len(first) > 0 && (err != nil || slices.Contains(windowReports, n))
+	}
+	return false
+}
+
+// readerModes are the private modes, besides inputModes, that change what a terminal sends: cursor keys and keypad,
+// scrolling on the alternate screen, kitty's paste events, Windows key events, and the reports of a new colour scheme or
+// size.
+var readerModes = []int{1, 66, 1007, 2031, 2048, 5522, 9001}
+
+// toolMode reports whether c sets, resets, saves or restores a mode that only serves a tool that reads the terminal or
+// fills its screen: what the terminal sends, and the alternate screen.
+func (c csiSeq) toolMode() bool {
+	switch c.private + c.inter + string(c.final) {
+	case ">u", "<u", "=u", // the keyboard protocol's flags
+		">m", ">n", ">f": // modified keys
+		return true
+	case "?h", "?l", "?s", "?r":
+		// Terminals may read a number with a subparameter, or one too large, as another mode's.
+		return bytes.ContainsRune(c.params, ':') || slices.ContainsFunc(c.numbers(), func(n int) bool {
+			return n > 9999 || slices.Contains(altModes, n) || slices.Contains(inputModes, n) || slices.Contains(readerModes, n)
+		})
 	}
 	return false
 }

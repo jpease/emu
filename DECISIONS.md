@@ -34,7 +34,7 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Platform routing**: D-001, D-002, D-003, D-004, D-005, D-073, D-161, D-400, D-512, D-785, D-805
 - **Container sessions and state**: D-006, D-007, D-008, D-009, D-010, D-017, D-067, D-094, D-096, D-101, D-250, D-320, D-562, D-568, D-610, D-631, D-652, D-700, D-722, D-725, D-730, D-732, D-733, D-735, D-759, D-760, D-768, D-827
 - **Network and egress**: D-011, D-019, D-027, D-037, D-070, D-088, D-111, D-112, D-117, D-118, D-181, D-182, D-186, D-187, D-188, D-191, D-230, D-392, D-400, D-401, D-411, D-422, D-430, D-431, D-432, D-460, D-462, D-463, D-465, D-466, D-471, D-472, D-511, D-512, D-560, D-565, D-590, D-630, D-641, D-710, D-711, D-712, D-713, D-714, D-716, D-741, D-745, D-746, D-748, D-755, D-756, D-757, D-766, D-767, D-772, D-795, D-796
-- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747, D-768, D-780, D-781, D-830
+- **Isolation limits and hardening**: D-012, D-020, D-028, D-046, D-090, D-092, D-093, D-098, D-147, D-153, D-155, D-166, D-174, D-360, D-370, D-391, D-392, D-393, D-401, D-405, D-411, D-460, D-462, D-463, D-466, D-470, D-476, D-512, D-565, D-579, D-701, D-720, D-721, D-722, D-730, D-736, D-747, D-768, D-780, D-781, D-830, D-844
 - **Deadlines, watchers and resource limits**: D-013, D-014, D-015, D-016, D-084, D-095, D-110, D-159, D-169, D-183, D-187, D-189, D-191, D-402, D-403, D-464, D-474, D-495, D-521, D-600, D-601, D-602, D-603, D-650, D-651, D-652, D-662, D-663, D-700, D-706, D-755, D-758, D-767, D-771, D-800, D-820, D-825
 - **Pinned images, tools and versions**: D-018, D-060, D-070, D-072, D-085, D-114, D-162, D-163, D-185, D-390, D-394, D-404, D-406, D-410, D-412, D-461, D-510, D-527, D-528, D-556, D-572, D-642, D-690, D-713, D-740, D-741, D-840
 - **Provider keys and the key forwarder**: D-021, D-022, D-023, D-024, D-025, D-026, D-027, D-076, D-105, D-107, D-116, D-463, D-511, D-571, D-620, D-660, D-663, D-710, D-715, D-716, D-748, D-762, D-763, D-765, D-767, D-772, D-815
@@ -798,6 +798,9 @@ To find an entry, pick a topic below, then run `rg -nF '{#D-042}' DECISIONS.md`.
 - **Amended (#407):**
   - A `code_interpreter` tool's `container` passes only as a new one (`{"type": "auto"}`) with no `file_ids`. A string
     (a stored container), another container type, stored files and any other JSON type are refused.
+  - A `network_policy` on that container, or on a shell environment, passes only as type `disabled`
+    (GHSA-whfg-pvg5-hrfg, `TestNetworkPolicyRefused`). It is read only there, so a function's parameter may have the
+    name.
   - A `local_shell_call` action's `env` maps the names of the variables the client sets to their values, so its keys
     are not checked as field names (a variable `FILE_ID` is not a file id). Its values must be strings, so nothing the
     walk checks can sit under it. The rest of the action, and an `env` under any other item type, are walked as before
@@ -2958,6 +2961,17 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `llm_registry` stays exempt (D-641), and `code_execution` alone does not count.
   - The messages name the widening key. They offer `--net llm` only to a session on `dev`, and to a widened one only
     together with removing the key.
+- **Amended (owner, GHSA-fwj4-mqxm-45fr):** three more things widen an `llm` session, in `emu run`, a task's start and
+  send, and `emu schedule add`: codex or gemini without a held credential, a non-empty `allow_llm` (global or repo), and
+  an enabled MCP server with `read` or `auto` tools.
+  - **Reason:** a login made in the session talks to the vendor past the forwarder's tool checks, an `allow_llm` host may
+    take uploads, and the gateway sends `read` and `auto` calls without asking.
+  - A held credential is an env-file key or the shared login. A login file in HOME is not consulted, since a session can
+    log in after the check. An env file or login store that cannot be read is an error.
+  - Exempt: omp, whose sessions reach no vendor host; `code_execution`, accepted; and a server with `write` tools only,
+    whose calls wait for the owner.
+  - **Implementer:** all three entry points build the session's options by applying the policy to them, as the session's
+    start does. A server counts whether or not it is logged in.
 
 ### A repo's HOME can be reset alone, and reopening it wider than its narrowest use warns (#206) {#D-101}
 
@@ -10832,6 +10846,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - No limit for a session at a terminal: an abandoned one would keep its slot.
   - A desktop notification: macOS only, and macOS can drop one without an error (D-561).
+- **Amended (GHSA-xmf7-28f8-7x5x):** without a terminal on both stdin and stdout there is still no relay and no warning.
+  Standard output and standard error are then judged one by one: one that is a terminal goes through the filter of D-701,
+  and one that is a file or a pipe stays byte for byte. When both are one terminal the tool gets one pipe for them, which
+  keeps the order of its writes.
 
 ### The relay filters what a tool sends to the terminal (#460) {#D-701}
 
@@ -10874,6 +10892,15 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
 - **Rejected:**
   - Answering the requests in emu: the answers differ per terminal, and a wrong one is worse than none.
   - A list of what passes: every new drawing sequence would need a release of emu.
+- **Amended (GHSA-xmf7-28f8-7x5x):** the filter also runs without the relay, on what goes to a terminal (D-700).
+  - It then drops the requests it otherwise passes too, since no tool can read the answer, and the modes that only serve
+    a tool that reads the terminal or fills its screen: the alternate screen, mouse, focus, bracketed paste, the
+    keyboard's and keypad's modes, and the reports of a new size or colour scheme.
+  - It writes only whole sequences, titles and links included, so a line of emu's own never lands inside one. One over
+    4,096 bytes, or unfinished at the end, is dropped.
+  - `raw_terminal` turns it off there too. Output that emu captures, as for a task, is not filtered here.
+  - **Rejected:** filtering files and pipes, which corrupts binary output and some diffs. `emu run … | cat` therefore
+    still shows what the session wrote, and `docs/security.md` says so.
 
 ### `vm_dir` defaults to a directory under the home directory (#423) {#D-705}
 
@@ -12083,3 +12110,10 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   copied files passes over archives, PDFs, fonts and programs, which it knows by name or first bytes.
 - **Rejected:** keeping binary file types exempt, which passes `s.png`; correcting the docs only; a second scan through
   `gitleaks stdin`, which needs emu's own list of exempt paths and a way back from a finding to its commit and line.
+
+### Policy `context` files are scanned like `home_seed` files {#D-844}
+
+- **Decision (owner: scan them; implementer: no size limit):** a start scans every file below a `context` path with the
+  host's gitleaks and refuses a finding, as for `home_seed` and `siblings` (GHSA-hhpx-g5h2-vf2g). `context` has no size
+  limit, so the scan has none either, and no file is passed over for its size.
+- **Consequence:** a large `context` directory is scanned whole. Files already found clean are not scanned again.

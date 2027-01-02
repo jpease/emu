@@ -233,6 +233,17 @@ func (p *Policy) MCP(root string) MCPRepo {
 	return out
 }
 
+// unasked are r's servers with read or auto tools, whose calls the gateway sends without asking the owner.
+func (r MCPRepo) unasked() []string {
+	var out []string
+	for _, s := range r.Servers {
+		if len(s.Gateway.Read)+len(s.Gateway.Auto) > 0 {
+			out = append(out, s.Gateway.Name)
+		}
+	}
+	return out
+}
+
 // MCPPins are the argument pins for server by the path of the [repo] table that sets them.
 func (p *Policy) MCPPins(server string) map[string]map[string][]string {
 	out := map[string]map[string][]string{}

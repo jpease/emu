@@ -178,13 +178,16 @@ type RunOptions struct {
 	// the profile (AllowedHosts).
 	AllowLLM []proxy.Host
 	AllowDev []proxy.Host
+	// MCPUnasked are the repo's policy mcp servers with read or auto tools, whose calls the gateway sends without asking
+	// the owner.
+	MCPUnasked []string
 	// ClaudeLogin is the repo's policy claude_login: a claude session may run without a held key and use a login made
 	// inside it, which can start work on the vendor's machines, outside the network rules.
 	ClaudeLogin bool
 	// OwnLogin says this session holds no claude key and uses the login made inside it: ClaudeLogin, in a session the
 	// owner started with emu run.
 	OwnLogin bool
-	// RawTerminal is the repo's policy raw_terminal: the terminal relay passes the tool's output unfiltered (D-701).
+	// RawTerminal is the repo's policy raw_terminal: the tool's output goes to a terminal unfiltered (D-701).
 	RawTerminal bool
 	Extra       []string
 	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the
