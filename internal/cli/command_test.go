@@ -278,7 +278,7 @@ func TestParseCommand(t *testing.T) {
 		{[]string{"login", "ls", "--json"}, loginLsCommand{json: true}},
 		{[]string{"login", "rm", "codex", "--force"}, loginRmCommand{tool: "codex", force: true}},
 		{[]string{"schedule", "add", "nightly", "--every", "6h", "--", "claude"}, scheduleAddCommand{Name: "nightly",
-			When: schedule.When{Every: sys.Timeout(6 * time.Hour)}, RepoArg: ".", RunArgs: []string{"--net", "llm", "claude"}, Net: "llm"}},
+			When: schedule.When{Every: sys.Timeout(6 * time.Hour)}, RepoArg: ".", RunArgs: []string{"--net", "llm", "claude"}}},
 	} {
 		got, err := ParseCommand(tc.args)
 		if err != nil || !reflect.DeepEqual(got, tc.want) {

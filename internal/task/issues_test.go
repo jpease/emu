@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -37,8 +38,8 @@ func (v vis) Run(_ context.Context, _ []byte, args ...string) ([]byte, error) {
 
 // withTracker gives h the real early check of a task's issues, on a host gh that says the tracker is visibility.
 func withTracker(h Host, visibility string) Host {
-	h.CheckIssues = func(p *policy.Policy, root string, issues []int) error {
-		return emu.CheckTaskIssues(context.Background(), h.C, p, root, issues, vis(visibility))
+	h.CheckIssues = func(p *policy.Policy, root string, o *driver.RunOptions) error {
+		return emu.CheckTaskIssues(context.Background(), h.C, p, root, o, vis(visibility))
 	}
 	return h
 }
@@ -106,6 +107,77 @@ func TestStartWithIssuesIsRefusedEarlyOrRecordsTheNumbers(t *testing.T) {
 			if len(spawned) != 1 || slices.Contains(spawned[0].Args, "--issue") {
 				t.Errorf("runner spawned as %+v; want one, whose command line leaves the issues to the task's record", spawned)
 			}
+		})
+	}
+}
+
+// start and send judge the task by the tool it runs (for a send the recorded one, whatever the policy's tool is now), the
+// credential the host holds for that tool, allow_llm and the repo's MCP servers, and refuse a public tracker before any
+// runner. gemini is not resumable, so only its start is checked.
+func TestStartAndSendCheckAPublicTrackerForEachWidening(t *testing.T) {
+	t.Parallel()
+	mcp := func(class string) string {
+		return "[mcp_server.tracker]\nurl = \"https://mcp.example.com/mcp\"\n" + class + " = [\"look\"]\n"
+	}
+	const enabled = "mcp = [\"tracker\"]\n"
+	const host = "allow_llm = [\"example.com\"]\n"
+	for _, tc := range []struct {
+		name          string
+		tool          tool.Tool
+		global, table string
+		env           string
+		fix           string // "" for an exempt task
+	}{
+		{"codex, nothing held", tool.ToolCodex, "", "", "", "emu login add codex"},
+		{"codex, a key", tool.ToolCodex, "", "", "OPENAI_API_KEY=k\n", ""},
+		{"gemini, nothing held", tool.ToolGemini, "", "", "", "set GEMINI_API_KEY in "},
+		{"omp, nothing held", tool.ToolOmp, "", "", "", ""},
+		{"global allow_llm", tool.ToolClaude, host, "", "", "remove the global allow_llm"},
+		{"the repo's allow_llm", tool.ToolClaude, "", host, "", "remove allow_llm"},
+		{"an MCP read tool", tool.ToolClaude, mcp("read"), enabled, "", "remove tracker from mcp"},
+		{"an MCP auto tool", tool.ToolClaude, mcp("auto"), enabled, "", "remove tracker from mcp"},
+		{"MCP write tools alone", tool.ToolClaude, mcp("write"), enabled, "", ""},
+	} {
+		setUp := func(t *testing.T, f fixture, policyTool tool.Tool) {
+			t.Helper()
+			f.policy(t, fmt.Sprintf("machine_cap = 4\n%s[repo.%q]\ntool = %q\nissues_repo = \"acme/tracker\"\n%s", tc.global, f.root, policyTool, tc.table))
+			if err := os.WriteFile(filepath.Join(f.c.ConfigDir, "env"), []byte(tc.env), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(t *testing.T, err error, spawned int) {
+			t.Helper()
+			if tc.fix == "" {
+				if err != nil || spawned != 1 {
+					t.Errorf("err %v, %d runners; want the exempt task to run", err, spawned)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "is public") || !strings.Contains(err.Error(), tc.fix) || spawned != 0 {
+				t.Errorf("err %v, %d runners; want a refusal naming %q before any runner", err, spawned, tc.fix)
+			}
+		}
+		t.Run("start/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, 4)
+			setUp(t, f, tc.tool)
+			h, spawned := withTracker(testHost(f.c), "PUBLIC"), 0
+			h.Spawn = func(sys.Detached) (int, error) { spawned++; return os.Getpid(), nil }
+			check(t, Start(h, StartOptions{Name: taskName(t, "fix-login"), RepoArg: f.root, Prompt: "fix it", Issues: []int{187}}), spawned)
+		})
+		if tc.tool == tool.ToolGemini {
+			continue
+		}
+		t.Run("send/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFlow(t, tc.tool)
+			if _, err := workspace.UpdateTask(f.c, f.task(t, "fix-login"), func(cur *workspace.Task) { cur.Issues = []int{187} }); err != nil {
+				t.Fatal(err)
+			}
+			f.policy(t, fmt.Sprintf("machine_cap = 4\n[repo.%q]\ntool = %q\nissues_repo = \"acme/tracker\"\n", f.root, tc.tool))
+			f.start(t)
+			setUp(t, f.fixture, tool.ToolClaude)
+			f.h = withTracker(f.h, "PUBLIC")
+			err := f.send(t, "more")
+			check(t, err, len(f.spawned))
 		})
 	}
 }

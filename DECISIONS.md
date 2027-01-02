@@ -2961,6 +2961,17 @@ emu. Each entry states its status. "Decided" means recorded here, not claimed to
   - `llm_registry` stays exempt (D-641), and `code_execution` alone does not count.
   - The messages name the widening key. They offer `--net llm` only to a session on `dev`, and to a widened one only
     together with removing the key.
+- **Amended (owner, GHSA-fwj4-mqxm-45fr):** three more things widen an `llm` session, in `emu run`, a task's start and
+  send, and `emu schedule add`: codex or gemini without a held credential, a non-empty `allow_llm` (global or repo), and
+  an enabled MCP server with `read` or `auto` tools.
+  - **Reason:** a login made in the session talks to the vendor past the forwarder's tool checks, an `allow_llm` host may
+    take uploads, and the gateway sends `read` and `auto` calls without asking.
+  - A held credential is an env-file key or the shared login. A login file in HOME is not consulted, since a session can
+    log in after the check. An env file or login store that cannot be read is an error.
+  - Exempt: omp, whose sessions reach no vendor host; `code_execution`, accepted; and a server with `write` tools only,
+    whose calls wait for the owner.
+  - **Implementer:** all three entry points build the session's options by applying the policy to them, as the session's
+    start does. A server counts whether or not it is logged in.
 
 ### A repo's HOME can be reset alone, and reopening it wider than its narrowest use warns (#206) {#D-101}
 

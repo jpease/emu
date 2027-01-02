@@ -98,7 +98,7 @@ A `[repo]` table refuses hosts the read-only registry proxy or image route serve
 | `push_allow_ci_changes` | bool | `false` | repo | Lets `emu land --push` push changes to CI configuration. | [Pushing](landing.md#pushing-a-commit-for-a-pull-request) |
 | `ci_paths` | list of strings | none | repo | CI configuration besides `.github/workflows` and `.github/actions`. | [Pushing](landing.md#pushing-a-commit-for-a-pull-request) |
 | `issues_repo` | string (`owner/name`) | none | repo | Tracker for `--issue`, `--pr`, `--issues` and `emu outbox`. | [Tracker](github-outbox.md#the-tracker-and-the-hosts-gh) |
-| `allow_public_tracker` | bool | `false` | repo | Lets `--yolo` runs, tasks and scheduled runs stage a public tracker's text outside `--net llm`, or on it with a web tool in `provider_tools` or `claude_login`. | [Tracker](github-outbox.md#the-tracker-and-the-hosts-gh) |
+| `allow_public_tracker` | bool | `false` | repo | Lets `--yolo` runs, tasks and scheduled runs stage a public tracker's text outside `--net llm`, or on it when something widens the session, such as `allow_llm`. | [Tracker](github-outbox.md#the-tracker-and-the-hosts-gh) |
 | `gh_host` | string | `github.com` | global | GitHub host the host's `gh` is pinned to. | [Tracker](github-outbox.md#the-tracker-and-the-hosts-gh) |
 
 ## Images and toolchains

@@ -111,13 +111,11 @@ func TestCheckTaskIssues(t *testing.T) {
 			p := taskPolicy(t, root, "", tc.table)
 			c := &config.Config{ConfigDir: "/cfg"}
 			gh := &fakeGH{visibility: tc.vis, item: tc.item, assoc: tc.assoc}
-			r, w, _ := os.Pipe()
-			stderr := os.Stderr
-			os.Stderr = w
-			err := CheckTaskIssues(context.Background(), c, p, root, tc.issues, gh)
-			os.Stderr = stderr
-			_ = w.Close()
-			_ = r.Close()
+			o, err := taskRun(p, root, tc.issues)
+			if err != nil {
+				t.Fatal(err)
+			}
+			captureStderr(t, func() { err = CheckTaskIssues(context.Background(), c, p, root, o, gh) })
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Errorf("CheckTaskIssues = %v; want %q", err, tc.want)
 			}
@@ -125,6 +123,50 @@ func TestCheckTaskIssues(t *testing.T) {
 				t.Errorf("gh calls %v; want a visibility lookup %v and a fetch %v", gh.calls, tc.lookup, tc.fetch)
 			}
 		})
+	}
+}
+
+// The early check judges a task by the tool it runs, the credential the host holds for it and the policy at root.
+func TestCheckTaskIssuesForEachWidening(t *testing.T) {
+	for _, tc := range widenings {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "app")
+			c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir()}
+			holdCredentials(t, c, tc.tool, tc.env, tc.login)
+			p := taskPolicy(t, root, tc.global, fmt.Sprintf("tool = %q\nissues_repo = \"acme/app\"\n", tc.tool)+tc.table)
+			o, err := TaskOptions(p, root, "fix it", "", "", "", []int{1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gh := &fakeGH{visibility: "PUBLIC", item: issueItem("acme/app")}
+			captureStderr(t, func() { err = CheckTaskIssues(context.Background(), c, p, root, o, gh) })
+			if tc.names == "" {
+				if err != nil || len(gh.calls) != 0 {
+					t.Errorf("an exempt task was checked: %v, gh %v", err, gh.calls)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.names) || !strings.Contains(err.Error(), tc.fix) {
+				t.Errorf("err %v; want a refusal naming %q and %q", err, tc.names, tc.fix)
+			}
+		})
+	}
+}
+
+// An env file that cannot be read does not count as holding a credential, nor as holding none.
+func TestCheckTaskIssuesFailsOnAnUnreadableEnvFile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	c := &config.Config{ConfigDir: t.TempDir(), StateDir: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(c.ConfigDir, "env"), []byte("OPENAI_API_KEY=k\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := taskPolicy(t, root, "", "tool = \"codex\"\nissues_repo = \"acme/app\"\n")
+	o, err := TaskOptions(p, root, "fix it", "", "", "", []int{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTaskIssues(context.Background(), c, p, root, o, &fakeGH{visibility: "PRIVATE"}); err == nil {
+		t.Error("the task was let through")
 	}
 }
 

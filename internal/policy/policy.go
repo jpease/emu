@@ -1013,7 +1013,7 @@ func (p *Policy) Apply(o *driver.RunOptions, repo string, def driver.Defaults) [
 	out = append(append(append(append(out, switchEffective(o)...), p.applyTracker(o)...), providerToolsEffective(o)...), allowBetasEffective(o)...)
 	out = append(append(out, publishEffective(o)...), p.applyHomeSeed(o)...)
 	out = append(out, p.mcpEffective(repo)...)
-	o.AllowLLM, o.AllowDev = p.AllowLLM, p.AllowDev
+	o.AllowLLM, o.AllowDev, o.MCPUnasked = p.AllowLLM, p.AllowDev, p.MCP(repo).unasked()
 	o.Credentials = p.Credentials(repo)
 	out = append(out, p.credentialEffective(repo)...)
 	return out
@@ -1127,8 +1127,6 @@ type RepoKeys struct {
 	AcceptRiskyPaths []string
 	BlockPaths       []string
 	IssuesRepo       ghctx.Repo
-	PublicTracker    bool                    // allow_public_tracker
-	ProviderTools    []keyproxy.ProviderTool // provider_tools
 	Verify           string
 	VerifyReport     importer.ReportSpec
 	VerifyTimeout    sys.Timeout  // verify_timeout; 0 when unset (driver.VerifyTimeout)
@@ -1153,7 +1151,7 @@ func (p *Policy) Repo(root string) RepoKeys {
 	if t.verifyDocker {
 		services = t.services
 	}
-	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, AcknowledgedSecrets: t.acknowledged, IssuesRepo: t.issues, PublicTracker: t.publicTracker, ProviderTools: t.tools,
+	return RepoKeys{SeedDepth: t.seedDepth, Context: t.context, Base: t.base, BuildOutput: t.buildOut, AcceptRiskyPaths: t.accept, BlockPaths: t.block, AcknowledgedSecrets: t.acknowledged, IssuesRepo: t.issues,
 		Verify: t.verify, VerifyReport: t.verifyReport, VerifyTimeout: t.verifyTimeout, VerifyAllow: t.verifyAllow, VerifyDocker: t.verifyDocker, DockerMem: t.dockerMem, VerifyServices: services,
 		PushRemote: t.pushRemote, PushRepo: t.pushRepo, PushAllowCI: t.pushAllowCI, CIPaths: t.ciPaths}
 }

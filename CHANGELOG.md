@@ -31,6 +31,12 @@ breaking change is marked **Breaking** and links to its upgrade steps.
   `web_search` or `web_fetch`, or the session uses its own login through `claude_login`. Such a `--yolo` run, task or
   schedule is refused unless an owner, member or collaborator wrote all the named text. To upgrade, set
   `allow_public_tracker`, or drop the key that widens the session (GHSA-gr3w-m74w-pvgx).
+- **Breaking:** the public-tracker check on `--net llm` also covers codex and gemini sessions without a key or shared login
+  on the host, sessions with a host in `allow_llm` (global or the repo's), and repos that enable an MCP server with `read`
+  or `auto` tools. Such a `--yolo` run, task or schedule is refused unless an owner, member or collaborator wrote all the
+  named text. To upgrade, run `emu login add codex` or set the provider's key in the env file, remove the `allow_llm` hosts
+  or the server the refusal names, or set `allow_public_tracker` ([Tracker](docs/reference/github-outbox.md#the-tracker-and-the-hosts-gh),
+  GHSA-fwj4-mqxm-45fr).
 - `emu run` and `emu mcp tools NAME --approve` warn when `mcp_pins` names an argument that no approved tool declares,
   such as a misspelled one (GHSA-c6xc-c4h5-fvhf).
 - The MCP gateway records an `auto` call before it sends it, refuses the call when its log is full, and waits for the
