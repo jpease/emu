@@ -629,6 +629,10 @@ func (c *checker) openAIObject(o *object, shellAction bool) {
 	if c.set(o, "file_url") {
 		c.refuse("input that names a remote file (file_url) is not forwarded")
 	}
+	// A replayed code_interpreter_call names its container, which a code_interpreter tool of type auto then reuses.
+	if c.set(o, "container_id") {
+		c.refuse("input that names a stored container (container_id) is not forwarded")
+	}
 	if u, ok := c.field(o, "image_url"); ok && u != nil {
 		if s, _ := u.(string); !strings.HasPrefix(s, "data:") {
 			c.refuse("an image given by URL rather than inline data is not forwarded")
