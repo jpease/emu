@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jpease/emu/internal/driver"
 	"github.com/jpease/emu/internal/sys"
+	"github.com/jpease/emu/internal/term"
 )
 
 // runNoted runs a session of o and returns why the driver ended it, as the session record gets it.
@@ -185,6 +187,77 @@ func TestDeadlineWarning(t *testing.T) {
 		}
 		if got := r.log(); slices.Index(got, "terminal restored") > slices.Index(got, "ssh status") {
 			t.Errorf("the export started on a terminal in raw mode: %q", got)
+		}
+	}
+}
+
+// A session with a terminal on stdout or stderr and not on stdin has no relay. On both VM routes the tool's ssh writes
+// to a terminal through the filter and to a file as it is, and raw_terminal passes everything.
+func TestToolOutputIsFilteredWithoutTheRelay(t *testing.T) {
+	const seqs = "\x1b]52;c;aGk=\a\x1b[6n|"
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = null.Close() }()
+	for _, plat := range []*platform{&macOS, &linux} {
+		for _, tc := range []struct {
+			name                string
+			file, raw           bool
+			terminal, elsewhere string
+		}{
+			{name: "both on the terminal", terminal: "out|err|"},
+			{name: "stdout in a file", file: true, terminal: "err|", elsewhere: "out" + seqs},
+			{name: "raw_terminal", raw: true, terminal: "out" + seqs + "err" + seqs},
+		} {
+			for _, limit := range []sys.Timeout{0, sys.Timeout(time.Hour)} {
+				r := newRig(t)
+				r.d.plat = plat
+				master, slave, err := term.Open()
+				if err != nil {
+					t.Skipf("no pseudo-terminal: %v", err)
+				}
+				shown := make(chan string, 1)
+				go func() {
+					var b strings.Builder
+					for buf := make([]byte, 1024); !strings.HasSuffix(b.String(), "END"); {
+						n, err := master.Read(buf)
+						if b.Write(buf[:n]); err != nil {
+							break
+						}
+					}
+					shown <- strings.TrimSuffix(b.String(), "END")
+				}()
+				file, err := os.Create(filepath.Join(t.TempDir(), "out"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := r.d.newSession(context.Background(), sessionPlan{slug: r.slug, vmDir: r.vmDir, rawTerminal: tc.raw, command: []string{"claude"}})
+				r.onTool = func(*fakeProc) {
+					spec := r.starts[len(r.starts)-1]
+					_, _ = io.WriteString(spec.io.stdout, "out"+seqs)
+					_, _ = io.WriteString(spec.io.stderr, "err"+seqs)
+				}
+				stdin, stdout, stderr := os.Stdin, os.Stdout, os.Stderr
+				os.Stdin, os.Stdout, os.Stderr = null, slave, slave
+				if tc.file {
+					os.Stdout = file
+				}
+				tio, err := s.toolStdio(driver.NewIdleWatch(limit, false, r.clk.now))
+				if err == nil {
+					_, err = s.spawnTool(context.Background(), tio)
+					tio.close()
+				}
+				os.Stdin, os.Stdout, os.Stderr = stdin, stdout, stderr
+				s.close()
+				_, _ = io.WriteString(slave, "END") // closing the slave now could lose what the master has not read
+				got := <-shown
+				_, _, _ = slave.Close(), master.Close(), file.Close()
+				kept, rerr := os.ReadFile(file.Name())
+				if err != nil || rerr != nil || got != tc.terminal || string(kept) != tc.elsewhere {
+					t.Errorf("%s, %s, idle %v: %v, %v, the terminal got %q, the file %q", plat.name, tc.name, limit, err, rerr, got, kept)
+				}
+			}
 		}
 	}
 }

@@ -184,7 +184,7 @@ type RunOptions struct {
 	// OwnLogin says this session holds no claude key and uses the login made inside it: ClaudeLogin, in a session the
 	// owner started with emu run.
 	OwnLogin bool
-	// RawTerminal is the repo's policy raw_terminal: the terminal relay passes the tool's output unfiltered (D-701).
+	// RawTerminal is the repo's policy raw_terminal: the tool's output goes to a terminal unfiltered (D-701).
 	RawTerminal bool
 	Extra       []string
 	// Stdout is where the tool's standard output goes: nil is emu's own. A task's runner sets it to read the

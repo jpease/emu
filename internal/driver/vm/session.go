@@ -115,7 +115,7 @@ type sessionPlan struct {
 	maxHome     sys.Size   // --max-home; 0 warns of nothing
 	homeExclude []string   // the policy home_exclude: HOME directories the export leaves out of home.tar besides the built-in ones
 	tty         bool
-	rawTerminal bool             // the policy raw_terminal: the terminal relay filters nothing
+	rawTerminal bool             // the policy raw_terminal: what goes to a terminal is not filtered
 	wait        bool             // --wait: queue for a slot while both are taken instead of refusing
 	waitFlag    bool             // the command takes --wait, so a refusal for a busy slot names it
 	held        *slotfile.Held   // the slot taken for the session before it (Room); nil: the boot takes one
@@ -1518,8 +1518,9 @@ type toolIO struct {
 	stop  func()       // ends pipe's reading of the terminal
 }
 
-// toolStdio connects the tool to the owner's terminal through a relay (D-700). Without a terminal the tool gets emu's
-// own files; a terminal that is stdin alone goes through a pipe, as the tool's ssh is not in its foreground group.
+// toolStdio connects the tool to the owner's terminal through a relay (D-700). Without one the tool gets emu's
+// own files, and what goes to one that is a terminal is filtered (term.Output). A terminal that is stdin alone goes
+// through a pipe, as the tool's ssh is not in its foreground group.
 func (s *session) toolStdio(idle *driver.IdleWatch) (toolIO, error) {
 	stdout := s.p.stdoutOr(os.Stdout)
 	if s.p.tty {
@@ -1530,7 +1531,8 @@ func (s *session) toolStdio(idle *driver.IdleWatch) (toolIO, error) {
 		in, out, stderr := r.Stdio()
 		return toolIO{io: cmdIO{stdin: in, stdout: out, stderr: stderr}, relay: r}, nil
 	}
-	t := toolIO{io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(stdout), stderr: idle.Writer(os.Stderr)}}
+	out, stderr := term.Output(stdout, os.Stderr, s.p.rawTerminal)
+	t := toolIO{io: cmdIO{stdin: os.Stdin, stdout: idle.Writer(out), stderr: idle.Writer(stderr)}}
 	if sys.IsTTY(os.Stdin) {
 		var err error
 		if t.pipe, t.stop, err = term.Feed(os.Stdin); err != nil {

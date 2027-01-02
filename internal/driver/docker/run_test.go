@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -141,6 +142,77 @@ esac
 	_ = slave.Close()
 	if s := <-shown; !strings.HasPrefix(s, "size 24 80|") || !strings.Contains(s, "emu: this session ends at ") {
 		t.Errorf("the terminal got %q", s)
+	}
+}
+
+// A session with a terminal on stdout or stderr and not on stdin has no relay. What goes to a terminal is filtered all
+// the same; a file and a captured stdout get every byte, and raw_terminal passes everything.
+func TestSuperviseFiltersWithoutTheRelay(t *testing.T) {
+	_, child := inFakeDocker(t, `case "$1" in
+run) printf 'out\033]52;c;aGk=\007\033[6n|'; printf 'err\033]52;c;aGk=\007\033[6n|' >&2 ;;
+esac
+`)
+	if !child {
+		return
+	}
+	const seqs = "\x1b]52;c;aGk=\a\x1b[6n|"
+	for _, tc := range []struct {
+		name                string
+		file, captured, raw bool
+		terminal, elsewhere string
+	}{
+		{name: "both on the terminal", terminal: "out|err|"},
+		{name: "stdout in a file", file: true, terminal: "err|", elsewhere: "out" + seqs},
+		{name: "stdout captured", captured: true, terminal: "err|", elsewhere: "out" + seqs},
+		{name: "raw_terminal", raw: true, terminal: "out" + seqs + "err" + seqs},
+	} {
+		for _, idle := range []sys.Timeout{0, sys.Timeout(time.Hour)} {
+			master, slave, err := term.Open()
+			if err != nil {
+				t.Skipf("no pseudo-terminal: %v", err)
+			}
+			shown := make(chan string, 1)
+			go func() {
+				var b strings.Builder
+				for buf := make([]byte, 1024); !strings.HasSuffix(b.String(), "END"); {
+					n, err := master.Read(buf)
+					if b.Write(buf[:n]); err != nil {
+						break
+					}
+				}
+				shown <- strings.TrimSuffix(b.String(), "END")
+			}()
+			file, err := os.Create(filepath.Join(t.TempDir(), "out"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			null, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := &driver.RunOptions{Tool: tool.ToolClaude, Timeout: sys.Timeout(time.Hour), IdleTimeout: idle, RawTerminal: tc.raw}
+			if tc.captured {
+				o.Stdout = struct{ io.Writer }{file}
+			}
+			p := containerPlan{id: newSessionID(o.Tool, repo.SlugFor("/r/s"), 7), args: []string{"run"}, deadline: Deadline{Unix: time.Now().Unix() + 3600}}
+			stdin, stdout, stderr := os.Stdin, os.Stdout, os.Stderr
+			os.Stdin, os.Stdout, os.Stderr = null, slave, slave
+			if tc.file {
+				os.Stdout = file
+			}
+			rc, _ := superviseContainer(context.Background(), p, nil, sys.DiskProbe{}, o, &driver.SessionNotes{})
+			os.Stdin, os.Stdout, os.Stderr = stdin, stdout, stderr
+			_, _ = io.WriteString(slave, "END") // closing the slave now could lose what the master has not read
+			got := <-shown
+			_, _, _, _ = slave.Close(), master.Close(), file.Close(), null.Close()
+			kept, err := os.ReadFile(file.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rc != 0 || got != tc.terminal || string(kept) != tc.elsewhere {
+				t.Errorf("%s, idle %v: status %d, the terminal got %q, the file %q", tc.name, idle, rc, got, kept)
+			}
+		}
 	}
 }
 

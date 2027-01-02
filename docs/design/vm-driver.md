@@ -817,7 +817,8 @@ first. emu limits what it takes in:
 - Stdout and stderr that no caller routed reach the owner's terminal one line at a time through `sys.Sanitize`,
   each line after `guest: `. A line over 8 KiB is cut with `[cut by emu]`.
 - Only the tool's own ssh gets a terminal: emu's relay between it and the owner's, whose filter leaves out what does
-  more than draw (DECISIONS D-700, D-701).
+  more than draw (DECISIONS D-700, D-701). Without the relay, emu filters the tool's stdout and stderr where they are a
+  terminal.
 
 All clones share the golden's host key. So the golden's pin identifies "a clone of this golden", not one session.
 emu ties a connection to one session in three layers.

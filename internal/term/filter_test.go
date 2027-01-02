@@ -8,6 +8,15 @@ import (
 
 func filterAll(in string) string { return string((&stream{}).write([]byte(in))) }
 
+// oneWayAll is filterAll without the relay, in's bytes coming one at a time.
+func oneWayAll(in string) string {
+	s, out := &stream{oneWay: true}, []byte(nil)
+	for i := range len(in) {
+		out = append(out, s.write([]byte(in[i:i+1]))...)
+	}
+	return string(out)
+}
+
 func TestFilterPasses(t *testing.T) {
 	for _, seq := range []string{
 		"plain text\r\n\ttab\b", "caf\u00e9 \u2733 \U0001f600", "\x1b[1;38;5;12mred\x1b[0m", "\x1b[38:2::1:2:3m", "\x1b[12;40H\x1b[2J\x1b[K",
@@ -23,20 +32,63 @@ func TestFilterPasses(t *testing.T) {
 	}
 }
 
+// droppedSeqs are the sequences that never reach the terminal.
+var droppedSeqs = []string{
+	"\x1b]52;c;aGk=\a", "\x1b]52;c;aGk=\x1b\\", "\x1b]52;c;?\a", "\x1b]052;c;aGk=\a", "\x1b]5\n2;c;aGk=\a", "\x1b]4294967348;c;aGk=\a", "\x1b]5522;type=read\x1b\\",
+	"\x1b]1337;File=inline=1:AAAA\a", "\x1b]1337;ReportCellSize\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP$qm\x1b\\", "\x1bPq#0\a more\x1b\\",
+	"\x1b_Ga=q,i=1;AAAA\x1b\\", "\x1b^pm\x1b\\", "\x1bXsos\x1b\\",
+	"\x1b[=c", "\x1bZ", "\x05", "\x1b[5n", "\x1b[?996n", "\x1b[?6;1n", "\x1b[x", "\x1b[?4m", "\x1b[?2;1;0S",
+	"\x1b[14t", "\x1b[14;2t", "\x1b[18t", "\x1b[21t", "\x1b[021t", "\x1b[1$w", "\x1b[1;1;1;1;2;2*y",
+	"\x1b]10;?;?;?\a", "\x1b]12;?\a", "\x1b]4;1;?\a", "\x1b]21;foreground=?\x1b\\", "\x1b]99;i=1:p=?;\x1b\\", "\x1b]50;?\a", "\x1b]60\x1b\\", "\x1b]7501;?\a", "\x1b[>4;?m",
+	"\x1b%@", "\xc2\x9d", "\x9d", "\x9b", "\x1b[6?n", "\x1b[" + strings.Repeat("1;", maxSeq) + "m", "\x1b]11;" + strings.Repeat("x", 2*maxSeq) + "\a",
+	"\x1b[12\x18", "\x1b]11;\x1a", "\x1bPtmux;\x1b\x1b]52;c;aGk=\a",
+}
+
 func TestFilterDrops(t *testing.T) {
-	for _, seq := range []string{
-		"\x1b]52;c;aGk=\a", "\x1b]52;c;aGk=\x1b\\", "\x1b]52;c;?\a", "\x1b]052;c;aGk=\a", "\x1b]5\n2;c;aGk=\a", "\x1b]4294967348;c;aGk=\a", "\x1b]5522;type=read\x1b\\",
-		"\x1b]1337;File=inline=1:AAAA\a", "\x1b]1337;ReportCellSize\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP$qm\x1b\\", "\x1bPq#0\a more\x1b\\",
-		"\x1b_Ga=q,i=1;AAAA\x1b\\", "\x1b^pm\x1b\\", "\x1bXsos\x1b\\",
-		"\x1b[=c", "\x1bZ", "\x05", "\x1b[5n", "\x1b[?996n", "\x1b[?6;1n", "\x1b[x", "\x1b[?4m", "\x1b[?2;1;0S",
-		"\x1b[14t", "\x1b[14;2t", "\x1b[18t", "\x1b[21t", "\x1b[021t", "\x1b[1$w", "\x1b[1;1;1;1;2;2*y",
-		"\x1b]10;?;?;?\a", "\x1b]12;?\a", "\x1b]4;1;?\a", "\x1b]21;foreground=?\x1b\\", "\x1b]99;i=1:p=?;\x1b\\", "\x1b]50;?\a", "\x1b]60\x1b\\", "\x1b]7501;?\a", "\x1b[>4;?m",
-		"\x1b%@", "\xc2\x9d", "\x9d", "\x9b", "\x1b[6?n", "\x1b[" + strings.Repeat("1;", maxSeq) + "m", "\x1b]11;" + strings.Repeat("x", 2*maxSeq) + "\a",
-		"\x1b[12\x18", "\x1b]11;\x1a", "\x1bPtmux;\x1b\x1b]52;c;aGk=\a",
-	} {
+	for _, seq := range droppedSeqs {
 		if got := filterAll("a" + seq + "z"); got != "az" {
 			t.Errorf("%q became %q, want it gone", seq, got)
 		}
+	}
+}
+
+func TestOneWayPasses(t *testing.T) {
+	for _, seq := range []string{
+		"plain text\r\n\ttab\b", "caf\u00e9 \u2733 \U0001f600", "\x1b[1;38;5;12mred\x1b[0m", "\x1b[38:2::1:2:3m", "\x1b[12;40H\x1b[2J\x1b[K",
+		"\x1b[?25l\x1b[?25h", "\x1b[?2026h\x1b[?2026l", "\x1b7\x1b8", "\x1b[s\x1b[u", "\x1b[2 q", "\x1b(0qqq\x1b(B",
+		"\x1b]8;id=1;https://example.com/?q=1\x1b\\link\x1b]8;;\x1b\\", "\x1b]0;\u2733 title?\a", "\x1b]2;t\x1b\\", "\x1b]0\a", "\x1b]9;4;3\a",
+		"\x1b]11;#102030\a", "\x1b]99;i=1:p=title;Ready?\x1b\\", "\x1b]133;A\a",
+	} {
+		if got := oneWayAll("a" + seq + "z"); got != "a"+seq+"z" {
+			t.Errorf("%q became %q", seq, got)
+		}
+	}
+}
+
+// Without the relay no tool reads the terminal: the requests the relay passes go too, as do the modes that change what
+// the terminal sends and the alternate screen.
+func TestOneWayDrops(t *testing.T) {
+	for _, seq := range append([]string{
+		"\x1b[6n", "\x1b[?6n", "\x1b[c", "\x1b[0c", "\x1b[>c", "\x1b[>0q", "\x1b[?2026$p", "\x1b[4$p", "\x1b[?u", "\x1b]10;?\a", "\x1b]11;?\x1b\\",
+		"\x1b[?1049h", "\x1b[?1049l", "\x1b[?47h", "\x1b[?1047h", "\x1b[?1000h", "\x1b[?1003;1006h", "\x1b[?1004h", "\x1b[?2004h", "\x1b[?2004l",
+		"\x1b[?25;1000h", "\x1b[?1000r", "\x1b[?1h\x1b=", "\x1b[?1l\x1b>", "\x1b[?2031h", "\x1b[?2048h", "\x1b[?1000:1h", "\x1b[?66536h",
+		"\x1b[>1u", "\x1b[<u", "\x1b[=5;1u", "\x1b[>4;2m", "\x1b[>4n", "\x1b]0;" + strings.Repeat("x", 2*maxSeq) + "\a",
+	}, droppedSeqs...) {
+		if got := oneWayAll("a" + seq + "z"); got != "az" {
+			t.Errorf("%q became %q, want it gone", seq, got)
+		}
+	}
+}
+
+// emu's own lines go to the same terminal between two writes, so nothing of a sequence goes out before its end.
+func TestOneWayHoldsAnUnfinishedSequence(t *testing.T) {
+	for _, seq := range []string{"\x1b", "\x1b(", "\x1b[31", "\x1b]", "\x1b]0", "\x1b]0;title", "\x1b]8;;https://example.com\x1b", "\x1b]11;#10", "\x1bPq", "\xe2\x9c"} {
+		if got := oneWayAll("a" + seq); got != "a" {
+			t.Errorf("%q left %q", seq, got)
+		}
+	}
+	if got := oneWayAll("\x1b]0;title\x1b[31mred"); got != "\x1b[31mred" {
+		t.Errorf("a title cut short left %q", got)
 	}
 }
 
@@ -148,7 +200,7 @@ func TestReset(t *testing.T) {
 
 // The filter gives the same output however the input is cut, and finds nothing more to drop in its own output.
 func FuzzFilter(f *testing.F) {
-	for _, s := range []string{"\x1b]52;c;aGk=\a", "\x1b]0;\u2733\x1b]52;c\x1b\\", "\x1bP1$q\x1b\\x", "\x1b[5\nn\xe2\x9d\x9d", "\x1b]4;\x1b[31m"} {
+	for _, s := range []string{"\x1b]52;c;aGk=\a", "\x1b]0;\u2733\x1b]52;c\x1b\\", "\x1bP1$q\x1b\\x", "\x1b[5\nn\xe2\x9d\x9d", "\x1b]4;\x1b[31m", "\x1b[?25;1049h\x1b[6n", "\x1b]0;a\x1b]8;;b\a"} {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, in []byte) {
@@ -167,6 +219,19 @@ func FuzzFilter(f *testing.F) {
 		for _, bad := range []string{"\x1b]52;", "\x1b]1337;", "\x1bP", "\x1b_", "\x1b[21t"} {
 			if bytes.Contains([]byte(whole), []byte(bad)) {
 				t.Errorf("%q: %q got through", in, bad)
+			}
+		}
+		oneWay := oneWayAll(string(in))
+		s = &stream{oneWay: true}
+		if got := string(s.write(in)); got != oneWay {
+			t.Errorf("%q without the relay: whole %q, by byte %q", in, got, oneWay)
+		}
+		if again := oneWayAll(oneWay); again != oneWay {
+			t.Errorf("%q without the relay: filtered %q, twice %q", in, oneWay, again)
+		}
+		for _, bad := range []string{"\x1b]52;", "\x1b]1337;", "\x1bP", "\x1b_", "\x1b[21t", "\x1b[6n", "\x1b[c", "\x1b[?1049h", "\x1b[>1u"} {
+			if strings.Contains(oneWay, bad) {
+				t.Errorf("%q without the relay: %q got through", in, bad)
 			}
 		}
 	})

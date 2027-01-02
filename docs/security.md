@@ -98,9 +98,16 @@ A repo's `accept_risky_paths` key, in your host policy file, names paths whose c
 
 ### Your terminal
 
-At a terminal, emu filters what the tool sends to it. A session cannot read or set the clipboard, and cannot have the
-terminal type an answer of the session's choice into your shell. Text and drawing pass, so a session can still show you
-anything, a false prompt included. The repo's `raw_terminal` policy key turns the filter off.
+emu filters what the tool sends to your terminal, also when you redirect its input or one of its outputs. A session
+cannot read or set the clipboard, and cannot have the terminal type an answer of the session's choice into your shell.
+Text and drawing pass, so a session can still show you anything, a false prompt included. The repo's `raw_terminal`
+policy key turns the filter off.
+
+Links (OSC 8) pass too. One you click opens on your host, outside the session's network allowlist, and its text need not
+match its address, so check the address before you click.
+
+What goes to a file or a pipe is not filtered: it gets every byte the tool wrote. So `emu run … | cat`, or showing a
+saved file later, lets the sequences in it act on your terminal.
 See [What the tool cannot send to your terminal](reference/running.md#what-the-tool-cannot-send-to-your-terminal).
 
 ## What persists in HOME
