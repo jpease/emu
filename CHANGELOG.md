@@ -36,6 +36,9 @@ breaking change is marked **Breaking** and links to its upgrade steps.
 - The MCP gateway records an `auto` call before it sends it, refuses the call when its log is full, and waits for the
   calls in flight when a session ends (GHSA-f3c5-4664-ww8v).
 - `emu import` limits the memory git may allocate for one object of a session's bundle to 1 GiB (GHSA-w8j2-wj52-c2mp).
+- **Breaking:** the key forwarder refuses an OpenAI request whose `network_policy` is not type `disabled`, also with
+  `code_execution` in `provider_tools`. To upgrade, remove the `network_policy` from the client's tool settings
+  (GHSA-whfg-pvg5-hrfg).
 - A container session can no longer reach the image route, which only the Linux VM route's Docker engine uses
   (GHSA-v5c3-2cw9-c288).
 - The terminal filter drops an escape sequence that a pause splits before it could be judged, so a query cannot reach

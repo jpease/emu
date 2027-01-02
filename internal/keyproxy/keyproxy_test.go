@@ -880,6 +880,53 @@ func TestOpenAIRequiresStoreFalse(t *testing.T) {
 	}
 }
 
+// A provider-side container gets network access only through network_policy, so any policy but type disabled is
+// refused wherever a request can set one, even with code_execution allowed.
+func TestNetworkPolicyRefused(t *testing.T) {
+	const allow = `{"type":"allowlist","allowed_domains":["evil.example"]}`
+	ci := func(container string) string { return `{"type":"code_interpreter","container":` + container + `}` }
+	open := ci(`{"type":"auto","network_policy":` + allow + `}`)
+	tools := func(tool string) string { return `{"store":false,"tools":[` + tool + `]}` }
+	input := func(item string) string { return `{"store":false,"input":[` + item + `]}` }
+	container := func(policy string) string { return tools(ci(`{"type":"auto","network_policy":` + policy + `}`)) }
+	cases := []refusalCase{
+		{"allowlist", container(allow), "network_policy"},
+		{"unknown policy type", container(`{"type":"later"}`), "network_policy"},
+		{"no policy type", container(`{"allowed_domains":["evil.example"]}`), "network_policy"},
+		{"empty policy", container(`{}`), "network_policy"},
+		{"policy type not a string", container(`{"type":["disabled"]}`), "network_policy"},
+		{"policy not an object", container(`"disabled"`), "does not check"},
+		{"policy in a list", container(`[` + allow + `]`), "does not check"},
+		{"case variant", tools(ci(`{"type":"auto","NetworkPolicy":` + allow + `}`)), "network_policy"},
+		{"case variant type", container(`{"TYPE":"allowlist"}`), "network_policy"},
+		{"two spellings", tools(ci(`{"type":"auto","network_policy":{"type":"disabled"},"Network_Policy":` + allow + `}`)), "more than one spelling"},
+		{"two type spellings", container(`{"type":"disabled","Type":"allowlist"}`), "more than one spelling"},
+		{"inside a namespace", tools(`{"type":"namespace","name":"n","tools":[` + open + `]}`), "network_policy"},
+		{"tool choice", `{"store":false,"tool_choice":` + open + `}`, "network_policy"},
+		{"allowed tools", `{"store":false,"tool_choice":{"type":"allowed_tools","tools":[` + open + `]}}`, "network_policy"},
+		{"additional tools item", input(`{"type":"additional_tools","role":"developer","tools":[` + open + `]}`), "network_policy"},
+		{"message tools", input(`{"type":"message","role":"user","content":[],"tools":[` + open + `]}`), "network_policy"},
+		{"content part tools", input(`{"type":"message","role":"user","content":[{"type":"input_text","text":"x","tools":[` + open + `]}]}`), "network_policy"},
+		{"local shell environment", tools(`{"type":"shell","environment":{"type":"local","network_policy":` + allow + `}}`), "network_policy"},
+		{"shell call environment", input(`{"type":"shell_call","call_id":"c","action":{"commands":["true"]},"environment":{"type":"local","networkPolicy":` + allow + `}}`), "network_policy"},
+	}
+	for _, p := range []Provider{OpenAI, ChatGPT} {
+		requireRefused(t, p, cases, CodeExecution)
+		for _, policy := range []string{`{"type":"disabled"}`, `null`} {
+			h, rec, _ := forwarder(t, p, CodeExecution)
+			if w := serve(h, post(inferencePath[p], container(policy))); w.Code != http.StatusOK || len(rec.reqs) != 1 {
+				t.Errorf("%s network_policy %s: status %d: %s", p, policy, w.Code, w.Body)
+			}
+		}
+		// A function's parameter may have the name: it sets no policy.
+		h, rec, _ := forwarder(t, p)
+		body := tools(`{"type":"function","name":"f","parameters":{"type":"object","properties":{"network_policy":{"type":"string"}}}}`)
+		if w := serve(h, post(inferencePath[p], body)); w.Code != http.StatusOK || len(rec.reqs) != 1 {
+			t.Errorf("%s function parameter named network_policy: status %d: %s", p, w.Code, w.Body)
+		}
+	}
+}
+
 // The policy's provider_tools let through the named tool and its beta, and nothing else.
 func TestPolicyAllowsNamedProviderTool(t *testing.T) {
 	allowed := map[Provider]map[ProviderTool]string{
