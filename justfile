@@ -153,8 +153,20 @@ uninstall mode="":
     for f in ${found[@]+"${found[@]}"}; do rm -f "$f"; done
     echo "Removed. emu's Docker objects, state, cache, config and Keychain item remain: docs/install.md, Uninstalling."
 
+# go test prints a failure where its package ran, far above the end of a long run, so a failed run names the failing
+# tests and packages again last, where a caller that keeps only the end of the output (#546) still has them.
 test:
-    go test ./...
+    #!/usr/bin/env bash
+    set -euo pipefail
+    log="$(mktemp "${TMPDIR:-/tmp}/emu-test.XXXXXX")"
+    trap 'rm -f "$log"' EXIT
+    rc=0
+    go test ./... 2>&1 | tee "$log" || rc=$?
+    if [ "$rc" != 0 ]; then
+      printf '\n===== go test failed (status %s) =====\n' "$rc"
+      grep -E '^( *--- FAIL|FAIL|panic:|fatal error:|# )' "$log" || echo "no failing test or package is named in the output"
+    fi
+    exit "$rc"
 
 # The images the docker package's integration tests run, built in this host's Docker for their own emu instances
 # (internal/testinstance: "it" and "it2", or EMU_IT_INSTANCE alone with its own EMU_PORT_BASE and EMU_NET_POOL_*).
